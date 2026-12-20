@@ -4,7 +4,8 @@
     "includes": [
       "**",
       "!src/styles/prototype.css",
-      "!src/background/flutedGallery.js"
+      "!src/background/flutedGallery.js",
+      "!src/graph/graphView.js"
     ]
   },
   "formatter": {

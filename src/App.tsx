@@ -7,6 +7,7 @@ import {
 } from "./api";
 import { mountFlutedGallery } from "./background/flutedGallery";
 import { fmt } from "./format";
+import { Graph } from "./graph/Graph";
 import {
   ConnectionIcon,
   ListIcon,
@@ -90,6 +91,15 @@ export default function App() {
     if (memoryScreen === "episodes")
       return loaded.data.counts.memories ? (
         <Episodes />
+      ) : (
+        <Empty onConnect={() => setView("conn")} />
+      );
+    if (memoryScreen === "network")
+      return loaded.data.counts.memories ? (
+        <Graph
+          store={loaded.data.db}
+          onProfile={() => setMemoryScreen("profiles")}
+        />
       ) : (
         <Empty onConnect={() => setView("conn")} />
       );
