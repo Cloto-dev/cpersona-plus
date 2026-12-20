@@ -13,3 +13,9 @@ body {
   border-radius: 0;
   box-shadow: none;
 }
+
+/* Without the app's own title bar the side list starts at the top, and so
+   does its background. */
+#win[data-titlebar="system"] #wbg {
+  top: 1px;
+}

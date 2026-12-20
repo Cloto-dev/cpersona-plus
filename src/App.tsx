@@ -1,4 +1,5 @@
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
+import { mountFlutedGallery } from "./background/flutedGallery";
 import {
   ConnectionIcon,
   ListIcon,
@@ -27,7 +28,11 @@ export default function App() {
   const [connectionFilter, setConnectionFilter] = useState("all");
 
   return (
-    <section id="win" aria-label="CPersona+">
+    <section
+      id="win"
+      aria-label="CPersona+"
+      data-titlebar={overlaidTitleBar ? undefined : "system"}
+    >
       {overlaidTitleBar && (
         <div className="tb light" data-tauri-drag-region>
           <span data-tauri-drag-region />
@@ -35,6 +40,7 @@ export default function App() {
           <span data-tauri-drag-region />
         </div>
       )}
+      <WindowBackground />
       <div id="wb">
         <div className="ap">
           <nav className="nv" aria-label="表示">
@@ -209,4 +215,42 @@ function SideItem(props: {
       {props.children}
     </button>
   );
+}
+
+// The prototype reads the appearance from the text colour the page ended up
+// with, so the background follows whatever decided light or dark.
+function isDark(): boolean {
+  const m = getComputedStyle(document.body).color.match(/\d+/g);
+  return !!m && +m[0] + +m[1] + +m[2] > 380;
+}
+
+// The faint fluted background behind the side list. It is stronger in light
+// mode (opacity 1) than in dark mode (0.5), as in the prototype.
+function WindowBackground() {
+  const ref = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const el = ref.current;
+    if (!el) return;
+    const background = mountFlutedGallery(el, {
+      dark: isDark(),
+      reduced: matchMedia("(prefers-reduced-motion: reduce)").matches,
+      follow: false,
+      strength: 1,
+    });
+    el.firstElementChild?.setAttribute("data-nbg", "1");
+    const apply = () => {
+      const dark = isDark();
+      background.setDark(dark);
+      document.documentElement.style.setProperty("--wbgo", dark ? "0.5" : "1");
+    };
+    apply();
+    const scheme = matchMedia("(prefers-color-scheme: dark)");
+    const onChange = () => requestAnimationFrame(apply);
+    scheme.addEventListener("change", onChange);
+    return () => {
+      scheme.removeEventListener("change", onChange);
+      background.destroy();
+    };
+  }, []);
+  return <div id="wbg" aria-hidden="true" ref={ref} />;
 }

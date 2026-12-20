@@ -3,7 +3,8 @@
   "files": {
     "includes": [
       "**",
-      "!src/styles/prototype.css"
+      "!src/styles/prototype.css",
+      "!src/background/flutedGallery.js"
     ]
   },
   "formatter": {
