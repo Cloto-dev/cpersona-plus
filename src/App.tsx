@@ -16,6 +16,7 @@ import {
   SettingsIcon,
 } from "./icons";
 import { Empty } from "./memory/Empty";
+import { List } from "./memory/List";
 import { Overview } from "./memory/Overview";
 import { Unavailable } from "./memory/Unavailable";
 import { overlaidTitleBar } from "./platform";
@@ -83,6 +84,7 @@ export default function App() {
       ) : (
         <Empty onConnect={() => setView("conn")} />
       );
+    if (memoryScreen === "list") return <List />;
     return <Placeholder title={screenTitle(view, memoryScreen, section)} />;
   };
 

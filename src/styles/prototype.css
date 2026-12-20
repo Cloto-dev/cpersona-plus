@@ -156,13 +156,10 @@ main h1{font-size:22px;font-weight:600}
 .cd .bh{margin-bottom:10px}
 .none{padding:8px 0;border-top:1px solid var(--line-soft);font-size:13px;color:var(--faint)}
 .mi{position:relative;padding:8px 0;border-top:1px solid var(--line-soft)}
-.mi>*,.lr>*{position:relative}
+.mi>*{position:relative}
 .tx{font-size:13px}
 .mt{display:flex;gap:14px;font-size:12px;color:var(--faint)}
 .fresh::before{content:"";position:absolute;inset:0 -8px;border-radius:6px;background:var(--hl);animation:fo 2.2s ease-out var(--d,0ms) both}
-.lr{position:relative;padding:10px 16px}
-.lr.fresh::before{inset:0}
-.lr.more,.lr.none{font-size:12px;color:var(--faint)}
 .q{height:36px;padding:0 12px;border:1px solid var(--line);border-radius:8px;background:var(--raised);color:var(--text);font:inherit;font-size:14px}
 .br{display:grid;grid-template-columns:120px minmax(0,1fr) 48px;align-items:center;gap:12px;padding:3px 0;font-size:13px}
 .trk{height:6px;background:var(--recessed);border-radius:3px;overflow:hidden}
@@ -2311,7 +2308,6 @@ html:root:root .ghost{animation:gout .16s linear both}
 html:root:root main.in,html:root:root #sc.in{animation:fi .22s ease-out .1s both}
 .nv .srch-sep{flex:none;width:32px;height:1px;background:var(--line);margin:2px 0}
 .fsh{display:flex;align-items:center;justify-content:space-between;gap:12px;font-size:13.5px}
-.lr.hit{box-shadow:inset 0 0 0 2px var(--accent)}
 :root{--fs-edge:rgba(255,255,255,.85);--fs-glow:rgba(255,255,255,.7);--fs-drop:rgba(0,0,0,.2)}
 @media(prefers-color-scheme:dark){:root:not([data-theme=light]){--fs-edge:rgba(205,220,235,.10);--fs-glow:rgba(205,220,235,.07);--fs-drop:rgba(0,0,0,.55)}}
 :root[data-theme=dark]{--fs-edge:rgba(205,220,235,.10);--fs-glow:rgba(205,220,235,.07);--fs-drop:rgba(0,0,0,.55)}

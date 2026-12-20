@@ -61,3 +61,21 @@ export interface Overview {
   recent: OverviewRow[];
   recalled: OverviewRow[];
 }
+
+/** A memory as the list shows it. */
+export interface MemoryRow {
+  id: number;
+  agent_id: string;
+  project_id: string;
+  channel: string;
+  timestamp: string;
+  snippet: string;
+  recall_count: number;
+  locked: boolean;
+}
+
+/** What /api/v1/memories answers: one page, newest first, and how many there are. */
+export interface MemoryPage {
+  total: number;
+  rows: MemoryRow[];
+}
