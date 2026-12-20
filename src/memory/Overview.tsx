@@ -1,4 +1,4 @@
-// 記憶 → 概要: what the store holds, as the design prototype shows it.
+// The memory overview: what the store holds, as the design prototype shows it.
 import { AgentMark } from "../agentMark";
 import type { Overview as Data, OverviewRow } from "../api";
 import { fmt, whenStored, ymdStored } from "../format";

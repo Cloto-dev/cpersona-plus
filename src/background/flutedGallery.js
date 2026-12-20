@@ -83,7 +83,7 @@ export function mountFlutedGallery(paneElement, { dark = false, reduced = false,
     // Acid-etched satin clarity veil over text-bearing zone
     frostCtx.save();
     if (isWide) {
-      // Wide empty screen: centered satin oval behind 「記憶なし」 + CTA
+      // Wide empty screen: centered satin oval behind the heading and its button
       frostCtx.translate(paneW * 0.50, paneH * 0.50);
       frostCtx.scale(paneW * 0.36, paneH * 0.42);
     } else {

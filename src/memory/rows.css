@@ -1,5 +1,5 @@
-/* The rows of the memory list (and, once it is ported, the episode list), moved
-   here from the prototype's stylesheet. .fresh marks a memory that has just been
+/* The rows of the memory list and the episode list, moved here from the
+   prototype's stylesheet. .fresh marks a memory that has just been
    stored and .hit a search result: both wait for the app to show new memories as
    they arrive and to search. */
 .lr {
