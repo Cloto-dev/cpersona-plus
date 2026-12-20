@@ -436,8 +436,13 @@ mod tests {
                     _ => break,
                 }
             }
-            write!(s, "HTTP/1.1 {status} X\r\ncontent-type: application/json\r\ncontent-length: {}\r\n\r\n{body}", body.len())
-                .unwrap();
+            // A client that refused the proof has closed the connection, and writing to
+            // it fails on some systems (Linux: a broken pipe); there is no one to answer.
+            let _ = write!(
+                s,
+                "HTTP/1.1 {status} X\r\ncontent-type: application/json\r\ncontent-length: {}\r\n\r\n{body}",
+                body.len()
+            );
             String::from_utf8(request).unwrap()
         });
         (port, handle)
