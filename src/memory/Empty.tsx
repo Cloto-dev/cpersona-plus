@@ -1,4 +1,5 @@
-// 記憶 → 概要 when the store holds no memory yet, as the design prototype shows it.
+// The memory overview when the store holds no memory yet, as the design prototype
+// shows it.
 import { useEffect, useRef } from "react";
 import { useDark } from "../agentMark";
 import { mountFlutedGallery } from "../background/flutedGallery";

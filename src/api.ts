@@ -79,3 +79,17 @@ export interface MemoryPage {
   total: number;
   rows: MemoryRow[];
 }
+
+/** An episode as the list shows it: the summary of one conversation. */
+export interface EpisodeRow {
+  id: number;
+  agent_id: string;
+  project_id: string;
+  channel: string;
+  start_time: string | null;
+  end_time: string | null;
+  created_at: string;
+  resolved: boolean;
+  keywords: string;
+  snippet: string;
+}

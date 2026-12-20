@@ -16,6 +16,7 @@ import {
   SettingsIcon,
 } from "./icons";
 import { Empty } from "./memory/Empty";
+import { Episodes } from "./memory/Episodes";
 import { List } from "./memory/List";
 import { Overview } from "./memory/Overview";
 import { Unavailable } from "./memory/Unavailable";
@@ -85,6 +86,13 @@ export default function App() {
         <Empty onConnect={() => setView("conn")} />
       );
     if (memoryScreen === "list") return <List />;
+    // As in the prototype, with no memory the episodes screen is the empty screen.
+    if (memoryScreen === "episodes")
+      return loaded.data.counts.memories ? (
+        <Episodes />
+      ) : (
+        <Empty onConnect={() => setView("conn")} />
+      );
     return <Placeholder title={screenTitle(view, memoryScreen, section)} />;
   };
 
