@@ -1,0 +1,21 @@
+/* The prototype drew the window on a pretend desktop; in the app the window is
+   the real one, so its frame fills the webview and the desktop around it goes. */
+body {
+  background: var(--base);
+}
+
+#win {
+  position: fixed;
+  inset: 0;
+  width: auto;
+  height: auto;
+  border: 0;
+  border-radius: 0;
+  box-shadow: none;
+}
+
+/* Without the app's own title bar the side list starts at the top, and so
+   does its background. */
+#win[data-titlebar="system"] #wbg {
+  top: 1px;
+}

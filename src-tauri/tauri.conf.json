@@ -15,10 +15,16 @@
       {
         "label": "main",
         "title": "CPersona+",
-        "width": 1100,
-        "height": 720,
+        "width": 1040,
+        "height": 680,
         "minWidth": 800,
-        "minHeight": 560
+        "minHeight": 560,
+        "titleBarStyle": "Overlay",
+        "hiddenTitle": true,
+        "trafficLightPosition": {
+          "x": 14,
+          "y": 12
+        }
       }
     ],
     "security": {
