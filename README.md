@@ -15,6 +15,21 @@ itself. It will talk to CPersona's local service through the versioned HTTP API
 (`/api/v1`) and the `cpersona service` commands, and each release of the app
 will name the CPersona version it was tested against.
 
+## Development
+
+The app is a [Tauri 2](https://tauri.app/) shell around screens written in
+React and TypeScript. To run it you need Node.js 24, a stable Rust toolchain and
+[the system libraries Tauri needs on your platform](https://tauri.app/start/prerequisites/).
+
+```sh
+npm ci
+npm run tauri dev
+```
+
+`npm run lint` and `npm run build` check the screens; `cargo fmt --check`,
+`cargo clippy` and `cargo test` in `src-tauri/` check the Rust side. CI runs the
+same commands.
+
 ## License
 
 The app is licensed under the GNU Affero General Public License, version 3 only
