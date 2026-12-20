@@ -1,0 +1,63 @@
+// The screens' one way to the store: GET /api/v1/<route>. In the app the request
+// goes through the app's own process, which finds the store's service and proves
+// it before sending the token; in a browser it is an ordinary fetch.
+import { invoke } from "@tauri-apps/api/core";
+import { inApp } from "./platform";
+
+export type ApiError =
+  | { kind: "unreachable"; message: string }
+  | { kind: "http"; status: number; message: string };
+
+export async function apiGet<T>(
+  route: string,
+  query: Record<string, string> = {},
+): Promise<T> {
+  if (inApp) {
+    return invoke<T>("api_get", { route, query: Object.entries(query) });
+  }
+  const qs = new URLSearchParams(query).toString();
+  let response: Response;
+  try {
+    response = await fetch(`/api/v1/${route}${qs ? `?${qs}` : ""}`, {
+      headers: { accept: "application/json" },
+    });
+  } catch (e) {
+    throw { kind: "unreachable", message: String(e) } satisfies ApiError;
+  }
+  const body = await response.json().catch(() => null);
+  if (!response.ok) {
+    const message =
+      body && typeof body.error === "string" ? body.error : response.statusText;
+    throw { kind: "http", status: response.status, message } satisfies ApiError;
+  }
+  return body as T;
+}
+
+export function asApiError(e: unknown): ApiError {
+  if (e && typeof e === "object" && "kind" in e) return e as ApiError;
+  return { kind: "unreachable", message: String(e) };
+}
+
+/** A memory as the overview lists it. */
+export interface OverviewRow {
+  id: number;
+  agent_id: string;
+  timestamp: string;
+  recall_count: number;
+  snippet: string;
+}
+
+/** What /api/v1/overview answers. */
+export interface Overview {
+  db: string;
+  counts: {
+    memories: number;
+    episodes: number;
+    entities: number;
+    profiles: number;
+  };
+  span: [string | null, string | null];
+  agents: { id: string; count: number; last: string }[];
+  recent: OverviewRow[];
+  recalled: OverviewRow[];
+}

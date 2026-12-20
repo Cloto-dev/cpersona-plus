@@ -1,0 +1,568 @@
+//! Reading a CPersona store through its local service.
+//!
+//! A store's service listens on a loopback port and writes a record of itself
+//! (port, token, version) to the services folder. A port is not an identity:
+//! after a service stops, any program may take the port it had. So, as CPersona's
+//! own clients do, every connection is proven before the token is sent on it: the
+//! app sends a random nonce to `/api/v1/proof` and the service answers with an
+//! HMAC only a holder of the token can compute, bound to the port it listens on.
+//! Only then does the request, with the token, go out on that same connection.
+//!
+//! The token stays in this process; the screens ask for a route and get JSON.
+
+use std::fs;
+use std::io::{Read, Write};
+use std::net::{Ipv4Addr, SocketAddr, TcpStream};
+use std::path::{Path, PathBuf};
+use std::time::Duration;
+
+use hmac::{Hmac, KeyInit, Mac};
+use serde::{Deserialize, Serialize};
+use sha2::Sha256;
+
+/// The proof version this client speaks; a service that recorded this version or a
+/// later one answers it.
+const PROOF_VERSION: i64 = 1;
+const NONCE_BYTES: usize = 32;
+const KEY_LABEL: &[u8] = b"cpersona-proof-key-v1";
+const PROOF_LABEL: &[u8] = b"cpersona-service-proof-v1";
+/// An answer to the proof is a hex SHA-256 HMAC; a head longer than this is not one.
+const MAX_PROOF_HEAD: usize = 8192;
+const ANSWER_BYTES: usize = 64;
+/// No answer the screens ask for comes near this; more is not read.
+const MAX_RESPONSE: usize = 64 * 1024 * 1024;
+
+const CONNECT_TIMEOUT: Duration = Duration::from_secs(1);
+const PROVE_TIMEOUT: Duration = Duration::from_secs(3);
+const READ_TIMEOUT: Duration = Duration::from_secs(60);
+
+/// What a service wrote about itself in the services folder.
+#[derive(Clone, Debug, Deserialize)]
+pub struct Record {
+    pub port: u16,
+    token: String,
+    #[serde(default)]
+    started_at: f64,
+    #[serde(default)]
+    proof: Option<serde_json::Value>,
+}
+
+impl Record {
+    /// Whether the service answers proofs. A record without the mark comes from a
+    /// version that does not, and the app does not send it the token.
+    fn proves(&self) -> bool {
+        matches!(&self.proof, Some(serde_json::Value::Number(n)) if n.as_i64().is_some_and(|v| v >= PROOF_VERSION))
+    }
+}
+
+/// Why a request got no answer to pass on.
+#[derive(Debug, Serialize, PartialEq)]
+#[serde(tag = "kind", rename_all = "lowercase")]
+pub enum ApiError {
+    /// No running service could be reached and proven.
+    Unreachable { message: String },
+    /// The service answered with an error.
+    Http { status: u16, message: String },
+}
+
+/// The folder services record themselves in: CPersona's own setting, else its default.
+pub fn service_dir(home: &Path) -> PathBuf {
+    match std::env::var_os("CPERSONA_SERVICE_DIR") {
+        Some(dir) if !dir.is_empty() => {
+            let dir = PathBuf::from(dir);
+            match dir.strip_prefix("~") {
+                Ok(rest) => home.join(rest),
+                Err(_) => dir,
+            }
+        }
+        _ => home.join(".cpersona").join("services"),
+    }
+}
+
+/// The records in `dir` of services that answer proofs, newest first. A file that
+/// cannot be read as a record is skipped: it may be one being written.
+pub fn records(dir: &Path) -> Vec<Record> {
+    let Ok(entries) = fs::read_dir(dir) else {
+        return Vec::new();
+    };
+    let mut found: Vec<Record> = entries
+        .flatten()
+        .map(|e| e.path())
+        .filter(|p| p.extension().is_some_and(|x| x == "json"))
+        .filter_map(|p| fs::read(p).ok())
+        .filter_map(|b| serde_json::from_slice::<Record>(&b).ok())
+        .filter(Record::proves)
+        .collect();
+    found.sort_by(|a, b| b.started_at.total_cmp(&a.started_at));
+    found
+}
+
+/// The first of `found` that answers as a CPersona service, with its answer.
+pub fn first_running(found: &[Record]) -> Option<(Record, serde_json::Value)> {
+    found.iter().find_map(|r| match get(r, "instance", &[]) {
+        Ok(v) if v.get("service").and_then(|s| s.as_str()) == Some("cpersona") => {
+            Some((r.clone(), v))
+        }
+        _ => None,
+    })
+}
+
+fn framed(parts: &[&[u8]]) -> Vec<u8> {
+    let mut out = Vec::new();
+    for part in parts {
+        out.extend_from_slice(&(part.len() as u32).to_be_bytes());
+        out.extend_from_slice(part);
+    }
+    out
+}
+
+fn hmac_sha256(key: &[u8], message: &[u8]) -> [u8; 32] {
+    let mut mac =
+        <Hmac<Sha256> as KeyInit>::new_from_slice(key).expect("HMAC takes a key of any length");
+    mac.update(message);
+    mac.finalize().into_bytes().into()
+}
+
+/// The proof a service holding `token` gives for `nonce` on `port`, in hex.
+pub fn proof_answer(token: &str, nonce: &[u8], port: u16) -> String {
+    let key = hmac_sha256(token.as_bytes(), KEY_LABEL);
+    let mac = hmac_sha256(
+        &key,
+        &framed(&[PROOF_LABEL, nonce, port.to_string().as_bytes()]),
+    );
+    mac.iter().map(|b| format!("{b:02x}")).collect()
+}
+
+/// Constant-time comparison, so the answer is not checked a byte at a time.
+fn same(a: &[u8], b: &[u8]) -> bool {
+    a.len() == b.len() && a.iter().zip(b).fold(0u8, |acc, (x, y)| acc | (x ^ y)) == 0
+}
+
+struct Head {
+    status: u16,
+    content_length: Option<usize>,
+    chunked: bool,
+    closes: bool,
+}
+
+fn parse_head(head: &[u8]) -> Result<Head, String> {
+    let text = std::str::from_utf8(head).map_err(|_| "the answer is not an HTTP response")?;
+    let mut lines = text.split("\r\n");
+    let first = lines.next().unwrap_or_default();
+    let mut parts = first.splitn(3, ' ');
+    let version = parts.next().unwrap_or_default();
+    let status = parts
+        .next()
+        .and_then(|s| s.parse::<u16>().ok())
+        .filter(|_| version.starts_with("HTTP/1."))
+        .ok_or("the answer is not an HTTP response")?;
+    let mut out = Head {
+        status,
+        content_length: None,
+        chunked: false,
+        closes: version == "HTTP/1.0",
+    };
+    for line in lines {
+        let Some((name, value)) = line.split_once(':') else {
+            continue;
+        };
+        let (name, value) = (
+            name.trim().to_ascii_lowercase(),
+            value.trim().to_ascii_lowercase(),
+        );
+        match name.as_str() {
+            "content-length" => {
+                out.content_length = Some(
+                    value
+                        .parse()
+                        .map_err(|_| "the answer has no usable length")?,
+                );
+            }
+            "transfer-encoding" => out.chunked = value.split(',').any(|v| v.trim() == "chunked"),
+            "connection" => out.closes |= value.split(',').any(|v| v.trim() == "close"),
+            _ => {}
+        }
+    }
+    Ok(out)
+}
+
+/// Prove that what listens on `stream` holds `token`. Nothing but the question,
+/// which does not carry the token, is sent before the answer matches.
+fn prove(stream: &mut TcpStream, token: &str, port: u16) -> Result<(), String> {
+    let mut nonce = [0u8; NONCE_BYTES];
+    getrandom::fill(&mut nonce).map_err(|e| format!("no random nonce: {e}"))?;
+    let mut question = format!(
+        "POST /api/v1/proof HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\n\
+         Content-Type: application/octet-stream\r\nContent-Length: {NONCE_BYTES}\r\n\r\n"
+    )
+    .into_bytes();
+    question.extend_from_slice(&nonce);
+    stream
+        .write_all(&question)
+        .map_err(|e| format!("the proof could not be sent: {e}"))?;
+
+    // Read exactly to the end of the answer: the request is sent next on this
+    // connection, and nothing else may be waiting on it.
+    let mut buf = Vec::new();
+    let mut byte = [0u8; 1];
+    let head_end = loop {
+        if let Some(i) = buf.windows(4).position(|w| w == b"\r\n\r\n") {
+            break i;
+        }
+        if buf.len() > MAX_PROOF_HEAD {
+            return Err("the answer to the proof is not an HTTP response".into());
+        }
+        match stream.read(&mut byte) {
+            Ok(0) => return Err("the connection closed before the proof was answered".into()),
+            Ok(_) => buf.push(byte[0]),
+            Err(e) => return Err(format!("the proof was not answered: {e}")),
+        }
+    };
+    let head = parse_head(&buf[..head_end])?;
+    if head.chunked || head.closes {
+        return Err("the answer to the proof cannot be used on this connection".into());
+    }
+    let length = head
+        .content_length
+        .filter(|n| *n <= ANSWER_BYTES)
+        .ok_or("the answer to the proof has no usable length")?;
+    let mut body = vec![0u8; length];
+    stream
+        .read_exact(&mut body)
+        .map_err(|e| format!("the proof was not answered: {e}"))?;
+    if head.status != 200 {
+        return Err(format!("the proof was answered with HTTP {}", head.status));
+    }
+    if !same(&body, proof_answer(token, &nonce, port).as_bytes()) {
+        return Err("the answer to the proof does not match the service's record".into());
+    }
+    Ok(())
+}
+
+fn decode_chunked(mut body: &[u8]) -> Result<Vec<u8>, String> {
+    let mut out = Vec::new();
+    loop {
+        let line_end = body
+            .windows(2)
+            .position(|w| w == b"\r\n")
+            .ok_or("a chunked body is cut short")?;
+        let size_text =
+            std::str::from_utf8(&body[..line_end]).map_err(|_| "a chunk size is not text")?;
+        let size =
+            usize::from_str_radix(size_text.split(';').next().unwrap_or_default().trim(), 16)
+                .map_err(|_| "a chunk size is not a number")?;
+        body = &body[line_end + 2..];
+        if size == 0 {
+            return Ok(out);
+        }
+        if body.len() < size + 2 {
+            return Err("a chunked body is cut short".into());
+        }
+        out.extend_from_slice(&body[..size]);
+        body = &body[size + 2..];
+    }
+}
+
+/// Characters a query may carry as they are; everything else is percent-encoded.
+fn encode(text: &str) -> String {
+    text.bytes()
+        .map(|b| match b {
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => {
+                (b as char).to_string()
+            }
+            _ => format!("%{b:02X}"),
+        })
+        .collect()
+}
+
+/// A route is one lowercase word: never a path of its own, nor a query.
+fn valid_route(route: &str) -> bool {
+    !route.is_empty()
+        && route.len() <= 32
+        && route.bytes().all(|b| b.is_ascii_lowercase() || b == b'_')
+}
+
+/// GET `/api/v1/<route>` from the service `record` describes, on a proven connection.
+pub fn get(
+    record: &Record,
+    route: &str,
+    query: &[(String, String)],
+) -> Result<serde_json::Value, ApiError> {
+    let unreachable = |message: String| ApiError::Unreachable { message };
+    if !valid_route(route) {
+        return Err(ApiError::Http {
+            status: 400,
+            message: format!("not a route: {route:?}"),
+        });
+    }
+    let address = SocketAddr::from((Ipv4Addr::LOCALHOST, record.port));
+    let mut stream = TcpStream::connect_timeout(&address, CONNECT_TIMEOUT)
+        .map_err(|e| unreachable(e.to_string()))?;
+    stream
+        .set_read_timeout(Some(PROVE_TIMEOUT))
+        .map_err(|e| unreachable(e.to_string()))?;
+    stream
+        .set_write_timeout(Some(PROVE_TIMEOUT))
+        .map_err(|e| unreachable(e.to_string()))?;
+    prove(&mut stream, &record.token, record.port).map_err(unreachable)?;
+
+    let mut target = format!("/api/v1/{route}");
+    if !query.is_empty() {
+        let pairs: Vec<String> = query
+            .iter()
+            .map(|(k, v)| format!("{}={}", encode(k), encode(v)))
+            .collect();
+        target = format!("{target}?{}", pairs.join("&"));
+    }
+    let request = format!(
+        "GET {target} HTTP/1.1\r\nHost: 127.0.0.1:{}\r\nAuthorization: Bearer {}\r\n\
+         Accept: application/json\r\nConnection: close\r\n\r\n",
+        record.port, record.token
+    );
+    stream
+        .set_read_timeout(Some(READ_TIMEOUT))
+        .map_err(|e| unreachable(e.to_string()))?;
+    stream
+        .write_all(request.as_bytes())
+        .map_err(|e| unreachable(e.to_string()))?;
+    let mut raw = Vec::new();
+    stream
+        .take(MAX_RESPONSE as u64 + 1)
+        .read_to_end(&mut raw)
+        .map_err(|e| unreachable(format!("the service did not answer: {e}")))?;
+    if raw.len() > MAX_RESPONSE {
+        return Err(unreachable("the answer is too long".into()));
+    }
+    let head_end = raw
+        .windows(4)
+        .position(|w| w == b"\r\n\r\n")
+        .ok_or_else(|| unreachable("the answer is not an HTTP response".into()))?;
+    let head = parse_head(&raw[..head_end]).map_err(unreachable)?;
+    let rest = &raw[head_end + 4..];
+    let body = if head.chunked {
+        decode_chunked(rest).map_err(unreachable)?
+    } else if let Some(n) = head.content_length {
+        rest.get(..n)
+            .ok_or_else(|| unreachable("the answer is cut short".into()))?
+            .to_vec()
+    } else {
+        rest.to_vec()
+    };
+    let value: serde_json::Value = serde_json::from_slice(&body).map_err(|_| ApiError::Http {
+        status: head.status,
+        message: "the answer is not JSON".into(),
+    })?;
+    if !(200..300).contains(&head.status) {
+        let message = value
+            .get("error")
+            .and_then(|e| e.as_str())
+            .unwrap_or("the service refused the request");
+        return Err(ApiError::Http {
+            status: head.status,
+            message: message.to_string(),
+        });
+    }
+    Ok(value)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::net::TcpListener;
+    use std::thread;
+
+    // Computed with the service's own formula (cpersona/_vendored_mcp_common/service_proof.py, `answer`).
+    #[test]
+    fn the_proof_matches_the_services_formula() {
+        let nonce: Vec<u8> = (0u8..32).collect();
+        assert_eq!(
+            proof_answer("test-token", &nonce, 54321),
+            "a0f94c74bb6accfac522d67418021d045291702f8199fcf51fed4151b7007293"
+        );
+        // The port is part of what is proven.
+        assert_eq!(
+            proof_answer("test-token", &nonce, 54322),
+            "565adc3fdec1d1a2d74c6832544303dd3c36674fe1cb2d04dc7b01c4716a40d2"
+        );
+    }
+
+    fn record(port: u16, token: &str) -> Record {
+        Record {
+            port,
+            token: token.into(),
+            started_at: 1.0,
+            proof: Some(serde_json::json!(1)),
+        }
+    }
+
+    /// A stand-in for the service: answers the proof with `proof_token`'s answer,
+    /// then answers one request, and hands back what that request said.
+    fn serve_once(
+        proof_token: &'static str,
+        status: u16,
+        body: &'static str,
+    ) -> (u16, thread::JoinHandle<String>) {
+        let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let handle = thread::spawn(move || {
+            let (mut s, _) = listener.accept().unwrap();
+            let mut head = Vec::new();
+            let mut b = [0u8; 1];
+            while !head.ends_with(b"\r\n\r\n") {
+                s.read_exact(&mut b).unwrap();
+                head.push(b[0]);
+            }
+            assert!(
+                head.starts_with(b"POST /api/v1/proof "),
+                "the proof comes first"
+            );
+            assert!(
+                !String::from_utf8_lossy(&head).contains("Bearer"),
+                "the proof never carries the token"
+            );
+            let mut nonce = [0u8; NONCE_BYTES];
+            s.read_exact(&mut nonce).unwrap();
+            let answer = proof_answer(proof_token, &nonce, port);
+            write!(
+                s,
+                "HTTP/1.1 200 OK\r\ncontent-length: {}\r\n\r\n{answer}",
+                answer.len()
+            )
+            .unwrap();
+            let mut request = Vec::new();
+            while !request.ends_with(b"\r\n\r\n") {
+                match s.read(&mut b) {
+                    Ok(1) => request.push(b[0]),
+                    _ => break,
+                }
+            }
+            // A client that refused the proof has closed the connection, and writing to
+            // it fails on some systems (Linux: a broken pipe); there is no one to answer.
+            let _ = write!(
+                s,
+                "HTTP/1.1 {status} X\r\ncontent-type: application/json\r\ncontent-length: {}\r\n\r\n{body}",
+                body.len()
+            );
+            String::from_utf8(request).unwrap()
+        });
+        (port, handle)
+    }
+
+    #[test]
+    fn a_proven_service_gets_the_request_with_the_token() {
+        let (port, served) = serve_once("right", 200, r#"{"counts":{"memories":3}}"#);
+        let value = get(
+            &record(port, "right"),
+            "overview",
+            &[("q".into(), "a b&c".into())],
+        )
+        .unwrap();
+        assert_eq!(value["counts"]["memories"], 3);
+        let request = served.join().unwrap();
+        assert!(
+            request.starts_with("GET /api/v1/overview?q=a%20b%26c HTTP/1.1\r\n"),
+            "{request}"
+        );
+        assert!(request.contains("\r\nAuthorization: Bearer right\r\n"));
+    }
+
+    #[test]
+    fn a_service_that_cannot_prove_the_token_is_not_sent_it() {
+        let (port, served) = serve_once("wrong", 200, "{}");
+        let err = get(&record(port, "right"), "overview", &[]).unwrap_err();
+        assert!(matches!(err, ApiError::Unreachable { .. }), "{err:?}");
+        // The stand-in reads until the connection ends: nothing came after the proof.
+        assert_eq!(served.join().unwrap(), "");
+    }
+
+    #[test]
+    fn an_error_answer_carries_the_services_message() {
+        let (port, served) = serve_once(
+            "right",
+            409,
+            r#"{"ok":false,"error":"The store cannot be read."}"#,
+        );
+        let err = get(&record(port, "right"), "overview", &[]).unwrap_err();
+        assert_eq!(
+            err,
+            ApiError::Http {
+                status: 409,
+                message: "The store cannot be read.".into()
+            }
+        );
+        served.join().unwrap();
+    }
+
+    #[test]
+    fn a_route_is_one_word() {
+        for bad in ["", "../stop", "overview?x=1", "Overview", "a/b"] {
+            let err = get(&record(1, "t"), bad, &[]).unwrap_err();
+            assert!(
+                matches!(err, ApiError::Http { status: 400, .. }),
+                "{bad}: {err:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn records_without_the_proof_mark_are_left_out_and_the_newest_comes_first() {
+        let dir = std::env::temp_dir().join(format!("cpp-records-{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        let write = |name: &str, body: &str| fs::write(dir.join(name), body).unwrap();
+        write(
+            "a.json",
+            r#"{"store":"/a.db","port":1,"token":"t","started_at":10,"proof":1}"#,
+        );
+        write(
+            "b.json",
+            r#"{"store":"/b.db","port":2,"token":"t","started_at":20,"proof":1}"#,
+        );
+        write(
+            "old.json",
+            r#"{"store":"/old.db","port":3,"token":"t","started_at":30}"#,
+        );
+        write(
+            "bool.json",
+            r#"{"store":"/bool.db","port":4,"token":"t","started_at":40,"proof":true}"#,
+        );
+        write("half.json", r#"{"store":"/half.db","po"#);
+        write("note.txt", "not a record");
+        let found: Vec<u16> = records(&dir).into_iter().map(|r| r.port).collect();
+        fs::remove_dir_all(&dir).unwrap();
+        assert_eq!(found, [2, 1]);
+    }
+
+    #[test]
+    fn chunked_bodies_are_joined() {
+        assert_eq!(
+            decode_chunked(b"4\r\n{\"a\"\r\n3\r\n:1}\r\n0\r\n\r\n").unwrap(),
+            b"{\"a\":1}"
+        );
+        assert!(decode_chunked(b"9\r\nabc").is_err());
+    }
+}
+
+#[cfg(test)]
+mod live {
+    use super::*;
+
+    /// Reads the overview of the newest running service on this machine. Run by hand:
+    /// `cargo test -- --ignored live`.
+    #[test]
+    #[ignore = "needs a running CPersona service"]
+    fn live_overview() {
+        let home = PathBuf::from(std::env::var_os("HOME").unwrap());
+        let found = records(&service_dir(&home));
+        let (record, instance) = first_running(&found).expect("a running service");
+        println!(
+            "instance: version {} pid {}",
+            instance["version"], instance["pid"]
+        );
+        let overview = get(&record, "overview", &[]).unwrap();
+        println!("counts: {}", overview["counts"]);
+        if let Some(out) = std::env::var_os("CPP_LIVE_OUT") {
+            fs::write(out, overview.to_string()).unwrap();
+        }
+        assert!(overview["counts"]["memories"].is_number());
+    }
+}

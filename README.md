@@ -26,9 +26,14 @@ npm ci
 npm run tauri dev
 ```
 
-`npm run lint` and `npm run build` check the screens; `cargo fmt --check`,
+`npm run lint`, `npm test` and `npm run build` check the screens; `cargo fmt --check`,
 `cargo clippy` and `cargo test` in `src-tauri/` check the Rust side. CI runs the
 same commands.
+
+The screens read the store through CPersona's local service. To see data while
+developing, have a CPersona 2.7 service running on this machine (an AI app
+connected to CPersona starts one when it uses memory); the app reads from the
+most recently started one.
 
 ## License
 
