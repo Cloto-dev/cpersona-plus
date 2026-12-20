@@ -565,4 +565,24 @@ mod live {
         }
         assert!(overview["counts"]["memories"].is_number());
     }
+
+    /// Reads the first page of the memory list, as the list screen asks for it, and
+    /// checks it against the overview's count.
+    #[test]
+    #[ignore = "needs a running CPersona service"]
+    fn live_memories() {
+        let home = PathBuf::from(std::env::var_os("HOME").unwrap());
+        let (record, _) = first_running(&records(&service_dir(&home))).expect("a running service");
+        let query = [("limit".into(), "3".into()), ("offset".into(), "0".into())];
+        let page = get(&record, "memories", &query).unwrap();
+        let overview = get(&record, "overview", &[]).unwrap();
+        println!("total {} rows {}", page["total"], page["rows"]);
+        assert_eq!(page["total"], overview["counts"]["memories"]);
+        let rows = page["rows"].as_array().unwrap();
+        assert!(rows.len() <= 3);
+        assert!(
+            rows.iter()
+                .all(|r| r["snippet"].is_string() && r["id"].is_number())
+        );
+    }
 }
