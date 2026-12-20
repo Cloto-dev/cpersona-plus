@@ -1,5 +1,12 @@
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
+import {
+  type ApiError,
+  apiGet,
+  asApiError,
+  type Overview as OverviewData,
+} from "./api";
 import { mountFlutedGallery } from "./background/flutedGallery";
+import { fmt } from "./format";
 import {
   ConnectionIcon,
   ListIcon,
@@ -8,6 +15,10 @@ import {
   SearchIcon,
   SettingsIcon,
 } from "./icons";
+import { Empty } from "./memory/Empty";
+import { Overview } from "./memory/Overview";
+import { Unavailable } from "./memory/Unavailable";
+import { overlaidTitleBar } from "./platform";
 import {
   CONNECTION_FILTERS,
   MEMORY_SCREENS,
@@ -17,15 +28,63 @@ import {
   type View,
 } from "./screens";
 
-// macOS draws its window buttons over the app's own title bar; elsewhere the
-// system title bar stays and the app does not draw a second one.
-const overlaidTitleBar = navigator.userAgent.includes("Mac");
+/** The store's overview, once asked for. */
+type Loaded =
+  | { state: "loading" }
+  | { state: "ready"; data: OverviewData }
+  | { state: "failed"; error: ApiError };
+
+/** The side list's counts, by screen, from the overview. */
+function sideCount(id: MemoryScreen, loaded: Loaded): React.ReactNode {
+  if (loaded.state !== "ready") return null;
+  const c = loaded.data.counts;
+  if (id === "list")
+    return (
+      <span className="c" data-b="n">
+        {fmt(c.memories)}
+      </span>
+    );
+  const n =
+    id === "episodes"
+      ? c.episodes
+      : id === "profiles"
+        ? c.profiles
+        : id === "entities"
+          ? c.entities
+          : null;
+  return n === null ? null : <span className="c">{fmt(n)}</span>;
+}
 
 export default function App() {
   const [view, setView] = useState<View>("mem");
   const [memoryScreen, setMemoryScreen] = useState<MemoryScreen>("overview");
   const [section, setSection] = useState<SettingsSection>("general");
   const [connectionFilter, setConnectionFilter] = useState("all");
+  const [loaded, setLoaded] = useState<Loaded>({ state: "loading" });
+
+  const load = useCallback(() => {
+    setLoaded({ state: "loading" });
+    apiGet<OverviewData>("overview").then(
+      (data) => setLoaded({ state: "ready", data }),
+      (e) => setLoaded({ state: "failed", error: asApiError(e) }),
+    );
+  }, []);
+  useEffect(load, [load]);
+
+  const main = () => {
+    if (view !== "mem")
+      return <Placeholder title={screenTitle(view, memoryScreen, section)} />;
+    if (loaded.state === "loading") return <main />;
+    if (loaded.state === "failed")
+      return <Unavailable error={loaded.error} onRetry={load} />;
+    if (memoryScreen === "overview")
+      return loaded.data.counts.memories ? (
+        <Overview data={loaded.data} />
+      ) : (
+        <Empty onConnect={() => setView("conn")} />
+      );
+    return <Placeholder title={screenTitle(view, memoryScreen, section)} />;
+  };
 
   return (
     <section
@@ -105,6 +164,7 @@ export default function App() {
                       <ListIcon>{entry.icon}</ListIcon>
                       <span>{entry.label}</span>
                     </span>
+                    {sideCount(entry.id, loaded)}
                   </SideItem>
                 ),
               )}
@@ -147,12 +207,19 @@ export default function App() {
               ))}
             </div>
           )}
-          <main>
-            <h1>{screenTitle(view, memoryScreen, section)}</h1>
-          </main>
+          {main()}
         </div>
       </div>
     </section>
+  );
+}
+
+// A screen not brought over yet: its title only.
+function Placeholder({ title }: { title: string }) {
+  return (
+    <main>
+      <h1>{title}</h1>
+    </main>
   );
 }
 

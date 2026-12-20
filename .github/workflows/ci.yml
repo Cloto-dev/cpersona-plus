@@ -23,6 +23,7 @@ jobs:
           cache: npm
       - run: npm ci
       - run: npm run lint
+      - run: npm test
       # Type-checks with tsc, then bundles the screens with Vite.
       - run: npm run build
 
