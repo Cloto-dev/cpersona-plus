@@ -46,7 +46,7 @@ const relation = (
   object: Relation["object"],
 ): Relation => ({
   id: 7,
-  predicate: "使う",
+  predicate: "uses",
   subject,
   object,
   declared_by: "agent",
@@ -75,9 +75,9 @@ describe("markParts", () => {
   });
 
   it("marks a full-width query after NFKC folding", () => {
-    expect(markParts("API の鍵", "ＡＰＩ")).toEqual([
+    expect(markParts("API key", "ＡＰＩ")).toEqual([
       { text: "API", hit: true },
-      { text: " の鍵", hit: false },
+      { text: " key", hit: false },
     ]);
   });
 
@@ -109,19 +109,17 @@ describe("aliasParts", () => {
 
 describe("matchesQuery", () => {
   it("matches the name or an alias, letter case aside", () => {
-    expect(matchesQuery(entity("ステージング", ["staging"]), "STAG")).toBe(
-      true,
-    );
-    expect(matchesQuery(entity("本番", ["production"]), "本")).toBe(true);
+    expect(matchesQuery(entity("Preview", ["staging"]), "STAG")).toBe(true);
+    expect(matchesQuery(entity("Live", ["production"]), "Li")).toBe(true);
   });
 
   it("folds the letter case of the name and the aliases, not only the query's", () => {
     expect(matchesQuery(entity("Release"), "release")).toBe(true);
-    expect(matchesQuery(entity("本番", ["Production DB"]), "db")).toBe(true);
+    expect(matchesQuery(entity("Live", ["Production DB"]), "db")).toBe(true);
   });
 
   it("does not match a name that holds neither", () => {
-    expect(matchesQuery(entity("本番", ["production"]), "staging")).toBe(false);
+    expect(matchesQuery(entity("Live", ["production"]), "staging")).toBe(false);
   });
 
   it("matches everything for a blank query", () => {
@@ -179,20 +177,20 @@ describe("memoryAuthors", () => {
 describe("relationView", () => {
   it("points at the object when the entity is the subject", () => {
     const v = relationView(
-      relation(end("entity", 1, "ログイン"), end("entity", 2, "パスワード")),
+      relation(end("entity", 1, "Login"), end("entity", 2, "Password")),
       1,
     );
     expect(v).toEqual({
       subjectSelf: true,
       objectSelf: false,
       target: 2,
-      label: "ログイン 使う パスワード。一覧でパスワードの位置を示す",
+      label: "Login uses Password。一覧でPasswordの位置を示す",
     });
   });
 
   it("points at the subject when the entity is the object", () => {
     const v = relationView(
-      relation(end("entity", 1, "ログイン"), end("entity", 2, "パスワード")),
+      relation(end("entity", 1, "Login"), end("entity", 2, "Password")),
       2,
     );
     expect([v.subjectSelf, v.objectSelf, v.target]).toEqual([false, true, 1]);
@@ -200,23 +198,23 @@ describe("relationView", () => {
 
   it("does not take a memory with the entity's id for the entity", () => {
     const v = relationView(
-      relation(end("mem", 1, "A memory"), end("entity", 1, "ログイン")),
+      relation(end("mem", 1, "A memory"), end("entity", 1, "Login")),
       1,
     );
     expect([v.subjectSelf, v.objectSelf]).toEqual([false, true]);
     expect(v.target).toBeNull();
-    expect(v.label).toBe("A memory 使う ログイン");
+    expect(v.label).toBe("A memory uses Login");
   });
 });
 
 describe("relationView of an end the store no longer shows", () => {
   it("tells a gone entity by its reference and does not point at it", () => {
     const v = relationView(
-      relation(end("entity", 1, "ログイン"), end("entity", 12, null)),
+      relation(end("entity", 1, "Login"), end("entity", 12, null)),
       1,
     );
     expect(v.target).toBeNull();
-    expect(v.label).toBe("ログイン 使う entity:12");
+    expect(v.label).toBe("Login uses entity:12");
   });
 });
 
