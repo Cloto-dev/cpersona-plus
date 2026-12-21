@@ -1,8 +1,10 @@
-//! Which AI apps are on this computer, and whether each one's MCP settings
-//! already start CPersona. This only reads: nothing here writes to an app's
-//! settings. The answer is a classification per app and nothing more, because the
-//! settings files hold other servers' environment values and tokens, and their
-//! paths hold the user's name; none of that is passed to the screens.
+//! Which AI apps are on this computer, whether each one's MCP settings already
+//! start CPersona, and which stores those settings have CPersona open. This only
+//! reads: nothing here writes to an app's settings. The settings files hold other
+//! servers' environment values and tokens, and their paths hold the user's name,
+//! so the answers carry nothing more than they need: a classification per app for
+//! the connections screen, and for the process screen the store paths CPersona's
+//! own entries name.
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -134,11 +136,32 @@ impl Places {
     }
 }
 
-/// One MCP server entry, reduced to what tells which program it starts.
+/// One MCP server entry, reduced to what tells which program it starts and
+/// which store it opens. Of its environment only CPersona's store path is kept:
+/// other values can be tokens.
 struct Entry {
     name: String,
     command: Option<String>,
     args: Vec<String>,
+    /// CPERSONA_DB_PATH, when it is text.
+    db_path: Option<String>,
+}
+
+impl Entry {
+    /// `var` gives one of the entry's environment variables, when it is text.
+    fn new<'a>(
+        name: &str,
+        command: Option<&str>,
+        args: Vec<String>,
+        var: impl Fn(&str) -> Option<&'a str>,
+    ) -> Entry {
+        Entry {
+            name: name.to_owned(),
+            command: command.map(str::to_owned),
+            args,
+            db_path: var("CPERSONA_DB_PATH").map(str::to_owned),
+        }
+    }
 }
 
 /// A settings file as read.
@@ -148,39 +171,40 @@ enum Read {
     Entries(Vec<Entry>),
 }
 
-/// What a set of reads found.
-#[derive(Default)]
-struct Found {
-    ours: bool,
-    other: bool,
-    unreadable: bool,
+/// An AI app as found: whether it is here, and each settings file its MCP
+/// entries are read from, as read.
+struct App {
+    id: &'static str,
+    present: bool,
+    reads: Vec<Read>,
 }
 
-impl Found {
-    fn add(&mut self, read: Read, launcher: Option<&Path>) {
-        match read {
-            Read::Absent => {}
-            Read::Unreadable => self.unreadable = true,
-            Read::Entries(entries) => {
-                for e in &entries {
-                    match classify(e, launcher) {
-                        Some(Kind::Ours) => self.ours = true,
-                        Some(Kind::Other) => self.other = true,
-                        None => {}
+impl App {
+    /// The connections screen's answer for this app.
+    fn status(&self, launcher: Option<&Path>) -> AppStatus {
+        let mut status = AppStatus {
+            id: self.id,
+            present: self.present,
+            ours: false,
+            other: false,
+            unreadable: false,
+        };
+        for read in &self.reads {
+            match read {
+                Read::Absent => {}
+                Read::Unreadable => status.unreadable = true,
+                Read::Entries(entries) => {
+                    for e in entries {
+                        match classify(e, launcher) {
+                            Some(Kind::Ours) => status.ours = true,
+                            Some(Kind::Other) => status.other = true,
+                            None => {}
+                        }
                     }
                 }
             }
         }
-    }
-
-    fn into_status(self, id: &'static str, present: bool) -> AppStatus {
-        AppStatus {
-            id,
-            present,
-            ours: self.ours,
-            other: self.other,
-            unreadable: self.unreadable,
-        }
+        status
     }
 }
 
@@ -224,9 +248,14 @@ fn is_cpersona(e: &Entry) -> bool {
         .any(|arg| package_name(arg).eq_ignore_ascii_case("cpersona") || is_checkout_server(arg))
 }
 
+/// The last part of a command's path.
+fn file_name(command: &str) -> &str {
+    command.rsplit(['/', '\\']).next().unwrap_or(command)
+}
+
 /// The file name of a command, without a Windows extension.
 fn is_cpersona_command(command: &str) -> bool {
-    let name = command.rsplit(['/', '\\']).next().unwrap_or(command);
+    let name = file_name(command);
     let stem = name.strip_suffix(".exe").unwrap_or(name);
     stem.eq_ignore_ascii_case("cpersona")
 }
@@ -248,25 +277,67 @@ fn is_checkout_server(arg: &str) -> bool {
         && parts[parts.len() - 2].eq_ignore_ascii_case("cpersona")
 }
 
+/// The commands CPersona is started with on this computer: its own command, the
+/// package runners its instructions use, and Python. A command that reaches
+/// another computer or a container (ssh, docker, wsl), or starts a shell or
+/// another runner, does not tell which store is opened here.
+fn runs_here(command: &str) -> bool {
+    let name = file_name(command).to_lowercase();
+    let stem = name.strip_suffix(".exe").unwrap_or(&name);
+    matches!(stem, "cpersona" | "uvx" | "uv" | "pipx" | "py") || stem.starts_with("python")
+}
+
+/// CPersona's relay to a remote server: `python -m cpersona.proxy_stdio`, or a
+/// source checkout's `proxy_stdio.py`.
+fn starts_relay(e: &Entry) -> bool {
+    e.args
+        .iter()
+        .any(|arg| arg == "cpersona.proxy_stdio" || file_name(arg) == "proxy_stdio.py")
+}
+
+/// The store an entry has CPersona open on this computer, when its settings tell
+/// it: a CPersona entry started here, other than the relay to a remote server, whose
+/// CPERSONA_DB_PATH is an absolute path. CPersona opens that variable as written:
+/// it does not expand `~`, and a relative path (its default `data/cpersona.db`
+/// among them) is relative to the folder the AI app starts it in, which the
+/// settings do not tell. An empty value is not absolute either.
+///
+/// The relay opens no store here, whatever its CPERSONA_DB_PATH says. Its address
+/// setting, CPERSONA_REMOTE_URL, is read by the relay alone: on an entry that starts
+/// the `cpersona` command it changes nothing, and that entry opens its store here.
+fn store_of<'e>(e: &'e Entry, launcher: Option<&Path>) -> Option<&'e str> {
+    let kind = classify(e, launcher)?;
+    let command = e.command.as_deref()?;
+    if !(kind == Kind::Ours || runs_here(command)) || starts_relay(e) {
+        return None;
+    }
+    e.db_path
+        .as_deref()
+        .filter(|path| Path::new(path).is_absolute())
+}
+
 fn entries_of_json(servers: Option<&Json>) -> Vec<Entry> {
     let Some(Json::Object(servers)) = servers else {
         return Vec::new();
     };
     servers
         .iter()
-        .map(|(name, v)| Entry {
-            name: name.clone(),
-            command: v.get("command").and_then(Json::as_str).map(str::to_owned),
-            args: v
-                .get("args")
-                .and_then(Json::as_array)
-                .map(|a| {
-                    a.iter()
-                        .filter_map(Json::as_str)
-                        .map(str::to_owned)
-                        .collect()
-                })
-                .unwrap_or_default(),
+        .map(|(name, v)| {
+            let env = v.get("env");
+            Entry::new(
+                name,
+                v.get("command").and_then(Json::as_str),
+                v.get("args")
+                    .and_then(Json::as_array)
+                    .map(|a| {
+                        a.iter()
+                            .filter_map(Json::as_str)
+                            .map(str::to_owned)
+                            .collect()
+                    })
+                    .unwrap_or_default(),
+                |key| env.and_then(|e| e.get(key)).and_then(Json::as_str),
+            )
         })
         .collect()
 }
@@ -333,22 +404,22 @@ fn toml_servers(path: &Path) -> Read {
     Read::Entries(
         servers
             .iter()
-            .map(|(name, v)| Entry {
-                name: name.clone(),
-                command: v
-                    .get("command")
-                    .and_then(toml::Value::as_str)
-                    .map(str::to_owned),
-                args: v
-                    .get("args")
-                    .and_then(toml::Value::as_array)
-                    .map(|a| {
-                        a.iter()
-                            .filter_map(toml::Value::as_str)
-                            .map(str::to_owned)
-                            .collect()
-                    })
-                    .unwrap_or_default(),
+            .map(|(name, v)| {
+                let env = v.get("env");
+                Entry::new(
+                    name,
+                    v.get("command").and_then(toml::Value::as_str),
+                    v.get("args")
+                        .and_then(toml::Value::as_array)
+                        .map(|a| {
+                            a.iter()
+                                .filter_map(toml::Value::as_str)
+                                .map(str::to_owned)
+                                .collect()
+                        })
+                        .unwrap_or_default(),
+                    |key| env.and_then(|e| e.get(key)).and_then(toml::Value::as_str),
+                )
             })
             .collect(),
     )
@@ -361,93 +432,94 @@ fn toml_servers(path: &Path) -> Read {
 /// except a project's .mcp.json in a protected folder: reading it would make
 /// macOS ask the user for access. A project file that the system refuses to
 /// read is skipped too, as it says nothing about ~/.claude.json.
-fn claude_code(p: &Places) -> AppStatus {
+fn claude_code(p: &Places) -> App {
     let file = p.home.join(".claude.json");
-    let mut found = Found::default();
     let present =
         file.exists() || p.command("claude") || p.home.join(".claude/local/claude").exists();
+    let mut reads = Vec::new();
     match read_json(&file) {
         Ok(None) => {}
-        Err(()) => found.unreadable = true,
+        Err(()) => reads.push(Read::Unreadable),
         Ok(Some(v)) => {
-            let launcher = p.launcher.as_deref();
-            found.add(
-                Read::Entries(entries_of_json(v.get("mcpServers"))),
-                launcher,
-            );
+            reads.push(Read::Entries(entries_of_json(v.get("mcpServers"))));
             if let Some(Json::Object(projects)) = v.get("projects") {
                 for (folder, project) in projects {
-                    found.add(
-                        Read::Entries(entries_of_json(project.get("mcpServers"))),
-                        launcher,
-                    );
+                    reads.push(Read::Entries(entries_of_json(project.get("mcpServers"))));
                     let folder = Path::new(folder);
                     if p.readable_project(folder) {
-                        found.add(project_servers(&folder.join(".mcp.json")), launcher);
+                        reads.push(project_servers(&folder.join(".mcp.json")));
                     }
                 }
             }
         }
     }
-    found.into_status("code", present)
+    App {
+        id: "code",
+        present,
+        reads,
+    }
 }
 
-fn codex(p: &Places) -> AppStatus {
+fn codex(p: &Places) -> App {
     let dir = p.codex_dir();
     let present = dir.exists()
         || p.command("codex")
         || p.bundle_file("ChatGPT.app/Contents/Resources/codex-cli");
-    let mut found = Found::default();
-    found.add(
-        toml_servers(&dir.join("config.toml")),
-        p.launcher.as_deref(),
-    );
-    found.into_status("codex", present)
+    App {
+        id: "codex",
+        present,
+        reads: vec![toml_servers(&dir.join("config.toml"))],
+    }
 }
 
-fn claude_desktop(p: &Places) -> AppStatus {
+fn claude_desktop(p: &Places) -> App {
     let file = p
         .home
         .join("Library/Application Support/Claude/claude_desktop_config.json");
-    let present = p.bundle("Claude.app") || file.exists();
-    let mut found = Found::default();
-    found.add(json_servers(&file), p.launcher.as_deref());
-    found.into_status("desktop", present)
+    App {
+        id: "desktop",
+        present: p.bundle("Claude.app") || file.exists(),
+        reads: vec![json_servers(&file)],
+    }
 }
 
 /// The editor, its command line tool (`cursor-agent`, which reads the same
 /// settings) or its settings folder.
-fn cursor(p: &Places) -> AppStatus {
+fn cursor(p: &Places) -> App {
     let dir = p.home.join(".cursor");
     let present =
         p.bundle("Cursor.app") || p.command("cursor") || p.command("cursor-agent") || dir.exists();
-    let mut found = Found::default();
-    found.add(json_servers(&dir.join("mcp.json")), p.launcher.as_deref());
-    found.into_status("cursor", present)
+    App {
+        id: "cursor",
+        present,
+        reads: vec![json_servers(&dir.join("mcp.json"))],
+    }
 }
 
 /// ~/.gemini is shared with other tools, so only Antigravity's own settings
 /// file, command or bundle tell that it is here.
-fn antigravity(p: &Places) -> AppStatus {
+fn antigravity(p: &Places) -> App {
     let file = p.home.join(".gemini/config/mcp_config.json");
-    let present = p.bundle("Antigravity.app") || p.command("agy") || file.exists();
-    let mut found = Found::default();
-    found.add(json_servers(&file), p.launcher.as_deref());
-    found.into_status("agy", present)
+    App {
+        id: "agy",
+        present: p.bundle("Antigravity.app") || p.command("agy") || file.exists(),
+        reads: vec![json_servers(&file)],
+    }
 }
 
-fn grok(p: &Places) -> AppStatus {
+fn grok(p: &Places) -> App {
     let dir = p.home.join(".grok");
     let file = dir.join("config.toml");
-    let present = file.exists() || dir.join("bin/grok").exists() || p.command("grok");
-    let mut found = Found::default();
-    found.add(toml_servers(&file), p.launcher.as_deref());
-    found.into_status("grok", present)
+    App {
+        id: "grok",
+        present: file.exists() || dir.join("bin/grok").exists() || p.command("grok"),
+        reads: vec![toml_servers(&file)],
+    }
 }
 
-/// Every AI app the screen lists, in the screen's order.
-pub fn status(p: &Places) -> Vec<AppStatus> {
-    vec![
+/// Every AI app the connections screen lists, in the screen's order.
+fn apps(p: &Places) -> [App; 6] {
+    [
         claude_code(p),
         codex(p),
         claude_desktop(p),
@@ -455,6 +527,37 @@ pub fn status(p: &Places) -> Vec<AppStatus> {
         antigravity(p),
         grok(p),
     ]
+}
+
+/// Every AI app the screen lists, in the screen's order.
+pub fn status(p: &Places) -> Vec<AppStatus> {
+    let launcher = p.launcher.as_deref();
+    apps(p).iter().map(|app| app.status(launcher)).collect()
+}
+
+/// The stores the AI apps' MCP settings have CPersona open on this computer, each
+/// path once as written, in the order found: the apps in the screen's order,
+/// Claude Code's user scope before each folder's local and project scopes, and
+/// within a file the entries and Claude Code's folders in their names' order, not
+/// the file's, as a settings file is read without its order. Only
+/// these paths leave here. A settings file that is absent or cannot be read names
+/// no store.
+pub fn configured_stores(p: &Places) -> Vec<String> {
+    let launcher = p.launcher.as_deref();
+    let mut stores: Vec<String> = Vec::new();
+    for app in apps(p) {
+        for read in &app.reads {
+            let Read::Entries(entries) = read else {
+                continue;
+            };
+            for path in entries.iter().filter_map(|e| store_of(e, launcher)) {
+                if !stores.iter().any(|s| s == path) {
+                    stores.push(path.to_owned());
+                }
+            }
+        }
+    }
+    stores
 }
 
 #[cfg(test)]
@@ -840,5 +943,308 @@ mod tests {
             serde_json::to_value(h.status(&h.places(), "code")).unwrap(),
             serde_json::json!({"id":"code","present":true,"ours":false,"other":true,"unreadable":false})
         );
+    }
+
+    /// An absolute path to a store under the temporary folder.
+    fn db(h: &Home, name: &str) -> String {
+        h.root
+            .join("stores")
+            .join(name)
+            .to_string_lossy()
+            .into_owned()
+    }
+
+    /// A JSON settings file holding `servers` as its MCP entries.
+    fn mcp(servers: Json) -> String {
+        serde_json::json!({ "mcpServers": servers }).to_string()
+    }
+
+    /// The env object of an entry that names `path` as its store.
+    fn env(path: &str) -> Json {
+        serde_json::json!({ "CPERSONA_DB_PATH": path, "TOKEN": "fixture-token-value" })
+    }
+
+    #[test]
+    fn a_cpersona_entry_started_here_names_its_absolute_store_path() {
+        let forms = [
+            ("cpersona", "uvx", vec!["cpersona"]),
+            ("memory", "uvx", vec!["cpersona@2.7.0"]),
+            ("memory", "/src/.venv/bin/python", vec!["-m", "cpersona"]),
+            ("memory", "python3.13", vec!["-m", "cpersona"]),
+            ("memory", "pythonw", vec!["/src/CPersona/server.py"]),
+            (
+                "memory",
+                "C:\\Python313\\PYTHON.EXE",
+                vec!["-m", "cpersona"],
+            ),
+            ("memory", "py", vec!["-m", "cpersona"]),
+            (
+                "memory",
+                "uv",
+                vec!["run", "--directory", "/src/x", "cpersona"],
+            ),
+            ("memory", "pipx", vec!["run", "cpersona"]),
+            ("memory", "/home/u/.local/bin/cpersona", vec![]),
+            ("memory", "C:\\Scripts\\cpersona.exe", vec![]),
+        ];
+        for (name, command, args) in forms {
+            let h = Home::new("named");
+            let a = db(&h, "a.db");
+            h.write(
+                "home/.cursor/mcp.json",
+                &mcp(serde_json::json!({
+                    name: {"command": command, "args": args, "env": env(&a)},
+                })),
+            );
+            assert_eq!(configured_stores(&h.places()), [a], "{command} {args:?}");
+        }
+    }
+
+    #[test]
+    fn an_entry_that_starts_the_launcher_names_its_store() {
+        let h = Home::new("launcher-store");
+        let a = db(&h, "a.db");
+        // A file name no other rule knows, so only the launcher rule can match it.
+        let launcher = h
+            .root
+            .join("home/Library/Application Support/app/start-memory");
+        let settings = |more: &str| {
+            format!(
+                "[mcp_servers.cpersona]\ncommand = {:?}\n[mcp_servers.cpersona.env]\nCPERSONA_DB_PATH = {a:?}\n{more}",
+                launcher.to_str().unwrap()
+            )
+        };
+        h.write("home/.codex/config.toml", &settings(""));
+        let mut places = h.places();
+        // Without a launcher, the entry is another install by its name, but its
+        // command is not one that starts CPersona here.
+        assert!(configured_stores(&places).is_empty());
+        places.launcher = Some(launcher.clone());
+        assert_eq!(configured_stores(&places), [a.as_str()]);
+    }
+
+    #[test]
+    fn codex_and_grok_store_paths_are_read_from_the_env_table() {
+        let h = Home::new("toml-env");
+        let (a, b) = (db(&h, "a.db"), db(&h, "b.db"));
+        h.write(
+            "home/.codex/config.toml",
+            &format!(
+                "[mcp_servers.cpersona]\ncommand = \"uvx\"\nargs = [\"cpersona\"]\n[mcp_servers.cpersona.env]\nTOKEN = \"fixture-token-value\"\nCPERSONA_DB_PATH = {a:?}\n"
+            ),
+        );
+        h.write(
+            "home/.grok/config.toml",
+            &format!(
+                "[mcp_servers.memory]\ncommand = \"python3\"\nargs = [\"-m\", \"cpersona\"]\nenv = {{ CPERSONA_DB_PATH = {b:?} }}\n"
+            ),
+        );
+        assert_eq!(configured_stores(&h.places()), [a, b]);
+    }
+
+    #[test]
+    fn each_claude_code_scope_names_stores_except_a_protected_project() {
+        let project = Home::new("scope-folders");
+        let open = project.root.join("open/work");
+        let guarded = project.root.join("Desktop/work");
+        let h = Home::new("scope-stores");
+        let (user, local, shared, guarded_local, hidden) = (
+            db(&h, "user.db"),
+            db(&h, "local.db"),
+            db(&h, "shared.db"),
+            db(&h, "guarded-local.db"),
+            db(&h, "hidden.db"),
+        );
+        let entry = |path: &str| serde_json::json!({"command": "uvx", "args": ["cpersona"], "env": env(path)});
+        project.write(
+            "open/work/.mcp.json",
+            &mcp(serde_json::json!({ "m": entry(&shared) })),
+        );
+        project.write(
+            "Desktop/work/.mcp.json",
+            &mcp(serde_json::json!({ "m": entry(&hidden) })),
+        );
+        let settings = serde_json::json!({
+            "mcpServers": { "cpersona": entry(&user) },
+            "projects": {
+                open.to_str().unwrap(): { "mcpServers": { "m": entry(&local) } },
+                guarded.to_str().unwrap(): { "mcpServers": { "m": entry(&guarded_local) } },
+            },
+        });
+        h.write("home/.claude.json", &settings.to_string());
+        let mut places = h.places();
+        places.protected = vec![project.root.join("Desktop")];
+        let mut found = configured_stores(&places);
+        // The user scope comes first; the folders follow in their names' order,
+        // not the file's.
+        assert_eq!(found.remove(0), user);
+        found.sort();
+        let mut expected = vec![local, shared, guarded_local];
+        expected.sort();
+        assert_eq!(found, expected);
+    }
+
+    #[test]
+    fn the_other_apps_settings_name_stores_in_the_screens_order() {
+        let h = Home::new("app-stores");
+        let entry = |path: &str| {
+            mcp(
+                serde_json::json!({ "cpersona": {"command": "uvx", "args": ["cpersona"], "env": env(path)} }),
+            )
+        };
+        let paths: Vec<String> = ["desktop", "cursor", "agy", "grok"]
+            .iter()
+            .map(|n| db(&h, &format!("{n}.db")))
+            .collect();
+        h.write(
+            "home/Library/Application Support/Claude/claude_desktop_config.json",
+            &entry(&paths[0]),
+        );
+        h.write("home/.cursor/mcp.json", &entry(&paths[1]));
+        h.write("home/.gemini/config/mcp_config.json", &entry(&paths[2]));
+        h.write(
+            "home/.grok/config.toml",
+            &format!(
+                "[mcp_servers.cpersona]\ncommand = \"uvx\"\nargs = [\"cpersona\"]\nenv = {{ CPERSONA_DB_PATH = {:?} }}\n",
+                paths[3]
+            ),
+        );
+        assert_eq!(configured_stores(&h.places()), paths);
+    }
+
+    #[test]
+    fn entries_that_do_not_tell_a_store_here_name_none() {
+        let h = Home::new("not-named");
+        let a = db(&h, "a.db");
+        let uvx =
+            |env: Json| serde_json::json!({"command": "uvx", "args": ["cpersona"], "env": env});
+        let cases = [
+            // Relative to the folder the AI app starts CPersona in.
+            (
+                "cpersona",
+                uvx(serde_json::json!({ "CPERSONA_DB_PATH": "data/cpersona.db" })),
+            ),
+            // CPersona does not expand ~.
+            (
+                "cpersona",
+                uvx(serde_json::json!({ "CPERSONA_DB_PATH": "~/.cpersona/a.db" })),
+            ),
+            (
+                "cpersona",
+                uvx(serde_json::json!({ "CPERSONA_DB_PATH": "" })),
+            ),
+            (
+                "cpersona",
+                uvx(serde_json::json!({ "CPERSONA_DB_PATH": 3 })),
+            ),
+            ("cpersona", uvx(serde_json::json!({ "TOKEN": a }))),
+            (
+                "cpersona",
+                serde_json::json!({"command": "uvx", "args": ["cpersona"]}),
+            ),
+            // CPersona's relay to a remote server, as its instructions start it and
+            // from a source checkout: it opens no store here, whatever its path says.
+            (
+                "cpersona",
+                serde_json::json!({"command": "uvx", "args": ["--from", "cpersona", "python", "-m", "cpersona.proxy_stdio"], "env": { "CPERSONA_DB_PATH": a, "CPERSONA_REMOTE_URL": "https://memory.example/mcp" }}),
+            ),
+            (
+                "cpersona",
+                serde_json::json!({"command": "python3", "args": ["/src/cpersona/cpersona/proxy_stdio.py"], "env": env(&a)}),
+            ),
+            // It starts CPersona on another computer or in a container.
+            (
+                "memory",
+                serde_json::json!({"command": "ssh", "args": ["host", "cpersona"], "env": env(&a)}),
+            ),
+            (
+                "memory",
+                serde_json::json!({"command": "/usr/bin/docker", "args": ["run", "cpersona"], "env": env(&a)}),
+            ),
+            (
+                "memory",
+                serde_json::json!({"command": "npx", "args": ["cpersona"], "env": env(&a)}),
+            ),
+            // A remote server reached by its address.
+            (
+                "cpersona",
+                serde_json::json!({"type": "http", "url": "https://memory.example/mcp", "env": env(&a)}),
+            ),
+            // Not CPersona at all.
+            (
+                "files",
+                serde_json::json!({"command": "uvx", "args": ["other-server"], "env": env(&a)}),
+            ),
+        ];
+        for (name, entry) in &cases {
+            h.write(
+                "home/.cursor/mcp.json",
+                &mcp(serde_json::json!({ *name: entry })),
+            );
+            assert!(configured_stores(&h.places()).is_empty(), "{name}: {entry}");
+        }
+        // The `cpersona` command does not read the relay's address setting: an entry
+        // that carries one still opens its store here.
+        h.write(
+            "home/.cursor/mcp.json",
+            &mcp(serde_json::json!({ "cpersona": uvx(serde_json::json!({ "CPERSONA_DB_PATH": a, "CPERSONA_REMOTE_URL": "https://memory.example/mcp" })) })),
+        );
+        assert_eq!(configured_stores(&h.places()), [a]);
+    }
+
+    #[test]
+    fn a_store_named_by_two_apps_is_returned_once() {
+        let h = Home::new("twice");
+        let (a, b) = (db(&h, "a.db"), db(&h, "b.db"));
+        let entry = |path: &str| serde_json::json!({"command": "uvx", "args": ["cpersona"], "env": env(path)});
+        h.write(
+            "home/Library/Application Support/Claude/claude_desktop_config.json",
+            &mcp(serde_json::json!({ "cpersona": entry(&a) })),
+        );
+        h.write(
+            "home/.cursor/mcp.json",
+            &mcp(serde_json::json!({ "cpersona": entry(&b), "memory": entry(&a) })),
+        );
+        assert_eq!(configured_stores(&h.places()), [a.clone(), b]);
+        // Spellings that differ only in case are two paths here: whether they name
+        // one file is the file system's to tell, and the process screen asks it.
+        let (upper, lower) = (db(&h, "Case.db"), db(&h, "case.db"));
+        h.write(
+            "home/.cursor/mcp.json",
+            &mcp(serde_json::json!({ "cpersona": entry(&upper), "memory": entry(&lower) })),
+        );
+        assert_eq!(configured_stores(&h.places()), [a, upper, lower]);
+    }
+
+    #[test]
+    fn a_settings_file_that_cannot_be_read_names_nothing_and_stops_nothing() {
+        let h = Home::new("unreadable-stores");
+        let a = db(&h, "a.db");
+        h.write("home/.claude.json", r#"{"mcpServers":{"cpersona":{"comm"#);
+        h.write("home/.codex/config.toml", "[mcp_servers.cpersona\ncommand=");
+        // A folder where a settings file should be.
+        fs::create_dir_all(h.root.join("home/.gemini/config/mcp_config.json")).unwrap();
+        h.write(
+            "home/.cursor/mcp.json",
+            &mcp(serde_json::json!({ "cpersona": {"command": "uvx", "args": ["cpersona"], "env": env(&a)} })),
+        );
+        assert_eq!(configured_stores(&h.places()), [a]);
+    }
+
+    #[test]
+    fn the_status_answer_carries_no_store_path() {
+        let h = Home::new("status-no-store");
+        let a = db(&h, "a.db");
+        h.write(
+            "home/.cursor/mcp.json",
+            &mcp(serde_json::json!({ "cpersona": {"command": "uvx", "args": ["cpersona"], "env": env(&a)} })),
+        );
+        let json = serde_json::to_string(&status(&h.places())).unwrap();
+        assert!(
+            !json.contains("a.db") && !json.contains("fixture-token-value"),
+            "{json}"
+        );
+        // The same entry does name the store to the process screen.
+        assert_eq!(configured_stores(&h.places()), [a]);
     }
 }

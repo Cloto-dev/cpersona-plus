@@ -1,4 +1,5 @@
 mod connections;
+mod processes;
 mod service;
 
 use std::sync::Mutex;
@@ -72,7 +73,11 @@ pub fn run() {
         // addresses the capability allows.
         .plugin(tauri_plugin_opener::init())
         .manage(Current::default())
-        .invoke_handler(tauri::generate_handler![api_get, connections_status])
+        .invoke_handler(tauri::generate_handler![
+            api_get,
+            connections_status,
+            processes::services
+        ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");
 }
