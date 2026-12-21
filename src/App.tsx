@@ -6,6 +6,7 @@ import {
   type Overview as OverviewData,
 } from "./api";
 import { mountFlutedGallery } from "./background/flutedGallery";
+import { Entities } from "./entities/Entities";
 import { fmt } from "./format";
 import { Graph } from "./graph/Graph";
 import {
@@ -94,6 +95,8 @@ export default function App() {
       ) : (
         <Empty onConnect={() => setView("conn")} />
       );
+    if (memoryScreen === "entities")
+      return <Entities onConnect={() => setView("conn")} />;
     if (memoryScreen === "network")
       return loaded.data.counts.memories ? (
         <Graph
