@@ -11,6 +11,9 @@ const FADE = 170;
 
 export function SearchBar(props: {
   open: boolean;
+  /** Counts the requests to open the bar: one made while it is open takes the input
+   * back to the query applied and selects it, as opening does. */
+  opened: number;
   /** The query applied: the input shows it each time the bar opens. */
   query: string;
   count: string;
@@ -30,6 +33,7 @@ export function SearchBar(props: {
   // after it is shown.
   const [visible, setVisible] = useState(props.open);
   const [on, setOn] = useState(false);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: props.opened counts the requests to open, so one made while open focuses the input again.
   useEffect(() => {
     if (!props.open) {
       setOn(false);
@@ -45,7 +49,7 @@ export function SearchBar(props: {
     }
     const f = requestAnimationFrame(() => setOn(true));
     return () => cancelAnimationFrame(f);
-  }, [props.open]);
+  }, [props.open, props.opened]);
   useEffect(() => () => clearTimeout(timer.current), []);
 
   return (
@@ -92,7 +96,12 @@ export function SearchBar(props: {
           onInput={(e) => {
             const typed = e.currentTarget.value;
             clearTimeout(timer.current);
-            timer.current = setTimeout(() => props.onApply(typed), PAUSE);
+            // What the input holds when the pause ends, as the bar may have been
+            // opened again in the meantime.
+            timer.current = setTimeout(
+              () => props.onApply(input.current?.value ?? typed),
+              PAUSE,
+            );
           }}
           onKeyDown={(e) => {
             // Enter that ends the composition of a word (as in Japanese input) is not a search.

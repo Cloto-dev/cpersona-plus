@@ -4,7 +4,12 @@
 // hits, and any other screen opens the memory list. The query stays applied while
 // the screens change. Without a ranker the search does nothing.
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { asApiError, type EpisodeRow, type MemoryRow } from "../api";
+import {
+  type ApiError,
+  asApiError,
+  type EpisodeRow,
+  type MemoryRow,
+} from "../api";
 import type { MemoryScreen, View } from "../screens";
 import type { Ranked, Ranker } from "./rank";
 import { SearchBar } from "./SearchBar";
@@ -39,6 +44,9 @@ export interface GraphSearch {
   clear: () => void;
   /** The graph tells which memories it draws (null when it goes), since it lights only those. */
   drawn: (ids: ReadonlySet<number> | null) => void;
+  /** Why the ranking for the graph view failed; null when it did not. */
+  error: ApiError | null;
+  retry: () => void;
 }
 
 export function useSearch(
@@ -52,6 +60,7 @@ export function useSearch(
   const kind = kindOf(dest);
   const [query, setQuery] = useState("");
   const [open, setOpen] = useState(false);
+  const [opened, setOpened] = useState(0);
   const [mounted, setMounted] = useState(false);
   const [answer, setAnswer] = useState<Answer | null>(null);
   const [sel, setSel] = useState(0);
@@ -106,6 +115,7 @@ export function useSearch(
     if (!ranker) return;
     setMounted(true);
     setOpen(true);
+    setOpened((n) => n + 1);
     setSel(0);
   }, [ranker]);
 
@@ -153,6 +163,7 @@ export function useSearch(
       : null;
   const memories = listed<MemoryRow>("memories", "list");
   const episodes = listed<EpisodeRow>("episodes", "eps");
+  const graphRanked = listed<MemoryRow>("memories", "net");
 
   return {
     /** Opens the bar; undefined while there is no ranker. */
@@ -161,6 +172,7 @@ export function useSearch(
       ranker && mounted ? (
         <SearchBar
           open={open}
+          opened={opened}
           query={query}
           count={
             query && answer && "error" in answer.ranked
@@ -205,6 +217,9 @@ export function useSearch(
           pick: dest === "net" ? hitAt : null,
           clear,
           drawn: setDrawn,
+          error:
+            graphRanked && "error" in graphRanked ? graphRanked.error : null,
+          retry: ask,
         } satisfies GraphSearch)
       : null,
   };
