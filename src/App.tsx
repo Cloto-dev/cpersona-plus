@@ -30,6 +30,7 @@ import {
   type SettingsSection,
   type View,
 } from "./screens";
+import { Settings } from "./settings/Settings";
 
 /** The store's overview, once asked for. */
 type Loaded =
@@ -75,6 +76,7 @@ export default function App() {
   useEffect(load, [load]);
 
   const main = () => {
+    if (view === "set") return <Settings section={section} />;
     if (view !== "mem")
       return <Placeholder title={screenTitle(view, memoryScreen, section)} />;
     if (loaded.state === "loading") return <main />;
