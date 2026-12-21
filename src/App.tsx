@@ -32,6 +32,7 @@ import {
   type SettingsSection,
   type View,
 } from "./screens";
+import { Settings } from "./settings/Settings";
 
 /** The store's overview, once asked for. */
 type Loaded =
@@ -79,6 +80,7 @@ export default function App() {
   useEffect(load, [load]);
 
   const main = () => {
+    if (view === "set") return <Settings section={section} />;
     if (view === "conn")
       return <Connections found={found} filter={connectionFilter} />;
     if (view !== "mem")

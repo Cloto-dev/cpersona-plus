@@ -68,6 +68,9 @@ async fn connections_status(app: tauri::AppHandle) -> Result<Vec<connections::Ap
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
+        // Hands links that open a new window to the system's browser, within the
+        // addresses the capability allows.
+        .plugin(tauri_plugin_opener::init())
         .manage(Current::default())
         .invoke_handler(tauri::generate_handler![api_get, connections_status])
         .run(tauri::generate_context!())
