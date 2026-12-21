@@ -137,17 +137,14 @@ impl Places {
 }
 
 /// One MCP server entry, reduced to what tells which program it starts and
-/// which store it opens. Of its environment only CPersona's store path and
-/// whether it carries a remote server's address are kept: other values can be
-/// tokens.
+/// which store it opens. Of its environment only CPersona's store path is kept:
+/// other values can be tokens.
 struct Entry {
     name: String,
     command: Option<String>,
     args: Vec<String>,
     /// CPERSONA_DB_PATH, when it is text.
     db_path: Option<String>,
-    /// CPERSONA_REMOTE_URL is set, and not empty.
-    remote: bool,
 }
 
 impl Entry {
@@ -163,7 +160,6 @@ impl Entry {
             command: command.map(str::to_owned),
             args,
             db_path: var("CPERSONA_DB_PATH").map(str::to_owned),
-            remote: var("CPERSONA_REMOTE_URL").is_some_and(|url| !url.is_empty()),
         }
     }
 }
@@ -291,21 +287,28 @@ fn runs_here(command: &str) -> bool {
     matches!(stem, "cpersona" | "uvx" | "uv" | "pipx" | "py") || stem.starts_with("python")
 }
 
+/// CPersona's relay to a remote server: `python -m cpersona.proxy_stdio`, or a
+/// source checkout's `proxy_stdio.py`.
+fn starts_relay(e: &Entry) -> bool {
+    e.args
+        .iter()
+        .any(|arg| arg == "cpersona.proxy_stdio" || file_name(arg) == "proxy_stdio.py")
+}
+
 /// The store an entry has CPersona open on this computer, when its settings tell
-/// it: a CPersona entry started here, with no remote server's address, whose
+/// it: a CPersona entry started here, other than the relay to a remote server, whose
 /// CPERSONA_DB_PATH is an absolute path. CPersona opens that variable as written:
 /// it does not expand `~`, and a relative path (its default `data/cpersona.db`
 /// among them) is relative to the folder the AI app starts it in, which the
 /// settings do not tell. An empty value is not absolute either.
 ///
-/// CPERSONA_REMOTE_URL is the setting of CPersona's relay to a remote server,
-/// which opens no store here. The `cpersona` command itself does not read it, but
-/// an entry that carries a remote address is still not taken to name a store on
-/// this computer, whichever program it starts.
+/// The relay opens no store here, whatever its CPERSONA_DB_PATH says. Its address
+/// setting, CPERSONA_REMOTE_URL, is read by the relay alone: on an entry that starts
+/// the `cpersona` command it changes nothing, and that entry opens its store here.
 fn store_of<'e>(e: &'e Entry, launcher: Option<&Path>) -> Option<&'e str> {
     let kind = classify(e, launcher)?;
     let command = e.command.as_deref()?;
-    if !(kind == Kind::Ours || runs_here(command)) || e.remote {
+    if !(kind == Kind::Ours || runs_here(command)) || starts_relay(e) {
         return None;
     }
     e.db_path
@@ -1018,12 +1021,6 @@ mod tests {
         assert!(configured_stores(&places).is_empty());
         places.launcher = Some(launcher.clone());
         assert_eq!(configured_stores(&places), [a.as_str()]);
-        // A remote server's address takes the launcher's entry out as well.
-        h.write(
-            "home/.codex/config.toml",
-            &settings("CPERSONA_REMOTE_URL = \"https://memory.example/mcp\"\n"),
-        );
-        assert!(configured_stores(&places).is_empty());
     }
 
     #[test]
@@ -1145,13 +1142,15 @@ mod tests {
                 "cpersona",
                 serde_json::json!({"command": "uvx", "args": ["cpersona"]}),
             ),
-            // It carries a remote server's address, which is not taken to name a
-            // store here even though this command does not read it.
+            // CPersona's relay to a remote server, as its instructions start it and
+            // from a source checkout: it opens no store here, whatever its path says.
             (
                 "cpersona",
-                uvx(
-                    serde_json::json!({ "CPERSONA_DB_PATH": a, "CPERSONA_REMOTE_URL": "https://memory.example/mcp" }),
-                ),
+                serde_json::json!({"command": "uvx", "args": ["--from", "cpersona", "python", "-m", "cpersona.proxy_stdio"], "env": { "CPERSONA_DB_PATH": a, "CPERSONA_REMOTE_URL": "https://memory.example/mcp" }}),
+            ),
+            (
+                "cpersona",
+                serde_json::json!({"command": "python3", "args": ["/src/cpersona/cpersona/proxy_stdio.py"], "env": env(&a)}),
             ),
             // It starts CPersona on another computer or in a container.
             (
@@ -1184,10 +1183,11 @@ mod tests {
             );
             assert!(configured_stores(&h.places()).is_empty(), "{name}: {entry}");
         }
-        // An empty remote address is no remote server.
+        // The `cpersona` command does not read the relay's address setting: an entry
+        // that carries one still opens its store here.
         h.write(
             "home/.cursor/mcp.json",
-            &mcp(serde_json::json!({ "cpersona": uvx(serde_json::json!({ "CPERSONA_DB_PATH": a, "CPERSONA_REMOTE_URL": "" })) })),
+            &mcp(serde_json::json!({ "cpersona": uvx(serde_json::json!({ "CPERSONA_DB_PATH": a, "CPERSONA_REMOTE_URL": "https://memory.example/mcp" })) })),
         );
         assert_eq!(configured_stores(&h.places()), [a]);
     }
