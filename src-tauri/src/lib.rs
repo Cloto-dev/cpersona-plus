@@ -1,3 +1,5 @@
+mod connections;
+mod processes;
 mod service;
 
 use std::sync::Mutex;
@@ -48,11 +50,34 @@ async fn api_get(
     })
 }
 
+/// Which AI apps are on this computer and whether each one's MCP settings
+/// already start CPersona. Only the classification comes back: no path and no
+/// settings value.
+#[tauri::command]
+async fn connections_status(app: tauri::AppHandle) -> Result<Vec<connections::AppStatus>, String> {
+    let home = app
+        .path()
+        .home_dir()
+        .map_err(|_| "the home folder could not be found".to_string())?;
+    tauri::async_runtime::spawn_blocking(move || {
+        connections::status(&connections::Places::of_this_computer(home))
+    })
+    .await
+    .map_err(|_| "the AI apps could not be looked for".to_string())
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
+        // Hands links that open a new window to the system's browser, within the
+        // addresses the capability allows.
+        .plugin(tauri_plugin_opener::init())
         .manage(Current::default())
-        .invoke_handler(tauri::generate_handler![api_get])
+        .invoke_handler(tauri::generate_handler![
+            api_get,
+            connections_status,
+            processes::services
+        ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");
 }

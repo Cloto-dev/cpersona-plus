@@ -1,0 +1,39 @@
+/* The profile screen, moved here from the prototype's stylesheet. The agent marks
+   and their picker (.agm, .ag-*) stay there, shared with the graph view. */
+.pf-sub {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px 16px;
+}
+#wb main[data-prof] .pf-list {
+  margin-top: 16px;
+}
+.pf-row {
+  display: grid;
+  grid-template-columns: 40px 1fr;
+  gap: 4px 14px;
+  padding: 14px 16px;
+}
+.pf-row + .pf-row {
+  border-top: 1px solid var(--line-soft);
+}
+.pf-row h2 {
+  margin: 2px 0 0;
+  font-size: 15px;
+  font-weight: 600;
+  color: var(--text);
+}
+.pf-row .mt {
+  margin-top: 2px;
+}
+.pf-row .pf-icon {
+  grid-column: 2;
+}
+.pf-row .ag-lb {
+  margin-top: 6px;
+}
+/* The agent the graph view's card sent the user to. */
+.pf-row.pf-hit {
+  background: var(--accent-soft);
+  transition: background 0.6s;
+}
