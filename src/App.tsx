@@ -6,6 +6,8 @@ import {
   type Overview as OverviewData,
 } from "./api";
 import { mountFlutedGallery } from "./background/flutedGallery";
+import { Connections, filterCounts } from "./connections/Connections";
+import { useConnections } from "./connections/status";
 import { fmt } from "./format";
 import { Graph } from "./graph/Graph";
 import {
@@ -65,6 +67,8 @@ export default function App() {
   const [section, setSection] = useState<SettingsSection>("general");
   const [connectionFilter, setConnectionFilter] = useState("all");
   const [loaded, setLoaded] = useState<Loaded>({ state: "loading" });
+  const found = useConnections(view === "conn");
+  const connectionCounts = filterCounts(found);
 
   const load = useCallback(() => {
     setLoaded({ state: "loading" });
@@ -77,6 +81,8 @@ export default function App() {
 
   const main = () => {
     if (view === "set") return <Settings section={section} />;
+    if (view === "conn")
+      return <Connections found={found} filter={connectionFilter} />;
     if (view !== "mem")
       return <Placeholder title={screenTitle(view, memoryScreen, section)} />;
     if (loaded.state === "loading") return <main />;
@@ -203,6 +209,9 @@ export default function App() {
                   onSelect={() => setConnectionFilter(id)}
                 >
                   <span>{label}</span>
+                  {connectionCounts && (
+                    <span className="c">{connectionCounts[id]}</span>
+                  )}
                 </SideItem>
               ))}
             </div>
