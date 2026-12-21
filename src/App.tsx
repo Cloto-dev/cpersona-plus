@@ -30,6 +30,8 @@ import {
   type SettingsSection,
   type View,
 } from "./screens";
+import { ranker } from "./search/ranker";
+import { useSearch } from "./search/useSearch";
 
 /** The store's overview, once asked for. */
 type Loaded =
@@ -74,6 +76,12 @@ export default function App() {
   }, []);
   useEffect(load, [load]);
 
+  const showMemory = useCallback((screen: MemoryScreen) => {
+    setView("mem");
+    setMemoryScreen(screen);
+  }, []);
+  const search = useSearch(ranker, view, memoryScreen, showMemory);
+
   const main = () => {
     if (view !== "mem")
       return <Placeholder title={screenTitle(view, memoryScreen, section)} />;
@@ -86,11 +94,11 @@ export default function App() {
       ) : (
         <Empty onConnect={() => setView("conn")} />
       );
-    if (memoryScreen === "list") return <List />;
+    if (memoryScreen === "list") return <List search={search.list} />;
     // As in the prototype, with no memory the episodes screen is the empty screen.
     if (memoryScreen === "episodes")
       return loaded.data.counts.memories ? (
-        <Episodes />
+        <Episodes search={search.episodes} />
       ) : (
         <Empty onConnect={() => setView("conn")} />
       );
@@ -99,6 +107,7 @@ export default function App() {
         <Graph
           store={loaded.data.db}
           onProfile={() => setMemoryScreen("profiles")}
+          search={search.graph}
         />
       ) : (
         <Empty onConnect={() => setView("conn")} />
@@ -129,6 +138,7 @@ export default function App() {
               className="srch"
               title="検索 (⌘K)"
               aria-keyshortcuts="Meta+K Control+K"
+              onClick={search.open}
             >
               <SearchIcon />
               <span>検索</span>
@@ -230,6 +240,7 @@ export default function App() {
           {main()}
         </div>
       </div>
+      {search.bar}
     </section>
   );
 }

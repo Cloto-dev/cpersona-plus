@@ -1,0 +1,149 @@
+/* The search: the bar and the header above the ranked lists, moved from the copied
+   prototype stylesheet as they were. The rail's separator under the search button
+   stays there, because the rail always shows it. */
+.fsh {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  font-size: 13.5px;
+}
+:root {
+  --fs-edge: rgba(255, 255, 255, 0.85);
+  --fs-glow: rgba(255, 255, 255, 0.7);
+  --fs-drop: rgba(0, 0, 0, 0.2);
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --fs-edge: rgba(205, 220, 235, 0.1);
+    --fs-glow: rgba(205, 220, 235, 0.07);
+    --fs-drop: rgba(0, 0, 0, 0.55);
+  }
+}
+:root[data-theme="dark"] {
+  --fs-edge: rgba(205, 220, 235, 0.1);
+  --fs-glow: rgba(205, 220, 235, 0.07);
+  --fs-drop: rgba(0, 0, 0, 0.55);
+}
+#fs {
+  position: absolute;
+  left: 50%;
+  bottom: 30px;
+  width: 640px;
+  transform: translate(-50%, 8px);
+  opacity: 0;
+  transition:
+    opacity 0.16s,
+    transform 0.16s;
+  z-index: 20;
+  border-radius: 16px;
+  color: var(--text);
+  overflow: hidden;
+}
+#fs.on {
+  opacity: 1;
+  transform: translate(-50%, 0);
+}
+@media (prefers-reduced-motion: reduce) {
+  #fs {
+    transition: none;
+  }
+}
+#fs .fsi {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  height: 60px;
+  padding: 0 12px 0 18px;
+}
+#fs .fsl {
+  width: 22px;
+  height: 22px;
+  flex: none;
+}
+#fs input {
+  flex: 1;
+  min-width: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  font-size: 16px;
+  outline: none;
+}
+#fs input::placeholder {
+  color: var(--muted);
+}
+#fs .fsd {
+  flex: none;
+  font-size: 12.5px;
+  color: var(--muted);
+  white-space: nowrap;
+}
+#fs .fsgo {
+  flex: none;
+  width: 34px;
+  height: 34px;
+  border: 0;
+  border-radius: 9px;
+  background: var(--accent);
+  color: var(--on-accent);
+  display: grid;
+  place-items: center;
+}
+#fs .fsgo:focus-visible,
+#fs .fsrow:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+/* The prefixed blur comes first: the build's minifier drops the standard property
+   when the prefixed one follows it, and Chromium reads only the standard one. */
+#fs {
+  background: color-mix(in srgb, var(--raised) 80%, transparent);
+  -webkit-backdrop-filter: blur(20px) saturate(1.2);
+  backdrop-filter: blur(20px) saturate(1.2);
+  box-shadow:
+    inset 0 0 0 1px var(--fs-edge),
+    inset 0 0 24px 2px var(--fs-glow),
+    0 16px 44px var(--fs-drop);
+}
+#fs .fsr {
+  display: none;
+}
+#fs .fsr:not(:empty) {
+  display: flex;
+  flex-direction: column;
+  padding: 8px 8px 6px;
+  border-bottom: 1px solid color-mix(in srgb, var(--text) 9%, transparent);
+}
+#fs .fsrow {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  height: 36px;
+  padding: 0 10px;
+  border: 0;
+  border-radius: 9px;
+  background: none;
+  color: inherit;
+  font: inherit;
+  font-size: 13.5px;
+  text-align: left;
+  cursor: pointer;
+}
+#fs .fsrow .tx {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+#fs .fsrow .ag {
+  flex: none;
+  font-size: 12px;
+  color: var(--muted);
+}
+#fs .fsrow[aria-selected="true"],
+#fs .fsrow:hover {
+  background: color-mix(in srgb, var(--text) 8%, transparent);
+}
