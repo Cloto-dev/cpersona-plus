@@ -42,12 +42,28 @@ pub struct Record {
     pub port: u16,
     token: String,
     #[serde(default)]
-    started_at: f64,
+    pub started_at: f64,
     #[serde(default)]
     proof: Option<serde_json::Value>,
+    // Read loosely: a record whose store or version is not text is still a service
+    // the memory screens can read from.
+    #[serde(default)]
+    store: Option<serde_json::Value>,
+    #[serde(default)]
+    version: Option<serde_json::Value>,
 }
 
 impl Record {
+    /// The database the service serves, as the service spells it.
+    pub fn store(&self) -> Option<&str> {
+        self.store.as_ref().and_then(|v| v.as_str())
+    }
+
+    /// The CPersona version the service runs.
+    pub fn version(&self) -> Option<&str> {
+        self.version.as_ref().and_then(|v| v.as_str())
+    }
+
     /// Whether the service answers proofs. A record without the mark comes from a
     /// version that does not, and the app does not send it the token.
     fn proves(&self) -> bool {
@@ -282,6 +298,29 @@ fn valid_route(route: &str) -> bool {
         && route.bytes().all(|b| b.is_ascii_lowercase() || b == b'_')
 }
 
+/// A connection to the service `record` describes, proven to hold its token.
+fn proven(record: &Record) -> Result<TcpStream, String> {
+    let address = SocketAddr::from((Ipv4Addr::LOCALHOST, record.port));
+    let mut stream =
+        TcpStream::connect_timeout(&address, CONNECT_TIMEOUT).map_err(|e| e.to_string())?;
+    stream
+        .set_read_timeout(Some(PROVE_TIMEOUT))
+        .map_err(|e| e.to_string())?;
+    stream
+        .set_write_timeout(Some(PROVE_TIMEOUT))
+        .map_err(|e| e.to_string())?;
+    prove(&mut stream, &record.token, record.port)?;
+    Ok(stream)
+}
+
+/// Whether the service `record` describes runs now: it answers the proof, and is
+/// asked nothing more. The proof carries no token and the service does not count it
+/// as use, so asking does not keep an idle service from stopping, as a request with
+/// the token would.
+pub fn answers(record: &Record) -> bool {
+    proven(record).is_ok()
+}
+
 /// GET `/api/v1/<route>` from the service `record` describes, on a proven connection.
 pub fn get(
     record: &Record,
@@ -295,16 +334,7 @@ pub fn get(
             message: format!("not a route: {route:?}"),
         });
     }
-    let address = SocketAddr::from((Ipv4Addr::LOCALHOST, record.port));
-    let mut stream = TcpStream::connect_timeout(&address, CONNECT_TIMEOUT)
-        .map_err(|e| unreachable(e.to_string()))?;
-    stream
-        .set_read_timeout(Some(PROVE_TIMEOUT))
-        .map_err(|e| unreachable(e.to_string()))?;
-    stream
-        .set_write_timeout(Some(PROVE_TIMEOUT))
-        .map_err(|e| unreachable(e.to_string()))?;
-    prove(&mut stream, &record.token, record.port).map_err(unreachable)?;
+    let mut stream = proven(record).map_err(unreachable)?;
 
     let mut target = format!("/api/v1/{route}");
     if !query.is_empty() {
@@ -392,6 +422,8 @@ mod tests {
             token: token.into(),
             started_at: 1.0,
             proof: Some(serde_json::json!(1)),
+            store: None,
+            version: None,
         }
     }
 
@@ -491,6 +523,58 @@ mod tests {
             }
         );
         served.join().unwrap();
+    }
+
+    /// What the stand-in was asked after the proof, once it is done; a test fails
+    /// rather than waits when the stand-in was never asked at all.
+    fn asked_after_proof(served: thread::JoinHandle<String>) -> String {
+        let deadline = std::time::Instant::now() + Duration::from_secs(10);
+        while !served.is_finished() {
+            assert!(
+                std::time::Instant::now() < deadline,
+                "the stand-in was not asked the proof"
+            );
+            thread::sleep(Duration::from_millis(10));
+        }
+        served.join().unwrap()
+    }
+
+    #[test]
+    fn a_running_service_is_told_by_the_proof_alone() {
+        let (port, served) = serve_once("right", 200, "{}");
+        assert!(answers(&record(port, "right")));
+        // Nothing came after the proof: no request with the token, which the service
+        // would count as use.
+        assert_eq!(asked_after_proof(served), "");
+    }
+
+    #[test]
+    fn a_service_that_cannot_prove_the_token_does_not_answer() {
+        let (port, served) = serve_once("wrong", 200, "{}");
+        assert!(!answers(&record(port, "right")));
+        assert_eq!(asked_after_proof(served), "");
+    }
+
+    #[test]
+    fn a_port_nothing_listens_on_does_not_answer() {
+        let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+        let port = listener.local_addr().unwrap().port();
+        drop(listener);
+        assert!(!answers(&record(port, "right")));
+    }
+
+    #[test]
+    fn a_record_names_its_store_and_version() {
+        let r: Record = serde_json::from_str(
+            r#"{"key":"k","store":"/s.db","port":1,"pid":7,"token":"t","version":"2.7.0b1","started_at":1,"proof":1}"#,
+        )
+        .unwrap();
+        assert_eq!((r.store(), r.version()), (Some("/s.db"), Some("2.7.0b1")));
+        // A store or a version that is not text does not cost the record.
+        let odd: Record =
+            serde_json::from_str(r#"{"store":null,"port":1,"token":"t","version":2,"proof":1}"#)
+                .unwrap();
+        assert_eq!((odd.store(), odd.version()), (None, None));
     }
 
     #[test]

@@ -6,6 +6,8 @@ import {
   type Overview as OverviewData,
 } from "./api";
 import { mountFlutedGallery } from "./background/flutedGallery";
+import { Connections, filterCounts } from "./connections/Connections";
+import { useConnections } from "./connections/status";
 import { fmt } from "./format";
 import { Graph } from "./graph/Graph";
 import {
@@ -22,6 +24,7 @@ import { List } from "./memory/List";
 import { Overview } from "./memory/Overview";
 import { Unavailable } from "./memory/Unavailable";
 import { overlaidTitleBar } from "./platform";
+import { Processes } from "./process/Process";
 import { Profiles } from "./profiles/Profiles";
 import {
   CONNECTION_FILTERS,
@@ -31,6 +34,7 @@ import {
   type SettingsSection,
   type View,
 } from "./screens";
+import { Settings } from "./settings/Settings";
 
 /** The store's overview, once asked for. */
 type Loaded =
@@ -66,6 +70,8 @@ export default function App() {
   const [section, setSection] = useState<SettingsSection>("general");
   const [connectionFilter, setConnectionFilter] = useState("all");
   const [loaded, setLoaded] = useState<Loaded>({ state: "loading" });
+  const found = useConnections(view === "conn");
+  const connectionCounts = filterCounts(found);
   // The agent the graph view's card sends to the profile screen.
   const [profileFocus, setProfileFocus] = useState<string | null>(null);
   const takeProfileFocus = useCallback(() => setProfileFocus(null), []);
@@ -80,6 +86,11 @@ export default function App() {
   useEffect(load, [load]);
 
   const main = () => {
+    if (view === "set") return <Settings section={section} />;
+    // The process screen draws its own side list and main pane.
+    if (view === "proc") return null;
+    if (view === "conn")
+      return <Connections found={found} filter={connectionFilter} />;
     if (view !== "mem")
       return <Placeholder title={screenTitle(view, memoryScreen, section)} />;
     if (loaded.state === "loading") return <main />;
@@ -219,17 +230,14 @@ export default function App() {
                   onSelect={() => setConnectionFilter(id)}
                 >
                   <span>{label}</span>
+                  {connectionCounts && (
+                    <span className="c">{connectionCounts[id]}</span>
+                  )}
                 </SideItem>
               ))}
             </div>
           )}
-          {view === "proc" && (
-            <div className="sd" style={{ gap: 4 }}>
-              <div className="h" style={{ padding: "0 8px 6px" }}>
-                記録先
-              </div>
-            </div>
-          )}
+          {view === "proc" && <Processes />}
           {view === "set" && (
             <div className="sd">
               <div className="h">設定</div>
