@@ -65,6 +65,8 @@ describe("ordered", () => {
       store("/used-early.db", { last_used: "2026-12-01T00:00:00+00:00" }),
       store("/run-early.db", { running: true, started_at: 100 }),
       store("/left.db", { started_at: 500 }),
+      // A store an AI app's settings name, not opened by any server yet.
+      store("/new.db"),
       store("/used-late.db", { last_used: "2026-12-20T00:00:00+00:00" }),
       store("/run-late.db", { running: true, started_at: 200 }),
     ];
@@ -74,6 +76,7 @@ describe("ordered", () => {
       "/used-late.db",
       "/used-early.db",
       "/left.db",
+      "/new.db",
     ]);
   });
 });

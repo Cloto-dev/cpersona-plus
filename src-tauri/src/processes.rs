@@ -1,13 +1,19 @@
-//! The process screen's list: the stores this user's CPersona knows, each with
-//! whether its service runs now.
+//! The process screen's list: the stores whose CPersona service runs now, and the
+//! stores an AI app's MCP settings have CPersona open, each with whether its
+//! service runs.
 //!
-//! Two lists name stores. The services folder holds a record for each service that
-//! runs, which a service removes when it ends; a record can also be left behind by a
-//! service that did not end cleanly. CPersona's list of stores (`stores.json`) notes
-//! every store a server opened, the most recently used first, and keeps it after the
-//! service ends. A store counts as running only when its record's service answers the
+//! The services folder holds a record for each service that runs, which a service
+//! removes when it ends; a record can also be left behind by a service that did not
+//! end cleanly. A store counts as running only when its record's service answers the
 //! proof, which carries no token and is not use: looking does not keep an idle
-//! service from stopping.
+//! service from stopping. A store an AI app's settings name is listed whether or not
+//! its service runs, as the app starts the service when it next uses memory, and
+//! even before its file exists, as the app creates it on first use.
+//!
+//! Nothing else is listed. A record left behind only tells when a listed store's
+//! service last started. CPersona's list of stores (`stores.json`) notes every store
+//! a server ever opened, test stores and stores no AI app uses among them, the most
+//! recently used first; it only tells when a listed store was last used.
 //!
 //! `stores.json` also holds each store's settings, API keys among them. Only the path
 //! and the time are read from it; nothing else, and no record's token, leaves here.
@@ -18,12 +24,14 @@ use std::path::{Path, PathBuf};
 use serde::Serialize;
 use tauri::Manager;
 
+use crate::connections;
 use crate::service::{self, Record};
 
 /// A store as the process screen lists it.
 #[derive(Debug, Serialize, PartialEq)]
 pub struct Store {
-    /// The database file, as the list of stores spells it, else as its service does.
+    /// The database file, as its running service spells it, else as an AI app's
+    /// settings do.
     pub path: String,
     /// The CPersona version its service runs; known only while it runs.
     pub version: Option<String>,
@@ -64,7 +72,7 @@ pub struct Noted {
 }
 
 /// The stores `file` notes, in its order. A list that cannot be read is no list: the
-/// stores that run are still found through their records.
+/// stores are still listed, without the time they were last used.
 pub fn noted(file: &Path) -> Vec<Noted> {
     let Ok(bytes) = fs::read(file) else {
         return Vec::new();
@@ -111,12 +119,21 @@ fn same_file(a: &str, b: &str) -> bool {
     }
 }
 
-/// The stores to list: those noted whose file is still there, and those a record
-/// names. `alive` tells whether a record's service runs now; it is asked once per
-/// record, all at once, as a service that does not answer takes seconds to give up on.
+/// The listed store that `path` names, if any: one file reached by two spellings (a
+/// link, or another case where the system ignores case) is one store.
+fn listed(stores: &[Store], path: &str) -> Option<usize> {
+    stores.iter().position(|s| same_file(&s.path, path))
+}
+
+/// The stores to list: those whose record's service answers, and those `configured`
+/// names (the stores the AI apps' settings have CPersona open), each once under the
+/// first spelling seen. `alive` tells whether a record's service runs now; it is
+/// asked once per record, all at once, as a service that does not answer takes
+/// seconds to give up on. `noted` only gives each listed store its last use.
 pub fn gather(
     records: &[Record],
     noted: &[Noted],
+    configured: &[String],
     alive: impl Fn(&Record) -> bool + Sync,
 ) -> Vec<Store> {
     let running: Vec<bool> = std::thread::scope(|scope| {
@@ -125,67 +142,73 @@ pub fn gather(
             .map(|ask| ask.join().unwrap_or(false))
             .collect()
     });
+    let unlisted = |path: &str| Store {
+        path: path.to_string(),
+        version: None,
+        running: false,
+        started_at: None,
+        last_used: None,
+    };
     let mut stores: Vec<Store> = Vec::new();
-    for n in noted.iter().filter(|n| Path::new(&n.path).is_file()) {
-        // CPersona folds its rows by spelling only, so one file can be noted twice
-        // (through a link, or in another case where the system ignores case). The
-        // first row is the most recently used: its spelling and time are kept.
-        if stores.iter().any(|s| same_file(&s.path, &n.path)) {
-            continue;
-        }
-        stores.push(Store {
-            path: n.path.clone(),
-            version: None,
-            running: false,
-            started_at: None,
-            last_used: n.last_used.clone(),
-        });
-    }
-    for (record, running) in records.iter().zip(running) {
+    for (record, _) in records.iter().zip(&running).filter(|(_, runs)| **runs) {
         let Some(path) = record.store() else {
             continue;
         };
-        let at = stores.iter().position(|s| same_file(&s.path, path));
-        let store = match at {
-            Some(i) => &mut stores[i],
-            // A record left by a service that ended uncleanly, for a store that is
-            // gone, names nothing to manage.
-            None if !running && !Path::new(path).is_file() => continue,
-            None => {
-                stores.push(Store {
-                    path: path.to_string(),
-                    version: None,
-                    running: false,
-                    started_at: None,
-                    last_used: None,
-                });
-                stores.last_mut().unwrap()
-            }
-        };
-        let newer = store.started_at.is_none_or(|t| record.started_at > t);
-        if running && (!store.running || newer) {
+        let i = listed(&stores, path).unwrap_or_else(|| {
+            stores.push(unlisted(path));
+            stores.len() - 1
+        });
+        let store = &mut stores[i];
+        // Of two services for one store, the last started tells its state.
+        if store.started_at.is_none_or(|t| record.started_at > t) {
             store.running = true;
             store.version = record.version().map(str::to_string);
             store.started_at = Some(record.started_at);
-        } else if !store.running && newer {
-            // When the service last started, so a store left only by its record
-            // still has a place in the order.
+        }
+    }
+    for path in configured {
+        if listed(&stores, path).is_none() {
+            stores.push(unlisted(path));
+        }
+    }
+    for (record, _) in records.iter().zip(&running).filter(|(_, runs)| !**runs) {
+        // A record left by a service that did not end cleanly lists no store of its
+        // own. For a listed store whose service does not run, it tells when the
+        // service last started, which gives a store not used since a place in the
+        // order.
+        let Some(i) = record.store().and_then(|path| listed(&stores, path)) else {
+            continue;
+        };
+        let store = &mut stores[i];
+        if !store.running && store.started_at.is_none_or(|t| record.started_at > t) {
             store.started_at = Some(record.started_at);
         }
+    }
+    for store in &mut stores {
+        // CPersona folds its rows by spelling only, so one file can be noted twice
+        // (through a link, or in another case where the system ignores case). The
+        // first row is the most recently used.
+        store.last_used = noted
+            .iter()
+            .find(|n| same_file(&store.path, &n.path))
+            .and_then(|n| n.last_used.clone());
     }
     stores
 }
 
-/// The stores this user's CPersona knows, each with whether its service runs now.
+/// The stores whose service runs and those the AI apps' settings name, each with
+/// whether its service runs now.
 #[tauri::command]
 pub async fn services(app: tauri::AppHandle) -> Result<Stores, String> {
     tauri::async_runtime::spawn_blocking(move || {
         let home = app.path().home_dir().map_err(|e| e.to_string())?;
         let records = service::records(&service::service_dir(&home));
         let noted = noted(&stores_path(&home));
+        let configured =
+            connections::configured_stores(&connections::Places::of_this_computer(home.clone()));
         Ok(Stores {
             home: home.to_string_lossy().into_owned(),
-            stores: gather(&records, &noted, service::answers),
+            stores: gather(&records, &noted, &configured, service::answers),
         })
     })
     .await
@@ -238,11 +261,13 @@ mod tests {
             .unwrap();
         }
 
-        /// The list, with the services on `live` ports running.
-        fn gather(&self, live: &[u16]) -> Vec<Store> {
+        /// The list, with the services on `live` ports running and the stores in
+        /// `configured` named by an AI app's settings.
+        fn gather(&self, live: &[u16], configured: &[&str]) -> Vec<Store> {
             let records = service::records(&self.0.join("services"));
             let noted = noted(&self.0.join("stores.json"));
-            gather(&records, &noted, |r| live.contains(&r.port))
+            let configured: Vec<String> = configured.iter().map(|c| c.to_string()).collect();
+            gather(&records, &noted, &configured, |r| live.contains(&r.port))
         }
     }
 
@@ -267,82 +292,141 @@ mod tests {
     }
 
     #[test]
-    fn noted_stores_are_listed_and_a_running_one_carries_its_version() {
-        let f = Fixture::new("noted");
+    fn a_running_store_no_settings_name_is_listed_with_its_version() {
+        let f = Fixture::new("running");
+        let a = f.store("a.db");
+        f.note(serde_json::json!([{"path": a, "last_used": "2026-12-20T10:00:00+00:00"}]));
+        f.record("ka", &a, 40001, 10.0, "2.7.0b1");
+        assert_eq!(
+            f.gather(&[40001], &[]),
+            [Store {
+                path: a,
+                version: Some("2.7.0b1".into()),
+                running: true,
+                started_at: Some(10.0),
+                last_used: Some("2026-12-20T10:00:00+00:00".into()),
+            }]
+        );
+    }
+
+    #[test]
+    fn a_configured_store_that_does_not_run_is_listed_with_its_last_use() {
+        let f = Fixture::new("configured");
         let (a, b) = (f.store("a.db"), f.store("b.db"));
         f.note(serde_json::json!([
             {"path": b, "last_used": "2026-12-20T10:00:00+00:00"},
             {"path": a, "last_used": "2026-12-19T10:00:00+00:00"},
         ]));
-        f.record("ka", &a, 40001, 10.0, "2.7.0b1");
-        let stores = f.gather(&[40001]);
         assert_eq!(
-            brief(&stores),
-            [
-                ("b.db".into(), false, None),
-                ("a.db".into(), true, Some("2.7.0b1"))
-            ]
-        );
-        assert_eq!(stores[1].started_at, Some(10.0));
-        assert_eq!(
-            stores[0].last_used.as_deref(),
-            Some("2026-12-20T10:00:00+00:00")
-        );
-    }
-
-    #[test]
-    fn a_record_whose_service_is_gone_shows_a_stopped_store_without_a_version() {
-        let f = Fixture::new("leftover");
-        let a = f.store("a.db");
-        f.record("ka", &a, 40002, 10.0, "2.7.0b1");
-        assert_eq!(
-            f.gather(&[]),
+            f.gather(&[], &[&a]),
             [Store {
                 path: a,
                 version: None,
                 running: false,
-                started_at: Some(10.0),
+                started_at: None,
+                last_used: Some("2026-12-19T10:00:00+00:00".into()),
+            }]
+        );
+    }
+
+    #[test]
+    fn a_configured_store_whose_file_is_not_there_yet_is_listed() {
+        let f = Fixture::new("not-yet");
+        let a = f.missing("a.db");
+        assert_eq!(brief(&f.gather(&[], &[&a])), [("a.db".into(), false, None)]);
+    }
+
+    #[test]
+    fn a_store_only_noted_is_not_listed() {
+        let f = Fixture::new("noted-only");
+        let (a, test) = (f.store("a.db"), f.store("test.db"));
+        f.note(serde_json::json!([
+            {"path": test, "last_used": "2026-12-20T10:00:00+00:00"},
+            {"path": a, "last_used": "2026-12-19T10:00:00+00:00"},
+        ]));
+        assert_eq!(brief(&f.gather(&[], &[&a])), [("a.db".into(), false, None)]);
+        assert!(f.gather(&[], &[]).is_empty());
+    }
+
+    #[test]
+    fn a_record_whose_service_is_gone_lists_no_store_of_its_own() {
+        let f = Fixture::new("leftover");
+        let (a, b) = (f.store("a.db"), f.store("b.db"));
+        f.record("ka", &a, 40002, 10.0, "2.7.0b1");
+        assert!(f.gather(&[], &[]).is_empty());
+        // Nor when another store is listed.
+        assert_eq!(brief(&f.gather(&[], &[&b])), [("b.db".into(), false, None)]);
+    }
+
+    #[test]
+    fn a_record_whose_service_is_gone_tells_when_a_configured_store_last_started() {
+        let f = Fixture::new("leftover-configured");
+        let a = f.store("a.db");
+        // Two records left behind: the last started one tells.
+        f.record("old", &a, 40003, 10.0, "2.7.0a2");
+        f.record("new", &a, 40004, 20.0, "2.7.0b1");
+        assert_eq!(
+            f.gather(&[], &[&a]),
+            [Store {
+                path: a,
+                version: None,
+                running: false,
+                started_at: Some(20.0),
                 last_used: None,
             }]
         );
     }
 
     #[test]
-    fn stores_whose_file_is_gone_are_left_out_unless_they_run() {
+    fn a_running_store_whose_file_is_gone_is_still_listed() {
         let f = Fixture::new("gone");
-        let (gone, left, runs) = (
-            f.missing("gone.db"),
-            f.missing("left.db"),
-            f.missing("runs.db"),
-        );
-        f.note(serde_json::json!([{"path": gone, "last_used": "2026-12-20T10:00:00+00:00"}]));
-        f.record("kl", &left, 40003, 10.0, "2.7.0b1");
-        f.record("kr", &runs, 40004, 20.0, "2.7.0b1");
+        let (left, runs) = (f.missing("left.db"), f.missing("runs.db"));
+        f.record("kl", &left, 40005, 10.0, "2.7.0b1");
+        f.record("kr", &runs, 40006, 20.0, "2.7.0b1");
         assert_eq!(
-            brief(&f.gather(&[40004])),
+            brief(&f.gather(&[40006], &[])),
             [("runs.db".into(), true, Some("2.7.0b1"))]
+        );
+    }
+
+    #[test]
+    fn a_running_store_its_settings_also_name_is_listed_once() {
+        let f = Fixture::new("both");
+        let (a, b) = (f.store("a.db"), f.missing("b.db"));
+        f.record("ka", &a, 40007, 10.0, "2.7.0b1");
+        assert_eq!(
+            brief(&f.gather(&[40007], &[&b, &a, &b])),
+            [
+                ("a.db".into(), true, Some("2.7.0b1")),
+                ("b.db".into(), false, None)
+            ]
         );
     }
 
     #[cfg(unix)]
     #[test]
-    fn a_record_and_a_note_that_name_one_file_differently_are_one_store() {
+    fn a_configured_link_to_a_running_store_is_one_store_under_the_first_spelling() {
         let f = Fixture::new("link");
         let real = f.store("real.db");
         let link = f.missing("link.db");
         std::os::unix::fs::symlink(&real, &link).unwrap();
         f.note(serde_json::json!([{"path": link, "last_used": "2026-12-20T10:00:00+00:00"}]));
-        f.record("kr", &real, 40005, 10.0, "2.7.0b1");
-        // Listed once, under the spelling the list of stores uses.
+        f.record("kr", &real, 40008, 10.0, "2.7.0b1");
+        // Listed once, as its service spells it, with the time noted under the link.
+        let stores = f.gather(&[40008], &[&link]);
+        assert_eq!(brief(&stores), [("real.db".into(), true, Some("2.7.0b1"))]);
         assert_eq!(
-            brief(&f.gather(&[40005])),
-            [("link.db".into(), true, Some("2.7.0b1"))]
+            stores[0].last_used.as_deref(),
+            Some("2026-12-20T10:00:00+00:00")
         );
+        // Two settings that name one file by two spellings: the first one found.
+        let stores = f.gather(&[], &[&link, &real]);
+        assert_eq!(brief(&stores), [("link.db".into(), false, None)]);
     }
 
     #[cfg(unix)]
     #[test]
-    fn two_notes_that_name_one_file_differently_are_one_store() {
+    fn of_two_notes_for_one_file_the_first_tells_its_last_use() {
         let f = Fixture::new("twonotes");
         let real = f.store("real.db");
         let link = f.missing("link.db");
@@ -351,10 +435,8 @@ mod tests {
             {"path": link, "last_used": "2026-12-20T10:00:00+00:00"},
             {"path": real, "last_used": "2026-12-19T10:00:00+00:00"},
         ]));
-        f.record("kr", &real, 40009, 10.0, "2.7.0b1");
-        let stores = f.gather(&[40009]);
-        // Listed once, under the first (most recently used) row's spelling and time.
-        assert_eq!(brief(&stores), [("link.db".into(), true, Some("2.7.0b1"))]);
+        let stores = f.gather(&[], &[&real]);
+        assert_eq!(brief(&stores), [("real.db".into(), false, None)]);
         assert_eq!(
             stores[0].last_used.as_deref(),
             Some("2026-12-20T10:00:00+00:00")
@@ -362,22 +444,18 @@ mod tests {
     }
 
     #[test]
-    fn two_notes_that_differ_only_in_case_are_one_store_where_case_is_ignored() {
+    fn two_spellings_that_differ_only_in_case_are_one_store_where_case_is_ignored() {
         let f = Fixture::new("case");
         let upper = f.store("Case.db");
         let lower = f.missing("case.db");
         if !Path::new(&lower).is_file() {
-            // This file system tells case apart: the two rows name two files.
+            // This file system tells case apart: the two spellings name two files.
             return;
         }
-        f.note(serde_json::json!([
-            {"path": lower, "last_used": "2026-12-20T10:00:00+00:00"},
-            {"path": upper, "last_used": "2026-12-19T10:00:00+00:00"},
-        ]));
         f.record("ku", &upper, 40010, 10.0, "2.7.0b1");
         assert_eq!(
-            brief(&f.gather(&[40010])),
-            [("case.db".into(), true, Some("2.7.0b1"))]
+            brief(&f.gather(&[40010], &[&lower])),
+            [("Case.db".into(), true, Some("2.7.0b1"))]
         );
     }
 
@@ -386,9 +464,9 @@ mod tests {
         let f = Fixture::new("two");
         let a = f.store("a.db");
         // A newer record left behind, and the service that runs now.
-        f.record("old", &a, 40006, 20.0, "2.7.0a2");
-        f.record("new", &a, 40007, 10.0, "2.7.0b1");
-        let stores = f.gather(&[40007]);
+        f.record("old", &a, 40011, 20.0, "2.7.0a2");
+        f.record("new", &a, 40012, 10.0, "2.7.0b1");
+        let stores = f.gather(&[40012], &[&a]);
         assert_eq!(brief(&stores), [("a.db".into(), true, Some("2.7.0b1"))]);
         assert_eq!(stores[0].started_at, Some(10.0));
     }
@@ -401,10 +479,10 @@ mod tests {
             "path": a, "last_used": "2026-12-20T10:00:00+00:00",
             "settings": {"EMBEDDING_API_KEY": "fixture-api-key-value"},
         }]));
-        f.record("ka", &a, 40008, 10.0, "2.7.0b1");
+        f.record("ka", &a, 40013, 10.0, "2.7.0b1");
         let shown = serde_json::to_string(&Stores {
             home: "/home/someone".into(),
-            stores: f.gather(&[40008]),
+            stores: f.gather(&[40013], &[&a]),
         })
         .unwrap();
         for secret in [

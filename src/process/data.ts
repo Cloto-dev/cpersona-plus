@@ -1,5 +1,6 @@
 // What the process screen shows of each store, worked out from what the app's
-// process found: the stores CPersona knows and whether each one's service runs.
+// process found: the stores whose service runs and the stores an AI app's MCP
+// settings name, and whether each one's service runs.
 
 /** A store as the app's process lists it. */
 export interface Store {
@@ -7,9 +8,11 @@ export interface Store {
   /** The CPersona version its service runs; known only while it runs. */
   version: string | null;
   running: boolean;
-  /** When its service started, in seconds since 1970. */
+  /** When its service started, in seconds since 1970; from a record left behind
+   *  when it does not run now. */
   started_at: number | null;
-  /** When a server last opened it (an ISO 8601 time in UTC). */
+  /** When a server last opened it (an ISO 8601 time in UTC); none for a store no
+   *  server has opened yet. */
   last_used: string | null;
 }
 
@@ -39,7 +42,8 @@ export const SWORD: Record<ProcessState, string> = {
 
 /**
  * The state of a store's service. A service that does not run is one that starts
- * again when an AI app uses the store: CPersona has no way yet to keep it stopped,
+ * again when an AI app uses the store: every store listed without a running service
+ * is one an AI app's settings name, and CPersona has no way yet to keep it stopped,
  * nor a sign of one starting.
  */
 export function serviceState(store: Store): ProcessState {
@@ -63,7 +67,7 @@ export function shortPath(path: string, home: string): string {
 /**
  * The stores in the order the list shows them: those whose service runs first,
  * the last started first (the app's memory screens read the last one found); then
- * the others, the last used first.
+ * the others, the last used first, and last those no server has opened yet.
  */
 export function ordered(stores: Store[]): Store[] {
   const started = (s: Store) => s.started_at ?? 0;

@@ -1,7 +1,9 @@
-// The process screen: the stores CPersona knows, each with its service's state, as
-// the design prototype lays them out. It reads; starting, stopping and pausing a
-// service, the embedding server's state and the log are not there yet, so their
-// buttons show and do nothing.
+// The process screen: the stores whose CPersona service runs and the stores an AI
+// app's MCP settings have CPersona open, each with its service's state, as the
+// design prototype lays them out. A store that is only in CPersona's list of stores,
+// such as a test store no AI app uses, is not listed. It reads; starting, stopping
+// and pausing a service, the embedding server's state and the log are not there
+// yet, so their buttons show and do nothing.
 import { invoke } from "@tauri-apps/api/core";
 import { useEffect, useState } from "react";
 import { inApp } from "../platform";
@@ -168,7 +170,8 @@ function Row(props: {
 }
 
 // The prototype's buttons for a service that runs and for one that starts again
-// when an AI app uses memory (the app tells no other state yet). They do nothing
+// when an AI app uses memory: every listed store whose service does not run is one
+// an AI app's settings name (the app tells no other state yet). They do nothing
 // yet.
 function serviceActions(state: ProcessState, index: number): React.ReactNode[] {
   const button = (label: string, to: ProcessState, primary = false) => (
