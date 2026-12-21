@@ -105,7 +105,7 @@ export const SETTINGS_SECTIONS: [SettingsSection, string][] = [
   ["about", "このアプリについて"],
 ];
 
-export const CONNECTION_FILTERS: [string, string][] = [
+export const CONNECTION_FILTERS: ["all" | "on" | "off", string][] = [
   ["all", "すべて"],
   ["on", "接続済み"],
   ["off", "未接続"],

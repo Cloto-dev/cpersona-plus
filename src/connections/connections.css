@@ -1,0 +1,26 @@
+/* The connections screen's own rules, moved here from the prototype's
+   stylesheet: the warning description, the approval steps under a row, and
+   the footer. */
+.d.w {
+  color: var(--warn);
+}
+.help {
+  padding: 14px 18px 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  font-size: 13px;
+  color: var(--muted);
+}
+.help ol {
+  margin: 0;
+  padding-left: 20px;
+}
+.foot2 {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  padding: 4px 2px;
+  font-size: 13px;
+  color: var(--muted);
+}
