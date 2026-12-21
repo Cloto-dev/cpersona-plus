@@ -40,6 +40,10 @@ pub struct Places {
     /// The launcher CPersona+'s MCP entries start. None while the app installs
     /// none, so no entry counts as ours.
     pub launcher: Option<PathBuf>,
+    /// Folders whose contents macOS shows only after the user allows it in a
+    /// system dialog. Project folders in them are not read, so opening the
+    /// screen never asks for that permission.
+    pub protected: Vec<PathBuf>,
 }
 
 impl Places {
@@ -60,12 +64,32 @@ impl Places {
         let codex_home = std::env::var_os("CODEX_HOME")
             .filter(|v| !v.is_empty())
             .map(PathBuf::from);
+        // Desktop, Documents, Downloads, iCloud Drive, other cloud drives,
+        // other apps' data, and removable and network volumes.
+        let protected = if cfg!(target_os = "macos") {
+            [
+                "Desktop",
+                "Documents",
+                "Downloads",
+                "Library/Mobile Documents",
+                "Library/CloudStorage",
+                "Library/Containers",
+                "Library/Group Containers",
+            ]
+            .iter()
+            .map(|d| home.join(d))
+            .chain([PathBuf::from("/Volumes")])
+            .collect()
+        } else {
+            Vec::new()
+        };
         Places {
             home,
             app_dirs,
             bin_dirs,
             codex_home,
             launcher: None,
+            protected,
         }
     }
 
@@ -87,6 +111,26 @@ impl Places {
 
     fn bundle_file(&self, path: &str) -> bool {
         self.app_dirs.iter().any(|d| d.join(path).exists())
+    }
+
+    /// A project folder whose files can be read without a permission dialog:
+    /// an absolute path with no `..`, outside every protected folder. Names
+    /// are compared without case, as macOS's file system does.
+    fn readable_project(&self, folder: &Path) -> bool {
+        let lower = |p: &Path| -> Vec<String> {
+            p.components()
+                .map(|c| c.as_os_str().to_string_lossy().to_lowercase())
+                .collect()
+        };
+        let folder_parts = lower(folder);
+        folder.is_absolute()
+            && !folder
+                .components()
+                .any(|c| c == std::path::Component::ParentDir)
+            && !self
+                .protected
+                .iter()
+                .any(|d| folder_parts.starts_with(&lower(d)))
     }
 }
 
@@ -236,21 +280,40 @@ fn text(path: &Path) -> Result<Option<String>, ()> {
     }
 }
 
-fn read_json(path: &Path) -> Result<Option<Json>, ()> {
-    match text(path)? {
+fn parse_json(text: Option<String>) -> Result<Option<Json>, ()> {
+    match text {
         None => Ok(None),
         Some(t) if t.trim().is_empty() => Ok(Some(Json::Object(Default::default()))),
         Some(t) => serde_json::from_str(&t).map(Some).map_err(|_| ()),
     }
 }
 
-/// The `mcpServers` of a JSON settings file (Claude Desktop, Cursor,
-/// Antigravity, a project's .mcp.json).
-fn json_servers(path: &Path) -> Read {
-    match read_json(path) {
+fn read_json(path: &Path) -> Result<Option<Json>, ()> {
+    parse_json(text(path)?)
+}
+
+fn servers_of(json: Result<Option<Json>, ()>) -> Read {
+    match json {
         Ok(None) => Read::Absent,
         Err(()) => Read::Unreadable,
         Ok(Some(v)) => Read::Entries(entries_of_json(v.get("mcpServers"))),
+    }
+}
+
+/// The `mcpServers` of a JSON settings file (Claude Desktop, Cursor,
+/// Antigravity).
+fn json_servers(path: &Path) -> Read {
+    servers_of(read_json(path))
+}
+
+/// A project's .mcp.json. One the system does not let this app read counts as
+/// absent: the project belongs to the user, not to Claude Code's settings.
+fn project_servers(path: &Path) -> Read {
+    match fs::read_to_string(path) {
+        Ok(t) => servers_of(parse_json(Some(t))),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Read::Absent,
+        Err(e) if e.kind() == std::io::ErrorKind::PermissionDenied => Read::Absent,
+        Err(_) => Read::Unreadable,
     }
 }
 
@@ -294,7 +357,10 @@ fn toml_servers(path: &Path) -> Read {
 /// Claude Code keeps entries in three scopes: user (the top-level
 /// `mcpServers` of ~/.claude.json), local (`projects.<folder>.mcpServers` in
 /// the same file) and project (`<folder>/.mcp.json`). A local or project entry
-/// takes precedence over the user entry in its folder, so all three are read.
+/// takes precedence over the user entry in its folder, so all three are read,
+/// except a project's .mcp.json in a protected folder: reading it would make
+/// macOS ask the user for access. A project file that the system refuses to
+/// read is skipped too, as it says nothing about ~/.claude.json.
 fn claude_code(p: &Places) -> AppStatus {
     let file = p.home.join(".claude.json");
     let mut found = Found::default();
@@ -315,7 +381,10 @@ fn claude_code(p: &Places) -> AppStatus {
                         Read::Entries(entries_of_json(project.get("mcpServers"))),
                         launcher,
                     );
-                    found.add(json_servers(&Path::new(folder).join(".mcp.json")), launcher);
+                    let folder = Path::new(folder);
+                    if p.readable_project(folder) {
+                        found.add(project_servers(&folder.join(".mcp.json")), launcher);
+                    }
                 }
             }
         }
@@ -413,6 +482,7 @@ mod tests {
                 bin_dirs: vec![self.root.join("bin")],
                 codex_home: None,
                 launcher: None,
+                protected: Vec::new(),
             }
         }
 
@@ -627,6 +697,101 @@ mod tests {
             r#"{"mcpServers":{"mem":{"command":"cpersona"}}}"#,
         );
         assert_eq!(h.status(&h.places(), "code"), is("code", true, false, true));
+    }
+
+    /// `{"projects":{"<folder>":{"mcpServers":<local>}}}` for each folder.
+    fn projects(folders: &[(&Path, &str)]) -> String {
+        let listed: Vec<String> = folders
+            .iter()
+            .map(|(folder, local)| {
+                format!(r#"{:?}:{{"mcpServers":{local}}}"#, folder.to_str().unwrap())
+            })
+            .collect();
+        format!(r#"{{"projects":{{{}}}}}"#, listed.join(","))
+    }
+
+    #[test]
+    fn a_project_in_a_protected_folder_is_not_read_but_its_local_entry_is() {
+        let project = Home::new("guarded-folder");
+        let mcp = r#"{"mcpServers":{"mem":{"command":"cpersona"}}}"#;
+        project.write("Desktop/work/.mcp.json", mcp);
+        project.write("open/work/.mcp.json", mcp);
+        let h = Home::new("guarded");
+        let mut places = h.places();
+        places.protected = vec![project.root.join("Desktop")];
+        let guarded = project.root.join("Desktop/work");
+        let open = project.root.join("open/work");
+
+        h.write("home/.claude.json", &projects(&[(&open, "{}")]));
+        assert_eq!(h.status(&places, "code"), is("code", true, false, true));
+
+        // The file holds an entry, but the folder is not read: as written,
+        // with its name in another case, or reached through `..`.
+        for folder in [
+            guarded.clone(),
+            project.root.join("desktop/work"),
+            project.root.join("open/../Desktop/work"),
+        ] {
+            h.write("home/.claude.json", &projects(&[(&folder, "{}")]));
+            assert_eq!(
+                h.status(&places, "code"),
+                is("code", true, false, false),
+                "{folder:?}"
+            );
+        }
+
+        // The folder's local entry lives in ~/.claude.json and is still read.
+        let local = r#"{"mem":{"command":"uvx","args":["cpersona"]}}"#;
+        h.write("home/.claude.json", &projects(&[(&guarded, local)]));
+        assert_eq!(h.status(&places, "code"), is("code", true, false, true));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_project_file_the_system_refuses_is_skipped_not_unreadable() {
+        use std::os::unix::fs::PermissionsExt;
+        let project = Home::new("refused-folder");
+        let file = project.write(
+            "work/.mcp.json",
+            r#"{"mcpServers":{"mem":{"command":"cpersona"}}}"#,
+        );
+        let h = Home::new("refused");
+        h.write(
+            "home/.claude.json",
+            &projects(&[(&project.root.join("work"), "{}")]),
+        );
+        assert_eq!(h.status(&h.places(), "code"), is("code", true, false, true));
+
+        fs::set_permissions(&file, fs::Permissions::from_mode(0o000)).unwrap();
+        if fs::read(&file).is_ok() {
+            return; // run by a user every file is open to
+        }
+        assert_eq!(
+            h.status(&h.places(), "code"),
+            is("code", true, false, false)
+        );
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn this_computers_protected_folders_are_the_ones_macos_asks_about() {
+        let places = Places::of_this_computer(PathBuf::from("/Users/someone"));
+        for folder in [
+            "/Users/someone/Desktop/work",
+            "/Users/someone/Documents/work",
+            "/Users/someone/Downloads/work",
+            "/Users/someone/Library/Mobile Documents/com~apple~CloudDocs/work",
+            "/Users/someone/Library/CloudStorage/Drive/work",
+            "/Users/someone/Library/Containers/app/work",
+            "/Users/someone/Library/Group Containers/group/work",
+            "/Volumes/Stick/work",
+            "work",
+        ] {
+            assert!(!places.readable_project(Path::new(folder)), "{folder}");
+        }
+        for folder in ["/Users/someone/work", "/Users/someone/DesktopWork/x"] {
+            assert!(places.readable_project(Path::new(folder)), "{folder}");
+        }
     }
 
     #[test]
