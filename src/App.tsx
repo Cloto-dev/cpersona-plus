@@ -8,6 +8,7 @@ import {
 import { mountFlutedGallery } from "./background/flutedGallery";
 import { Connections, filterCounts } from "./connections/Connections";
 import { useConnections } from "./connections/status";
+import { Entities } from "./entities/Entities";
 import { fmt } from "./format";
 import { Graph } from "./graph/Graph";
 import {
@@ -110,6 +111,8 @@ export default function App() {
       ) : (
         <Empty onConnect={() => setView("conn")} />
       );
+    if (memoryScreen === "entities")
+      return <Entities onConnect={() => setView("conn")} />;
     if (memoryScreen === "network")
       return loaded.data.counts.memories ? (
         <Graph
