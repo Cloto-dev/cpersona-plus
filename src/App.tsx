@@ -33,6 +33,7 @@ import {
   type SettingsSection,
   type View,
 } from "./screens";
+import { Settings } from "./settings/Settings";
 
 /** The store's overview, once asked for. */
 type Loaded =
@@ -80,6 +81,7 @@ export default function App() {
   useEffect(load, [load]);
 
   const main = () => {
+    if (view === "set") return <Settings section={section} />;
     // The process screen draws its own side list and main pane.
     if (view === "proc") return null;
     if (view === "conn")
