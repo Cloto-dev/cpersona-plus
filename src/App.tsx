@@ -22,6 +22,7 @@ import { List } from "./memory/List";
 import { Overview } from "./memory/Overview";
 import { Unavailable } from "./memory/Unavailable";
 import { overlaidTitleBar } from "./platform";
+import { Processes } from "./process/Process";
 import {
   CONNECTION_FILTERS,
   MEMORY_SCREENS,
@@ -75,6 +76,8 @@ export default function App() {
   useEffect(load, [load]);
 
   const main = () => {
+    // The process screen draws its own side list and main pane.
+    if (view === "proc") return null;
     if (view !== "mem")
       return <Placeholder title={screenTitle(view, memoryScreen, section)} />;
     if (loaded.state === "loading") return <main />;
@@ -205,13 +208,7 @@ export default function App() {
               ))}
             </div>
           )}
-          {view === "proc" && (
-            <div className="sd" style={{ gap: 4 }}>
-              <div className="h" style={{ padding: "0 8px 6px" }}>
-                記録先
-              </div>
-            </div>
-          )}
+          {view === "proc" && <Processes />}
           {view === "set" && (
             <div className="sd">
               <div className="h">設定</div>
