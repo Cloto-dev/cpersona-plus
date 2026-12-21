@@ -125,17 +125,22 @@ pub fn gather(
             .map(|ask| ask.join().unwrap_or(false))
             .collect()
     });
-    let mut stores: Vec<Store> = noted
-        .iter()
-        .filter(|n| Path::new(&n.path).is_file())
-        .map(|n| Store {
+    let mut stores: Vec<Store> = Vec::new();
+    for n in noted.iter().filter(|n| Path::new(&n.path).is_file()) {
+        // CPersona folds its rows by spelling only, so one file can be noted twice
+        // (through a link, or in another case where the system ignores case). The
+        // first row is the most recently used: its spelling and time are kept.
+        if stores.iter().any(|s| same_file(&s.path, &n.path)) {
+            continue;
+        }
+        stores.push(Store {
             path: n.path.clone(),
             version: None,
             running: false,
             started_at: None,
             last_used: n.last_used.clone(),
-        })
-        .collect();
+        });
+    }
     for (record, running) in records.iter().zip(running) {
         let Some(path) = record.store() else {
             continue;
@@ -332,6 +337,47 @@ mod tests {
         assert_eq!(
             brief(&f.gather(&[40005])),
             [("link.db".into(), true, Some("2.7.0b1"))]
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn two_notes_that_name_one_file_differently_are_one_store() {
+        let f = Fixture::new("twonotes");
+        let real = f.store("real.db");
+        let link = f.missing("link.db");
+        std::os::unix::fs::symlink(&real, &link).unwrap();
+        f.note(serde_json::json!([
+            {"path": link, "last_used": "2026-12-20T10:00:00+00:00"},
+            {"path": real, "last_used": "2026-12-19T10:00:00+00:00"},
+        ]));
+        f.record("kr", &real, 40009, 10.0, "2.7.0b1");
+        let stores = f.gather(&[40009]);
+        // Listed once, under the first (most recently used) row's spelling and time.
+        assert_eq!(brief(&stores), [("link.db".into(), true, Some("2.7.0b1"))]);
+        assert_eq!(
+            stores[0].last_used.as_deref(),
+            Some("2026-12-20T10:00:00+00:00")
+        );
+    }
+
+    #[test]
+    fn two_notes_that_differ_only_in_case_are_one_store_where_case_is_ignored() {
+        let f = Fixture::new("case");
+        let upper = f.store("Case.db");
+        let lower = f.missing("case.db");
+        if !Path::new(&lower).is_file() {
+            // This file system tells case apart: the two rows name two files.
+            return;
+        }
+        f.note(serde_json::json!([
+            {"path": lower, "last_used": "2026-12-20T10:00:00+00:00"},
+            {"path": upper, "last_used": "2026-12-19T10:00:00+00:00"},
+        ]));
+        f.record("ku", &upper, 40010, 10.0, "2.7.0b1");
+        assert_eq!(
+            brief(&f.gather(&[40010])),
+            [("case.db".into(), true, Some("2.7.0b1"))]
         );
     }
 

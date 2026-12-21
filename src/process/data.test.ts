@@ -47,8 +47,8 @@ describe("the service's state", () => {
 
 describe("shortPath", () => {
   it("writes the home folder as ~", () => {
-    expect(shortPath("/Users/a/.claude/cpersona.db", "/Users/a")).toBe(
-      "~/.claude/cpersona.db",
+    expect(shortPath("/Users/a/data/cpersona.db", "/Users/a")).toBe(
+      "~/data/cpersona.db",
     );
     expect(shortPath("/Users/a/x.db", "/Users/a/")).toBe("~/x.db");
   });
