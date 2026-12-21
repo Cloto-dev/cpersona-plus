@@ -6,6 +6,9 @@ import {
   type Overview as OverviewData,
 } from "./api";
 import { mountFlutedGallery } from "./background/flutedGallery";
+import { Connections, filterCounts } from "./connections/Connections";
+import { useConnections } from "./connections/status";
+import { Entities } from "./entities/Entities";
 import { fmt } from "./format";
 import { Graph } from "./graph/Graph";
 import {
@@ -22,6 +25,8 @@ import { List } from "./memory/List";
 import { Overview } from "./memory/Overview";
 import { Unavailable } from "./memory/Unavailable";
 import { overlaidTitleBar } from "./platform";
+import { Processes } from "./process/Process";
+import { Profiles } from "./profiles/Profiles";
 import {
   CONNECTION_FILTERS,
   MEMORY_SCREENS,
@@ -32,6 +37,7 @@ import {
 } from "./screens";
 import { ranker } from "./search/ranker";
 import { useSearch } from "./search/useSearch";
+import { Settings } from "./settings/Settings";
 
 /** The store's overview, once asked for. */
 type Loaded =
@@ -53,7 +59,8 @@ function sideCount(id: MemoryScreen, loaded: Loaded): React.ReactNode {
     id === "episodes"
       ? c.episodes
       : id === "profiles"
-        ? c.profiles
+        ? // the agents the profile screen lists, as its heading counts them
+          loaded.data.agents.length
         : id === "entities"
           ? c.entities
           : null;
@@ -66,6 +73,11 @@ export default function App() {
   const [section, setSection] = useState<SettingsSection>("general");
   const [connectionFilter, setConnectionFilter] = useState("all");
   const [loaded, setLoaded] = useState<Loaded>({ state: "loading" });
+  const found = useConnections(view === "conn");
+  const connectionCounts = filterCounts(found);
+  // The agent the graph view's card sends to the profile screen.
+  const [profileFocus, setProfileFocus] = useState<string | null>(null);
+  const takeProfileFocus = useCallback(() => setProfileFocus(null), []);
 
   const load = useCallback(() => {
     setLoaded({ state: "loading" });
@@ -83,6 +95,11 @@ export default function App() {
   const search = useSearch(ranker, view, memoryScreen, showMemory);
 
   const main = () => {
+    if (view === "set") return <Settings section={section} />;
+    // The process screen draws its own side list and main pane.
+    if (view === "proc") return null;
+    if (view === "conn")
+      return <Connections found={found} filter={connectionFilter} />;
     if (view !== "mem")
       return <Placeholder title={screenTitle(view, memoryScreen, section)} />;
     if (loaded.state === "loading") return <main />;
@@ -102,12 +119,27 @@ export default function App() {
       ) : (
         <Empty onConnect={() => setView("conn")} />
       );
+    if (memoryScreen === "entities")
+      return <Entities onConnect={() => setView("conn")} />;
     if (memoryScreen === "network")
       return loaded.data.counts.memories ? (
         <Graph
           store={loaded.data.db}
-          onProfile={() => setMemoryScreen("profiles")}
+          onProfile={(agent) => {
+            setProfileFocus(agent);
+            setMemoryScreen("profiles");
+          }}
           search={search.graph}
+        />
+      ) : (
+        <Empty onConnect={() => setView("conn")} />
+      );
+    if (memoryScreen === "profiles")
+      return loaded.data.counts.memories ? (
+        <Profiles
+          agents={loaded.data.agents}
+          focus={profileFocus}
+          onFocusTaken={takeProfileFocus}
         />
       ) : (
         <Empty onConnect={() => setView("conn")} />
@@ -211,17 +243,14 @@ export default function App() {
                   onSelect={() => setConnectionFilter(id)}
                 >
                   <span>{label}</span>
+                  {connectionCounts && (
+                    <span className="c">{connectionCounts[id]}</span>
+                  )}
                 </SideItem>
               ))}
             </div>
           )}
-          {view === "proc" && (
-            <div className="sd" style={{ gap: 4 }}>
-              <div className="h" style={{ padding: "0 8px 6px" }}>
-                記録先
-              </div>
-            </div>
-          )}
+          {view === "proc" && <Processes />}
           {view === "set" && (
             <div className="sd">
               <div className="h">設定</div>

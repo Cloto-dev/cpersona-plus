@@ -4,10 +4,12 @@
 // changes: the made-up network is gone (mountGraph takes the store's); the prototype's design switches are fixed
 // at the values the design settled on (the agent mark a4 with the plain-text roster, the readout M1s, the position
 // cross a); the stylesheet is src/graph/graph.css; the layout is kept per store; the 1,000 cap takes the
-// defaults until the settings screen sets it; the agent card's profile link calls back into the app; the agent
-// icon picker's page-wide parts wait for the profile screen; the listeners and observers it adds outside its
-// pane are removed when the graph goes; and the search lights the hits the app ranks (the prototype's stand-in
-// scorer is gone).
+// defaults until the settings screen sets it; the agent card's profile link calls back into the app; the agents'
+// marks come from the app's one store of marks (src/agentIconStore.ts), which the profile screen changes; the
+// listeners and observers it adds outside its pane are removed when the graph goes; and the search lights the
+// hits the app ranks (the prototype's stand-in scorer is gone).
+import { FIG_NAMES, FIGS, choiceIcon, iconVersion } from "../agentIcons";
+import { getIcon, iconImage, paintIcon } from "../agentIconStore";
 
 
   const TXT = {
@@ -1906,7 +1908,7 @@
         if (inside || document.activeElement === document.body) gear.focus();
       };
       document.addEventListener("keydown", onEscape);
-      const onIcons = () => { try { core.redraw(); } catch (e) { /* not made yet */ } };
+      const onIcons = () => { cppIcons.paintAll(false); try { core.redraw(); } catch (e) { /* not made yet */ } };
       document.addEventListener("cpp-icons", onIcons);
       const layerInputs = Array.from(setEl.querySelectorAll("[data-layer]"));
       const onLayerInput = e => core.setLayer(e.target.dataset.layer, e.target.checked);
@@ -1938,66 +1940,16 @@
     return matchMedia('(prefers-color-scheme: dark)').matches;
   };
 
-  /* each agent's mark. By default the pattern is picked from the agent's name, as before; the user may
-     choose one of the five patterns instead, or put in a picture of their own (PNG, JPEG or WebP up to 10 MB; SVG is
-     refused because it can carry a script). A picture is cut to a 128 px square when it is put in and drawn inside the
-     circle. Kept in this browser only (localStorage "cpp-agent-icons"), never sent anywhere. */
+  /* each agent's mark, drawn from the app's store of marks (src/agentIconStore.ts): the pattern picked from the
+     agent's name, one of the five patterns, or a picture of the user's own. The profile screen changes them. */
   const cppIcons = (() => {
-    const KEY = "cpp-agent-icons";
-    const FIGS = ["stripes", "crescent", "ring", "diamond", "quarters"];
-    const FIG_NAMES = { stripes: "縞", crescent: "三日月", ring: "輪", diamond: "菱形", quarters: "四分割" };
-    const TYPES = ["image/png", "image/jpeg", "image/webp"];
-    const MAX_BYTES = 10 * 1024 * 1024;
     const NOTE = "";   /* which pictures and where they are kept is said once, at the top of the profile screen */
-    let map = {};
-    try { map = JSON.parse(localStorage.getItem(KEY) || "{}") || {}; } catch (e) { map = {}; }
-    for (const k of Object.keys(map)) if (map[k] && map[k].kind === "fig" && map[k].fig === "dots") map[k].fig = "diamond";   /* the pattern once called dots became diamond */
-    const valid = v => !!v && ((v.kind === "fig" && FIGS.includes(v.fig))
-      || (v.kind === "img" && typeof v.src === "string" && /^data:image\/(png|jpeg|webp);base64,/.test(v.src)));
-    const get = agent => valid(map[agent]) ? map[agent] : { kind: "auto" };
-    const parse = (v, agent) => v === "auto" ? { kind: "auto" } : v && v.startsWith("fig:") && FIGS.includes(v.slice(4)) ? { kind: "fig", fig: v.slice(4) } : get(agent);
-    const version = icon => icon.kind === "auto" ? "a" : icon.kind === "fig" ? "f" + icon.fig : "i" + icon.src.length + icon.src.slice(-24);
+    const get = getIcon;
+    const parse = (v, agent) => choiceIcon(v || "", getIcon(agent));
+    const version = iconVersion;
+    const image = iconImage;
     const escH = t => String(t).replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", "\"": "&quot;", "'": "&#39;" }[c]));
-
-    const imgs = new Map();
-    function image(src) {
-      let e = imgs.get(src);
-      if (!e) {
-        e = { img: new Image(), ready: false };
-        e.img.onload = () => { e.ready = true; emit(null); };
-        e.img.src = src; imgs.set(src, e);
-      }
-      return e.ready ? e.img : null;
-    }
-
-    /* the inside of a mark: clip to the circle already on the path, then the picture or the pattern */
-    function paintInside(x, R, agent, ink, icon) {
-      icon = icon || get(agent);
-      x.save(); x.clip();
-      if (icon.kind === "img") {
-        const img = image(icon.src);
-        if (img) x.drawImage(img, -R, -R, 2 * R, 2 * R);
-        x.restore();
-        return;
-      }
-      const fig = icon.kind === "fig" ? icon.fig : FIGS[Math.floor(mix01(`${agent}:k`) * FIGS.length)];
-      x.rotate(mix01(`${agent}:r`) * Math.PI);
-      x.fillStyle = ink; x.strokeStyle = ink;
-      if (fig === "stripes") {
-        x.lineWidth = R * 0.32;
-        for (const t of [-1, 0, 1]) { x.beginPath(); x.moveTo(-2 * R, t * R * 0.66); x.lineTo(2 * R, t * R * 0.66); x.stroke(); }
-      } else if (fig === "crescent") {
-        x.beginPath(); x.arc(R * 0.45, 0, R * 0.95, 0, Math.PI * 2); x.fill();
-      } else if (fig === "ring") {
-        x.lineWidth = R * 0.28; x.beginPath(); x.arc(0, 0, R * 0.55, 0, Math.PI * 2); x.stroke();
-      } else if (fig === "diamond") {
-        const a = R * 0.58;
-        x.beginPath(); x.moveTo(0, -a); x.lineTo(a, 0); x.lineTo(0, a); x.lineTo(-a, 0); x.closePath(); x.fill();
-      } else {
-        x.fillRect(0, -R, R, R); x.fillRect(-R, 0, R, R);
-      }
-      x.restore();
-    }
+    const paintInside = (x, R, agent, ink, icon) => paintIcon(x, R, agent, ink, icon || getIcon(agent));
 
     /* marks in the page (<i class="agm" data-ag data-px [data-icon]>): the same colours as the agent's point on the graph
        (the pane's agent grey, or the agent's own colours when the graph colours by agent) */
@@ -2056,49 +2008,7 @@
       return `${label ? `<div class="ag-lb">アイコン</div>` : ""}<div class="ag-pick" role="group" aria-label="アイコン" data-ag="${escH(agent)}">${pickerInner(agent)}</div>`
         + `<p class="ag-note" role="status" data-ag="${escH(agent)}">${NOTE}</p>`;
     }
-    function syncPickers(agent) {
-      document.querySelectorAll(".ag-pick").forEach(p => { if (p.dataset.ag === agent) p.innerHTML = pickerInner(agent); });
-    }
-    function say(agent, msg) {
-      document.querySelectorAll(".ag-note").forEach(n => {
-        if (n.dataset.ag !== agent) return;
-        n.textContent = msg || NOTE; n.classList.toggle("err", !!msg);
-      });
-    }
-
-    function emit(agent) {
-      if (agent) syncPickers(agent);
-      paintAll(false);
-      document.dispatchEvent(new CustomEvent("cpp-icons", { detail: agent }));
-    }
-    function set(agent, icon) {
-      if (!icon || icon.kind === "auto") delete map[agent]; else map[agent] = icon;
-      try { localStorage.setItem(KEY, JSON.stringify(map)); } catch (e) { /* storage full: kept for this visit only */ }
-      say(agent, "");
-      emit(agent);
-    }
-
-    function fromFile(f) {
-      if (!TYPES.includes(f.type)) return Promise.reject(new Error("type"));
-      if (f.size > MAX_BYTES) return Promise.reject(new Error("size"));
-      return new Promise((res, rej) => {
-        const url = URL.createObjectURL(f), img = new Image();
-        img.onload = () => {
-          try {
-            const S = 128, c = document.createElement("canvas");
-            c.width = c.height = S;
-            const x = c.getContext("2d");
-            const side = Math.min(img.naturalWidth, img.naturalHeight);
-            x.imageSmoothingQuality = "high";
-            x.drawImage(img, (img.naturalWidth - side) / 2, (img.naturalHeight - side) / 2, side, side, 0, 0, S, S);
-            res(c.toDataURL("image/png"));
-          } catch (e) { rej(new Error("read")); } finally { URL.revokeObjectURL(url); }
-        };
-        img.onerror = () => { URL.revokeObjectURL(url); rej(new Error("read")); };
-        img.src = url;
-      });
-    }
-    return { FIGS, get, set, image, version, paintInside, paintAll, pickerHtml };
+    return { FIGS, get, image, version, paintInside, paintAll, pickerHtml };
   })();
 
 /** Draw the graph of `network` (the shape /api/v1/graph answers) in `pane`, with each memory's text and recall
