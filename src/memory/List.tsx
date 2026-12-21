@@ -1,17 +1,29 @@
 // The memory list: every memory, newest first, as the design prototype lists them.
+// While a search is applied it lists the search's results instead, best first.
 import { AgentMark } from "../agentMark";
 import type { MemoryRow } from "../api";
 import { fmt, whenStored } from "../format";
+import { SearchHead } from "../search/SearchHead";
+import { useHitScroll } from "../search/useHitScroll";
+import type { ListSearch } from "../search/useSearch";
 import { Unavailable } from "./Unavailable";
 import { usePaged } from "./usePaged";
 import "./rows.css";
 
-export function List() {
+export function List({
+  search = null,
+}: {
+  search?: ListSearch<MemoryRow> | null;
+}) {
   const { shown, retry, last } = usePaged<MemoryRow>("memories");
+  const box = useHitScroll("rl", search?.hit);
+  const ranked = search?.ranked;
+  if (ranked && "error" in ranked)
+    return <Unavailable error={ranked.error} onRetry={() => search?.retry()} />;
   if (shown.state === "loading") return <main />;
   if (shown.state === "failed")
     return <Unavailable error={shown.error} onRetry={retry} />;
-  const rows = shown.rows;
+  const rows = ranked ? ranked.rows : shown.rows;
   return (
     <main>
       <div>
@@ -20,14 +32,21 @@ export function List() {
           <span data-b="n">{fmt(shown.total)}</span>件
         </p>
       </div>
-      <div className="box" id="ml">
+      {ranked && search && (
+        <SearchHead
+          query={ranked.query}
+          n={rows.length}
+          onClear={search.clear}
+        />
+      )}
+      <div className="box" id="ml" ref={box}>
         {rows.length ? (
           rows.map((r, i) => (
             <div
-              className="lr"
+              className={search?.hit?.id === r.id ? "lr hit" : "lr"}
               data-k={`rl-${r.id}`}
               key={r.id}
-              ref={i === rows.length - 1 ? last : undefined}
+              ref={!search && i === rows.length - 1 ? last : undefined}
             >
               <div className="tx">{r.snippet}</div>
               <div className="mt">
@@ -41,7 +60,9 @@ export function List() {
             </div>
           ))
         ) : (
-          <div className="lr none">記憶はまだありません。</div>
+          <div className="lr none">
+            {search ? "一致する記憶はありません。" : "記憶はまだありません。"}
+          </div>
         )}
       </div>
     </main>

@@ -100,3 +100,20 @@ export const ListIcon = ({ children }: { children: ReactNode }) => (
     {children}
   </svg>
 );
+
+// The search bar's button that applies the query.
+export const ReturnIcon = () => (
+  <svg
+    aria-hidden="true"
+    width="16"
+    height="16"
+    viewBox="0 0 20 20"
+    {...line}
+    strokeWidth="1.8"
+    strokeLinecap="round"
+    strokeLinejoin="round"
+  >
+    <path d="M15.5 4.5v5a2 2 0 0 1-2 2H5" />
+    <path d="M8.5 8 5 11.5 8.5 15" />
+  </svg>
+);

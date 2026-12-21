@@ -5,8 +5,9 @@
 // at the values the design settled on (the agent mark a4 with the plain-text roster, the readout M1s, the position
 // cross a); the stylesheet is src/graph/graph.css; the layout is kept per store; the 1,000 cap takes the
 // defaults until the settings screen sets it; the agent card's profile link calls back into the app; the agents'
-// marks come from the app's one store of marks (src/agentIconStore.ts), which the profile screen changes; and the
-// listeners and observers it adds outside its pane are removed when the graph goes.
+// marks come from the app's one store of marks (src/agentIconStore.ts), which the profile screen changes; the
+// listeners and observers it adds outside its pane are removed when the graph goes; and the search lights the
+// hits the app ranks (the prototype's stand-in scorer is gone).
 import { FIG_NAMES, FIGS, choiceIcon, iconVersion } from "../agentIcons";
 import { getIcon, iconImage, paintIcon } from "../agentIconStore";
 
@@ -1916,7 +1917,7 @@ import { getIcon, iconImage, paintIcon } from "../agentIconStore";
       const onByAgent = e => core.setByAgent(e.target.checked);
       byAgentInp.addEventListener("change", onByAgent);
 
-      pane._core = core;   /* for the search, once it is ported */
+      pane._core = core;   /* read by the search below */
       return {
         destroy() {
           gear.removeEventListener("click", onGear);
@@ -2011,7 +2012,7 @@ import { getIcon, iconImage, paintIcon } from "../agentIconStore";
   })();
 
 /** Draw the graph of `network` (the shape /api/v1/graph answers) in `pane`, with each memory's text and recall
- * count from `memory` ({[id]: {content, recall_count}}). Returns {destroy}. */
+ * count from `memory` ({[id]: {content, recall_count}}). Returns {search, pick, destroy}. */
 export function mountGraph(pane, network, memory, opts = {}) {
   const cap = opts.cap || GRAPH_CAP;
   const mems = network.nodes.filter(n => n.kind === "memory");
@@ -2024,5 +2025,32 @@ export function mountGraph(pane, network, memory, opts = {}) {
   const marks = new MutationObserver(() => cppIcons.paintAll(false));
   marks.observe(pane, { childList: true, subtree: true, attributes: true, attributeFilter: ["data-theme", "data-byagent"] });
   cppIcons.paintAll(false);
-  return { destroy() { marks.disconnect(); mounted.destroy(); } };
+  /* the search, as the prototype's: its hits light up (the rest is dimmed, as when a point is pointed at) and the
+     view moves to them. The ranking comes from the app, as memory ids, best first; the stand-in scorer is gone */
+  const core = pane._core, chip = pane.querySelector(".gs-chip"), clear = chip.querySelector("button");
+  const RM = matchMedia("(prefers-reduced-motion: reduce)");
+  const byMem = new Map(core.nodes.filter(n => n.kind === "memory").map(n => [n.mem, n]));
+  const onClear = () => { if (opts.onClear) opts.onClear(); };
+  clear.addEventListener("click", onClear);
+  function search(ids, q) {
+    q = (q || "").trim();
+    if (!q) { core.search = null; chip.hidden = true; core.redraw(); return; }
+    const hits = ids.map(id => byMem.get(id)).filter(Boolean).slice(0, 30);
+    core.search = new Set(hits.map(n => n.id)); core.sel = null; core.hover = null;
+    chip.hidden = false; chip.firstElementChild.textContent = `「${q}」の想起の結果 ${hits.length}件`;
+    if (hits.length) {
+      let x0 = 1e9, y0 = 1e9, x1 = -1e9, y1 = -1e9;
+      for (const n of hits) { x0 = Math.min(x0, n.x); y0 = Math.min(y0, n.y); x1 = Math.max(x1, n.x); y1 = Math.max(y1, n.y); }
+      const W = core.W - 260, H = core.H - 160, k = Math.min(2.2, Math.max(0.02, Math.min(W / (x1 - x0 + 80), H / (y1 - y0 + 80))));
+      const tx = 40 + W / 2 - (x0 + x1) / 2 * k, ty = 80 + H / 2 - (y0 + y1) / 2 * k, f = { ...core.view }, t0 = performance.now();
+      core.autoFit = false;
+      if (RM.matches) { Object.assign(core.view, { x: tx, y: ty, k }); core.redraw(); }
+      else { const go = now => { if (!core.alive) return; const u = Math.min(1, (now - t0) / 380), e = 1 - Math.pow(1 - u, 3);
+        core.view.k = f.k + (k - f.k) * e; core.view.x = f.x + (tx - f.x) * e; core.view.y = f.y + (ty - f.y) * e; core.redraw(); if (u < 1) requestAnimationFrame(go); };
+        requestAnimationFrame(go); }
+    }
+    core.redraw();
+  }
+  function pick(id) { const n = byMem.get(id); if (n) core.select(n); }
+  return { search, pick, destroy() { clear.removeEventListener("click", onClear); marks.disconnect(); mounted.destroy(); } };
 }

@@ -1,35 +1,53 @@
 // The episode list: the summaries of past conversations, the latest first, as
 // the design prototype lists them. The prototype also showed how many memories
 // each conversation left; the store does not link episodes to memories, so that
-// goes.
+// goes. While a search is applied it lists the search's results instead, best first.
 import { AgentMark } from "../agentMark";
 import type { EpisodeRow } from "../api";
 import { fmt, whenStored } from "../format";
+import { SearchHead } from "../search/SearchHead";
+import { useHitScroll } from "../search/useHitScroll";
+import type { ListSearch } from "../search/useSearch";
 import { episodeTime } from "./episode";
 import { Unavailable } from "./Unavailable";
 import { usePaged } from "./usePaged";
 import "./rows.css";
 
-export function Episodes() {
+export function Episodes({
+  search = null,
+}: {
+  search?: ListSearch<EpisodeRow> | null;
+}) {
   const { shown, retry, last } = usePaged<EpisodeRow>("episodes");
+  const box = useHitScroll("ep", search?.hit);
+  const ranked = search?.ranked;
+  if (ranked && "error" in ranked)
+    return <Unavailable error={ranked.error} onRetry={() => search?.retry()} />;
   if (shown.state === "loading") return <main />;
   if (shown.state === "failed")
     return <Unavailable error={shown.error} onRetry={retry} />;
-  const rows = shown.rows;
+  const rows = ranked ? ranked.rows : shown.rows;
   return (
     <main>
       <div>
         <h1>エピソード</h1>
         <p className="sub">{fmt(shown.total)}件</p>
       </div>
-      <div className="box" id="el">
+      {ranked && search && (
+        <SearchHead
+          query={ranked.query}
+          n={rows.length}
+          onClear={search.clear}
+        />
+      )}
+      <div className="box" id="el" ref={box}>
         {rows.length ? (
           rows.map((e, i) => (
             <div
-              className="lr"
+              className={search?.hit?.id === e.id ? "lr hit" : "lr"}
               data-k={`ep-${e.id}`}
               key={e.id}
-              ref={i === rows.length - 1 ? last : undefined}
+              ref={!search && i === rows.length - 1 ? last : undefined}
             >
               <div className="tx">{e.snippet}</div>
               <div className="mt">
@@ -42,7 +60,11 @@ export function Episodes() {
             </div>
           ))
         ) : (
-          <div className="lr none">エピソードはまだありません。</div>
+          <div className="lr none">
+            {search
+              ? "一致するエピソードはありません。"
+              : "エピソードはまだありません。"}
+          </div>
         )}
       </div>
     </main>
