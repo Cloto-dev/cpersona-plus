@@ -30,8 +30,9 @@ use crate::service::{self, Record};
 /// A store as the process screen lists it.
 #[derive(Debug, Serialize, PartialEq)]
 pub struct Store {
-    /// The database file, as its running service spells it, else as an AI app's
-    /// settings do.
+    /// The database file, as the first AI app's settings that name it spell it,
+    /// else as its running service does. It does not change when the service starts
+    /// or stops.
     pub path: String,
     /// The CPersona version its service runs; known only while it runs.
     pub version: Option<String>,
@@ -127,9 +128,10 @@ fn listed(stores: &[Store], path: &str) -> Option<usize> {
 
 /// The stores to list: those whose record's service answers, and those `configured`
 /// names (the stores the AI apps' settings have CPersona open), each once under the
-/// first spelling seen. `alive` tells whether a record's service runs now; it is
-/// asked once per record, all at once, as a service that does not answer takes
-/// seconds to give up on. `noted` only gives each listed store its last use.
+/// first spelling seen, the settings' before the records'. `alive` tells whether a
+/// record's service runs now; it is asked once per record, all at once, as a
+/// service that does not answer takes seconds to give up on. `noted` only gives
+/// each listed store its last use.
 pub fn gather(
     records: &[Record],
     noted: &[Noted],
@@ -150,6 +152,15 @@ pub fn gather(
         last_used: None,
     };
     let mut stores: Vec<Store> = Vec::new();
+    // The settings' spellings come first, so a store an AI app names keeps its path
+    // whether its service runs or not: a record holds the path made absolute and
+    // normal, which can be spelled another way, and the screen keeps a store chosen
+    // by its path.
+    for path in configured {
+        if listed(&stores, path).is_none() {
+            stores.push(unlisted(path));
+        }
+    }
     for (record, _) in records.iter().zip(&running).filter(|(_, runs)| **runs) {
         let Some(path) = record.store() else {
             continue;
@@ -164,11 +175,6 @@ pub fn gather(
             store.running = true;
             store.version = record.version().map(str::to_string);
             store.started_at = Some(record.started_at);
-        }
-    }
-    for path in configured {
-        if listed(&stores, path).is_none() {
-            stores.push(unlisted(path));
         }
     }
     for (record, _) in records.iter().zip(&running).filter(|(_, runs)| !**runs) {
@@ -397,8 +403,8 @@ mod tests {
         assert_eq!(
             brief(&f.gather(&[40007], &[&b, &a, &b])),
             [
-                ("a.db".into(), true, Some("2.7.0b1")),
-                ("b.db".into(), false, None)
+                ("b.db".into(), false, None),
+                ("a.db".into(), true, Some("2.7.0b1"))
             ]
         );
     }
@@ -412,9 +418,10 @@ mod tests {
         std::os::unix::fs::symlink(&real, &link).unwrap();
         f.note(serde_json::json!([{"path": link, "last_used": "2026-12-20T10:00:00+00:00"}]));
         f.record("kr", &real, 40008, 10.0, "2.7.0b1");
-        // Listed once, as its service spells it, with the time noted under the link.
+        // Listed once, as the settings spell it, running, with the time noted
+        // under the link.
         let stores = f.gather(&[40008], &[&link]);
-        assert_eq!(brief(&stores), [("real.db".into(), true, Some("2.7.0b1"))]);
+        assert_eq!(brief(&stores), [("link.db".into(), true, Some("2.7.0b1"))]);
         assert_eq!(
             stores[0].last_used.as_deref(),
             Some("2026-12-20T10:00:00+00:00")
@@ -455,7 +462,7 @@ mod tests {
         f.record("ku", &upper, 40010, 10.0, "2.7.0b1");
         assert_eq!(
             brief(&f.gather(&[40010], &[&lower])),
-            [("Case.db".into(), true, Some("2.7.0b1"))]
+            [("case.db".into(), true, Some("2.7.0b1"))]
         );
     }
 
@@ -469,6 +476,47 @@ mod tests {
         let stores = f.gather(&[40012], &[&a]);
         assert_eq!(brief(&stores), [("a.db".into(), true, Some("2.7.0b1"))]);
         assert_eq!(stores[0].started_at, Some(10.0));
+    }
+
+    #[test]
+    fn of_two_running_services_for_one_store_the_last_started_tells_its_state() {
+        let f = Fixture::new("two-running");
+        let a = f.store("a.db");
+        f.record("old", &a, 40014, 10.0, "2.7.0a2");
+        f.record("new", &a, 40015, 20.0, "2.7.0b1");
+        let mut records = service::records(&f.0.join("services"));
+        // Whichever order the records come in.
+        for _ in 0..2 {
+            let stores = gather(&records, &[], &[], |_| true);
+            assert_eq!(brief(&stores), [("a.db".into(), true, Some("2.7.0b1"))]);
+            assert_eq!(stores[0].started_at, Some(20.0));
+            records.reverse();
+        }
+    }
+
+    #[test]
+    fn a_configured_store_keeps_its_spelling_whether_its_service_runs_or_not() {
+        let f = Fixture::new("spelling");
+        let a = f.store("a.db");
+        // The settings spell the file another way than its service's record, which
+        // holds the path made absolute and normal.
+        let configured = f.0.join(".").join("a.db").to_string_lossy().into_owned();
+        assert_ne!(configured, a);
+        f.record("ka", &a, 40016, 10.0, "2.7.0b1");
+        let stopped = f.gather(&[], &[&configured]);
+        assert_eq!(stopped.len(), 1);
+        assert_eq!(
+            (stopped[0].path.as_str(), stopped[0].running),
+            (configured.as_str(), false)
+        );
+        // The screen keeps a store chosen by its path, so the path does not change
+        // when the service starts.
+        let running = f.gather(&[40016], &[&configured]);
+        assert_eq!(running.len(), 1);
+        assert_eq!(
+            (running[0].path.as_str(), running[0].running),
+            (configured.as_str(), true)
+        );
     }
 
     #[test]

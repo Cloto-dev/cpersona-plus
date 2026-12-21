@@ -138,7 +138,8 @@ impl Places {
 
 /// One MCP server entry, reduced to what tells which program it starts and
 /// which store it opens. Of its environment only CPersona's store path and
-/// whether it relays to a remote server are kept: other values can be tokens.
+/// whether it carries a remote server's address are kept: other values can be
+/// tokens.
 struct Entry {
     name: String,
     command: Option<String>,
@@ -291,11 +292,16 @@ fn runs_here(command: &str) -> bool {
 }
 
 /// The store an entry has CPersona open on this computer, when its settings tell
-/// it: a CPersona entry started here, not relaying to a remote server, whose
+/// it: a CPersona entry started here, with no remote server's address, whose
 /// CPERSONA_DB_PATH is an absolute path. CPersona opens that variable as written:
 /// it does not expand `~`, and a relative path (its default `data/cpersona.db`
 /// among them) is relative to the folder the AI app starts it in, which the
 /// settings do not tell. An empty value is not absolute either.
+///
+/// CPERSONA_REMOTE_URL is the setting of CPersona's relay to a remote server,
+/// which opens no store here. The `cpersona` command itself does not read it, but
+/// an entry that carries a remote address is still not taken to name a store on
+/// this computer, whichever program it starts.
 fn store_of<'e>(e: &'e Entry, launcher: Option<&Path>) -> Option<&'e str> {
     let kind = classify(e, launcher)?;
     let command = e.command.as_deref()?;
@@ -527,8 +533,10 @@ pub fn status(p: &Places) -> Vec<AppStatus> {
 }
 
 /// The stores the AI apps' MCP settings have CPersona open on this computer, each
-/// path once as written, in the order found: the apps in the screen's order, and
-/// Claude Code's user scope before each folder's local and project scopes. Only
+/// path once as written, in the order found: the apps in the screen's order,
+/// Claude Code's user scope before each folder's local and project scopes, and
+/// within a file the entries and Claude Code's folders in their names' order, not
+/// the file's, as a settings file is read without its order. Only
 /// these paths leave here. A settings file that is absent or cannot be read names
 /// no store.
 pub fn configured_stores(p: &Places) -> Vec<String> {
@@ -997,19 +1005,25 @@ mod tests {
         let launcher = h
             .root
             .join("home/Library/Application Support/app/start-memory");
-        h.write(
-            "home/.codex/config.toml",
-            &format!(
-                "[mcp_servers.cpersona]\ncommand = {:?}\n[mcp_servers.cpersona.env]\nCPERSONA_DB_PATH = {a:?}\n",
+        let settings = |more: &str| {
+            format!(
+                "[mcp_servers.cpersona]\ncommand = {:?}\n[mcp_servers.cpersona.env]\nCPERSONA_DB_PATH = {a:?}\n{more}",
                 launcher.to_str().unwrap()
-            ),
-        );
+            )
+        };
+        h.write("home/.codex/config.toml", &settings(""));
         let mut places = h.places();
         // Without a launcher, the entry is another install by its name, but its
         // command is not one that starts CPersona here.
         assert!(configured_stores(&places).is_empty());
-        places.launcher = Some(launcher);
-        assert_eq!(configured_stores(&places), [a]);
+        places.launcher = Some(launcher.clone());
+        assert_eq!(configured_stores(&places), [a.as_str()]);
+        // A remote server's address takes the launcher's entry out as well.
+        h.write(
+            "home/.codex/config.toml",
+            &settings("CPERSONA_REMOTE_URL = \"https://memory.example/mcp\"\n"),
+        );
+        assert!(configured_stores(&places).is_empty());
     }
 
     #[test]
@@ -1064,7 +1078,8 @@ mod tests {
         let mut places = h.places();
         places.protected = vec![project.root.join("Desktop")];
         let mut found = configured_stores(&places);
-        // The user scope comes first; the folders' order is the file's.
+        // The user scope comes first; the folders follow in their names' order,
+        // not the file's.
         assert_eq!(found.remove(0), user);
         found.sort();
         let mut expected = vec![local, shared, guarded_local];
@@ -1130,7 +1145,8 @@ mod tests {
                 "cpersona",
                 serde_json::json!({"command": "uvx", "args": ["cpersona"]}),
             ),
-            // It relays to a remote server, which opens its own store.
+            // It carries a remote server's address, which is not taken to name a
+            // store here even though this command does not read it.
             (
                 "cpersona",
                 uvx(
@@ -1189,7 +1205,15 @@ mod tests {
             "home/.cursor/mcp.json",
             &mcp(serde_json::json!({ "cpersona": entry(&b), "memory": entry(&a) })),
         );
-        assert_eq!(configured_stores(&h.places()), [a, b]);
+        assert_eq!(configured_stores(&h.places()), [a.clone(), b]);
+        // Spellings that differ only in case are two paths here: whether they name
+        // one file is the file system's to tell, and the process screen asks it.
+        let (upper, lower) = (db(&h, "Case.db"), db(&h, "case.db"));
+        h.write(
+            "home/.cursor/mcp.json",
+            &mcp(serde_json::json!({ "cpersona": entry(&upper), "memory": entry(&lower) })),
+        );
+        assert_eq!(configured_stores(&h.places()), [a, upper, lower]);
     }
 
     #[test]
