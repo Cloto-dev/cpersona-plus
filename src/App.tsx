@@ -22,6 +22,7 @@ import { List } from "./memory/List";
 import { Overview } from "./memory/Overview";
 import { Unavailable } from "./memory/Unavailable";
 import { overlaidTitleBar } from "./platform";
+import { Profiles } from "./profiles/Profiles";
 import {
   CONNECTION_FILTERS,
   MEMORY_SCREENS,
@@ -51,7 +52,8 @@ function sideCount(id: MemoryScreen, loaded: Loaded): React.ReactNode {
     id === "episodes"
       ? c.episodes
       : id === "profiles"
-        ? c.profiles
+        ? // the agents the profile screen lists, as its heading counts them
+          loaded.data.agents.length
         : id === "entities"
           ? c.entities
           : null;
@@ -64,6 +66,9 @@ export default function App() {
   const [section, setSection] = useState<SettingsSection>("general");
   const [connectionFilter, setConnectionFilter] = useState("all");
   const [loaded, setLoaded] = useState<Loaded>({ state: "loading" });
+  // The agent the graph view's card sends to the profile screen.
+  const [profileFocus, setProfileFocus] = useState<string | null>(null);
+  const takeProfileFocus = useCallback(() => setProfileFocus(null), []);
 
   const load = useCallback(() => {
     setLoaded({ state: "loading" });
@@ -98,7 +103,20 @@ export default function App() {
       return loaded.data.counts.memories ? (
         <Graph
           store={loaded.data.db}
-          onProfile={() => setMemoryScreen("profiles")}
+          onProfile={(agent) => {
+            setProfileFocus(agent);
+            setMemoryScreen("profiles");
+          }}
+        />
+      ) : (
+        <Empty onConnect={() => setView("conn")} />
+      );
+    if (memoryScreen === "profiles")
+      return loaded.data.counts.memories ? (
+        <Profiles
+          agents={loaded.data.agents}
+          focus={profileFocus}
+          onFocusTaken={takeProfileFocus}
         />
       ) : (
         <Empty onConnect={() => setView("conn")} />
