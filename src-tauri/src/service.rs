@@ -586,5 +586,24 @@ mod live {
                     .all(|r| r["snippet"].is_string() && r["id"].is_number())
             );
         }
+        // The graph view's network: one point per memory drawn, each in the memory list.
+        let graph = get(&record, "graph", &[]).unwrap();
+        assert_eq!(graph["total"], overview["counts"]["memories"]);
+        let nodes = graph["nodes"].as_array().unwrap();
+        let memories: Vec<&serde_json::Value> =
+            nodes.iter().filter(|n| n["kind"] == "memory").collect();
+        println!(
+            "graph: total {} shown {} points {} lines {}",
+            graph["total"],
+            graph["shown"],
+            nodes.len(),
+            graph["links"].as_array().unwrap().len()
+        );
+        assert_eq!(graph["shown"].as_u64(), Some(memories.len() as u64));
+        assert!(
+            memories
+                .iter()
+                .all(|n| n["mem"].is_number() && n["agent"].is_string())
+        );
     }
 }
