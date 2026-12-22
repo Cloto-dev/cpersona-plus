@@ -89,6 +89,8 @@ pub enum Reason {
     Unversioned,
     /// Only a folder's own settings start the other install.
     FolderOnly,
+    /// The entry of the other install says that it is turned off.
+    TurnedOff,
 }
 
 /// Why a change did not happen, as the screens get it.
@@ -112,8 +114,8 @@ pub struct Row {
     /// Only `unsupported` can stand beside an entry of ours, which then cannot be
     /// removed here either.
     pub blocked: Option<Reason>,
-    /// Where `blocked` is `other_install`: why the entry of that install may not be
-    /// switched to CPersona+'s CPersona; None when it may.
+    /// Where an entry of another install keeps CPersona+'s from being added, or is there
+    /// beside it: why that one may not be switched to CPersona+'s CPersona; None when it may.
     pub switch_blocked: Option<Reason>,
     /// Whether the entry of ours is one that was switched, and can be put back.
     pub undo: Option<Undo>,
@@ -166,12 +168,10 @@ impl Connector<'_> {
 
     fn row(&self, app: &App, all: &[App]) -> Row {
         let mut lenders = self.lenders(app, all);
-        let blocked = self.blocked(app, all);
-        let switchable = (blocked == Some(Reason::OtherInstall)).then(|| self.switchable(app, all));
         Row {
             app: app.status(self.launcher()),
-            blocked,
-            switch_blocked: switchable.and_then(Result::err),
+            blocked: self.blocked(app, all),
+            switch_blocked: self.switching(app, all).and_then(Result::err),
             undo: self.undoable(app),
             through: lenders.find(|lender| lender.ours).map(|lender| lender.id),
         }

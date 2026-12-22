@@ -208,6 +208,8 @@ struct Entry {
     /// The names of what else it holds: its members other than those above (a time
     /// limit, for one), and its environment variables whose value is not text.
     more: Vec<String>,
+    /// It says that the AI app is not to start it.
+    off: bool,
 }
 
 impl Entry {
@@ -443,6 +445,9 @@ fn entries_of_json(servers: Option<&Json>) -> Vec<Entry> {
                     .chain(members)
                     .cloned()
                     .collect(),
+                // Codex and Grok Build say it in one way, Antigravity in the other.
+                off: v.get("enabled") == Some(&Json::Bool(false))
+                    || v.get("disabled") == Some(&Json::Bool(true)),
             }
         })
         .collect()

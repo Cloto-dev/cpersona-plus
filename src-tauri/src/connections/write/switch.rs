@@ -12,6 +12,7 @@
 //! | The entry, or its store | What comes of it |
 //! | --- | --- |
 //! | It is for a server reached over a network, or CPersona's relay to one | [`Reason::Remote`] |
+//! | It says that it is turned off, so that the AI app would not start CPersona+'s either | [`Reason::TurnedOff`] |
 //! | It does not tell the store, how CPersona is started, or all the settings (ssh, docker, a script, a path relative to a folder, a file of settings) | [`Reason::NotTold`] |
 //! | Another entry of the store does not tell the last two, or a settings file that names a store cannot be read | [`Reason::NotTold`] |
 //! | Another entry of the store names a newer version, or the store's service is newer | [`Reason::Newer`] |
@@ -19,7 +20,7 @@
 //! | CPersona+ is not set up yet | [`Reason::NotSetUp`] |
 //! | The version it starts is newer than CPersona+'s | [`Reason::Newer`] |
 //! | The version it starts cannot be told | [`Reason::Unversioned`] |
-//! | No other client uses the store, or all give the same settings | offered |
+//! | No other client uses the store, or all give the same settings | offered; the plan names the AI apps that stay on another install |
 //! | Only a folder's own settings hold it | [`Reason::FolderOnly`] |
 //! | The settings file cannot be read | [`Reason::Unreadable`], as for connecting |
 //!
@@ -97,6 +98,9 @@ pub struct Plan {
     pub store: String,
     /// The names of everything else it holds, which stays.
     pub keeps: Vec<String>,
+    /// The AI apps, by their ids, in whose settings another entry has another install open
+    /// that store, and goes on doing so. The two versions can read the store differently.
+    pub others: Vec<String>,
 }
 
 /// Whether an entry that was switched can be put back.
@@ -421,13 +425,23 @@ fn switched(file: &Path, text: &str, name: &str, launcher: &Path) -> Result<Stri
 }
 
 impl Connector<'_> {
-    /// The entry of another install in the app's own settings that can be switched, the
-    /// first where there are more; else why the first cannot.
-    pub(super) fn switchable<'e>(
+    /// [`Self::switchable`], where an entry of another install keeps CPersona+'s from being
+    /// added or is there beside it; None where a switch is not what the app's row is about.
+    pub(super) fn switching<'e>(
         &self,
         app: &'e App,
         all: &[App],
-    ) -> Result<(&'e Entry, Install), Reason> {
+    ) -> Option<Result<(&'e Entry, Install), Reason>> {
+        let there = match self.blocked(app, all) {
+            Some(reason) => reason == Reason::OtherInstall,
+            None => app.status(self.launcher()).other,
+        };
+        there.then(|| self.switchable(app, all))
+    }
+
+    /// The entry of another install in the app's own settings that can be switched, the
+    /// first where there are more; else why the first cannot.
+    fn switchable<'e>(&self, app: &'e App, all: &[App]) -> Result<(&'e Entry, Install), Reason> {
         let entries = app.own_entries().ok_or(Reason::Unreadable)?;
         let mut why = None;
         for e in entries {
@@ -452,6 +466,9 @@ impl Connector<'_> {
         let remote = e.var(REMOTE_URL).is_some_and(|url| !url.is_empty());
         if e.command.is_none() || starts_relay(e) || remote {
             return Err(Reason::Remote);
+        }
+        if e.off {
+            return Err(Reason::TurnedOff);
         }
         let home = &self.places.home;
         let told = store_of(e, self.launcher()).zip(install(e));
@@ -479,14 +496,28 @@ impl Connector<'_> {
         }
     }
 
-    /// [`Self::switchable`], where the app's row offers a switch at all.
+    /// What the app's row offers to switch, else why it offers nothing.
     fn offered<'e>(&self, app: &'e App, all: &[App]) -> Result<(&'e Entry, Install), Reason> {
-        match self.blocked(app, all) {
-            Some(Reason::OtherInstall) => self.switchable(app, all),
-            Some(reason) => Err(reason),
-            // No other install is there any more.
-            None => Err(Reason::Changed),
-        }
+        self.switching(app, all).unwrap_or_else(|| {
+            // Without a reason, no other install is there any more.
+            Err(self.blocked(app, all).unwrap_or(Reason::Changed))
+        })
+    }
+
+    /// The apps in whose settings an entry besides `e` has another install open the store.
+    fn others_on(&self, store: &str, e: &Entry, all: &[App]) -> Vec<String> {
+        let stays = |other: &Entry| {
+            let ours = classify(other, self.launcher()) == Some(Kind::Ours);
+            !std::ptr::eq(other, e) && !other.off && !ours
+        };
+        let one = |app: &&App| {
+            self.entries_of(store, std::slice::from_ref(*app))
+                .any(stays)
+        };
+        all.iter()
+            .filter(one)
+            .map(|app| app.id.to_owned())
+            .collect()
     }
 
     /// What switching the app's entry does. Changes nothing, and asks the other install
@@ -516,12 +547,14 @@ impl Connector<'_> {
         }
         let names = entry.env.iter().map(|(name, _)| name);
         let names = names.filter(|name| *name != DB_PATH).chain(&entry.more);
+        let store = entry.var(DB_PATH).unwrap_or_default();
         let plan = Plan {
             entry: entry.name.clone(),
             starts: install.starts,
             from,
             to: self.version.to_owned(),
-            store: entry.var(DB_PATH).unwrap_or_default().to_owned(),
+            others: self.others_on(store, now, &all),
+            store: store.to_owned(),
             keeps: names.cloned().collect(),
         };
         Ok((plan, entry))
@@ -624,13 +657,13 @@ impl Connector<'_> {
     /// The app's settings file as it was before an entry of ours was switched, and as the
     /// switch left it; None when no entry of ours is known to have been switched. The
     /// copies tell: in the newest that does not hold the entry as ours, it is of another
-    /// install.
+    /// install. Of several, it is the switch that left the file as it is now, if one did.
     fn switched_from(&self, app: &App) -> Option<(String, String)> {
         let launcher = self.launcher()?;
         let is = |e: &Entry, kind| classify(e, Some(launcher)) == Some(kind);
         let own = app.own_entries()?.iter();
-        let mut own = own.filter(|e| is(e, Kind::Ours));
-        own.find_map(|ours| {
+        let own = own.filter(|e| is(e, Kind::Ours));
+        let switch = |ours: &Entry| {
             let copies = self.copies_of(app).ok()?;
             let texts = copies.iter().rev().filter_map(|(_, copy)| {
                 let text = fs::read_to_string(copy).ok()?;
@@ -645,7 +678,12 @@ impl Connector<'_> {
             }
             let after = switched(&app.file, &text, &ours.name, launcher).ok()?;
             Some((text, after))
-        })
+        };
+        let mut switches: Vec<_> = own.filter_map(switch).collect();
+        let now = fs::read_to_string(&app.file).ok();
+        let left = |(_, after): &(String, String)| Some(after) == now.as_ref();
+        let last = switches.iter().position(left).unwrap_or_default();
+        (last < switches.len()).then(|| switches.swap_remove(last))
     }
 
     /// Whether an entry of ours was switched, and can be put back.

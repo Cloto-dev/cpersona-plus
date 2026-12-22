@@ -144,6 +144,7 @@ fn a_switch_changes_what_one_entry_starts_and_no_other_byte() {
             to: OURS.into(),
             store: d.store.clone(),
             keeps: plan.keeps.clone(),
+            others: Vec::new(),
         };
         assert_eq!(plan, wanted, "{id}");
         assert_eq!(d.now(id), before, "{id}: a plan changes nothing");
@@ -287,6 +288,7 @@ fn stays(d: &Desk, id: &str, reason: Reason) {
         to: OURS.into(),
         store: d.store.clone(),
         keeps: Vec::new(),
+        others: Vec::new(),
     };
     assert_eq!(d.agree(id, &plan), Err(reason), "{id}");
     assert_eq!(fs::read(d.file(id)).ok(), before, "{id}");
@@ -335,6 +337,8 @@ fn an_entry_that_is_not_this_computers_or_does_not_tell_all_is_not_switched() {
             (env("CPERSONA_ACL_FILE", "acl.json"), Reason::NotTold),
             (with("envFile", ".env".into()), Reason::NotTold),
             (env("UV_ENV_FILE", ".env"), Reason::NotTold),
+            (with("enabled", false.into()), Reason::TurnedOff),
+            (with("disabled", true.into()), Reason::TurnedOff),
             (
                 with("env_vars", vec!["EMBEDDING_API_KEY"].into()),
                 Reason::NotTold,
@@ -353,6 +357,8 @@ fn an_entry_that_is_not_this_computers_or_does_not_tell_all_is_not_switched() {
             env("CPERSONA_ACL_FILE", ""),
             env("NOT_CPERSONAS_FILE", "relative.json"),
             with("startup_timeout_sec", 5.into()),
+            with("enabled", true.into()),
+            with("disabled", false.into()),
             env("UV_ENV_FILE", ""),
         ] {
             let _ = fs::remove_file(d.file(id));
@@ -1139,6 +1145,51 @@ fn a_switch_worked_only_when_the_settings_say_so() {
 }
 
 #[test]
+fn a_plan_names_the_apps_that_stay_on_another_install() {
+    for id in ALL {
+        let d = desk(&format!("others-{id}"));
+        let entry = |args: &str, store: &str| {
+            let mut entry = uvx(serde_json::json!({DB_PATH: store}));
+            entry["args"] = vec![args].into();
+            entry
+        };
+        let mine = entry("cpersona", &d.store);
+        d.settings(id, serde_json::json!({"memory": mine}));
+        let others = || d.plan(id).unwrap().others;
+        assert!(
+            others().is_empty(),
+            "{id}: the entry itself is none of them"
+        );
+
+        let other = beside(id);
+        let theirs = |entry: Json| d.settings(other, serde_json::json!({"memory": entry}));
+        theirs(entry("cpersona==2.6.9", &d.store));
+        assert_eq!(others(), [other], "{id}");
+        // One such entry more in the app's own settings, which is another entry still.
+        d.settings(id, serde_json::json!({"notes": mine}));
+        let mut both = [id, other];
+        both.sort_by_key(|id| ALL.iter().position(|a| a == id));
+        assert_eq!(others(), both, "{id}");
+        with_servers(&d.file(id), |all| _ = all.remove("notes"));
+
+        // It goes on starting nothing, or CPersona+'s, or opens another store.
+        let mut off = entry("cpersona", &d.store);
+        off["enabled"] = false.into();
+        for entry in [off, d.ours(), entry("cpersona", "/another.db")] {
+            theirs(entry.clone());
+            assert!(others().is_empty(), "{id}: {entry}");
+        }
+
+        // The user agreed to what was shown: one that came since is shown first.
+        let plan = d.plan(id).unwrap();
+        theirs(entry("cpersona", &d.store));
+        assert_eq!(d.agree(id, &plan), Err(Reason::Changed), "{id}");
+        assert!(d.switch(id).unwrap().app.ours, "{id}");
+        assert_eq!(d.servers(other)["memory"], entry("cpersona", &d.store));
+    }
+}
+
+#[test]
 fn without_a_copy_nothing_is_switched() {
     for id in ALL {
         let d = desk(&format!("no-copy-{id}"));
@@ -1164,9 +1215,29 @@ fn of_several_entries_the_first_that_can_be_is_switched() {
         assert!(row.app.ours && row.app.other, "{id}");
         assert_eq!(d.servers(id)[NAME], url, "{id}");
         assert_eq!(d.servers(id)["other"], entry, "{id}");
-        // CPersona+'s CPersona is there now, so no more is offered.
+        // The other one is offered beside CPersona+'s, which stays connected.
         assert_eq!((row.blocked, row.switch_blocked), (None, None), "{id}");
-        assert_eq!(d.plan(id), Err(Reason::Changed), "{id}");
+        let one = d.now(id);
+        assert_eq!(d.plan(id).unwrap().entry, "other", "{id}");
+        let row = d.switch(id).unwrap();
+        assert_eq!(row.undo, Some(Undo::Ready), "{id}");
+        assert_eq!(d.servers(id)["other"]["command"], d.launcher(), "{id}");
+        // What is left is a server's, and the row says so.
+        assert!(row.app.ours && row.app.other, "{id}");
+        assert_eq!(row.switch_blocked, Some(Reason::Remote), "{id}");
+        assert_eq!(d.plan(id), Err(Reason::Remote), "{id}");
+        // The switches are undone from the last to the first.
+        let row = d.undo(id).unwrap();
+        assert_eq!(d.now(id), one, "{id}");
+        assert_eq!(
+            (row.switch_blocked, row.undo),
+            (None, Some(Undo::Ready)),
+            "{id}"
+        );
+        let row = d.undo(id).unwrap();
+        assert_eq!(d.servers(id)["memory"], entry, "{id}");
+        assert!(!row.app.ours, "{id}");
+        assert_eq!(row.undo, None, "{id}");
         // None can be: the first says why.
         let d = desk(&format!("several-none-{id}"));
         d.settings(
@@ -1263,6 +1334,7 @@ fn a_plan_names_the_settings_and_holds_no_value() {
         (Reason::Newer, "newer"),
         (Reason::Unversioned, "unversioned"),
         (Reason::FolderOnly, "folder_only"),
+        (Reason::TurnedOff, "turned_off"),
     ];
     for (reason, word) in words {
         assert_eq!(serde_json::to_value(reason).unwrap(), word);
