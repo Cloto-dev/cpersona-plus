@@ -11,7 +11,7 @@
 //! The token stays in this process; the screens ask for a route and get JSON.
 
 use std::fs;
-use std::io::{Read, Write};
+use std::io::{self, Read, Write};
 use std::net::{Ipv4Addr, SocketAddr, TcpStream};
 use std::path::{Path, PathBuf};
 use std::thread;
@@ -210,9 +210,44 @@ fn parse_head(head: &[u8]) -> Result<Head, String> {
     Ok(out)
 }
 
+/// Why a connection to a recorded port was not proven.
+struct Unproven {
+    message: String,
+    /// Whether the connection was taken and the time for the answer ran out.
+    late: bool,
+}
+
+impl Unproven {
+    fn unanswered(what: &str, e: io::Error) -> Unproven {
+        Unproven {
+            message: format!("{what}: {e}"),
+            // A wait that ran out is the one or the other, by system.
+            late: matches!(
+                e.kind(),
+                io::ErrorKind::TimedOut | io::ErrorKind::WouldBlock
+            ),
+        }
+    }
+}
+
+impl From<String> for Unproven {
+    fn from(message: String) -> Unproven {
+        Unproven {
+            message,
+            late: false,
+        }
+    }
+}
+
+impl From<&str> for Unproven {
+    fn from(message: &str) -> Unproven {
+        message.to_owned().into()
+    }
+}
+
 /// Prove that what listens on `stream` holds `token`. Nothing but the question,
 /// which does not carry the token, is sent before the answer matches.
-fn prove(stream: &mut TcpStream, token: &str, port: u16) -> Result<(), String> {
+fn prove(stream: &mut TcpStream, token: &str, port: u16) -> Result<(), Unproven> {
     let mut nonce = [0u8; NONCE_BYTES];
     getrandom::fill(&mut nonce).map_err(|e| format!("no random nonce: {e}"))?;
     let mut question = format!(
@@ -223,7 +258,7 @@ fn prove(stream: &mut TcpStream, token: &str, port: u16) -> Result<(), String> {
     question.extend_from_slice(&nonce);
     stream
         .write_all(&question)
-        .map_err(|e| format!("the proof could not be sent: {e}"))?;
+        .map_err(|e| Unproven::unanswered("the proof could not be sent", e))?;
 
     // Read exactly to the end of the answer: the request is sent next on this
     // connection, and nothing else may be waiting on it.
@@ -239,7 +274,7 @@ fn prove(stream: &mut TcpStream, token: &str, port: u16) -> Result<(), String> {
         match stream.read(&mut byte) {
             Ok(0) => return Err("the connection closed before the proof was answered".into()),
             Ok(_) => buf.push(byte[0]),
-            Err(e) => return Err(format!("the proof was not answered: {e}")),
+            Err(e) => return Err(Unproven::unanswered("the proof was not answered", e)),
         }
     };
     let head = parse_head(&buf[..head_end])?;
@@ -253,9 +288,9 @@ fn prove(stream: &mut TcpStream, token: &str, port: u16) -> Result<(), String> {
     let mut body = vec![0u8; length];
     stream
         .read_exact(&mut body)
-        .map_err(|e| format!("the proof was not answered: {e}"))?;
+        .map_err(|e| Unproven::unanswered("the proof was not answered", e))?;
     if head.status != 200 {
-        return Err(format!("the proof was answered with HTTP {}", head.status));
+        return Err(format!("the proof was answered with HTTP {}", head.status).into());
     }
     if !same(&body, proof_answer(token, &nonce, port).as_bytes()) {
         return Err("the answer to the proof does not match the service's record".into());
@@ -307,8 +342,11 @@ fn valid_route(route: &str) -> bool {
 }
 
 /// A connection to the service `record` describes, proven to hold its token.
-fn proven(record: &Record) -> Result<TcpStream, String> {
+fn proven(record: &Record) -> Result<TcpStream, Unproven> {
     let address = SocketAddr::from((Ipv4Addr::LOCALHOST, record.port));
+    // One that cannot be made is not late, even when the time for it ran out: the system
+    // makes it for a busy service too, and Windows can take longer than this to refuse one to
+    // a port nothing listens on.
     let mut stream =
         TcpStream::connect_timeout(&address, CONNECT_TIMEOUT).map_err(|e| e.to_string())?;
     stream
@@ -325,8 +363,16 @@ fn proven(record: &Record) -> Result<TcpStream, String> {
 /// asked nothing more. The proof carries no token and the service does not count it
 /// as use, so asking does not keep an idle service from stopping, as a request with
 /// the token would.
+///
+/// One that takes the connection and is late with its answer runs too: it has much to do.
+/// Taken for one that has ended, it would be said to have stopped, and the embedding server
+/// would be stopped under its work. Another program that took the port of a service that has
+/// ended is told from it by its answer; one that says nothing at all is not.
 pub fn answers(record: &Record) -> bool {
-    proven(record).is_ok()
+    match proven(record) {
+        Ok(_) => true,
+        Err(why) => why.late,
+    }
 }
 
 /// GET `/api/v1/<route>` from the service `record` describes, on a proven connection.
@@ -351,7 +397,8 @@ pub fn post(
 /// Ask each of `asked`, services recorded in `dir`, to stop through its own stop route,
 /// and wait up to `wait` for those that took the request to end. A service removes its
 /// record as it ends, after its last answer; its port closes before that. Whether none of
-/// them answers any more: one still finishing after `wait` takes no new request.
+/// them runs any more, as `answers` tells it: one still finishing after `wait` takes no new
+/// request, and one too busy to take the request has not stopped.
 pub fn stop(dir: &Path, asked: &[Record], wait: Duration) -> bool {
     let deadline = Instant::now() + wait;
     let told: Vec<&Record> = asked
@@ -380,7 +427,7 @@ fn request(
             message: format!("not a route: {route:?}"),
         });
     }
-    let mut stream = proven(record).map_err(unreachable)?;
+    let mut stream = proven(record).map_err(|why| unreachable(why.message))?;
 
     let mut target = format!("/api/v1/{route}");
     if !query.is_empty() {
@@ -475,6 +522,9 @@ pub mod standin {
         After(Duration),
         /// Ends and leaves its record behind.
         Untidily,
+        /// Never hears of it: it takes a connection and answers nothing on it, not the
+        /// proof either, as one with too much to do.
+        Silent,
     }
 
     impl Standin {
@@ -496,11 +546,16 @@ pub mod standin {
                 let (asked, over, token) = (asked.clone(), over.clone(), token.clone());
                 thread::spawn(move || {
                     let mut stopping = false;
+                    let mut unanswered = Vec::new();
                     while !stopping && !over.load(Ordering::Relaxed) {
                         let Ok((mut s, _)) = listener.accept() else {
                             thread::sleep(Duration::from_millis(5));
                             continue;
                         };
+                        if stops == Stops::Silent {
+                            unanswered.push(s);
+                            continue;
+                        }
                         s.set_nonblocking(false).unwrap();
                         let line = answer(&mut s, &token, port, says, stops != Stops::Never);
                         stopping = stops != Stops::Never
@@ -767,6 +822,38 @@ mod tests {
         let port = listener.local_addr().unwrap().port();
         drop(listener);
         assert!(!answers(&record(port, "right")));
+    }
+
+    #[test]
+    fn a_service_too_busy_to_answer_in_time_runs_and_has_not_stopped() {
+        let service = Alone::new("silent", Stops::Silent);
+        assert!(answers(&service.1.record));
+        let started = Instant::now();
+        assert!(!service.stop(LONG));
+        // It did not take the request, so there is nothing to wait for.
+        assert!(started.elapsed() < LONG);
+    }
+
+    #[test]
+    fn a_program_that_ends_the_connection_instead_of_answering_is_no_service() {
+        let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+        let port = listener.local_addr().unwrap().port();
+        // Once it has read the question, or before: the system ends the two differently.
+        for read in [NONCE_BYTES, 0] {
+            std::thread::scope(|scope| {
+                scope.spawn(|| {
+                    let (mut s, _) = listener.accept().unwrap();
+                    let mut head = Vec::new();
+                    let mut b = [0u8; 1];
+                    while read > 0 && !head.ends_with(b"\r\n\r\n") {
+                        s.read_exact(&mut b).unwrap();
+                        head.push(b[0]);
+                    }
+                    s.read_exact(&mut vec![0u8; read]).unwrap();
+                });
+                assert!(!answers(&record(port, "right")), "{read}");
+            });
+        }
     }
 
     #[test]

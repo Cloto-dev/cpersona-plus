@@ -334,6 +334,7 @@ mod tests {
     use std::sync::mpsc;
 
     use super::*;
+    use crate::processes::State;
     use crate::service::standin::{Standin, Stops};
 
     const DOING: Stage = Stage::Doing;
@@ -621,6 +622,32 @@ mod tests {
         assert!(service::answers(&services[2].record));
         // One that runs no more is as the pause wants it.
         assert_eq!(pause(&home.0, "/a.db"), Ok(()));
+    }
+
+    #[test]
+    fn a_service_too_busy_to_answer_is_neither_paused_nor_left_without_its_embedding_server() {
+        let home = Folder::new("silent");
+        let _service = Standin::new(&service::service_dir(&home.0), "/a.db", "{}", Stops::Silent);
+        let server = Standin::new(
+            &processes::embedding_dir(&home.0),
+            "",
+            "{}",
+            Stops::After(Duration::ZERO),
+        );
+        // At once, as each waits for an answer until its time runs out.
+        std::thread::scope(|scope| {
+            scope.spawn(|| {
+                assert_eq!(pause_embedding(&home.0), Err(FAILED));
+                assert!(server.asked().is_empty(), "asked to stop");
+                assert!(service::answers(&server.record));
+            });
+            let acts = Acts::default();
+            acts.run("/a.db", Verb::Pause, || {}, || pause(&home.0, "/a.db"));
+            let stores = processes::look(&home.0, &acts, |_| Vec::new());
+            assert_eq!(stores.len(), 1);
+            assert_eq!(stores[0].state(), State::Running);
+            assert_eq!(stores[0].act, act(Verb::Pause, FAILED));
+        });
     }
 
     #[test]

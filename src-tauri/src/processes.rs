@@ -6,10 +6,11 @@
 //! The services folder holds a record for each service that runs, which a service
 //! removes when it ends; a record can also be left behind by a service that did not
 //! end cleanly. A store counts as running only when its record's service answers the
-//! proof, which carries no token and is not use: looking does not keep an idle
-//! service from stopping. A store an AI app's settings name is listed whether or not
-//! its service runs, as the app starts the service when it next uses memory, and
-//! even before its file exists, as the app creates it on first use.
+//! proof, or takes the question and is late with its answer, as a busy one is. The
+//! question carries no token and is not use: looking does not keep an idle service from
+//! stopping. A store an AI app's settings name is listed whether or not its service runs,
+//! as the app starts the service when it next uses memory, and even before its file
+//! exists, as the app creates it on first use.
 //!
 //! A store kept stopped has a hold beside the records (`<key>.hold`), written by
 //! `cpersona service hold` and removed by `cpersona service start`. Its service has no
