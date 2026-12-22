@@ -428,6 +428,89 @@ fn the_shipped_files_name_exact_versions_and_a_change_to_what_they_say_is_anothe
     );
 }
 
+/// Installed releases carry the fingerprint an earlier build of the app made, so
+/// the same files must give the same one in every build. The expected value was
+/// worked out apart from this code, from the form `canonical` describes. When this
+/// fails, the form has changed, and every user's next setup would download
+/// everything again: put the form back rather than change the value.
+#[test]
+fn the_same_files_have_the_same_fingerprint_in_every_build_of_the_app() {
+    const FINGERPRINT: &str = "b0b804225b4501a14d674177afec74172b0fac5beada29ba4bcf5712ea08b9d2";
+    let lock = "version = 1\n";
+    let first = r#"
+# Keys out of order, and each kind of value the form has.
+[project]
+version = "0"
+name = "sample"
+requires-python = "==3.13.1"
+dependencies = ["cpersona==1.2.3"]
+
+[tool.uv]
+package = false
+environments = [
+  "sys_platform == 'win32'",
+  "\"quoted\" \\ caf\u00E9\n",
+]
+constraint-dependencies = []
+concurrent = { downloads = 4 }
+
+[[tool.uv.index]]
+url = "https://example.com"
+"#;
+    // The same contents, spelled another way.
+    let second = r#"
+[tool.uv]
+index = [{ url = 'https://example.com' }]
+concurrent.downloads = 0x4
+constraint-dependencies = [ ]
+environments = ["sys_platform == 'win32'", '''"quoted" \ café
+''']
+package = false
+[project]
+dependencies = [ 'cpersona==1.2.3', ]  # exactly this one
+name = 'sample'
+requires-python = '==3.13.1'
+version = '0'
+"#;
+    for text in [first, second] {
+        assert_eq!(Wanted::parse(text, lock).unwrap().fingerprint, FINGERPRINT);
+    }
+}
+
+#[test]
+fn the_form_the_fingerprint_is_made_from_tells_any_two_contents_apart() {
+    let form = |text: &str| canonical(&toml::Value::Table(text.parse().unwrap()));
+    assert_eq!(
+        form("b = [1, true]\na = 'é'").unwrap(),
+        "t2:k1:as2:ék1:ba2:i1:1b4:true"
+    );
+    let different = [
+        "a = 1",
+        "a = '1'",
+        "a = true",
+        "a = 'true'",
+        "a = [1]",
+        "a = ['1']",
+        "a = [[1]]",
+        "a = ['x', 'y']",
+        "a = ['y', 'x']",
+        "a = ['xy']",
+        "a = ['xs1:y']",
+        "a = { x = 1 }",
+        "a = { y = 1 }",
+        "a = {}",
+        "a = []",
+        "b = 1",
+        "a = 1\nb = 1",
+    ];
+    let forms: BTreeSet<_> = different.iter().map(|text| form(text).unwrap()).collect();
+    assert_eq!(forms.len(), different.len(), "{forms:?}");
+    // A kind it has no form for is refused, not left out.
+    for text in ["a = 1.5", "a = 2026-01-02", "a = [{ b = 1.5 }]"] {
+        assert!(form(text).is_err(), "{text}");
+    }
+}
+
 #[test]
 fn versions_are_ordered_as_pep_440_orders_them() {
     let ascending = [

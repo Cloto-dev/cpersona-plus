@@ -92,8 +92,8 @@ impl Os {
 pub struct Wanted {
     pub cpersona: String,
     pub python: String,
-    /// SHA-256 of what the shipped `pyproject.toml` says (its parsed contents, so
-    /// a comment is not part of it) and of `uv.lock`. A release made from other
+    /// SHA-256 of what the shipped `pyproject.toml` says (see [`canonical`], so a
+    /// comment is not part of it) and of `uv.lock`. A release made from other
     /// files is another version, even with the same CPersona (a dependency's fix
     /// changes only the lock).
     pub fingerprint: String,
@@ -108,10 +108,11 @@ impl Wanted {
 
     /// The versions `pyproject` names exactly: `cpersona==X` and `requires-python = "==Y"`.
     pub fn parse(pyproject: &str, lock: &str) -> Result<Wanted, String> {
-        let table = pyproject
+        let said = pyproject
             .parse::<toml::Table>()
+            .map(toml::Value::Table)
             .map_err(|e| format!("pyproject.toml is not TOML: {e}"))?;
-        let project = table
+        let project = said
             .get("project")
             .and_then(toml::Value::as_table)
             .ok_or("pyproject.toml has no [project] table")?;
@@ -128,20 +129,54 @@ impl Wanted {
             .and_then(toml::Value::as_str)
             .and_then(|r| r.trim().strip_prefix("=="))
             .ok_or("pyproject.toml does not pin Python with ==")?;
-        // Written out again from what was read, so comments and spacing drop out:
-        // changing them must not make every user's setup download everything again.
-        let said = toml::to_string(&table)
-            .map_err(|e| format!("pyproject.toml cannot be written out again: {e}"))?;
         Ok(Wanted {
             cpersona: cpersona.trim().to_string(),
             python: python.trim().to_string(),
-            fingerprint: fingerprint(&said, lock),
+            fingerprint: fingerprint(&canonical(&said)?, lock),
         })
     }
 }
 
 fn hex(bytes: &[u8]) -> String {
     bytes.iter().map(|b| format!("{b:02x}")).collect()
+}
+
+/// What a TOML value says, in a form of this app's own: a letter for its kind,
+/// then either its length in bytes and its text, or the number of its parts and
+/// the parts, a table's sorted by key. How the file spells it (comments, spacing,
+/// quotes, the order of keys) is not part of it.
+///
+/// The fingerprint is made from it, so writing the same contents in another form
+/// would make every user's next setup download everything again. That is why it
+/// does not use the TOML library's writer or order of keys, which can change with
+/// the library's version and with the features other packages turn on. Floats and
+/// dates, which the file does not hold, are refused.
+fn canonical(value: &toml::Value) -> Result<String, String> {
+    let text = |kind: char, text: &str| format!("{kind}{}:{text}", text.len());
+    Ok(match value {
+        toml::Value::String(s) => text('s', s),
+        toml::Value::Integer(n) => text('i', &n.to_string()),
+        toml::Value::Boolean(b) => text('b', &b.to_string()),
+        toml::Value::Array(items) => {
+            let parts: String = items.iter().map(canonical).collect::<Result<_, _>>()?;
+            format!("a{}:{parts}", items.len())
+        }
+        toml::Value::Table(table) => {
+            let mut entries: Vec<_> = table.iter().collect();
+            entries.sort_by(|(a, _), (b, _)| a.cmp(b));
+            let parts: String = entries
+                .into_iter()
+                .map(|(key, value)| Ok(text('k', key) + &canonical(value)?))
+                .collect::<Result<_, String>>()?;
+            format!("t{}:{parts}", table.len())
+        }
+        toml::Value::Float(_) | toml::Value::Datetime(_) => {
+            return Err(format!(
+                "pyproject.toml holds a {}, which the fingerprint has no form for",
+                value.type_str()
+            ));
+        }
+    })
 }
 
 fn fingerprint(pyproject: &str, lock: &str) -> String {
