@@ -42,12 +42,12 @@ export function EmbeddingModel() {
     <>
       {status?.state === "unavailable" && (
         <p className="sub" style={{ margin: 0 }}>
-          インストールされているCPersonaは、埋め込みモデルの管理に対応していません。
+          現在のCPersonaは埋め込みモデルの管理機能に対応していません。
         </p>
       )}
       {status?.state === "not_set_up" && (
         <p className="sub" style={{ margin: 0 }}>
-          CPersonaのセットアップが完了していないため、埋め込みモデルを管理できません。
+          初回セットアップが完了していないため、埋め込みモデルを管理できません。
         </p>
       )}
       <div className="box kv" style={{ border: "1px solid var(--line)" }}>
@@ -152,7 +152,7 @@ function Running({ progress }: { progress: EmbeddingProgress }) {
         <div className="f1">
           <div>
             {progress.stage === "verify"
-              ? "ダウンロードしたモデルを検証しています"
+              ? "ファイルを照合中"
               : "埋め込みモデルをダウンロードしています"}
           </div>
           <div className="d">
@@ -196,7 +196,7 @@ function Consent(props: {
     <div className="box" ref={box} tabIndex={-1} style={{ outline: "none" }}>
       <div className="srow">
         <div className="f1">
-          <div>埋め込みモデルのダウンロード</div>
+          <div>埋め込みモデルをダウンロードしますか？</div>
           <div className="d said">{props.text}</div>
         </div>
         <button
@@ -248,7 +248,7 @@ function MissingVectors({ shown, home }: { shown: boolean; home: string }) {
       <span className="d">
         {counted.error?.kind === "unreachable"
           ? "CPersonaサービスに接続できません"
-          : "件数を読み込めませんでした"}
+          : "取得不可"}
       </span>
     );
   return (

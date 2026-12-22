@@ -47,7 +47,7 @@ describe("the model's state in words", () => {
     );
     // Since the app started only the sizes were compared, so no match is claimed.
     expect(text({})).toEqual({
-      text: "SHA-256未検証(ファイルサイズは一致)",
+      text: "サイズ一致・SHA-256未照合",
       warn: false,
     });
   });
@@ -61,18 +61,18 @@ describe("the model's state in words", () => {
     expect(seen[3].text).toBe("未ダウンロード");
     const [damaged, incomplete, outdated] = seen.map((s) => s.text);
     expect(damaged).toMatch(/^SHA-256不一致.*破損/);
-    expect(incomplete).toContain("不足しているファイル");
+    expect(incomplete).toContain("ファイル不足");
     expect(outdated).toContain("現在のCPersonaが使用するモデルと異なります");
   });
 
   it("says how much of a download that stopped is there", () => {
     const cut = { state: "absent", received: 120_900_000 } as const;
     expect(text({ ...cut, offer: OFFER }).text).toBe(
-      "ダウンロードが完了していません(120 / 590 MB)",
+      "ダウンロード中断(120 / 590 MB)",
     );
     const unknown = { ...OFFER, total: null };
     expect(text({ ...cut, offer: unknown }).text).toBe(
-      "ダウンロードが完了していません(120 MB)",
+      "ダウンロード中断(120 MB)",
     );
   });
 
@@ -125,12 +125,12 @@ describe("amounts", () => {
 describe("what is offered", () => {
   it("asks to agree to a host, a size and that it can continue", () => {
     expect(consentText(OFFER)).toBe(
-      "huggingface.coから約590MBをダウンロードします。中断した場合も、続きから再開できます。",
+      "huggingface.coから約590MBの埋め込みモデルをダウンロードします。途中で中断しても、続きから再開できます。",
     );
     // What the app cannot read, it does not make up: the user reads the sentence itself.
     for (const missing of [{ host: null }, { total: null }])
       expect(consentText({ ...OFFER, ...missing })).toBe(
-        "This fetches the embedding model bge-m3-int8. 中断した場合も、続きから再開できます。",
+        "This fetches the embedding model bge-m3-int8. 途中で中断しても、続きから再開できます。",
       );
   });
 
@@ -144,7 +144,7 @@ describe("what is offered", () => {
     expect(label({ state: "absent", received: 0 })).toBe("ダウンロード");
     expect(label({ state: "absent", received: 1 })).toBe("ダウンロードを再開");
     for (const state of ["outdated", "incomplete", "damaged"] as const)
-      expect(label({ state })).toBe("もう一度ダウンロード");
+      expect(label({ state })).toBe("再ダウンロード");
   });
 
   it("starts a download only when the open question is agreed to", () => {
@@ -183,14 +183,16 @@ describe("what is offered", () => {
     expect(known.map(failureText)).not.toContain(failureText("other"));
     expect(failureText("something new")).toBe(failureText("other"));
     // Each names its own cause, and what helps where something does.
-    expect(failureText("network")).toContain("ネットワーク接続を確認");
+    expect(failureText("network")).toContain("ネットワークの問題");
     expect(failureText("hash_mismatch")).toMatch(
-      /SHA-256が一致しなかった.*もう一度ダウンロード/,
+      /SHA-256が一致しなかった.*再度ダウンロード/,
     );
     expect(failureText("disk_full")).toContain("空き容量が不足");
     expect(failureText("permission")).toContain("書き込めない");
     // Any other failure names no cause, as it is not known.
-    expect(failureText("other")).toBe("ダウンロードできませんでした。");
+    expect(failureText("other")).toBe(
+      "エラーが発生したため、ダウンロードできませんでした。",
+    );
   });
 });
 

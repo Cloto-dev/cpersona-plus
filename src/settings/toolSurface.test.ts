@@ -53,16 +53,12 @@ describe("the store's tool list", () => {
   });
 
   it("says what decided it, and that nothing can be changed here when that was not the store", () => {
-    const fixed = /で指定されているため、ここでは変更できません。$/;
-    expect(decidedText("connection")).toMatch(/^接続の設定/);
+    const fixed = /で指定されているため、この画面では変更できません。$/;
     expect(decidedText("connection")).toMatch(fixed);
-    expect(decidedText("server")).toMatch(/^CPersonaサービスの設定/);
     expect(decidedText("server")).toMatch(fixed);
     // These follow the store's path.
-    expect(decidedText("store_choice")).toMatch(/^の設定です。/);
-    expect(decidedText("store_age")).toMatch(/^の初期設定です。/);
-    for (const by of ["store_choice", "store_age"] as const)
-      expect(decidedText(by)).toContain("AIアプリ側の設定");
+    expect(decidedText("store_choice")).toMatch(/^の設定として選択/);
+    expect(decidedText("store_age")).toMatch(/^では未設定のため、初期設定/);
   });
 });
 
@@ -103,26 +99,26 @@ describe("what the AI apps' instructions hold of the names the short list leaves
 
   it("claims only that a word is there, as a tool's name can be a word of its own", () => {
     const { title } = saidOf(apps(named("code", "recall"))) ?? {};
-    expect(title).toMatch(/ツールの名前と同じ語があります$/);
+    expect(title).toMatch(/ツール名と同じ語が見つかりました$/);
     expect(title).not.toMatch(/呼び出/);
   });
 
   it("is a file that could not be read, never taken for nothing found", () => {
     const alone = saidOf(apps({ id: "code", state: "nothing" }, unreadable));
-    expect(alone?.title).toMatch(/確認できない/);
+    expect(alone?.title).toMatch(/^読み取れない指示ファイル/);
     expect(alone?.warn).toBe(true);
     expect(alone?.apps).toEqual([{ name: "Codex", names: null }]);
     // Beside a name that was found, both are told.
     const both = saidOf(apps(named("code", "recall"), unreadable));
-    expect(both?.title).toMatch(/があります$/);
+    expect(both?.title).toMatch(/見つかりました$/);
     expect(both?.apps.map((app) => app.names)).toEqual([["recall"], null]);
   });
 
   it("names the apps that were looked at and says that projects' own files were not", () => {
     const about = saidOf(apps(named("code", "recall"), unreadable))?.about;
-    expect(about).toContain("Claude Code、Codexの、");
+    expect(about).toContain("Claude Code、Codexの");
     expect(about).toMatch(
-      /ほかのファイルに分けた指示と、プロジェクトごとの指示ファイルは対象外です。$/,
+      /プロジェクト別の指示ファイルと、指示ファイルから読み込まれる別のファイルは未確認です。$/,
     );
   });
 

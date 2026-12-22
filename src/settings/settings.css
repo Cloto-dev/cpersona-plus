@@ -95,6 +95,10 @@
 .srow .w {
   color: var(--warn);
 }
+/* The table's first line has no other above it, on the value's side as on the name's. */
+.box.kv > :nth-child(2) {
+  border-top: 0;
+}
 .kv .d.path {
   display: block;
 }

@@ -83,22 +83,21 @@ export function checkText(
     case "ready": {
       // CPersona calls a model ready by its files' sizes. They matched when it was
       // installed, but a file can have been damaged since.
-      if (s.verified_at === null)
-        return plain("SHA-256未検証(ファイルサイズは一致)");
+      if (s.verified_at === null) return plain("サイズ一致・SHA-256未照合");
       const at = new Date(s.verified_at * 1000);
       const day = ymd(at) === ymd(now) ? `今日${hm(at)}` : when(at);
       return plain(`SHA-256一致(${day})`);
     }
     case "damaged":
-      return problem("SHA-256不一致(ファイルが破損しています)");
+      return problem("SHA-256不一致(破損)");
     case "incomplete":
-      return problem("不足しているファイルがあります");
+      return problem("ファイル不足");
     case "outdated":
       return problem("現在のCPersonaが使用するモデルと異なります");
     default:
       return plain(
         s.received > 0
-          ? `ダウンロードが完了していません(${amountText(s.received, s.offer?.total ?? null)})`
+          ? `ダウンロード中断(${amountText(s.received, s.offer?.total ?? null)})`
           : "未ダウンロード",
       );
   }
@@ -111,7 +110,7 @@ export const canVerify = (s: EmbeddingStatus) =>
 /** The button that asks to download; null when there is nothing to offer. */
 export function downloadLabel(s: EmbeddingStatus): string | null {
   if (!s.offer) return null;
-  if (s.state !== "absent") return "もう一度ダウンロード";
+  if (s.state !== "absent") return "再ダウンロード";
   return s.received > 0 ? "ダウンロードを再開" : "ダウンロード";
 }
 
@@ -134,24 +133,24 @@ export function consentText(
 ): string {
   const what =
     offer.host !== null && offer.total !== null
-      ? `${offer.host}から${sizeText(offer.total)}をダウンロードします。`
+      ? `${offer.host}から${sizeText(offer.total)}の埋め込みモデルをダウンロードします。`
       : `${offer.statement} `;
-  return `${what}中断した場合も、続きから再開できます。`;
+  return `${what}途中で中断しても、続きから再開できます。`;
 }
 
 /** Why a download stopped, and what helps. */
 export function failureText(reason: string): string {
   switch (reason) {
     case "network":
-      return "ダウンロードが中断されました。ネットワーク接続を確認してください。ダウンロード済みの部分は保持されています。";
+      return "ネットワークの問題によりダウンロードが中断しました。ダウンロード済みのデータは保持されています。";
     case "hash_mismatch":
-      return "ダウンロードしたファイルのSHA-256が一致しなかったため、ファイルを削除しました。もう一度ダウンロードしてください。";
+      return "ダウンロードしたファイルのSHA-256が一致しなかったため、ファイルを削除しました。再度ダウンロードしてください。";
     case "disk_full":
       return "ディスクの空き容量が不足しているため、ダウンロードできませんでした。";
     case "permission":
       return "保存先に書き込めないため、ダウンロードできませんでした。";
     default:
-      return "ダウンロードできませんでした。";
+      return "エラーが発生したため、ダウンロードできませんでした。";
   }
 }
 

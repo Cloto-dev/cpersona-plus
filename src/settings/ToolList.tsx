@@ -130,15 +130,10 @@ export function ToolList() {
     <div className="box">
       <div className="srow">
         <div className="f1">
-          <div>短いツール一覧を使用する</div>
+          <div>ツールの一覧を短縮する</div>
           <div className="d">
-            AIアプリに表示するツールを、よく使用するものに絞ります。ほかのツールも引き続き使用できます。ツールの定義のサイズは、すべて表示する場合の約3分の1です。変更は次のセッションから反映されます。
+            AIアプリが最初に読み込むツールの説明の量が約3分の1になります。一覧にないツールもCPersonaの別の経路から使用できます。変更はAIアプリの次のセッションから反映されます。
           </div>
-          {inApp && mine && !short && (
-            <div className="d">
-              短い一覧に変更する前に、AIアプリの指示ファイル(CLAUDE.md、AGENTS.mdなど)で、短い一覧にないツールの名前が使用されていないかを確認します。ほかのファイルに分けた指示と、プロジェクトごとの指示ファイルは確認しません。
-            </div>
-          )}
         </div>
         {inApp && (
           <button
@@ -147,7 +142,7 @@ export function ToolList() {
             role="switch"
             id="sw-tools"
             aria-checked={short}
-            aria-label="短いツール一覧を使用する"
+            aria-label="ツールの一覧を短縮する"
             disabled={!mine || choosing || picked !== null}
             onClick={() => pick(otherList(list))}
           >
@@ -157,12 +152,12 @@ export function ToolList() {
       </div>
       <div className="srow">
         <div className="f1">
-          <div>現在の一覧:{short ? "短い一覧" : "すべてのツール"}</div>
+          <div>現在の一覧: {short ? "短い一覧" : "すべてのツール"}</div>
           <div className="d path">
             {mine && (
               <>
-                {"記録先 "}
-                <span className="mono2">{shortPath(store, home)}</span>{" "}
+                記録先「
+                <span className="mono2">{shortPath(store, home)}</span>」
               </>
             )}
             {decidedText(list.decided_by)}
@@ -219,23 +214,23 @@ function Found({ said, picked }: { said: Said | null; picked: Picked | null }) {
       <div className="f1">
         <div role="status">
           <div className={said?.warn ? "w" : undefined}>
-            {said ? said.title : "AIアプリの指示ファイルを確認しています…"}
+            {said ? said.title : "指示ファイルを確認中…"}
           </div>
           {said?.reason && <div className="d said">{said.reason}</div>}
           {said?.apps.map(({ name, names }) => (
             <div className="d path" key={name}>
-              {name}:
+              {name}:{" "}
               {names ? (
                 <span className="mono2">{names.join("、")}</span>
               ) : (
-                <span className="w">読み取れませんでした</span>
+                <span className="w">読み取り不可</span>
               )}
             </div>
           ))}
           {said && (
             <>
               <div className="d" style={{ marginTop: 8 }}>
-                短い一覧にないツールを名前で直接呼び出す指示は、短い一覧では動作しません。該当する場合は、CPersonaのread_ops、write_ops、destructive_opsのいずれかを使用する指示に変更してください。
+                短い一覧に含まれないツールを名前で直接呼び出す指示は、短い一覧では動作しません。該当する指示がある場合は、CPersonaのread_ops、write_ops、destructive_opsのいずれかを使用する指示に書き換えてください。
               </div>
               {said.about && <div className="d">{said.about}</div>}
             </>

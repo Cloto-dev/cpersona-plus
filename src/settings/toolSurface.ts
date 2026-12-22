@@ -44,13 +44,12 @@ export const storeDecides = (s: ToolSurface) =>
 export function decidedText(by: ToolSurface["decided_by"]): string {
   switch (by) {
     case "connection":
-      return "接続の設定(CPERSONA_TOOL_SURFACE)で指定されているため、ここでは変更できません。";
     case "server":
-      return "CPersonaサービスの設定(CPERSONA_TOOL_SURFACE)で指定されているため、ここでは変更できません。";
+      return "CPersonaサービスまたは接続設定のCPERSONA_TOOL_SURFACEで指定されているため、この画面では変更できません。";
     case "store_choice":
-      return "の設定です。AIアプリ側の設定で一覧が指定されている場合は、その指定が優先されます。";
+      return "の設定として選択されています。";
     case "store_age":
-      return "の初期設定です。AIアプリ側の設定で一覧が指定されている場合は、その指定が優先されます。";
+      return "では未設定のため、初期設定が適用されています。";
   }
 }
 
@@ -83,7 +82,7 @@ export interface Said {
 export function saidOf(checked: Checked): Said | null {
   if ("failed" in checked)
     return {
-      title: "AIアプリの指示ファイルを確認できませんでした",
+      title: "指示ファイルを確認できませんでした",
       warn: true,
       apps: [],
       about: null,
@@ -104,12 +103,12 @@ export function saidOf(checked: Checked): Said | null {
   const named = apps.some((app) => app.names);
   return {
     title: named
-      ? "AIアプリの指示ファイルに、短い一覧にないツールの名前と同じ語があります"
-      : "内容を確認できないAIアプリの指示ファイルがあります",
+      ? "指示ファイルに、短い一覧にないツール名と同じ語が見つかりました"
+      : "読み取れない指示ファイルがあるため確認できませんでした",
     warn: !named,
     apps,
     reason: null,
-    about: `確認の対象は、${checked.apps.map((app) => name(app.id)).join("、")}の、すべてのプロジェクトに適用される指示ファイルのみです。ほかのファイルに分けた指示と、プロジェクトごとの指示ファイルは対象外です。`,
+    about: `確認対象は${checked.apps.map((app) => name(app.id)).join("、")}の全プロジェクト共通の指示ファイルのみです。プロジェクト別の指示ファイルと、指示ファイルから読み込まれる別のファイルは未確認です。`,
   };
 }
 

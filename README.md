@@ -49,7 +49,8 @@ command, they say so and offer nothing.
 ## The tools AI apps are shown
 
 CPersona can show AI apps a short list of its tools instead of all of them, and the
-settings let you choose for a store. An AI app can call by name only what the list shows,
+settings let you choose for a store. An AI app whose own settings name a list
+(`CPERSONA_TOOL_SURFACE`) gets that one instead. An AI app can call by name only what the list shows,
 so instructions you wrote for it that call another tool by name stop working with the short
 list. Before that change, and while the short list is in use, the app looks for such names
 in the instructions that Claude Code, Codex, Antigravity and Grok Build load in every
