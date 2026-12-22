@@ -291,11 +291,13 @@ fn encode(text: &str) -> String {
         .collect()
 }
 
-/// A route is one lowercase word: never a path of its own, nor a query.
+/// A route is one lowercase name: never a path of its own, nor a query.
 fn valid_route(route: &str) -> bool {
     !route.is_empty()
         && route.len() <= 32
-        && route.bytes().all(|b| b.is_ascii_lowercase() || b == b'_')
+        && route
+            .bytes()
+            .all(|b| b.is_ascii_lowercase() || matches!(b, b'_' | b'-'))
 }
 
 /// A connection to the service `record` describes, proven to hold its token.
@@ -327,6 +329,26 @@ pub fn get(
     route: &str,
     query: &[(String, String)],
 ) -> Result<serde_json::Value, ApiError> {
+    request(record, route, query, None)
+}
+
+/// POST `body` to `/api/v1/<route>` of the service `record` describes, on a proven
+/// connection. When it cannot be reached after the request went out, the service may
+/// have done what was asked all the same.
+pub fn post(
+    record: &Record,
+    route: &str,
+    body: &serde_json::Value,
+) -> Result<serde_json::Value, ApiError> {
+    request(record, route, &[], Some(body))
+}
+
+fn request(
+    record: &Record,
+    route: &str,
+    query: &[(String, String)],
+    body: Option<&serde_json::Value>,
+) -> Result<serde_json::Value, ApiError> {
     let unreachable = |message: String| ApiError::Unreachable { message };
     if !valid_route(route) {
         return Err(ApiError::Http {
@@ -344,10 +366,23 @@ pub fn get(
             .collect();
         target = format!("{target}?{}", pairs.join("&"));
     }
+    let body = body.map(|b| b.to_string());
+    let (method, about_body) = match &body {
+        None => ("GET", String::new()),
+        Some(body) => (
+            "POST",
+            format!(
+                "Content-Type: application/json\r\nContent-Length: {}\r\n",
+                body.len()
+            ),
+        ),
+    };
     let request = format!(
-        "GET {target} HTTP/1.1\r\nHost: 127.0.0.1:{}\r\nAuthorization: Bearer {}\r\n\
-         Accept: application/json\r\nConnection: close\r\n\r\n",
-        record.port, record.token
+        "{method} {target} HTTP/1.1\r\nHost: 127.0.0.1:{}\r\nAuthorization: Bearer {}\r\n\
+         Accept: application/json\r\n{about_body}Connection: close\r\n\r\n{}",
+        record.port,
+        record.token,
+        body.unwrap_or_default()
     );
     stream
         .set_read_timeout(Some(READ_TIMEOUT))
@@ -396,7 +431,7 @@ pub fn get(
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use std::net::TcpListener;
     use std::thread;
@@ -416,6 +451,14 @@ mod tests {
         );
     }
 
+    /// A record of a service for `store`.
+    pub(crate) fn record_of(port: u16, token: &str, store: &str) -> Record {
+        Record {
+            store: Some(store.into()),
+            ..record(port, token)
+        }
+    }
+
     fn record(port: u16, token: &str) -> Record {
         Record {
             port,
@@ -429,7 +472,7 @@ mod tests {
 
     /// A stand-in for the service: answers the proof with `proof_token`'s answer,
     /// then answers one request, and hands back what that request said.
-    fn serve_once(
+    pub(crate) fn serve_once(
         proof_token: &'static str,
         status: u16,
         body: &'static str,
@@ -468,6 +511,14 @@ mod tests {
                     _ => break,
                 }
             }
+            let head = String::from_utf8_lossy(&request).into_owned();
+            let length = head
+                .lines()
+                .find_map(|l| l.strip_prefix("Content-Length: ")?.parse().ok())
+                .unwrap_or(0);
+            let mut sent = vec![0u8; length];
+            s.read_exact(&mut sent).unwrap();
+            request.extend(sent);
             // A client that refused the proof has closed the connection, and writing to
             // it fails on some systems (Linux: a broken pipe); there is no one to answer.
             let _ = write!(
@@ -496,6 +547,40 @@ mod tests {
             "{request}"
         );
         assert!(request.contains("\r\nAuthorization: Bearer right\r\n"));
+    }
+
+    #[test]
+    fn a_post_sends_its_body_as_json_with_the_token() {
+        let (port, served) = serve_once("right", 200, r#"{"ok":true}"#);
+        let body = serde_json::json!({"choice": "é"});
+        let value = post(&record(port, "right"), "tool-surface", &body).unwrap();
+        assert_eq!(value["ok"], true);
+        let request = served.join().unwrap();
+        let (head, sent) = request.split_once("\r\n\r\n").unwrap();
+        assert!(
+            head.starts_with("POST /api/v1/tool-surface HTTP/1.1\r\n"),
+            "{head}"
+        );
+        for line in [
+            "Authorization: Bearer right",
+            "Content-Type: application/json",
+        ] {
+            assert!(head.lines().any(|l| l == line), "{line}: {head}");
+        }
+        assert_eq!(sent, r#"{"choice":"é"}"#);
+    }
+
+    #[test]
+    fn a_service_that_cannot_prove_the_token_is_sent_no_post() {
+        let (port, served) = serve_once("wrong", 200, "{}");
+        let err = post(
+            &record(port, "right"),
+            "tool-surface",
+            &serde_json::json!({}),
+        )
+        .unwrap_err();
+        assert!(matches!(err, ApiError::Unreachable { .. }), "{err:?}");
+        assert_eq!(served.join().unwrap(), "");
     }
 
     #[test]
@@ -578,8 +663,8 @@ mod tests {
     }
 
     #[test]
-    fn a_route_is_one_word() {
-        for bad in ["", "../stop", "overview?x=1", "Overview", "a/b"] {
+    fn a_route_is_one_name() {
+        for bad in ["", "../stop", "overview?x=1", "Overview", "a/b", "a.b"] {
             let err = get(&record(1, "t"), bad, &[]).unwrap_err();
             assert!(
                 matches!(err, ApiError::Http { status: 400, .. }),

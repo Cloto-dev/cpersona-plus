@@ -3,6 +3,7 @@ mod embedding;
 mod processes;
 mod provision;
 mod service;
+mod tool_surface;
 mod tray;
 
 use std::sync::Mutex;
@@ -99,7 +100,8 @@ pub fn run() {
             embedding::embedding_install,
             processes::services,
             provision::provision_state,
-            provision::provision_run
+            provision::provision_run,
+            tool_surface::tool_surface_choose
         ])
         .build(tauri::generate_context!())
         .expect("error while running tauri application")
