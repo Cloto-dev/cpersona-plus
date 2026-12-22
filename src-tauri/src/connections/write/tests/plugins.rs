@@ -7,7 +7,7 @@ use super::super::plugin::Plugin;
 use super::*;
 
 const WITH_PLUGIN: [&str; 2] = ["code", "codex"];
-const OURS: &str = "cpersona@cpersona-plus";
+pub const OURS: &str = "cpersona@cpersona-plus";
 const PUBLIC: &str = "cpersona@cpersona";
 
 fn read(file: &Path) -> Json {
@@ -80,7 +80,9 @@ fn claude(file: &Path, said: &[&str]) -> Option<()> {
         ["plugin", "marketplace", "remove", name] => {
             table(&mut all, "extraKnownMarketplaces").remove(*name)?;
             let theirs = format!("@{name}");
-            table(&mut all, "enabledPlugins").retain(|id, _| !id.ends_with(&theirs));
+            for of_plugins in ["enabledPlugins", "pluginConfigs"] {
+                table(&mut all, of_plugins).retain(|id, _| !id.ends_with(&theirs));
+            }
         }
         ["plugin", "install", id, "--scope", "user", config @ ..] => {
             let (name, from) = id.split_once('@')?;
@@ -276,6 +278,26 @@ impl Desk {
         write(&self.file("codex"), &all);
     }
 
+    /// The agent_id Claude Code has for a plugin.
+    pub fn agent_id(&self, plugin: &str) -> Option<String> {
+        let all = read(&self.plugins_file("code"));
+        let id = all["pluginConfigs"][plugin]["options"]["agent_id"].as_str();
+        id.map(str::to_owned)
+    }
+
+    /// Gives a plugin an agent_id, as the user does in Claude Code; None takes it away.
+    pub fn set_agent_id(&self, plugin: &str, id: Option<&str>) {
+        let file = self.plugins_file("code");
+        let mut all = read(&file);
+        let set = id.map_or(
+            serde_json::json!({}),
+            |id| serde_json::json!({"agent_id": id}),
+        );
+        table(&mut all, "pluginConfigs")
+            .insert(plugin.to_owned(), serde_json::json!({"options": set}));
+        write(&file, &all);
+    }
+
     fn connect_all(&self, id: &str) -> Result<Row, Reason> {
         self.with(|c| c.connect(id)).map_err(|f| f.reason)
     }
@@ -417,6 +439,96 @@ fn the_public_plugin_is_removed_first_and_its_agent_id_is_kept() {
         d.disconnect_all(id).unwrap();
         assert_eq!(d.plugins(id), [PUBLIC], "{id}");
     }
+}
+
+/// Claude Code drops the id with the plugin it was given to, so each way a plugin of either
+/// marketplace goes and one comes later has to bring it back.
+#[test]
+fn an_agent_id_outlives_every_removal_of_the_plugin_it_was_given_to() {
+    let connected = |name: &str| {
+        let d = Desk::with_package(name);
+        d.connect_all("code").unwrap();
+        d.set_agent_id(OURS, Some("my agent"));
+        d
+    };
+    let kept = |d: &Desk| {
+        let row = d.connect_all("code").unwrap();
+        assert_eq!(row.plugin, Some(Plugin::Installed));
+        assert_eq!(d.agent_id(OURS).as_deref(), Some("my agent"));
+        // The settings alone tell it from here on.
+        assert!(!d.root.join("code-agent-id").exists());
+    };
+
+    // Disconnected and connected again, more than once.
+    let d = connected("agent-id-round");
+    for _ in 0..2 {
+        d.disconnect_all("code").unwrap();
+        assert_eq!(d.agent_id(OURS), None);
+        kept(&d);
+    }
+
+    // The plugin went, and the rest of disconnecting did not work the first time.
+    let d = connected("agent-id-disconnect-stops");
+    *d.fake.refuses.borrow_mut() = vec!["plugin marketplace remove"];
+    assert_eq!(d.disconnect_all("code"), Err(Reason::Plugin));
+    d.fake.refuses.borrow_mut().clear();
+    d.disconnect_all("code").unwrap();
+    kept(&d);
+
+    // The public plugin went, and this one could not be installed, more than once.
+    let d = Desk::with_package("agent-id-install-stops");
+    d.public("code");
+    d.set_agent_id(PUBLIC, Some("my agent"));
+    *d.fake.refuses.borrow_mut() = vec!["plugin install"];
+    for _ in 0..2 {
+        assert_eq!(d.connect_all("code"), Err(Reason::Plugin));
+        assert_eq!((d.agent_id(PUBLIC), d.agent_id(OURS)), (None, None));
+    }
+    d.fake.refuses.borrow_mut().clear();
+    kept(&d);
+
+    // The marketplace's folder is another now: the plugin goes with the old one.
+    let d = connected("agent-id-moved");
+    let file = d.plugins_file("code");
+    let mut all = read(&file);
+    all["extraKnownMarketplaces"]["cpersona-plus"]["source"]["path"] = "/old".into();
+    write(&file, &all);
+    *d.fake.refuses.borrow_mut() = vec!["plugin install"];
+    assert_eq!(d.connect_all("code"), Err(Reason::Plugin));
+    d.fake.refuses.borrow_mut().clear();
+    kept(&d);
+}
+
+#[test]
+fn an_agent_id_the_user_took_away_or_changed_does_not_come_back() {
+    let d = Desk::with_package("agent-id-changed");
+    d.public("code");
+    d.set_agent_id(PUBLIC, Some("the first"));
+    d.connect_all("code").unwrap();
+    assert_eq!(d.agent_id(OURS).as_deref(), Some("the first"));
+    for id in [Some("the second"), None] {
+        d.set_agent_id(OURS, id);
+        d.disconnect_all("code").unwrap();
+        d.connect_all("code").unwrap();
+        assert_eq!(d.agent_id(OURS).as_deref(), id);
+    }
+}
+
+#[test]
+fn a_plugin_whose_agent_id_cannot_be_kept_is_not_removed() {
+    let d = Desk::with_package("agent-id-no-room");
+    d.public("code");
+    d.set_agent_id(PUBLIC, Some("my agent"));
+    // A folder where the note should be.
+    fs::create_dir_all(d.root.join("code-agent-id/x")).unwrap();
+    assert_eq!(d.connect_all("code"), Err(Reason::Plugin));
+    assert_eq!(d.agent_id(PUBLIC).as_deref(), Some("my agent"));
+    fs::remove_dir_all(d.root.join("code-agent-id")).unwrap();
+    d.connect_all("code").unwrap();
+    fs::create_dir_all(d.root.join("code-agent-id/x")).unwrap();
+    assert_eq!(d.disconnect_all("code"), Err(Reason::NoCopy));
+    assert_eq!(d.agent_id(OURS).as_deref(), Some("my agent"));
+    assert!(d.row("code").app.ours);
 }
 
 #[test]

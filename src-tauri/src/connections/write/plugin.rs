@@ -28,6 +28,12 @@
 //!
 //! So a plugin is never there without the entry by the app's doing: its hooks would send
 //! the agent to tools it does not have.
+//!
+//! Claude Code keeps the agent_id a user gave a plugin with that plugin, and drops it when
+//! the plugin goes, or its marketplace. The agent's memories are kept under that id, so
+//! whatever removes a plugin here first notes its id in a file of the app's own
+//! ([`Connector::agent_id_note`]), and every install brings it. The note goes once the
+//! settings hold the id again: from then on they alone tell it.
 
 use std::sync::MutexGuard;
 
@@ -110,11 +116,12 @@ impl Said {
             .map(|(from, _)| from.as_str())
     }
 
-    /// The agent_id the user gave another marketplace's plugin in Claude Code. The agent's
-    /// memories are kept under it, and it goes with that plugin.
+    /// The agent_id the user gave a plugin that is there, in Claude Code: another
+    /// marketplace's, else CPersona+'s own.
     fn agent_id(&self) -> Option<&str> {
-        self.others().find_map(|from| {
-            let options = &self.settings["pluginConfigs"][format!("{PLUGIN}@{from}")]["options"];
+        let ours = self.ours().map(|_| MARKETPLACE);
+        self.others().chain(ours).find_map(|from| {
+            let options = &self.settings["pluginConfigs"][plugin_id(from)]["options"];
             options["agent_id"].as_str().filter(|id| !id.is_empty())
         })
     }
@@ -200,6 +207,28 @@ impl Connector<'_> {
         versions.any(|version| version.path().join("hooks").join(hooks).is_file())
     }
 
+    /// Where the agent_id of a plugin that was removed is kept for the next one, beside the
+    /// marketplace.
+    fn agent_id_note(&self, app: &App) -> PathBuf {
+        let name = format!("{}-agent-id", app.id);
+        self.marketplace.with_file_name(name)
+    }
+
+    /// Notes the agent_id the settings name, if they name one. To be done before anything
+    /// that removes a plugin.
+    fn note_agent_id(&self, app: &App, said: &Said) -> Result<(), Reason> {
+        let Some(id) = said.agent_id() else {
+            return Ok(());
+        };
+        let note = self.agent_id_note(app);
+        let _ = fs::remove_file(&note);
+        write_new(&note, id.as_bytes(), 0o600).map_err(|_| Reason::NoCopy)
+    }
+
+    fn noted_agent_id(&self, app: &App) -> Result<Option<String>, Reason> {
+        text(&self.agent_id_note(app)).map_err(|()| Reason::Failed)
+    }
+
     /// Adds CPersona+'s entry and then, to an app that takes one, the plugin. What is there
     /// already stays as it is.
     pub fn connect(&self, id: &str) -> Result<Row, Failure> {
@@ -236,7 +265,8 @@ impl Connector<'_> {
         let all = apps(self.places);
         let app = named(&all, id)?;
         let said = self.said(app).ok_or(Reason::Unreadable)?;
-        let agent_id = said.agent_id().map(|id| format!("agent_id={id}"));
+        self.note_agent_id(app, &said)?;
+        let agent_id = self.noted_agent_id(app)?;
         self.write_marketplace()?;
 
         if !self.has_marketplace(&said) {
@@ -269,9 +299,14 @@ impl Connector<'_> {
             _ => words(&["plugin", "add", &ours]),
         };
         if let Some(agent_id) = &agent_id {
-            install.extend(words(&["--config", agent_id]));
+            install.extend(words(&["--config", &format!("agent_id={agent_id}")]));
         }
-        self.run_for_plugin(app, command, &[install])
+        self.run_for_plugin(app, command, &[install])?;
+        let said = self.said(app);
+        if said.is_some_and(|said| said.agent_id() == agent_id.as_deref()) {
+            let _ = fs::remove_file(self.agent_id_note(app));
+        }
+        Ok(())
     }
 
     fn remove_plugin(
@@ -287,6 +322,7 @@ impl Connector<'_> {
         let said = self.said(app).ok_or(Reason::Unreadable)?;
         let mut calls = Vec::new();
         if said.ours().is_some() {
+            self.note_agent_id(app, &said)?;
             calls.push(uninstalling(id, MARKETPLACE));
         }
         if said.marketplace.is_some() {

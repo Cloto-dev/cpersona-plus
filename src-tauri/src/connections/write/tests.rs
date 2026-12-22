@@ -1412,8 +1412,8 @@ fn a_row_carries_no_path_and_no_setting() {
 }
 
 /// Connects and disconnects with each AI app's real command that is on this computer, the
-/// plugin of those that take one included, in a temporary home, found through a real login shell. Run by hand when an app
-/// changes its command:
+/// plugin of those that take one included, in a temporary home, found through a real login
+/// shell. Run by hand when an app changes its command:
 /// `cargo test --locked connections::write::tests::live -- --ignored --nocapture`
 #[cfg(target_os = "macos")]
 #[test]
@@ -1460,6 +1460,15 @@ fn live() {
         let entry = d.servers(id)[NAME].clone();
         assert_eq!(entry["command"], d.launcher(), "{id}");
         assert_eq!(entry["env"], serde_json::json!({DB_PATH: d.store}), "{id}");
+        if id == "code" {
+            // Its command drops the agent_id with the plugin, and takes it back.
+            d.set_agent_id(plugins::OURS, Some("a=b \"c\" 日本"));
+            work(|c, id| c.disconnect(id)).unwrap();
+            assert_eq!(d.agent_id(plugins::OURS), None);
+            work(|c, id| c.connect(id)).unwrap();
+            let kept = d.agent_id(plugins::OURS);
+            assert_eq!(kept.as_deref(), Some("a=b \"c\" 日本"));
+        }
         let row = work(|c, id| c.disconnect(id)).unwrap();
         assert!(!row.app.ours, "{id}");
         assert_ne!(row.plugin, plugins::installed(id), "{id}");

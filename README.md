@@ -111,8 +111,12 @@ not carry that command.
   CPersona the plugin was installed from. Disconnect both apps and connect them again to
   get newer ones.
 - **A CPersona plugin from another marketplace is removed first**, as both would remind the
-  agent; the row says so before you press. An `agent_id` you gave it in Claude Code is
-  kept. One you turned off, or installed for a single project, is left alone.
+  agent; the row says so before you press. One you turned off, or installed for a single
+  project, is left alone.
+- **An `agent_id` you gave the plugin in Claude Code is kept**, whichever marketplace it
+  came from. Claude Code drops it together with the plugin, so the app notes it in
+  `code-agent-id` in its data folder before it removes one, and gives it to the plugin it
+  installs next, also when you disconnected in between.
 
 ## The `cpersona` command in a terminal
 
