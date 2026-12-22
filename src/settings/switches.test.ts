@@ -22,7 +22,7 @@ describe("the general rows", () => {
       "メニューバーに常駐します。CPersona+を閉じていても、AIアプリが記憶を使用するときにCPersonaが起動します。",
     );
     expect(row("icon", true, true)?.description).toBe(
-      "メニューバーのアイコンのメニューから、CPersonaのサービス状態の確認とCPersona+の終了ができます。",
+      "メニューバーから状態の確認と終了ができます。",
     );
     for (const icon of [false, null]) {
       for (const r of rows(true, icon))

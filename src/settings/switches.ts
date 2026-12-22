@@ -43,7 +43,7 @@ export function switchRows(now: GeneralSettings, place: string): SwitchRow[] {
     id: "sw-tray",
     title: `${place}に表示`,
     description: now.icon
-      ? `${place}のアイコンのメニューから、CPersonaのサービス状態の確認とCPersona+の終了ができます。`
+      ? `${place}から状態の確認と終了ができます。`
       : `${now.icon === null ? "この環境はアイコンの表示に対応していません。" : ""}アイコンが表示されないため、ウィンドウを閉じるとCPersona+が終了します。`,
     on: now.icon === true,
     disabled: now.icon === null,
