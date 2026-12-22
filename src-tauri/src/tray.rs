@@ -3,17 +3,21 @@
 //! ends only when it is quit.
 //!
 //! A click on the icon opens the system's own menu: the service's state in words, a line
-//! that opens the window and one that quits. On Linux a right click opens it, and a left
-//! click, where the desktop hands it to the app, opens the window.
+//! that opens the window, one that stops the service or starts it again, and one that
+//! quits. On Linux a right click opens it, and a left click, where the desktop hands it to
+//! the app, opens the window.
 //!
-//! The icon's state is looked at again every `LOOK_EVERY`. Whether a service runs is told
-//! by its proof, which is not use, so a resident app does not keep an idle service from
-//! stopping. While none runs, the AI apps' settings tell a pause from no store, and they
-//! are read far less often (`Settings`). Nothing here starts or stops a service: memory
-//! works the same with the window closed and with the app quit.
+//! The icon and the menu show one store (`shown`). Its state is looked at again every
+//! `LOOK_EVERY`, and when the app has done something to a service. Whether a service runs
+//! is told by its proof, which is not use, so a resident app does not keep an idle service
+//! from stopping. While none runs, the AI apps' settings tell a pause from no store, and
+//! they are read far less often (`Settings`). The app does nothing to a service unless
+//! asked: memory works the same with the window closed and with the app quit.
 
+use std::path::Path;
+use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::thread;
+use std::thread::{self, Thread};
 use std::time::{Duration, Instant};
 
 use tauri::image::Image;
@@ -21,7 +25,9 @@ use tauri::menu::{Menu, MenuItem, PredefinedMenuItem};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
 use tauri::{AppHandle, Emitter, Manager, Window, WindowEvent};
 
-use crate::{connections, processes, service};
+use crate::connections;
+use crate::controls::{self, Acts, Stage, Verb, Verbs};
+use crate::processes::{self, State, Store};
 
 /// The app's window, by its label in the configuration.
 const MAIN: &str = "main";
@@ -36,63 +42,45 @@ const LOOK_EVERY: Duration = Duration::from_secs(30);
 /// How often the AI apps' settings are read again while no service runs.
 const SETTINGS_EVERY: Duration = Duration::from_secs(600);
 
-/// The state of the store the memory screens read, by the names the screens give the
-/// states (`src/process/data.ts`).
-#[derive(Clone, Copy, Debug, PartialEq)]
-enum State {
-    /// A service runs: the memory screens read one that does.
-    Running,
-    /// None runs, and one starts again when an AI app uses memory.
-    Stopped,
-    /// None runs, and no AI app's settings name a store.
-    NoStore,
-}
-
-/// The state, from whether each recorded service runs. Whether the AI apps' settings name
-/// a store (`configured`) is asked only when none does.
-fn state(running: &[bool], configured: impl FnOnce() -> bool) -> State {
-    if running.contains(&true) {
-        State::Running
-    } else if configured() {
-        State::Stopped
-    } else {
-        State::NoStore
-    }
-}
-
-/// Whether the AI apps' settings name a store, kept from one look to the next. Reading them
+/// The stores the AI apps' settings name, kept from one look to the next. Reading them
 /// opens a file in the folder of every project Claude Code knows, which can be on a disk
 /// that sleeps or on another computer, and a service stops by itself when no one uses it,
 /// so a resident app often finds none running.
 #[derive(Default)]
 struct Settings {
     /// What they said, and from when on they are read again.
-    said: Option<(bool, Instant)>,
+    said: Option<(Vec<String>, Instant)>,
 }
 
 impl Settings {
-    /// The state at `now`. The settings are read (`read`) when a look finds that no service
-    /// runs any more, and from then on every `SETTINGS_EVERY`.
-    fn state(&mut self, running: &[bool], now: Instant, read: impl FnOnce() -> bool) -> State {
-        let state = state(running, || self.name_a_store(now, read));
-        if state == State::Running {
+    /// The stores to count in at `now`. The settings are read (`read`) when a look finds
+    /// that no service runs any more (`running`), and from then on every `SETTINGS_EVERY`;
+    /// while one runs, it is the one shown, whatever they name.
+    fn stores(
+        &mut self,
+        running: bool,
+        now: Instant,
+        read: impl FnOnce() -> Vec<String>,
+    ) -> Vec<String> {
+        if running {
             self.forget();
+            return Vec::new();
         }
-        state
+        self.name_stores(now, read)
     }
 
     /// An answer unlike the one before is asked again at the next look, and kept once it
     /// is the same twice: an app may have been in the middle of writing its settings.
-    fn name_a_store(&mut self, now: Instant, read: impl FnOnce() -> bool) -> bool {
-        if let Some((named, again)) = self.said
-            && now < again
+    fn name_stores(&mut self, now: Instant, read: impl FnOnce() -> Vec<String>) -> Vec<String> {
+        if let Some((named, again)) = &self.said
+            && now < *again
         {
-            return named;
+            return named.clone();
         }
         let named = read();
-        let same = self.said.is_some_and(|(before, _)| before == named);
+        let same = matches!(&self.said, Some((before, _)) if *before == named);
         let again = if same { now + SETTINGS_EVERY } else { now };
-        self.said = Some((named, again));
+        self.said = Some((named.clone(), again));
         named
     }
 
@@ -102,52 +90,147 @@ impl Settings {
     }
 }
 
-/// The service's word for the state, as the process screen has it.
-fn word(state: State) -> Option<&'static str> {
-    match state {
-        State::Running => Some("実行中"),
-        State::Stopped => Some("一時停止中"),
-        State::NoStore => None,
+/// What the icon and its menu show of the store they stand for.
+#[derive(Clone, Debug, Default, PartialEq)]
+struct Shown {
+    /// Its service's state; none while there is no store.
+    state: Option<State>,
+    /// What the menu can do to its service.
+    control: Option<Control>,
+}
+
+/// The menu's line that stops a store's service or starts it again.
+#[derive(Clone, Debug, PartialEq)]
+struct Control {
+    verb: Verb,
+    /// The store it acts on: its path, and as the menu names it.
+    store: String,
+    name: String,
+    /// Whether it can be chosen now: not while the app is at work on the service.
+    ready: bool,
+    /// What the app was last asked and could not do.
+    failed: Option<Verb>,
+}
+
+/// The one store of `stores` to show, and what the CPersona the app set up (`verbs`) can
+/// do to its service. A store whose service runs comes first, and of those the last
+/// started: the memory screens read one that runs. Then one the app is starting, then one
+/// the user keeps stopped, which only the user can start again, then the last used.
+fn shown(stores: &[Store], verbs: Verbs, home: &Path) -> Shown {
+    let rank = |s: &Store| match s.state() {
+        State::Running => 3,
+        State::Starting => 2,
+        State::Held => 1,
+        State::Paused => 0,
+    };
+    // Of stores nothing tells apart the last wins, which is to be the first named.
+    let Some(store) = stores.iter().rev().max_by(|a, b| {
+        let started = |s: &Store| s.started_at.unwrap_or(0.0);
+        let mut order = rank(a).cmp(&rank(b));
+        if !a.running {
+            order = order.then_with(|| a.last_used.cmp(&b.last_used));
+        }
+        order.then_with(|| started(a).total_cmp(&started(b)))
+    }) else {
+        return Shown::default();
+    };
+    let (verb, can) = if store.state() == State::Held {
+        (Verb::Start, verbs.start && store.startable)
+    } else {
+        (Verb::Hold, verbs.hold && store.holdable)
+    };
+    Shown {
+        state: Some(store.state()),
+        control: can.then(|| Control {
+            verb,
+            store: store.path.clone(),
+            name: short_path(&store.path, home),
+            ready: store.act.is_none_or(|a| a.stage != Stage::Doing),
+            failed: store
+                .act
+                .filter(|a| a.stage != Stage::Doing)
+                .map(|a| a.verb),
+        }),
     }
 }
 
-/// The icon's tooltip. The icon is drawn faint when no service runs; this says it.
-fn tooltip(state: State) -> String {
-    match word(state) {
-        Some(word) => format!("CPersona+: {word}"),
+/// `path` with the home folder written as ~, as the screens show paths.
+fn short_path(path: &str, home: &Path) -> String {
+    match Path::new(path).strip_prefix(home) {
+        Ok(rest) => Path::new("~").join(rest).to_string_lossy().into_owned(),
+        Err(_) => path.to_owned(),
+    }
+}
+
+/// The service's word for the state, as the process screen has it.
+fn word(state: State) -> &'static str {
+    match state {
+        State::Running => "実行中",
+        State::Starting => "起動中",
+        State::Held => "停止中",
+        State::Paused => "一時停止中",
+    }
+}
+
+/// The icon's tooltip. The icon is drawn faint when no service runs; this says whether it
+/// is paused or kept stopped.
+fn tooltip(state: Option<State>) -> String {
+    match state {
+        Some(state) => format!("CPersona+: {}", word(state)),
         None => "CPersona+".into(),
     }
 }
 
+/// The process screen's line for an act that failed.
+fn failure(verb: Verb) -> &'static str {
+    match verb {
+        Verb::Pause => "一時停止できませんでした。",
+        Verb::Hold => "停止できませんでした。",
+        Verb::Start => "起動できませんでした。",
+    }
+}
+
 /// What the menu can ask of the app.
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 enum Action {
     /// Open the app's window.
     Open,
+    /// Hold or start the service of the store at this path.
+    Service(Verb, String),
     /// End the app, and nothing else.
     Quit,
 }
 
 impl Action {
-    /// The name of a menu line that does this.
-    fn id(self) -> &'static str {
+    /// The name of a menu line that does this. It names the store, so a line acts on the
+    /// store it was written for, even when the menu stood open while another came to be
+    /// shown.
+    fn id(&self) -> String {
         match self {
-            Action::Open => "open",
-            Action::Quit => "quit",
+            Action::Open => "open".into(),
+            Action::Service(verb, store) => format!("{}:{store}", verb.word()),
+            Action::Quit => "quit".into(),
         }
     }
 
     /// What the menu line of this name does, if anything.
     fn of_line(id: &str) -> Option<Action> {
-        [Action::Open, Action::Quit]
-            .into_iter()
-            .find(|action| action.id() == id)
+        match id.split_once(':') {
+            Some((word, store)) => [Verb::Hold, Verb::Start]
+                .into_iter()
+                .find(|verb| verb.word() == word)
+                .map(|verb| Action::Service(verb, store.to_owned())),
+            None => [Action::Open, Action::Quit]
+                .into_iter()
+                .find(|action| action.id() == id),
+        }
     }
 }
 
 /// What the app does when asked, apart from who asks, so that a test can note it instead.
 trait Does {
     fn open_window(&self);
+    fn service(&self, verb: Verb, store: String);
     /// End the app's process.
     fn quit(&self);
 }
@@ -155,6 +238,7 @@ trait Does {
 fn act(app: &impl Does, action: Action) {
     match action {
         Action::Open => app.open_window(),
+        Action::Service(verb, store) => app.service(verb, store),
         Action::Quit => app.quit(),
     }
 }
@@ -164,26 +248,45 @@ fn act(app: &impl Does, action: Action) {
 struct Entry {
     text: String,
     action: Option<Action>,
+    /// Whether it can be chosen, if it does anything.
+    ready: bool,
 }
 
-/// The menu's lines, in order, each its own group.
-fn menu_entries(state: State) -> [Entry; 3] {
-    [
-        Entry {
-            text: match word(state) {
-                Some(word) => format!("CPersonaサービス: {word}"),
-                None => "CPersonaサービスに接続できません".into(),
+/// The menu's lines, in order, by group. The line that stops or starts the service is
+/// there only where it works, under the name of the store it acts on.
+fn menu_entries(shown: &Shown) -> [Vec<Entry>; 3] {
+    let says = |text: String| Entry {
+        text,
+        action: None,
+        ready: false,
+    };
+    let does = |text: &str, action: Action, ready: bool| Entry {
+        text: text.into(),
+        action: Some(action),
+        ready,
+    };
+    let mut service = vec![says(match shown.state {
+        Some(state) => format!("CPersonaサービス: {}", word(state)),
+        None => "CPersonaサービスに接続できません".into(),
+    })];
+    let mut window = vec![does("管理画面を開く", Action::Open, true)];
+    if let Some(control) = &shown.control {
+        service.push(says(format!("記録先: {}", control.name)));
+        service.extend(control.failed.map(|verb| says(failure(verb).into())));
+        window.push(does(
+            if control.verb == Verb::Start {
+                "起動"
+            } else {
+                "停止"
             },
-            action: None,
-        },
-        Entry {
-            text: "管理画面を開く".into(),
-            action: Some(Action::Open),
-        },
-        Entry {
-            text: "CPersona+を終了".into(),
-            action: Some(Action::Quit),
-        },
+            Action::Service(control.verb, control.store.clone()),
+            control.ready,
+        ));
+    }
+    [
+        service,
+        window,
+        vec![does("CPersona+を終了", Action::Quit, true)],
     ]
 }
 
@@ -244,8 +347,8 @@ fn mark(template: bool, faint: bool) -> (Vec<u8>, u32, u32) {
     (pixels, width, height)
 }
 
-fn icon(state: State) -> Image<'static> {
-    let (pixels, width, height) = mark(MACOS, state != State::Running);
+fn icon(state: Option<State>) -> Image<'static> {
+    let (pixels, width, height) = mark(MACOS, state != Some(State::Running));
     Image::new_owned(pixels, width, height)
 }
 
@@ -256,6 +359,8 @@ pub struct Tray {
     made: AtomicBool,
     /// Whether the app's window was closed, and not opened since.
     closed: AtomicBool,
+    /// The thread that looks at the state.
+    looks: Mutex<Option<Thread>>,
 }
 
 impl Tray {
@@ -277,28 +382,49 @@ impl Tray {
 pub fn build(app: &AppHandle) -> tauri::Result<()> {
     put_icon(app)?;
     app.state::<Tray>().made.store(true, Ordering::Relaxed);
-    let app = app.clone();
-    thread::spawn(move || {
-        let mut drawn = None;
-        let mut settings = Settings::default();
-        loop {
-            let now = look(&app, &mut settings);
-            if drawn != Some(now) && draw(&app, now).is_ok() {
-                drawn = Some(now);
-            }
-            thread::sleep(LOOK_EVERY);
-        }
-    });
+    let looks = {
+        let app = app.clone();
+        thread::spawn(move || keep_drawn(&app))
+    };
+    *app.state::<Tray>().looks.lock().unwrap() = Some(looks.thread().clone());
     Ok(())
+}
+
+/// Look at the state for as long as the app runs, and draw it when it has changed.
+fn keep_drawn(app: &AppHandle) {
+    let mut drawn = None;
+    let mut settings = Settings::default();
+    let mut verbs = Verbs::default();
+    loop {
+        let now = look(app, &mut settings, verbs);
+        if drawn.as_ref() != Some(&now) && draw(app, &now).is_ok() {
+            drawn = Some(now);
+        }
+        // Asking CPersona what it can do takes a while the first time, so the state is
+        // drawn before.
+        let has = controls::verbs(app);
+        if has != verbs {
+            verbs = has;
+            continue;
+        }
+        thread::park_timeout(LOOK_EVERY);
+    }
+}
+
+/// Look at the state again now: the app has begun or ended something it does to a service.
+pub fn look_again(app: &AppHandle) {
+    if let Some(looks) = &*app.state::<Tray>().looks.lock().unwrap() {
+        looks.unpark();
+    }
 }
 
 fn put_icon(app: &AppHandle) -> tauri::Result<()> {
     // Nothing is known of the services yet; the first look follows at once.
-    let unknown = State::NoStore;
+    let unknown = Shown::default();
     TrayIconBuilder::with_id(TRAY)
-        .icon_templated(icon(unknown))
-        .tooltip(tooltip(unknown))
-        .menu(&menu(app, unknown)?)
+        .icon_templated(icon(unknown.state))
+        .tooltip(tooltip(unknown.state))
+        .menu(&menu(app, &unknown)?)
         .on_menu_event(|app, event| {
             if let Some(action) = Action::of_line(event.id().as_ref()) {
                 act(app, action);
@@ -325,45 +451,49 @@ fn opens_window(linux: bool, button: MouseButton, state: MouseButtonState) -> bo
     linux && button == MouseButton::Left && state == MouseButtonState::Up
 }
 
-fn menu(app: &AppHandle, state: State) -> tauri::Result<Menu<tauri::Wry>> {
+fn menu(app: &AppHandle, shown: &Shown) -> tauri::Result<Menu<tauri::Wry>> {
     let menu = Menu::new(app)?;
-    for (i, entry) in menu_entries(state).into_iter().enumerate() {
+    for (i, group) in menu_entries(shown).into_iter().enumerate() {
         if i > 0 {
             menu.append(&PredefinedMenuItem::separator(app)?)?;
         }
-        let id = entry.action.map_or("state", Action::id);
-        let enabled = entry.action.is_some();
-        menu.append(&MenuItem::with_id(
-            app,
-            id,
-            entry.text,
-            enabled,
-            None::<&str>,
-        )?)?;
+        for entry in group {
+            // A single & would mark a letter as the line's key and not be shown.
+            let text = entry.text.replace('&', "&&");
+            let item = match &entry.action {
+                Some(action) => {
+                    MenuItem::with_id(app, action.id(), text, entry.ready, None::<&str>)?
+                }
+                None => MenuItem::new(app, text, false, None::<&str>)?,
+            };
+            menu.append(&item)?;
+        }
     }
     Ok(menu)
 }
 
 /// The state now: whether a service runs, from proofs, and while none does what the AI
 /// apps' settings say.
-fn look(app: &AppHandle, settings: &mut Settings) -> State {
+fn look(app: &AppHandle, settings: &mut Settings, verbs: Verbs) -> Shown {
     let Ok(home) = app.path().home_dir() else {
-        return State::NoStore;
+        return Shown::default();
     };
-    let records = service::records(&service::service_dir(&home));
-    settings.state(&processes::running(&records), Instant::now(), || {
-        !connections::configured_stores(&connections::Places::of_this_computer(home)).is_empty()
-    })
+    let stores = processes::look(&home, &app.state::<Acts>(), |running| {
+        settings.stores(running, Instant::now(), || {
+            connections::configured_stores(&connections::Places::of_this_computer(home.clone()))
+        })
+    });
+    shown(&stores, verbs, &home)
 }
 
-/// Show `state` on the icon.
-fn draw(app: &AppHandle, state: State) -> tauri::Result<()> {
+/// Show `shown` on the icon.
+fn draw(app: &AppHandle, shown: &Shown) -> tauri::Result<()> {
     let Some(tray) = app.tray_by_id(TRAY) else {
         return Ok(());
     };
-    tray.set_icon_templated(Some(icon(state)))?;
-    tray.set_tooltip(Some(tooltip(state)))?;
-    tray.set_menu(Some(menu(app, state)?))
+    tray.set_icon_templated(Some(icon(shown.state)))?;
+    tray.set_tooltip(Some(tooltip(shown.state)))?;
+    tray.set_menu(Some(menu(app, shown)?))
 }
 
 /// Bring the app's window up, from hidden, from the Dock or from behind other windows.
@@ -403,6 +533,12 @@ fn hide_window(window: &Window) {
 impl Does for AppHandle {
     fn open_window(&self) {
         open_window(self);
+    }
+
+    fn service(&self, verb: Verb, store: String) {
+        // It can take a minute, and the menu is told on the thread that draws the app.
+        let app = self.clone();
+        thread::spawn(move || controls::act(&app, verb, &store));
     }
 
     fn quit(&self) {
@@ -445,25 +581,128 @@ fn icons_are_shown() -> bool {
 
 #[cfg(test)]
 mod tests {
+    use crate::controls::Act;
+
     use super::*;
 
-    const RUNNING: State = State::Running;
-    const STOPPED: State = State::Stopped;
-    const NO_STORE: State = State::NoStore;
+    const RUNNING: Option<State> = Some(State::Running);
+    const STARTING: Option<State> = Some(State::Starting);
+    const HELD: Option<State> = Some(State::Held);
+    const PAUSED: Option<State> = Some(State::Paused);
+    const NO_STORE: Option<State> = None;
+
+    const HOME: &str = "/Users/a";
+    const BOTH: Verbs = Verbs {
+        hold: true,
+        start: true,
+    };
+
+    /// A store no service runs for, which can be held and started.
+    fn store(path: &str) -> Store {
+        Store {
+            path: path.into(),
+            version: None,
+            running: false,
+            started_at: None,
+            last_used: None,
+            held: false,
+            holdable: true,
+            startable: true,
+            act: None,
+        }
+    }
+
+    fn running(path: &str) -> Store {
+        Store {
+            running: true,
+            ..store(path)
+        }
+    }
+
+    fn held(path: &str) -> Store {
+        Store {
+            held: true,
+            ..store(path)
+        }
+    }
+
+    fn doing(store: Store, verb: Verb, stage: Stage) -> Store {
+        Store {
+            act: Some(Act { verb, stage }),
+            ..store
+        }
+    }
+
+    fn show(stores: &[Store]) -> Shown {
+        shown(stores, BOTH, Path::new(HOME))
+    }
+
+    /// The path of the store the menu acts on.
+    fn acts_on(stores: &[Store]) -> String {
+        show(stores).control.unwrap().store
+    }
 
     #[test]
     fn one_running_service_is_enough_and_the_settings_are_then_not_read() {
-        let unread = || panic!("the AI apps' settings were read");
-        assert_eq!(state(&[false, true, false], unread), RUNNING);
+        let named = Settings::default().stores(true, Instant::now(), || {
+            panic!("the AI apps' settings were read")
+        });
+        assert!(named.is_empty());
+        let stores = [store("/a.db"), running("/b.db"), held("/c.db")];
+        assert_eq!(show(&stores).state, RUNNING);
     }
 
     #[test]
     fn with_none_running_the_settings_tell_a_pause_from_no_store() {
-        for running in [&[] as &[bool], &[false, false]] {
-            assert_eq!(state(running, || true), STOPPED);
-            // Also after a pause: the last AI app may have been disconnected since.
-            assert_eq!(state(running, || false), NO_STORE);
+        assert_eq!(show(&[store("/a.db")]).state, PAUSED);
+        assert_eq!(show(&[]), Shown::default());
+        assert_eq!(show(&[]).state, NO_STORE);
+    }
+
+    #[test]
+    fn the_store_shown_is_the_one_that_runs_then_starts_then_is_kept_stopped() {
+        let starts = doing(held("/starts.db"), Verb::Start, Stage::Doing);
+        let mut stores = vec![
+            store("/paused.db"),
+            held("/held.db"),
+            starts,
+            running("/runs.db"),
+        ];
+        // Whatever was used last, and whichever way round they are listed.
+        stores[0].last_used = Some("2026-12-20T00:00:00+00:00".into());
+        for (path, state) in [
+            ("/runs.db", RUNNING),
+            ("/starts.db", STARTING),
+            ("/held.db", HELD),
+            ("/paused.db", PAUSED),
+        ] {
+            for _ in 0..2 {
+                assert_eq!(acts_on(&stores), path);
+                assert_eq!(show(&stores).state, state);
+                stores.reverse();
+            }
+            stores.retain(|s| s.path != path);
         }
+    }
+
+    #[test]
+    fn of_two_stores_that_run_the_last_started_is_shown_and_of_two_that_do_not_the_last_used() {
+        let ran = |path: &str, started: f64, used: &str| Store {
+            started_at: Some(started),
+            last_used: Some(used.into()),
+            ..running(path)
+        };
+        let mut stores = [
+            ran("/early.db", 10.0, "2026-12-20T00:00:00+00:00"),
+            ran("/late.db", 20.0, "2026-12-19T00:00:00+00:00"),
+        ];
+        assert_eq!(acts_on(&stores), "/late.db");
+        for store in &mut stores {
+            store.running = false;
+        }
+        assert_eq!(acts_on(&stores), "/early.db");
+        // Of stores no server has opened, the first the settings name.
+        assert_eq!(acts_on(&[store("/a.db"), store("/b.db")]), "/a.db");
     }
 
     /// The looks of `minutes`, two in each, at which the settings are read, and the state
@@ -472,23 +711,33 @@ mod tests {
         minutes: u32,
         running: impl Fn(u32) -> bool,
         named: impl Fn(u32) -> bool,
-    ) -> (Vec<u32>, State) {
+    ) -> (Vec<u32>, Option<State>) {
         let start = Instant::now();
         let mut settings = Settings::default();
         let mut reads = Vec::new();
         let mut last = NO_STORE;
         for look in 0..minutes * 2 {
-            last = settings.state(&[running(look)], start + LOOK_EVERY * look, || {
-                reads.push(look);
-                named(look)
-            });
+            let runs = running(look);
+            let mut stores: Vec<Store> = settings
+                .stores(runs, start + LOOK_EVERY * look, || {
+                    reads.push(look);
+                    named(look)
+                        .then(|| "/a.db".to_string())
+                        .into_iter()
+                        .collect()
+                })
+                .iter()
+                .map(|path| store(path))
+                .collect();
+            stores.extend(runs.then(|| self::running("/runs.db")));
+            last = show(&stores).state;
         }
         (reads, last)
     }
 
     #[test]
     fn while_none_runs_the_settings_are_read_twice_and_then_every_ten_minutes() {
-        for (named, state) in [(true, STOPPED), (false, NO_STORE)] {
+        for (named, state) in [(true, PAUSED), (false, NO_STORE)] {
             assert_eq!(looks(25, |_| false, |_| named), (vec![0, 1, 21, 41], state));
         }
         // A last AI app that is disconnected is noticed at the next reading.
@@ -500,7 +749,7 @@ mod tests {
     fn settings_read_while_an_app_writes_them_are_read_again_at_the_next_look() {
         assert_eq!(
             looks(5, |_| false, |look| look > 0),
-            (vec![0, 1, 2], STOPPED)
+            (vec![0, 1, 2], PAUSED)
         );
     }
 
@@ -518,12 +767,13 @@ mod tests {
     fn the_settings_are_read_again_when_they_were_forgotten() {
         let now = Instant::now();
         let mut settings = Settings::default();
+        let named = vec!["/a.db".to_string()];
         for _ in 0..2 {
-            assert_eq!(settings.state(&[], now, || true), STOPPED);
+            assert_eq!(settings.stores(false, now, || named.clone()), named);
         }
-        assert_eq!(settings.state(&[], now, || panic!("read again")), STOPPED);
+        assert_eq!(settings.stores(false, now, || panic!("read again")), named);
         settings.forget();
-        assert_eq!(settings.state(&[], now, || false), NO_STORE);
+        assert!(settings.stores(false, now, Vec::new).is_empty());
     }
 
     /// The word the process screen has for one of its service's states.
@@ -546,33 +796,52 @@ mod tests {
 
     #[test]
     fn the_words_are_the_process_screens() {
-        assert_eq!(word(RUNNING).unwrap(), screens_word("running"));
-        assert_eq!(word(STOPPED).unwrap(), screens_word("stopped"));
-        assert_eq!(word(NO_STORE), None);
+        assert_eq!(word(State::Running), screens_word("running"));
+        assert_eq!(word(State::Starting), screens_word("starting"));
+        // The screens name the two the other way round, as the prototype does.
+        assert_eq!(word(State::Paused), screens_word("stopped"));
+        assert_eq!(word(State::Held), screens_word("paused"));
         assert_ne!(screens_word("stopped"), screens_word("paused"));
     }
 
     #[test]
     fn the_state_is_said_and_not_only_drawn_faint() {
         assert_eq!(tooltip(RUNNING), "CPersona+: 実行中");
-        assert_eq!(tooltip(STOPPED), "CPersona+: 一時停止中");
+        assert_eq!(tooltip(STARTING), "CPersona+: 起動中");
+        assert_eq!(tooltip(HELD), "CPersona+: 停止中");
+        assert_eq!(tooltip(PAUSED), "CPersona+: 一時停止中");
         assert_eq!(tooltip(NO_STORE), "CPersona+");
+    }
+
+    /// The menu's lines by group: each one's text, what it does and whether it can be
+    /// chosen.
+    fn lines(shown: &Shown) -> Vec<Vec<(String, Option<Action>, bool)>> {
+        menu_entries(shown)
+            .into_iter()
+            .map(|group| {
+                let line = |e: Entry| (e.text, e.action, e.ready);
+                group.into_iter().map(line).collect()
+            })
+            .collect()
     }
 
     #[test]
     fn the_menu_says_the_state_and_offers_only_what_works() {
+        // A CPersona that can neither hold nor start a service, as when none is set up.
+        let without = |stores: &[Store]| shown(stores, Verbs::default(), Path::new(HOME));
         for (now, says) in [
-            (RUNNING, "CPersonaサービス: 実行中"),
-            (STOPPED, "CPersonaサービス: 一時停止中"),
-            (NO_STORE, "CPersonaサービスに接続できません"),
+            (without(&[running("/a.db")]), "CPersonaサービス: 実行中"),
+            (without(&[store("/a.db")]), "CPersonaサービス: 一時停止中"),
+            (without(&[held("/a.db")]), "CPersonaサービス: 停止中"),
+            (without(&[]), "CPersonaサービスに接続できません"),
+            (show(&[]), "CPersonaサービスに接続できません"),
         ] {
-            let lines = menu_entries(now).map(|e| (e.text, e.action));
             assert_eq!(
-                lines,
+                lines(&now),
                 [
-                    (says.to_string(), None),
-                    ("管理画面を開く".to_string(), Some(Action::Open)),
-                    ("CPersona+を終了".to_string(), Some(Action::Quit)),
+                    vec![(says.to_string(), None, false)],
+                    vec![("管理画面を開く".to_string(), Some(Action::Open), true)],
+                    vec![("CPersona+を終了".to_string(), Some(Action::Quit), true)],
                 ]
             );
         }
@@ -580,13 +849,101 @@ mod tests {
     }
 
     #[test]
+    fn the_menu_stops_the_store_it_names_or_starts_it_when_kept_stopped() {
+        for (stores, says, does, verb) in [
+            (running("/Users/a/m.db"), "実行中", "停止", Verb::Hold),
+            (store("/Users/a/m.db"), "一時停止中", "停止", Verb::Hold),
+            (held("/Users/a/m.db"), "停止中", "起動", Verb::Start),
+        ] {
+            let act = Action::Service(verb, "/Users/a/m.db".into());
+            assert_eq!(
+                lines(&show(&[stores])),
+                [
+                    vec![
+                        (format!("CPersonaサービス: {says}"), None, false),
+                        ("記録先: ~/m.db".to_string(), None, false),
+                    ],
+                    vec![
+                        ("管理画面を開く".to_string(), Some(Action::Open), true),
+                        (does.to_string(), Some(act), true),
+                    ],
+                    vec![("CPersona+を終了".to_string(), Some(Action::Quit), true)],
+                ]
+            );
+        }
+    }
+
+    #[test]
+    fn the_menu_offers_each_of_the_two_only_where_the_store_and_cpersona_take_it() {
+        let only = |hold: bool, start: bool| Verbs { hold, start };
+        let offered = |s: Store, verbs: Verbs| shown(&[s], verbs, Path::new(HOME)).control;
+        assert!(offered(running("/a.db"), only(true, false)).is_some());
+        assert!(offered(running("/a.db"), only(false, true)).is_none());
+        assert!(offered(held("/a.db"), only(false, true)).is_some());
+        assert!(offered(held("/a.db"), only(true, false)).is_none());
+        let not_there = Store {
+            holdable: false,
+            ..store("/a.db")
+        };
+        assert!(offered(not_there, BOTH).is_none());
+        let unknown = Store {
+            startable: false,
+            ..held("/a.db")
+        };
+        assert!(offered(unknown, BOTH).is_none());
+    }
+
+    #[test]
+    fn while_the_app_is_at_work_on_a_service_the_menu_waits_and_afterwards_says_what_failed() {
+        let service = |stage| {
+            let now = show(&[doing(running("/a.db"), Verb::Hold, stage)]);
+            let [service, window, _] = menu_entries(&now);
+            let said: Vec<String> = service.into_iter().map(|e| e.text).collect();
+            (said, window[1].text.clone(), window[1].ready)
+        };
+        let named = ["CPersonaサービス: 実行中", "記録先: /a.db"];
+        let (said, line, ready) = service(Stage::Doing);
+        assert_eq!(
+            (said, line.as_str(), ready),
+            (named.map(String::from).to_vec(), "停止", false)
+        );
+        let (said, line, ready) = service(Stage::Failed);
+        assert_eq!(said[..2], named.map(String::from));
+        assert_eq!(said[2..], ["停止できませんでした。"]);
+        assert_eq!((line.as_str(), ready), ("停止", true));
+    }
+
+    #[test]
+    fn the_failures_are_the_process_screens() {
+        let screen = include_str!("../../src/process/data.ts");
+        for verb in [Verb::Pause, Verb::Hold, Verb::Start] {
+            let line = format!("\"{}\"", failure(verb));
+            assert_eq!(screen.matches(&line).count(), 1, "{line}");
+        }
+    }
+
+    #[test]
+    fn a_path_under_the_home_folder_is_shortened_and_no_other() {
+        let short = |path: &str| short_path(path, Path::new(HOME));
+        assert_eq!(
+            short("/Users/a/data/m.db"),
+            Path::new("~").join("data").join("m.db").to_string_lossy()
+        );
+        assert_eq!(short("/Users/ab/m.db"), "/Users/ab/m.db");
+    }
+
+    #[test]
     fn each_menu_line_does_what_it_says() {
-        for entry in menu_entries(RUNNING) {
-            if let Some(action) = entry.action {
-                assert_eq!(Action::of_line(action.id()), Some(action));
+        // A store's path can hold what a name is split at.
+        for stores in [running("/a:b/open"), held("C:\\a b\\quit")] {
+            for entry in menu_entries(&show(&[stores])).into_iter().flatten() {
+                if let Some(action) = entry.action {
+                    assert_eq!(Action::of_line(&action.id()), Some(action));
+                }
             }
         }
         assert_eq!(Action::of_line("state"), None);
+        assert_eq!(Action::of_line("pause:/a.db"), None);
     }
 
     #[test]
@@ -597,16 +954,22 @@ mod tests {
             fn open_window(&self) {
                 self.0.borrow_mut().push("open the window");
             }
+            fn service(&self, verb: Verb, store: String) {
+                assert_eq!(store, "/a.db");
+                self.0.borrow_mut().push(verb.word());
+            }
             fn quit(&self) {
                 self.0.borrow_mut().push("end the app");
             }
         }
         for (action, does) in [
             (Action::Open, "open the window"),
+            (Action::Service(Verb::Hold, "/a.db".into()), "hold"),
+            (Action::Service(Verb::Start, "/a.db".into()), "start"),
             (Action::Quit, "end the app"),
         ] {
             let app = Noted::default();
-            act(&app, action);
+            act(&app, action.clone());
             assert_eq!(app.0.into_inner(), [does], "{action:?}");
         }
     }
@@ -697,7 +1060,13 @@ mod tests {
 
     #[test]
     fn the_icon_is_strong_only_while_a_service_runs() {
-        for (now, strongest) in [(RUNNING, 255), (STOPPED, 102), (NO_STORE, 102)] {
+        for (now, strongest) in [
+            (RUNNING, 255),
+            (STARTING, 102),
+            (HELD, 102),
+            (PAUSED, 102),
+            (NO_STORE, 102),
+        ] {
             let icon = icon(now);
             let pixels = icon.rgba();
             let alphas = pixels.iter().skip(3).step_by(4);

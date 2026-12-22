@@ -1,4 +1,5 @@
 mod connections;
+mod controls;
 mod processes;
 mod provision;
 mod service;
@@ -82,6 +83,8 @@ pub fn run() {
         .manage(Current::default())
         .manage(provision::Running::default())
         .manage(tray::Tray::default())
+        .manage(controls::Acts::default())
+        .manage(controls::Asked::default())
         .setup(|app| {
             // Without its icon the app still works, and ends when its window closes.
             if let Err(e) = tray::build(app.handle()) {
@@ -94,6 +97,9 @@ pub fn run() {
             api_get,
             connections_status,
             processes::services,
+            controls::service_verbs,
+            controls::service_act,
+            controls::embedding_pause,
             provision::provision_state,
             provision::provision_run
         ])

@@ -1,6 +1,7 @@
-//! The process screen's list: the stores whose CPersona service runs now, and the
-//! stores an AI app's MCP settings have CPersona open, each with whether its
-//! service runs.
+//! The process screen's list: the stores whose CPersona service runs now, the stores
+//! an AI app's MCP settings have CPersona open, and the stores the user keeps stopped,
+//! each with the state of its service; and the one embedding server the user's stores
+//! share.
 //!
 //! The services folder holds a record for each service that runs, which a service
 //! removes when it ends; a record can also be left behind by a service that did not
@@ -10,13 +11,20 @@
 //! its service runs, as the app starts the service when it next uses memory, and
 //! even before its file exists, as the app creates it on first use.
 //!
+//! A store kept stopped has a hold beside the records (`<key>.hold`), written by
+//! `cpersona service hold` and removed by `cpersona service start`. Its service has no
+//! record any more, so without the hold a store no settings name could not be started
+//! again. A store the user stopped or started from this app stays listed while the app
+//! runs, for the same reason.
+//!
 //! Nothing else is listed. A record left behind only tells when a listed store's
 //! service last started. CPersona's list of stores (`stores.json`) notes every store
 //! a server ever opened, test stores and stores no AI app uses among them, the most
 //! recently used first; it only tells when a listed store was last used.
 //!
-//! `stores.json` also holds each store's settings, API keys among them. Only the path
-//! and the time are read from it; nothing else, and no record's token, leaves here.
+//! `stores.json` also holds each store's settings, API keys among them. Only the path,
+//! the time and whether there are settings at all are read from it; nothing else, and no
+//! record's token, leaves here.
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -25,10 +33,24 @@ use serde::Serialize;
 use tauri::Manager;
 
 use crate::connections;
+use crate::controls::{Act, Acts, EMBEDDING, Stage, Verb};
 use crate::service::{self, Record};
 
+/// The state of a store's service, by the words the process screen and the menu bar menu
+/// have for it.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum State {
+    Running,
+    /// None runs yet, and the app is starting one.
+    Starting,
+    /// None runs, and none starts until the user starts it.
+    Held,
+    /// None runs, and one starts again when an AI app uses memory.
+    Paused,
+}
+
 /// A store as the process screen lists it.
-#[derive(Debug, Serialize, PartialEq)]
+#[derive(Clone, Debug, Serialize, PartialEq)]
 pub struct Store {
     /// The database file, as the first AI app's settings that name it spell it,
     /// else as its running service does. It does not change when the service starts
@@ -41,14 +63,68 @@ pub struct Store {
     pub started_at: Option<f64>,
     /// When a server last opened it, from the list of stores.
     pub last_used: Option<String>,
+    /// Whether the user keeps its service stopped.
+    pub held: bool,
+    /// Whether `cpersona service hold` would take it: it refuses a store that is not
+    /// there, as a mistyped path.
+    pub holdable: bool,
+    /// Whether `cpersona service start` has something to do: it starts a service only
+    /// with the settings noted for its store, and lifts a hold without them too.
+    pub startable: bool,
+    /// What the app is doing to its service, or could not do.
+    pub act: Option<Act>,
 }
 
-/// What the process screen is given: the stores, and the home folder their paths are
-/// shortened against.
+impl Store {
+    /// A service that answers runs, whatever else is said of its store: one an AI app of
+    /// an older CPersona starts does not know the hold.
+    pub fn state(&self) -> State {
+        let starting = Act {
+            verb: Verb::Start,
+            stage: Stage::Doing,
+        };
+        if self.running {
+            State::Running
+        } else if self.act == Some(starting) {
+            State::Starting
+        } else if self.held {
+            State::Held
+        } else {
+            State::Paused
+        }
+    }
+
+    /// Whether the service is now in the state `verb` asks for.
+    fn reached(&self, verb: Verb) -> bool {
+        match verb {
+            Verb::Pause => !self.running,
+            Verb::Hold => self.held && !self.running,
+            Verb::Start => self.running,
+        }
+    }
+}
+
+/// The embedding server, one for the user whatever the store.
+#[derive(Debug, Serialize, PartialEq)]
+pub struct Embedding {
+    pub running: bool,
+    /// The version it runs; known only while it runs.
+    pub version: Option<String>,
+    pub act: Option<Act>,
+}
+
+/// What the process screen is given: the stores, the home folder their paths are
+/// shortened against, and the embedding server.
 #[derive(Debug, Serialize)]
 pub struct Stores {
     pub home: String,
     pub stores: Vec<Store>,
+    pub embedding: Embedding,
+}
+
+/// The folder the embedding server records itself in, for every store of the user.
+pub fn embedding_dir(home: &Path) -> PathBuf {
+    home.join(".cembedding")
 }
 
 /// CPersona's list of stores: its own setting, else its default.
@@ -65,11 +141,13 @@ pub fn stores_path(home: &Path) -> PathBuf {
     }
 }
 
-/// A store the list of stores notes: its path and when it was last used.
+/// A store the list of stores notes: its path, when it was last used, and whether the
+/// settings its service last ran with are noted.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Noted {
     pub path: String,
     pub last_used: Option<String>,
+    pub settings: bool,
 }
 
 /// The stores `file` notes, in its order. A list that cannot be read is no list: the
@@ -92,14 +170,35 @@ pub fn noted(file: &Path) -> Vec<Noted> {
                     .get("last_used")
                     .and_then(|t| t.as_str())
                     .map(str::to_string),
+                settings: row.get("settings").is_some_and(|s| s.is_object()),
             })
         })
         .collect()
 }
 
+/// The stores the user keeps stopped: the ones the holds in `dir`, the services folder,
+/// name. A hold is written whole and swapped in, so one that names no store was damaged;
+/// its store then reads as one that starts again by itself until it is held anew.
+pub fn held(dir: &Path) -> Vec<String> {
+    let Ok(entries) = fs::read_dir(dir) else {
+        return Vec::new();
+    };
+    let mut stores: Vec<String> = entries
+        .flatten()
+        .map(|e| e.path())
+        .filter(|p| p.extension().is_some_and(|x| x == "hold"))
+        .filter_map(|p| fs::read(p).ok())
+        .filter_map(|b| serde_json::from_slice::<serde_json::Value>(&b).ok())
+        .filter_map(|hold| Some(hold.get("store")?.as_str()?.to_string()))
+        .collect();
+    // The folder lists them in no order, and the screen keeps the stores' own.
+    stores.sort();
+    stores
+}
+
 /// Whether two paths name one file: spelled alike, or the same file reached another
 /// way (a link, another case where the system ignores case), as CPersona matches them.
-fn same_file(a: &str, b: &str) -> bool {
+pub fn same_file(a: &str, b: &str) -> bool {
     if a == b {
         return true;
     }
@@ -145,14 +244,16 @@ pub fn running(records: &[Record]) -> Vec<bool> {
 }
 
 /// The stores to list: those whose record's service runs (`running`, as `ask` tells it),
-/// and those `configured` names (the stores the AI apps' settings have CPersona open),
-/// each once under the first spelling seen, the settings' before the records'. `noted`
-/// only gives each listed store its last use.
+/// those `configured` names (the stores the AI apps' settings have CPersona open), and
+/// those `held` names (the stores kept stopped), each once under the first spelling seen,
+/// the settings' before the records' and the holds'. `noted` only gives each listed store
+/// its last use and whether its settings are known.
 pub fn gather(
     records: &[Record],
     running: &[bool],
     noted: &[Noted],
     configured: &[String],
+    held: &[String],
 ) -> Vec<Store> {
     let unlisted = |path: &str| Store {
         path: path.to_string(),
@@ -160,6 +261,10 @@ pub fn gather(
         running: false,
         started_at: None,
         last_used: None,
+        held: false,
+        holdable: false,
+        startable: false,
+        act: None,
     };
     let mut stores: Vec<Store> = Vec::new();
     // The settings' spellings come first, so a store an AI app names keeps its path
@@ -187,6 +292,13 @@ pub fn gather(
             store.started_at = Some(record.started_at);
         }
     }
+    for path in held {
+        let i = listed(&stores, path).unwrap_or_else(|| {
+            stores.push(unlisted(path));
+            stores.len() - 1
+        });
+        stores[i].held = true;
+    }
     for (record, _) in records.iter().zip(running).filter(|(_, runs)| !**runs) {
         // A record left by a service that did not end cleanly lists no store of its
         // own. For a listed store whose service does not run, it tells when the
@@ -204,27 +316,72 @@ pub fn gather(
         // CPersona folds its rows by spelling only, so one file can be noted twice
         // (through a link, or in another case where the system ignores case). The
         // first row is the most recently used.
-        store.last_used = noted
+        let mut rows = noted
             .iter()
-            .find(|n| same_file(&store.path, &n.path))
-            .and_then(|n| n.last_used.clone());
+            .filter(|n| same_file(&store.path, &n.path))
+            .peekable();
+        store.last_used = rows.peek().and_then(|n| n.last_used.clone());
+        store.startable = store.held || rows.any(|n| n.settings);
+        store.holdable = store.running || store.held || Path::new(&store.path).is_file();
     }
     stores
 }
 
-/// The stores whose service runs and those the AI apps' settings name, each with
-/// whether its service runs now.
+/// The stores as they are now, with what the app does to their services (`acts`).
+/// `configured` gives the stores the AI apps' settings name, told whether any service
+/// runs.
+pub fn look(home: &Path, acts: &Acts, configured: impl FnOnce(bool) -> Vec<String>) -> Vec<Store> {
+    let dir = service::service_dir(home);
+    let records = service::records(&dir);
+    let running = running(&records);
+    let mut named = configured(running.contains(&true));
+    named.extend(acts.stores());
+    let mut stores = gather(
+        &records,
+        &running,
+        &noted(&stores_path(home)),
+        &named,
+        &held(&dir),
+    );
+    for store in &mut stores {
+        store.act = acts.of(&store.path, |verb| store.reached(verb));
+    }
+    stores
+}
+
+/// The embedding server as it is now, told like a service by its record and its proof,
+/// which it does not count as use either.
+fn embedding(home: &Path, acts: &Acts) -> Embedding {
+    let runs = service::records(&embedding_dir(home))
+        .into_iter()
+        .find(service::answers);
+    Embedding {
+        running: runs.is_some(),
+        // The one thing it is asked is to pause.
+        act: acts.of(EMBEDDING, |_| runs.is_none()),
+        version: runs.and_then(|r| r.version().map(str::to_string)),
+    }
+}
+
+/// The stores whose service runs, those the AI apps' settings name and those kept
+/// stopped, each with the state of its service now; and the embedding server's.
 #[tauri::command]
 pub async fn services(app: tauri::AppHandle) -> Result<Stores, String> {
     tauri::async_runtime::spawn_blocking(move || {
         let home = app.path().home_dir().map_err(|e| e.to_string())?;
-        let records = service::records(&service::service_dir(&home));
-        let noted = noted(&stores_path(&home));
-        let configured =
-            connections::configured_stores(&connections::Places::of_this_computer(home.clone()));
+        let acts = app.state::<Acts>();
+        // Both ask over the network, and one that does not answer takes seconds.
+        let (stores, embedding) = std::thread::scope(|scope| {
+            let embedding = scope.spawn(|| embedding(&home, &acts));
+            let stores = look(&home, &acts, |_| {
+                connections::configured_stores(&connections::Places::of_this_computer(home.clone()))
+            });
+            (stores, embedding.join())
+        });
         Ok(Stores {
             home: home.to_string_lossy().into_owned(),
-            stores: gather(&records, &running(&records), &noted, &configured),
+            stores,
+            embedding: embedding.map_err(|_| "the embedding server could not be asked")?,
         })
     })
     .await
@@ -284,7 +441,18 @@ mod tests {
             let noted = noted(&self.0.join("stores.json"));
             let configured: Vec<String> = configured.iter().map(|c| c.to_string()).collect();
             let running = ask(&records, |r| live.contains(&r.port));
-            gather(&records, &running, &noted, &configured)
+            let held = held(&self.0.join("services"));
+            gather(&records, &running, &noted, &configured, &held)
+        }
+
+        /// The hold `cpersona service hold` leaves for `store`.
+        fn hold(&self, key: &str, store: &str) {
+            let body = serde_json::json!({"key": key, "store": store, "held_at": 5.0});
+            fs::write(
+                self.0.join("services").join(format!("{key}.hold")),
+                body.to_string(),
+            )
+            .unwrap();
         }
     }
 
@@ -322,6 +490,10 @@ mod tests {
                 running: true,
                 started_at: Some(10.0),
                 last_used: Some("2026-12-20T10:00:00+00:00".into()),
+                held: false,
+                holdable: true,
+                startable: false,
+                act: None,
             }]
         );
     }
@@ -342,6 +514,10 @@ mod tests {
                 running: false,
                 started_at: None,
                 last_used: Some("2026-12-19T10:00:00+00:00".into()),
+                held: false,
+                holdable: true,
+                startable: false,
+                act: None,
             }]
         );
     }
@@ -390,6 +566,10 @@ mod tests {
                 running: false,
                 started_at: Some(20.0),
                 last_used: None,
+                held: false,
+                holdable: true,
+                startable: false,
+                act: None,
             }]
         );
     }
@@ -498,7 +678,7 @@ mod tests {
         let mut records = service::records(&f.0.join("services"));
         // Whichever order the records come in.
         for _ in 0..2 {
-            let stores = gather(&records, &ask(&records, |_| true), &[], &[]);
+            let stores = gather(&records, &ask(&records, |_| true), &[], &[], &[]);
             assert_eq!(brief(&stores), [("a.db".into(), true, Some("2.7.0b1"))]);
             assert_eq!(stores[0].started_at, Some(20.0));
             records.reverse();
@@ -542,6 +722,11 @@ mod tests {
         let shown = serde_json::to_string(&Stores {
             home: "/home/someone".into(),
             stores: f.gather(&[40013], &[&a]),
+            embedding: Embedding {
+                running: false,
+                version: None,
+                act: None,
+            },
         })
         .unwrap();
         for secret in [
@@ -566,7 +751,165 @@ mod tests {
             [Noted {
                 path: "/x.db".into(),
                 last_used: None,
+                settings: false,
             }]
         );
+    }
+
+    /// Each store's name, whether it is held, and its state.
+    fn states(stores: &[Store]) -> Vec<(String, bool, State)> {
+        let name = |s: &Store| {
+            let name = Path::new(&s.path).file_name().unwrap();
+            name.to_string_lossy().into_owned()
+        };
+        stores
+            .iter()
+            .map(|s| (name(s), s.held, s.state()))
+            .collect()
+    }
+
+    #[test]
+    fn a_store_kept_stopped_is_told_from_one_that_starts_again_by_itself() {
+        let f = Fixture::new("held");
+        let (a, b) = (f.store("a.db"), f.store("b.db"));
+        f.hold("ka", &a);
+        assert_eq!(
+            states(&f.gather(&[], &[&a, &b])),
+            [
+                ("a.db".into(), true, State::Held),
+                ("b.db".into(), false, State::Paused)
+            ]
+        );
+    }
+
+    #[test]
+    fn a_store_kept_stopped_stays_listed_when_no_settings_name_it() {
+        let f = Fixture::new("held-alone");
+        let a = f.store("a.db");
+        f.hold("ka", &a);
+        assert_eq!(
+            states(&f.gather(&[], &[])),
+            [("a.db".into(), true, State::Held)]
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_hold_is_found_however_the_settings_spell_its_store() {
+        let f = Fixture::new("held-link");
+        let real = f.store("real.db");
+        let link = f.missing("link.db");
+        std::os::unix::fs::symlink(&real, &link).unwrap();
+        f.hold("kr", &real);
+        assert_eq!(
+            states(&f.gather(&[], &[&link])),
+            [("link.db".into(), true, State::Held)]
+        );
+    }
+
+    #[test]
+    fn a_service_that_runs_all_the_same_is_said_to_run() {
+        // One an AI app of an older CPersona started, which does not know the hold.
+        let f = Fixture::new("held-running");
+        let a = f.store("a.db");
+        f.hold("ka", &a);
+        f.record("ka", &a, 40017, 10.0, "2.7.0b1");
+        assert_eq!(
+            states(&f.gather(&[40017], &[])),
+            [("a.db".into(), true, State::Running)]
+        );
+    }
+
+    #[test]
+    fn a_file_that_names_no_store_holds_none() {
+        let f = Fixture::new("held-broken");
+        for (name, body) in [
+            ("empty.hold", ""),
+            ("half.hold", r#"{"store": "/x.db"#),
+            ("odd.hold", r#"{"store": 3}"#),
+            ("record.json", r#"{"store": "/y.db"}"#),
+        ] {
+            fs::write(f.0.join("services").join(name), body).unwrap();
+        }
+        assert!(held(&f.0.join("services")).is_empty());
+        assert!(held(&f.0.join("nowhere")).is_empty());
+    }
+
+    #[test]
+    fn a_store_can_be_started_with_the_settings_noted_for_it_or_to_lift_its_hold() {
+        let f = Fixture::new("startable");
+        let (noted, bare, held) = (f.store("noted.db"), f.store("bare.db"), f.store("held.db"));
+        f.note(serde_json::json!([
+            {"path": bare, "last_used": "2026-12-20T10:00:00+00:00"},
+            {"path": noted, "last_used": "2026-12-19T10:00:00+00:00", "settings": {}},
+        ]));
+        f.hold("kh", &held);
+        let stores = f.gather(&[], &[&noted, &bare, &held]);
+        let startable: Vec<bool> = stores.iter().map(|s| s.startable).collect();
+        assert_eq!(startable, [true, false, true]);
+    }
+
+    #[test]
+    fn a_store_that_is_not_there_cannot_be_held() {
+        let f = Fixture::new("holdable");
+        let (there, runs, held) = (f.store("a.db"), f.missing("runs.db"), f.missing("held.db"));
+        let missing = f.missing("new.db");
+        f.record("kr", &runs, 40018, 10.0, "2.7.0b1");
+        f.hold("kh", &held);
+        let stores = f.gather(&[40018], &[&there, &missing, &runs, &held]);
+        let holdable: Vec<bool> = stores.iter().map(|s| s.holdable).collect();
+        // CPersona takes one it knows by its record or its hold too.
+        assert_eq!(holdable, [true, false, true, true]);
+    }
+
+    #[test]
+    fn a_start_under_way_is_shown_until_the_service_runs() {
+        let store = |running, held, act: Option<(Verb, Stage)>| Store {
+            path: "/a.db".into(),
+            version: None,
+            running,
+            started_at: None,
+            last_used: None,
+            held,
+            holdable: true,
+            startable: true,
+            act: act.map(|(verb, stage)| Act { verb, stage }),
+        };
+        let starting = Some((Verb::Start, Stage::Doing));
+        assert_eq!(store(false, true, starting).state(), State::Starting);
+        assert_eq!(store(false, false, starting).state(), State::Starting);
+        assert_eq!(store(true, false, starting).state(), State::Running);
+        // Neither a start that failed nor another act under way is a start.
+        for act in [(Verb::Start, Stage::Failed), (Verb::Hold, Stage::Doing)] {
+            assert_eq!(store(false, true, Some(act)).state(), State::Held);
+            assert_eq!(store(false, false, Some(act)).state(), State::Paused);
+        }
+    }
+
+    #[test]
+    fn what_is_asked_of_a_service_is_reached_when_it_is_in_that_state() {
+        for (running, held, reached) in [
+            (true, false, [false, false, true]),
+            (true, true, [false, false, true]),
+            (false, true, [true, true, false]),
+            (false, false, [true, false, false]),
+        ] {
+            let store = Store {
+                path: "/a.db".into(),
+                version: None,
+                running,
+                started_at: None,
+                last_used: None,
+                held,
+                holdable: true,
+                startable: true,
+                act: None,
+            };
+            assert_eq!(
+                [Verb::Pause, Verb::Hold, Verb::Start].map(|verb| store.reached(verb)),
+                reached,
+                "running {running}, held {held}"
+            );
+        }
     }
 }
