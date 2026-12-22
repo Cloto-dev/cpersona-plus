@@ -205,9 +205,29 @@ export function ordered(stores: Store[]): Store[] {
 }
 
 /** The store to show of `stores`, in the list's order: the one at `path` while it is still
- *  listed, else the first. The screen keeps its path from one look to the next, also when
- *  nobody chose it: the list's order changes as services start and stop, and the store on
- *  screen, whose buttons may be about to be pressed, must not change with it. */
+ *  listed, else the first. */
 export function chosen(stores: Store[], path: string | null): Store | null {
   return stores.find((s) => s.path === path) ?? stores[0] ?? null;
+}
+
+/** What the screen has from one look at the services to the next. */
+export interface Screen {
+  /** Whether the first look is still under way. */
+  loading: boolean;
+  /** What the last look found, in the list's order; null when it found no list to read,
+   *  as always outside the desktop app. */
+  data: Stores | null;
+  /** The path of the store on screen, picked in the list or shown there first. */
+  picked: string | null;
+}
+
+/** The screen after a look that found `found`, null when it failed. The store it shows is
+ *  kept, also when nobody picked it: the list's order changes as services start and stop,
+ *  and the store on screen, whose buttons may be about to be pressed, must not change with
+ *  it. */
+export function looked(before: Screen, found: Stores | null): Screen {
+  if (!found) return { ...before, loading: false, data: null };
+  const data = { ...found, stores: ordered(found.stores) };
+  const picked = chosen(data.stores, before.picked)?.path ?? before.picked;
+  return { loading: false, data, picked };
 }

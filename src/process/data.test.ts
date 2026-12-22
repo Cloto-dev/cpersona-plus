@@ -5,8 +5,10 @@ import {
   chosen,
   failure,
   leftHeld,
+  looked,
   ordered,
   pressed,
+  type Screen,
   type Store,
   SWORD,
   serviceControls,
@@ -250,25 +252,51 @@ describe("chosen", () => {
     expect(chosen(list, "/b.db")?.path).toBe("/b.db");
   });
 
-  it("keeps the store on screen as the list's order changes around it", () => {
-    const run = (at: number) => ({ running: true, started_at: at });
-    // Nobody picked one: the first look puts a.db first, the last started. Then it is
-    // stopped, and then it is paused while another was used since.
-    let path: string | null = null;
-    for (const [a, b] of [
-      [run(20), run(10)],
-      [{ held: true }, run(10)],
-      [{ last_used: "2026-12-01" }, { last_used: "2026-12-20" }],
-    ]) {
-      const listed = ordered([store("/b.db", b), store("/a.db", a)]);
-      if (path) expect(listed[0].path).toBe("/b.db");
-      path = chosen(listed, path)?.path ?? null;
-      expect(path).toBe("/a.db");
-    }
-  });
-
   it("falls back to the first when the picked store is gone, and to none", () => {
     expect(chosen(list, "/gone.db")?.path).toBe("/a.db");
     expect(chosen([], "/a.db")).toBeNull();
+  });
+});
+
+describe("the screen after a look", () => {
+  const first: Screen = { loading: true, data: null, picked: null };
+  const found = (...stores: Store[]) => ({
+    home: "/Users/a",
+    stores,
+    embedding: null,
+    verbs: { hold: true, start: true },
+  });
+  const listed = (screen: Screen) => screen.data && paths(screen.data.stores);
+
+  it("keeps the store on screen as the list's order changes around it", () => {
+    const look = (a: Partial<Store>, b: Partial<Store>) =>
+      found(store("/b.db", b), store("/a.db", a));
+    const run = (at: number) => ({ running: true, started_at: at });
+    // Nobody picked one: a.db comes first, as it was the last started.
+    const both = looked(first, look(run(20), run(10)));
+    expect(listed(both)).toEqual(["/a.db", "/b.db"]);
+    expect(both).toMatchObject({ loading: false, picked: "/a.db" });
+    // It is stopped, and the other comes first.
+    const stopped = looked(both, look({ held: true }, run(10)));
+    expect(listed(stopped)).toEqual(["/b.db", "/a.db"]);
+    expect(stopped.picked).toBe("/a.db");
+    const failed = looked(stopped, null);
+    expect(failed).toEqual({ loading: false, data: null, picked: "/a.db" });
+    // Neither runs, and the other was the last used.
+    const early = { last_used: "2026-12-01" };
+    const late = { last_used: "2026-12-20" };
+    const paused = looked(failed, look(early, late));
+    expect(listed(paused)).toEqual(["/b.db", "/a.db"]);
+    expect(paused.picked).toBe("/a.db");
+  });
+
+  it("goes to the first store once its own is no longer listed", () => {
+    const picked = { ...first, picked: "/gone.db" };
+    expect(looked(picked, found(store("/a.db"))).picked).toBe("/a.db");
+    expect(looked(picked, found()).picked).toBe("/gone.db");
+  });
+
+  it("is not loading once the first look has ended, whatever came of it", () => {
+    expect(looked(first, null)).toEqual({ ...first, loading: false });
   });
 });

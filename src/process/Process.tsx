@@ -12,9 +12,10 @@ import {
   chosen,
   failure,
   leftHeld,
-  ordered,
+  looked,
   type ProcessState,
   pressed,
+  type Screen,
   type Stores,
   SWORD,
   serviceControls,
@@ -30,22 +31,16 @@ import "./process.css";
  *  not use, so an open screen does not keep an idle service from stopping. */
 const REFRESH_MS = 5000;
 
-type Shown =
-  | { state: "loading" }
-  | { state: "ready"; data: Stores }
-  // Outside the desktop app there is no list of services to read.
-  | { state: "none" };
-
 /** The embedding server among the services whose buttons were pressed; a store's is its
  *  path. */
 const EMBEDDING = "";
 
 export function Processes() {
-  const [shown, setShown] = useState<Shown>(
-    inApp ? { state: "loading" } : { state: "none" },
-  );
-  // The store on screen, picked in the list or shown there first.
-  const [picked, setPicked] = useState<string | null>(null);
+  const [screen, setScreen] = useState<Screen>({
+    loading: inApp,
+    data: null,
+    picked: null,
+  });
   const [pressedFor, setPressedFor] = useState<Record<string, Verb>>({});
   const looking = useRef<ReturnType<typeof looks> | null>(null);
 
@@ -54,18 +49,9 @@ export function Processes() {
     let live = true;
     const look = () =>
       invoke<Stores>("services")
-        .then(
-          (data): Shown => ({
-            state: "ready",
-            data: { ...data, stores: ordered(data.stores) },
-          }),
-          (): Shown => ({ state: "none" }),
-        )
-        .then((next) => {
-          if (!live) return;
-          setShown(next);
-          if (next.state === "ready")
-            setPicked((path) => chosen(next.data.stores, path)?.path ?? path);
+        .catch(() => null)
+        .then((found) => {
+          if (live) setScreen((before) => looked(before, found));
         });
     looking.current = looks(look, REFRESH_MS);
     return () => {
@@ -86,7 +72,7 @@ export function Processes() {
     setPressedFor(({ [target]: _, ...others }) => others);
   };
 
-  const data = shown.state === "ready" ? shown.data : null;
+  const { data, picked } = screen;
   const stores = (data?.stores ?? []).map((s) =>
     pressed(s, pressedFor[s.path]),
   );
@@ -109,7 +95,7 @@ export function Processes() {
             id={`ps-${i}`}
             key={s.path}
             aria-current={s === current ? "true" : undefined}
-            onClick={() => setPicked(s.path)}
+            onClick={() => setScreen((now) => ({ ...now, picked: s.path }))}
           >
             {s === current && <span className="pill" />}
             <span className="mono2 ell" style={{ maxWidth: "100%" }}>
@@ -119,7 +105,7 @@ export function Processes() {
           </button>
         ))}
       </div>
-      {shown.state === "loading" ? (
+      {screen.loading ? (
         <main />
       ) : current ? (
         <main>
