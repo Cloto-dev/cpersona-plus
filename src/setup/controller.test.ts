@@ -74,7 +74,7 @@ function computer(over: Partial<Commands> = {}) {
       path: "/h/s.db",
       exists: false,
       last_used: null,
-      embeds: true,
+      search: "vectors",
     }),
     startService: async () => {
       calls.push("service");
@@ -532,14 +532,34 @@ describe("what this build or the installed CPersona cannot do", () => {
     }
   });
 
-  it("fetches no model for a store whose records get no vectors", async () => {
-    const pc = computer();
+  it.each(["words", "others"] as const)(
+    "fetches no model for a store searched by %s",
+    async (search) => {
+      const pc = computer();
+      const { store } = pc.commands;
+      pc.commands.store = async () => ({ ...(await store()), search });
+      const setup = pc.start(PLAN);
+      await settle();
+      expect(said(setup)).toMatchObject({ model: "absent", check: "absent" });
+      expect(pc.calls).toEqual(["runtime", "connect code", "service"]);
+      // The run's row tells of this store, so the answer it had is the one kept.
+      expect(setup.get().store).toMatchObject({ search });
+    },
+  );
+
+  it("still knows the store of a run that had stopped after it", async () => {
+    const pc = computer({
+      connect: () => Promise.reject({ reason: "failed" }),
+    });
     const { store } = pc.commands;
-    pc.commands.store = async () => ({ ...(await store()), embeds: false });
-    const setup = pc.start(PLAN);
+    pc.commands.store = async () => ({ ...(await store()), search: "others" });
+    pc.start(PLAN);
     await settle();
-    expect(said(setup)).toMatchObject({ model: "absent", check: "absent" });
-    expect(pc.calls).toEqual(["runtime", "connect code", "service"]);
+    const setup = pc.start();
+    setup.shown();
+    await settle();
+    expect(setup.get().run?.rows.model.at).toBe("absent");
+    expect(setup.get().store).toMatchObject({ search: "others" });
   });
 
   it("covers a CPersona without the command for the model", async () => {

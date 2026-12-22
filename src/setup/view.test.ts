@@ -14,7 +14,7 @@ import {
   appNote,
   lastUsed,
   modelStep,
-  NO_MODEL,
+  noModel,
   offerText,
   problemText,
   rowsOf,
@@ -23,7 +23,6 @@ import {
   steps,
 } from "./view";
 
-const versions = { python: "3.13.18", cpersona: "2.7.0b1" };
 const play = (run: Run, ...events: RunEvent[]) => events.reduce(advance, run);
 const at = (job: Job) =>
   play(
@@ -47,7 +46,18 @@ const store = {
   path: "/s.db",
   exists: true,
   last_used: null,
-  embeds: true,
+  search: "vectors" as const,
+};
+const knew = {
+  versions: { python: "3.13.18", cpersona: "2.7.0b1" },
+  store,
+};
+/** What is said of a store that gets no model. */
+const SAID = {
+  words:
+    "このバージョンのセットアップでは、埋め込みモデルは設定されません。この記録先の記憶は、キーワード検索のみで検索されます。",
+  others:
+    "このバージョンのセットアップでは、埋め込みモデルは設定されません。新しい記録先の記憶は、キーワード検索のみで検索されます。",
 };
 const knows = (more: Partial<Setup>): Setup => ({
   ...initial(null),
@@ -69,7 +79,7 @@ describe("a row", () => {
             unit: total === null ? null : "bytes",
           },
         }),
-        versions,
+        knew,
       );
     expect(bytes(11e6, 22e6)).toMatchObject({
       label: "Python 3.13",
@@ -82,7 +92,7 @@ describe("a row", () => {
       type: "model",
       progress: { received: 7e6, total: null, stage: "download" },
     });
-    expect(rowView("model", received, versions)).toMatchObject({
+    expect(rowView("model", received, knew)).toMatchObject({
       status: "7 MB",
       bar: null,
     });
@@ -90,7 +100,7 @@ describe("a row", () => {
       type: "runtime",
       progress: { stage: "packages", done: 13, total: 39, unit: "packages" },
     });
-    expect(rowView("cpersona", packages, versions)).toMatchObject({
+    expect(rowView("cpersona", packages, knew)).toMatchObject({
       label: "CPersona 2.7.0b1",
       status: "13 / 39個",
       bar: 13 / 39,
@@ -99,7 +109,7 @@ describe("a row", () => {
 
   it("names what it did by the prototype's words", () => {
     const run = play(at("service"), { type: "done", job: "service" });
-    expect(rowsOf(run).map((id) => rowView(id, run, versions).status)).toEqual([
+    expect(rowsOf(run).map((id) => rowView(id, run, knew).status)).toEqual([
       "完了",
       "完了",
       "完了",
@@ -121,15 +131,22 @@ describe("a row", () => {
 
   it("says that memory is searched by keyword when there is no model", () => {
     const run = play(at("model"), { type: "absent", job: "model" });
-    const view = rowView("model", run, versions);
-    expect(view.status).toBe("利用不可");
-    expect(view.note?.text).toContain("キーワード検索のみ");
-    expect(view.note?.warn).toBe(false);
+    for (const exists of [true, false])
+      for (const search of ["words", "others"] as const)
+        expect(
+          rowView("model", run, {
+            ...knew,
+            store: { ...store, exists, search },
+          }),
+        ).toMatchObject({
+          status: "利用不可",
+          note: { text: SAID[search], warn: false },
+        });
   });
 
   it("does not call a service that was not started running", () => {
     const run = play(at("service"), { type: "absent", job: "service" });
-    expect(rowView("service", run, versions)).toMatchObject({
+    expect(rowView("service", run, knew)).toMatchObject({
       status: "一時停止中",
       ok: false,
       note: { text: "AIアプリが次に記憶を使用するときに自動で起動します。" },
@@ -138,7 +155,7 @@ describe("a row", () => {
     const alone = rowView(
       "service",
       play(at("service"), { type: "absent", job: "service", why: "no_app" }),
-      versions,
+      knew,
     );
     expect(alone).toMatchObject({ status: "未起動", ok: false });
     expect(alone.note?.text).toMatch(/^AIアプリを接続すると/);
@@ -151,7 +168,7 @@ describe("a row", () => {
       row: "apps",
       problem: { reason: "no_command", detail: "", app: "codex" },
     });
-    const view = rowView("apps", run, versions);
+    const view = rowView("apps", run, knew);
     expect(view.status).toBe("失敗");
     expect(view.note?.warn).toBe(true);
     expect(view.note?.text).toMatch(/^Codex: .+コマンド/);
@@ -189,7 +206,7 @@ describe("the line under the table", () => {
     expect(statusLine(stopped).text).toBe("セットアップを中断しました");
     const waiting = play(at("model"), { type: "offer", offer: model });
     expect(statusLine(waiting).text).toBe("ダウンロードの確認を待っています");
-    expect(rowView("model", waiting, versions).status).toBe("確認待ち");
+    expect(rowView("model", waiting, knew).status).toBe("確認待ち");
   });
 });
 
@@ -227,10 +244,12 @@ describe("the step for the model", () => {
   });
 
   it("offers no model that nothing would use", () => {
-    const unused = { ...store, embeds: false };
     const ready: ModelAnswer = { ...model, state: "ready", offer: null };
-    for (const m of [model, ready, "asking"] as const) {
-      const state = knows({ store: unused, model: m });
+    const cases = (["words", "others"] as const).flatMap((search) =>
+      ([model, ready, "asking"] as const).map((m) => [search, m] as const),
+    );
+    for (const [search, m] of cases) {
+      const state = knows({ store: { ...store, search }, model: m });
       expect(modelStep(state)).toEqual({ state: "absent" });
       expect(steps(state).map((s) => s.sub)).toEqual([
         "既存の記録先を使用",
@@ -239,10 +258,20 @@ describe("the step for the model", () => {
         "Python・本体",
       ]);
     }
-    expect(NO_MODEL).toContain("キーワード検索のみ");
     // Until the store is known, nothing is said either way.
     expect(modelStep(knows({ store: "asking", model })).state).toBe("asking");
     expect(modelStep(knows({ store: "failed", model })).state).toBe("offer");
+  });
+
+  it("says of the store that is used how it is searched, whether it is new or not", () => {
+    for (const exists of [true, false]) {
+      expect(noModel({ ...store, exists, search: "words" })).toBe(SAID.words);
+      // Another install's settings decide it, so only a new store is told of.
+      expect(noModel({ ...store, exists, search: "others" })).toBe(SAID.others);
+    }
+    // The app's settings have it searched by meaning, but there is no model to do it.
+    expect(noModel(store)).toBe(SAID.words);
+    expect(noModel("failed")).toBe(SAID.others);
   });
 
   it("asks in a sentence once the run is at the download", () => {

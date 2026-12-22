@@ -12,7 +12,8 @@ use std::path::{Path, PathBuf};
 use serde::Serialize;
 use serde_json::Value as Json;
 
-use crate::processes;
+use crate::processes::{Noted, same_file};
+use crate::service::Record;
 
 /// One AI app, as the connections screen needs to know it.
 #[derive(Serialize, Debug, Clone, Copy, PartialEq, Eq)]
@@ -182,6 +183,16 @@ struct App {
 }
 
 impl App {
+    /// The entries of the app's own settings file, which holds for every folder; None when
+    /// it cannot be read.
+    fn own_entries(&self) -> Option<&[Entry]> {
+        match self.reads.first() {
+            Some(Read::Entries(entries)) => Some(entries),
+            Some(Read::Absent) | None => Some(&[]),
+            Some(Read::Unreadable) => None,
+        }
+    }
+
     /// The connections screen's answer for this app.
     fn status(&self, launcher: Option<&Path>) -> AppStatus {
         let mut status = AppStatus {
@@ -562,6 +573,90 @@ pub fn configured_stores(p: &Places) -> Vec<String> {
     stores
 }
 
+/// Whether the last service of the store at `path` had settings of the store besides its
+/// path, as CPersona noted them; None when it noted none.
+fn noted_settings(noted: &[Noted], path: &str) -> Option<bool> {
+    let mut rows = noted.iter().filter(|n| same_file(&n.path, path));
+    rows.find_map(|n| n.configured)
+}
+
+/// A store an AI app opens whatever folder it runs in.
+struct Used {
+    /// As the app's settings spell it.
+    path: String,
+    /// CPersona+'s own entry names it.
+    ours: bool,
+}
+
+/// The stores the AI apps' own settings name, in the order the screen lists the apps. One
+/// that only a folder's settings name is left out: it is for the work in that folder, and
+/// can be left from a trial.
+fn stores_in_use(places: &Places) -> Vec<Used> {
+    let launcher = places.launcher.as_deref();
+    let mut stores = Vec::new();
+    for app in apps(places) {
+        for e in app.own_entries().into_iter().flatten() {
+            stores.extend(store_of(e, launcher).map(|path| Used {
+                path: path.to_owned(),
+                ours: classify(e, launcher) == Some(Kind::Ours),
+            }));
+        }
+    }
+    stores
+}
+
+/// The store a new entry names. The launcher opens `data/cpersona.db` in whatever folder
+/// an AI app starts it in when it is told none, so an entry always names one.
+///
+/// It is a store in use, so that the AI apps share one memory: one they open (`used`),
+/// which is the one whose service runs (`running`, the one this app's screens show first),
+/// else the last used of them; or, when they open none, the one the screens show. An app's
+/// settings can still name a store that is long gone, so one whose file is not there comes
+/// after these, unless CPersona+'s own entry names it: that one is only waiting for its
+/// first use.
+///
+/// When none is in use, it is the last one CPersona noted, which a user who removed every
+/// connection had, but only if it is known to have been used with nothing but its path. A
+/// program not read here may still open it with settings of its own, and would be refused
+/// once an entry without them came first. Otherwise it is one of CPersona+'s own.
+fn store_to_name(running: &[&str], used: &[Used], noted: &[Noted], home: &Path) -> String {
+    let there = |path: &str| Path::new(path).is_absolute() && Path::new(path).is_file();
+    let (open, not_there): (Vec<_>, Vec<_>) = used.iter().partition(|u| u.ours || there(&u.path));
+    let last_used = || noted.iter().map(|n| n.path.as_str());
+    running
+        .iter()
+        .copied()
+        .chain(last_used())
+        .find_map(|path| open.iter().find(|u| same_file(&u.path, path)))
+        .or(open.first())
+        .map(|u| u.path.as_str())
+        .or(running.first().copied())
+        .or(not_there.first().map(|u| u.path.as_str()))
+        .or_else(|| {
+            last_used().find(|path| there(path) && noted_settings(noted, path) == Some(false))
+        })
+        .map_or_else(|| own_store(noted, home), str::to_owned)
+}
+
+/// CPersona+'s own store, in CPersona's folder: `memory.db`, or the next name when that
+/// one is noted with settings an entry does not carry.
+fn own_store(noted: &[Noted], home: &Path) -> String {
+    let folder = home.join(".cpersona");
+    let names = (2..).map(|n| format!("memory-{n}.db"));
+    std::iter::once("memory.db".to_owned())
+        .chain(names)
+        .map(|name| folder.join(name).to_string_lossy().into_owned())
+        .find(|path| noted_settings(noted, path) != Some(true))
+        .expect("the names do not end")
+}
+
+/// The store the app's connections use, by [`store_to_name`]. `running` has the service
+/// the memory screens read from first.
+pub fn store_in_use(places: &Places, running: &[Record], noted: &[Noted]) -> String {
+    let running: Vec<_> = running.iter().filter_map(Record::store).collect();
+    store_to_name(&running, &stores_in_use(places), noted, &places.home)
+}
+
 /// Whether an AI app has settings of its own for `store`: an entry of another CPersona
 /// install opens it, or may, as its settings do not always tell which store it opens
 /// here. So may one in a settings file that cannot be read. An entry with no command (a
@@ -572,7 +667,7 @@ pub fn others_open(p: &Places, store: &str) -> bool {
         classify(e, launcher) == Some(Kind::Other)
             && e.command.is_some()
             && !starts_relay(e)
-            && store_of(e, launcher).is_none_or(|s| processes::same_file(s, store))
+            && store_of(e, launcher).is_none_or(|s| same_file(s, store))
     };
     apps(p)
         .iter()
@@ -1270,6 +1365,97 @@ mod tests {
         );
         // The same entry does name the store to the process screen.
         assert_eq!(configured_stores(&h.places()), [a]);
+    }
+
+    #[test]
+    fn the_store_in_use_is_the_ai_apps_then_the_screens_then_the_last_one_used_as_the_app_would() {
+        let h = Home::new("store-in-use");
+        let mut places = h.places();
+        places.launcher = Some(h.root.join("app/bin/cpersona"));
+        let db = |name: &str| h.write(name, "").to_string_lossy().into_owned();
+        let (a, b, c) = (db("a.db"), db("b.db"), db("c.db"));
+        let gone = h.root.join("gone.db").to_string_lossy().into_owned();
+        // Each store in an app of its own, in the screen's order.
+        let connect = |stores: &[&String]| {
+            let files = [
+                "home/.cursor/mcp.json",
+                "home/.gemini/config/mcp_config.json",
+            ];
+            for (i, file) in files.iter().enumerate() {
+                let entry = |s: &&String| serde_json::json!({ "cpersona": {"command": "uvx", "args": ["cpersona"], "env": env(s)} });
+                h.write(
+                    file,
+                    &mcp(stores.get(i).map_or(serde_json::json!({}), entry)),
+                );
+            }
+        };
+        let runs = |store: &String| -> Record {
+            let record = serde_json::json!({"store": store, "port": 1, "token": "t", "proof": 1});
+            serde_json::from_value(record).unwrap()
+        };
+        let note = |path: &String, configured| Noted {
+            path: path.clone(),
+            last_used: None,
+            configured,
+        };
+        let plain = |path: &String| note(path, Some(false));
+        let found = |running: &[Record], noted: &[Noted]| store_in_use(&places, running, noted);
+
+        // Of the stores the apps open, the one whose service runs, though the screens read
+        // one that none of them opens; else the last used of them.
+        connect(&[&a, &b]);
+        assert_eq!(found(&[runs(&c), runs(&b)], &[plain(&a)]), b);
+        assert_eq!(found(&[runs(&c)], &[plain(&c), plain(&b), plain(&a)]), b);
+        assert_eq!(found(&[runs(&c)], &[]), a);
+        // One that is gone comes after the one the screens read.
+        connect(&[&gone]);
+        assert_eq!(found(&[runs(&c)], &[]), c);
+        assert_eq!(found(&[], &[plain(&a)]), gone);
+        // The app's own entry names one that only waits for its first use.
+        let entry =
+            serde_json::json!({ "cpersona": {"command": places.launcher, "env": env(&gone)} });
+        h.write("home/.cursor/mcp.json", &mcp(entry));
+        assert_eq!(found(&[runs(&c)], &[plain(&c)]), gone);
+        // They open none.
+        connect(&[]);
+        assert_eq!(found(&[runs(&c), runs(&b)], &[plain(&a)]), c);
+        // None runs either: the last one used as the app would use it, and still there.
+        let last = [
+            plain(&gone),
+            note(&c, Some(true)),
+            note(&b, None),
+            plain(&a),
+        ];
+        assert_eq!(found(&[], &last), a);
+        // Else one of its own.
+        let own = |name: &str| {
+            h.root
+                .join("home/.cpersona")
+                .join(name)
+                .to_string_lossy()
+                .into_owned()
+        };
+        assert_eq!(found(&[], &last[..3]), own("memory.db"));
+        let other = note(&own("memory.db"), Some(true));
+        assert_eq!(found(&[], &[other]), own("memory-2.db"));
+    }
+
+    /// The setup shows a store and starts its service, and the AI apps' entries name one.
+    /// By two rules these would sooner or later be two stores.
+    #[test]
+    fn one_rule_tells_which_store_the_app_uses() {
+        fn rules(dir: &Path) -> usize {
+            let files = fs::read_dir(dir).unwrap().map(|e| e.unwrap().path());
+            let count = |path: PathBuf| match path.is_dir() {
+                true => rules(&path),
+                false => {
+                    let text = fs::read_to_string(path).unwrap_or_default();
+                    text.matches(concat!("fn store_to_", "name(")).count()
+                }
+            };
+            files.map(count).sum()
+        }
+        assert_eq!(rules(&Path::new(env!("CARGO_MANIFEST_DIR")).join("src")), 1);
     }
 
     #[test]

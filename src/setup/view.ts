@@ -62,16 +62,26 @@ export function problemText({ reason, app }: Problem): string {
 const UNAVAILABLE = "利用不可";
 
 /** What is said where the setup gets no model: the installed CPersona or this build
- *  cannot fetch it, or nothing would use it. */
-export const NO_MODEL =
-  "このバージョンのセットアップでは、埋め込みモデルは設定されません。新しい記録先の記憶は、キーワード検索のみで検索されます。";
+ *  cannot fetch it, or nothing would use it. The store it is about, new or not, is then
+ *  searched by words alone, unless it is set from elsewhere, or is not known. */
+export function noModel(store: Setup["store"]): string {
+  const about =
+    typeof store === "string" || store.search === "others"
+      ? "新しい記録先"
+      : "この記録先";
+  return `このバージョンのセットアップでは、埋め込みモデルは設定されません。${about}の記憶は、キーワード検索のみで検索されます。`;
+}
 
 /** What a row says that this build or the installed CPersona cannot do: its status, and
  *  the line under it. */
-function absent(id: RowId, why?: string): [string, string?] {
+function absent(
+  id: RowId,
+  store: Setup["store"],
+  why?: string,
+): [string, string?] {
   switch (id) {
     case "model":
-      return [UNAVAILABLE, NO_MODEL];
+      return [UNAVAILABLE, noModel(store)];
     case "apps":
       return [UNAVAILABLE, "このバージョンではAIアプリを接続できません。"];
     case "service":
@@ -131,7 +141,7 @@ const RUNNING: Record<RowId, string> = {
 export function rowView(
   id: RowId,
   run: Run,
-  versions: Setup["versions"],
+  { versions, store }: Pick<Setup, "versions" | "store">,
 ): RowView {
   const row = run.rows[id];
   const view = (status: string, more: Partial<RowView> = {}): RowView => ({
@@ -156,7 +166,7 @@ export function rowView(
         { ok: true },
       );
     case "absent": {
-      const [status, text] = absent(id, row.why);
+      const [status, text] = absent(id, store, row.why);
       return view(status, { note: text ? { text, warn: false } : null });
     }
     case "failed":
@@ -214,7 +224,7 @@ const homeOf = (store: Setup["store"]) =>
 export type ModelStep =
   /** It is being asked for. */
   | { state: "asking" }
-  /** The setup gets none (`NO_MODEL`). */
+  /** The setup gets none (`noModel`). */
   | { state: "absent" }
   /** It is on this computer. */
   | { state: "ready"; rows: [string, string][]; dir: string }
@@ -226,7 +236,8 @@ export type ModelStep =
 
 export function modelStep({ store, model }: Setup): ModelStep {
   if (store === "asking") return { state: "asking" };
-  if (store !== "failed" && !store.embeds) return { state: "absent" };
+  if (store !== "failed" && store.search !== "vectors")
+    return { state: "absent" };
   if (model === "asking") return { state: "asking" };
   if (model === "missing") return { state: "absent" };
   if (model === "failed" || model.state === "not_set_up")

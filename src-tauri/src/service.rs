@@ -51,6 +51,10 @@ pub struct Record {
     store: Option<serde_json::Value>,
     #[serde(default)]
     version: Option<serde_json::Value>,
+    /// The store's settings the service was started with, by name. The values are
+    /// hashes, and only the names are looked at.
+    #[serde(default)]
+    settings: Option<serde_json::Value>,
 }
 
 impl Record {
@@ -64,11 +68,25 @@ impl Record {
         self.version.as_ref().and_then(|v| v.as_str())
     }
 
+    /// Whether the service was started with settings of the store besides its path,
+    /// which each of its clients has to give alike. A record that lists none says
+    /// nothing of them.
+    pub fn configures_store(&self) -> bool {
+        more_than_path(self.settings.as_ref()).unwrap_or(false)
+    }
+
     /// Whether the service answers proofs. A record without the mark comes from a
     /// version that does not, and the app does not send it the token.
     fn proves(&self) -> bool {
         matches!(&self.proof, Some(serde_json::Value::Number(n)) if n.as_i64().is_some_and(|v| v >= PROOF_VERSION))
     }
+}
+
+/// Whether `settings`, the settings of a store by name, hold any besides its path; None
+/// when they are not given. Only the names are looked at: a value can be an API key.
+pub fn more_than_path(settings: Option<&serde_json::Value>) -> Option<bool> {
+    let settings = settings?.as_object()?;
+    Some(settings.keys().any(|name| name != "CPERSONA_DB_PATH"))
 }
 
 /// Why a request got no answer to pass on.
@@ -424,6 +442,7 @@ mod tests {
             proof: Some(serde_json::json!(1)),
             store: None,
             version: None,
+            settings: None,
         }
     }
 
@@ -575,6 +594,29 @@ mod tests {
             serde_json::from_str(r#"{"store":null,"port":1,"token":"t","version":2,"proof":1}"#)
                 .unwrap();
         assert_eq!((odd.store(), odd.version()), (None, None));
+    }
+
+    #[test]
+    fn a_record_tells_whether_its_service_has_settings_besides_the_stores_path() {
+        let told = |settings: serde_json::Value| {
+            let record = serde_json::json!({
+                "store": "/s.db", "port": 1, "token": "t", "proof": 1, "settings": settings,
+            });
+            serde_json::from_value::<Record>(record)
+                .unwrap()
+                .configures_store()
+        };
+        assert!(told(serde_json::json!({
+            "CPERSONA_DB_PATH": "0123456789abcdef", "EMBEDDING_MODE": "fedcba9876543210",
+        })));
+        // The path alone, as CPersona+'s own entry gives it, and records that list none.
+        assert!(!told(
+            serde_json::json!({"CPERSONA_DB_PATH": "0123456789abcdef"})
+        ));
+        assert!(!told(serde_json::json!({})));
+        assert!(!told(serde_json::Value::Null));
+        assert!(!told(serde_json::json!("EMBEDDING_MODE")));
+        assert!(!record(1, "t").configures_store());
     }
 
     #[test]

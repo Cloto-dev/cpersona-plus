@@ -18,17 +18,19 @@ fn find(app: &tauri::AppHandle) -> Option<Record> {
     service::first_running(&service::records(&service::service_dir(&home))).map(|(r, _)| r)
 }
 
-/// The store the screens read from now: that of the service found last while it runs,
-/// else of the one a search would find. Told by the proof alone, as asking which store
-/// it is must not count as use.
-fn running_store(app: &tauri::AppHandle) -> Option<String> {
+/// The services that run now, the one the screens read from first: the one found last
+/// while it runs, then the newest. Told by the proof alone, as asking which run must not
+/// count as use.
+fn running_services(app: &tauri::AppHandle) -> Vec<Record> {
+    let Ok(home) = app.path().home_dir() else {
+        return Vec::new();
+    };
     let known = app.state::<Current>().0.lock().unwrap().clone();
-    let home = app.path().home_dir().ok()?;
-    known
-        .into_iter()
-        .chain(service::records(&service::service_dir(&home)))
-        .find(service::answers)
-        .and_then(|record| record.store().map(str::to_owned))
+    let mut found = service::records(&service::service_dir(&home));
+    found.splice(..0, known);
+    let running = processes::running(&found);
+    let told = found.into_iter().zip(running);
+    told.filter_map(|(r, runs)| runs.then_some(r)).collect()
 }
 
 /// GET `/api/v1/<route>` from the running service. The service found last is asked

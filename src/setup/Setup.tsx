@@ -22,7 +22,7 @@ import {
   lastUsed,
   type ModelStep,
   modelStep,
-  NO_MODEL,
+  noModel,
   offerText,
   rowsOf,
   rowView,
@@ -43,7 +43,9 @@ export function Setup({ state, send }: { state: State; send: Send }) {
         </div>
         <div id="sc" className="in" key={state.step}>
           {state.step === 1 && <StoreStep state={state} />}
-          {state.step === 2 && <EmbeddingStep model={model} />}
+          {state.step === 2 && (
+            <EmbeddingStep model={model} store={state.store} />
+          )}
           {state.step === 3 && <AppsStep state={state} send={send} />}
           {state.step === 4 && state.run && (
             <RunStep state={state} run={state.run} send={send} />
@@ -162,12 +164,13 @@ const LEAD: Record<Exclude<ModelStep["state"], "absent">, string> = {
     "表現が異なっても記憶を検索できるよう、埋め込みモデルをダウンロードします。ダウンロード中もCPersona+を使用できます。",
 };
 
-function EmbeddingStep({ model }: { model: ModelStep }) {
+function EmbeddingStep(props: { model: ModelStep; store: State["store"] }) {
+  const { model, store } = props;
   if (model.state === "absent")
     return (
       <>
         <h2>埋め込みモデル</h2>
-        <p className="lead">{NO_MODEL}</p>
+        <p className="lead">{noModel(store)}</p>
       </>
     );
   const rows: [string, React.ReactNode][] =
@@ -280,7 +283,7 @@ function RunStep(props: { state: State; run: Run; send: Send }) {
 function Task(props: { id: RowId; state: State; run: Run; send: Send }) {
   const { id, state, run, send } = props;
   const row = run.rows[id];
-  const { label, status, ok, bar, note } = rowView(id, run, state.versions);
+  const { label, status, ok, bar, note } = rowView(id, run, state);
   const offer = id === "model" ? run.offer : null;
   const detail = row.at === "failed" ? row.problem.detail : "";
   return (

@@ -125,7 +125,8 @@ export function controller(
 
     async model({ plan, refetch }) {
       // Nothing is fetched that nothing would use.
-      if (!(await askStore()).embeds) return { type: "absent", job: "model" };
+      if ((await askStore()).search !== "vectors")
+        return { type: "absent", job: "model" };
       for (;;) {
         const now = await c.modelStatus(false);
         tell({ type: "asked-model", found: now });

@@ -67,9 +67,10 @@ export interface StoreInUse {
   path: string;
   exists: boolean;
   last_used: string | null;
-  /** The settings the app gives it have its records given vectors, which is what the
-   *  embedding model is for. */
-  embeds: boolean;
+  /** How its records are found: also by meaning, which is what the embedding model is
+   *  for, or by their words alone, as the settings the app gives it have it; or as it is
+   *  set from elsewhere, which the app does not decide. */
+  search: "vectors" | "words" | "others";
 }
 
 /** How the store's service stands after the setup asked for it: it runs, it starts when
