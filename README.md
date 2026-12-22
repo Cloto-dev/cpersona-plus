@@ -39,8 +39,9 @@ the store in a way the older one does not read.
 
 Connecting an AI app adds one MCP server entry, `cpersona`, to that app's own settings.
 The entry holds the launcher's absolute path and `CPERSONA_DB_PATH`, the store to open, and
-nothing else: no plugin and no hooks. Every entry names a store, because without one
-CPersona opens a file in whatever folder the AI app starts it in.
+nothing else. Every entry names a store, because without one CPersona opens a file in
+whatever folder the AI app starts it in. Claude Code and Codex also get
+[CPersona's plugin](#cpersonas-plugin).
 
 The app chooses the store without asking. So that the AI apps share one memory, it takes
 one that is in use or was used before, and names one of its own in `~/.cpersona` only when
@@ -79,13 +80,56 @@ entry then names another one, and the memories in the two are not shared.
 
 Before every change the settings file is copied to `settings-copies` in the app's data
 folder, which only you can open. **A copy holds everything the file held, so it can hold
-other servers' tokens.** The last ten of each AI app are kept. They are for you to look
-into; the app never puts one back.
+other servers' tokens.** `~/.claude/settings.json`, where Claude Code notes its plugins, is
+copied too before the plugin is added or removed. The last ten of each file are kept. They
+are for you to look into; the app never puts one back.
 
 This works on macOS only so far. On Windows and Linux the rows show what was found and
 connect nothing, until the settings' places there have been checked. Grok Build may also
 load the servers in Claude Code's and Cursor's settings, so it can use CPersona through
 them while its own row is not connected; the row says when that can be.
+
+### CPersona's plugin
+
+An agent with the memory tools alone does not know when to use them. CPersona's plugin for
+Claude Code and Codex has hooks that remind it at the right moments, and skills that say
+how. Connecting one of the two installs the plugin after the entry was added, and
+disconnecting removes it before the entry goes. When it cannot be installed, the connection
+stays, and the row says that the plugin is missing and offers to install it.
+
+The app writes no AI app's plugin folder. It keeps a marketplace named `cpersona-plus` in
+its own data folder and has each app install from it with that app's own command
+(`claude plugin`, `codex plugin`). The skills are those of the CPersona it set up, and the
+hooks run `<launcher> hook <event>`, so they need no Python or `cpersona` on `PATH`. The
+`/dashboard` command of CPersona's public plugin is not in it, as CPersona's package does
+not carry that command.
+
+- **Codex asks you to approve the hooks.** They do nothing until you do, with `/hooks` in
+  Codex; the app only reads whether you did. Codex asks again when any file of a plugin
+  changes, so the app leaves the plugin's files as they are when CPersona is updated. What
+  the hooks say comes from CPersona and is up to date; the skills stay those of the
+  CPersona the plugin was installed from. Disconnect both apps and connect them again to
+  get newer ones.
+- **A CPersona plugin from another marketplace is removed first**, as both would remind the
+  agent; the row says so before you press. An `agent_id` you gave it in Claude Code is
+  kept. One you turned off, or installed for a single project, is left alone.
+
+## The `cpersona` command in a terminal
+
+The general settings say which `cpersona` a terminal opened now would find, by asking your
+shell for its `PATH`, and offer to add the app's own. No administrator rights are needed,
+and removing takes away only what the app added.
+
+- On macOS and Linux the app makes a link to its launcher in `~/.local/bin`, `~/bin`,
+  `/usr/local/bin` or `/opt/homebrew/bin`: the first that is on your `PATH` and that you
+  can write to. When there is none, it shows the line to add to your shell's file. It never
+  writes that file itself.
+- On Windows it adds the launcher's folder to the end of your own `Path`.
+
+Another `cpersona`, installed with `uv tool`, pipx or pip for instance, is never replaced.
+The settings show where it is. When the app's own can be put before it on `PATH`, they say
+before you press that it then comes first; when it cannot, you have to remove the other one
+first.
 
 ## In the menu bar
 
@@ -170,9 +214,6 @@ Not decided yet:
   which cannot drop `PYTHONHOME` and `PYTHONPATH` as the macOS and Linux script
   does. When such a setting stops it, the setup's start check reports that
   instead of switching to it.
-- `cpersona` is not put on `PATH`. Doing so would need an entry in the user's
-  `PATH` on Windows and a link or a shell profile line on macOS and Linux, and a
-  check for a `cpersona` installed with pip or uvx that comes first on `PATH`.
 
 The screens read the store through CPersona's local service. To see data while
 developing, have a CPersona 2.7 service running on this machine (an AI app
