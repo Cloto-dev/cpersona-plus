@@ -1,0 +1,1139 @@
+//! A setup against a stand-in for uv and Python that writes the files the real
+//! ones would, so a setup can be stopped at every step and run again.
+
+use std::cell::{Cell, RefCell};
+use std::collections::BTreeMap;
+use std::panic::{AssertUnwindSafe, catch_unwind, resume_unwind};
+
+use super::*;
+
+/// How a stop at a step unwinds: like a crash, it runs no code of the setup's own
+/// after that point. `resume_unwind` does not print a panic message.
+struct Stopped;
+
+const PACKAGES: [&str; 5] = ["anyio", "cpersona", "httpx", "numpy", "pyjwt"];
+
+/// What a stand-in uv does when asked to fail.
+#[derive(Default)]
+struct Fake {
+    calls: RefCell<Vec<Call>>,
+    steps: Cell<usize>,
+    stop_at: Cell<Option<usize>>,
+    /// The CPersona version the stand-in sync installs.
+    installs: RefCell<String>,
+    python_fails: RefCell<Option<String>>,
+    sync_fails: RefCell<Option<String>>,
+    launcher_fails: Cell<bool>,
+    no_size_line: Cell<bool>,
+    dry_run: RefCell<Option<Vec<u8>>>,
+    in_use: RefCell<Vec<PathBuf>>,
+}
+
+fn env_of<'c>(call: &'c Call, name: &str) -> Option<&'c Path> {
+    call.env
+        .iter()
+        .find(|(k, _)| k == name)
+        .map(|(_, v)| Path::new(v))
+}
+
+fn after<'c>(call: &'c Call, flag: &str) -> Option<&'c OsString> {
+    let at = call.args.iter().position(|a| a == flag)?;
+    call.args.get(at + 1)
+}
+
+fn ok(stdout: &str) -> io::Result<Output> {
+    Ok(Output {
+        success: true,
+        stdout: stdout.as_bytes().to_vec(),
+        stderr: String::new(),
+    })
+}
+
+fn fails(stderr: &str) -> io::Result<Output> {
+    Ok(Output {
+        success: false,
+        stdout: Vec::new(),
+        stderr: stderr.to_string(),
+    })
+}
+
+const TRUNCATED: &str = "error: Failed to install cpython-3.13.18-macos-aarch64-none
+  cause: Failed to extract archive: cpython-3.13.18-install_only_stripped.tar.gz
+  cause: unexpected end of file";
+
+const ARCHIVE: usize = 4096;
+
+impl Fake {
+    fn new(installs: &str) -> Fake {
+        let fake = Fake::default();
+        *fake.installs.borrow_mut() = installs.to_string();
+        fake
+    }
+
+    fn uv_calls(&self) -> usize {
+        self.calls
+            .borrow()
+            .iter()
+            .filter(|c| c.program.ends_with("uv"))
+            .count()
+    }
+
+    fn python(
+        &self,
+        call: &Call,
+        line: &mut dyn FnMut(&str),
+        tick: &mut dyn FnMut(),
+    ) -> io::Result<Output> {
+        self.step("uv python");
+        if let Some(stderr) = self.python_fails.borrow().clone() {
+            return fails(&stderr);
+        }
+        let version = call.args[2].to_str().unwrap();
+        let cache = env_of(call, "UV_PYTHON_CACHE_DIR").unwrap();
+        let install = env_of(call, "UV_PYTHON_INSTALL_DIR").unwrap();
+        let archive = cache.join("d48c41b0e-cpython.tar.gz");
+        match fs::read(&archive) {
+            // uv reuses an archive in its cache without checking it again.
+            Ok(bytes) if bytes.len() != ARCHIVE => return fails(TRUNCATED),
+            Ok(_) => {}
+            Err(_) => {
+                if !self.no_size_line.get() {
+                    line("Downloading cpython-3.13.18-macos-aarch64-none (download) (4.0KiB)");
+                }
+                let temp = cache.join("tmp1").join("download");
+                fs::create_dir_all(temp.parent().unwrap())?;
+                for written in 1..=4 {
+                    fs::write(&temp, vec![0u8; written * ARCHIVE / 4])?;
+                    tick();
+                }
+                fs::rename(&temp, &archive)?;
+                line(" Downloaded cpython-3.13.18-macos-aarch64-none (download)");
+            }
+        }
+        line("Extracting cpython-3.13.18-macos-aarch64-none (extract) (4.0KiB)");
+        tick();
+        let bin = install.join(format!("cpython-{version}")).join("bin");
+        fs::create_dir_all(&bin)?;
+        fs::write(bin.join("python"), b"python")?;
+        self.step("uv python unpacked");
+        ok("")
+    }
+
+    fn sync(&self, call: &Call, tick: &mut dyn FnMut()) -> io::Result<Output> {
+        let project = PathBuf::from(after(call, "--project").unwrap());
+        let python = after(call, "--python")
+            .unwrap()
+            .to_str()
+            .unwrap()
+            .to_string();
+        if call.args.iter().any(|a| a == "--dry-run") {
+            if let Some(json) = self.dry_run.borrow().clone() {
+                return ok(&String::from_utf8(json).unwrap());
+            }
+            let changes: Vec<_> = PACKAGES
+                .iter()
+                .map(|n| serde_json::json!({"name": n, "version": "1", "action": "installed"}))
+                .collect();
+            let json =
+                serde_json::json!({"schema": {"version": "preview"}, "sync": {"changes": changes}});
+            return ok(&json.to_string());
+        }
+        self.step("uv sync");
+        if let Some(stderr) = self.sync_fails.borrow().clone() {
+            return fails(&stderr);
+        }
+        // uv finds the release's Python only where the setup says it is.
+        let found = env_of(call, "UV_PYTHON_INSTALL_DIR")
+            .is_some_and(|dir| dir.join(format!("cpython-{python}/bin/python")).is_file());
+        if !found {
+            return fails(
+                "error: No interpreter found for Python 3.13.18 in managed installations",
+            );
+        }
+        let pypi = env_of(call, "UV_CACHE_DIR").unwrap().join("wheels-v8/pypi");
+        for (i, name) in PACKAGES.iter().enumerate() {
+            let dir = pypi.join(name);
+            fs::create_dir_all(&dir)?;
+            fs::write(dir.join(format!("{name}.lock")), b"")?;
+            tick();
+            fs::write(dir.join(format!("{name}.http")), b"")?;
+            tick();
+            if i == 2 {
+                self.step("uv sync halfway");
+            }
+        }
+        let venv = project.join(".venv");
+        let version = format!("version={}", self.installs.borrow());
+        fs::create_dir_all(venv.join("lib/numpy"))?;
+        fs::write(venv.join("lib/numpy/__init__.py"), b"")?;
+        fs::create_dir_all(venv.join("bin"))?;
+        fs::write(venv.join("bin/python"), &version)?;
+        fs::create_dir_all(venv.join("Scripts"))?;
+        fs::write(venv.join("Scripts/python.exe"), &version)?;
+        fs::write(
+            venv.join("Scripts/cpersona.exe"),
+            format!("launcher for {}", project.display()),
+        )?;
+        ok("")
+    }
+
+    /// The environment's Python, asked for its CPersona version.
+    fn import(&self, call: &Call) -> io::Result<Output> {
+        let venv = call.program.parent().unwrap().parent().unwrap();
+        let python = fs::read_to_string(&call.program).unwrap_or_default();
+        match python.strip_prefix("version=") {
+            Some(version) if venv.join("lib/numpy/__init__.py").is_file() => {
+                ok(&format!("{version}\n"))
+            }
+            _ => fails("ModuleNotFoundError: No module named 'numpy'"),
+        }
+    }
+
+    /// A launcher, started as an AI app starts it.
+    fn launch(&self, call: &Call) -> io::Result<Output> {
+        if self.launcher_fails.get() {
+            return fails("Fatal Python error: init_fs_encoding");
+        }
+        match started_by(&fs::read(&call.program)?) {
+            Some(release) if venv_python(&release).is_some() => {
+                #[cfg(unix)]
+                {
+                    use std::os::unix::fs::PermissionsExt;
+                    let mode = fs::metadata(&call.program)?.permissions().mode();
+                    if mode & 0o111 == 0 {
+                        return Err(io::Error::from(io::ErrorKind::PermissionDenied));
+                    }
+                }
+                ok("No local services recorded.\n")
+            }
+            _ => fails("cannot start"),
+        }
+    }
+}
+
+impl System for Fake {
+    fn run(
+        &self,
+        call: &Call,
+        line: &mut dyn FnMut(&str),
+        tick: &mut dyn FnMut(),
+    ) -> io::Result<Output> {
+        self.calls.borrow_mut().push(call.clone());
+        let first = call.args.first().and_then(|a| a.to_str());
+        if call.program.ends_with("uv") {
+            match first {
+                Some("python") => self.python(call, line, tick),
+                Some("sync") => self.sync(call, tick),
+                _ => panic!("an unexpected uv call: {call:?}"),
+            }
+        } else if first == Some("-I") {
+            self.import(call)
+        } else {
+            self.launch(call)
+        }
+    }
+
+    fn in_use(&self, dir: &Path) -> bool {
+        self.in_use.borrow().iter().any(|d| d == dir)
+    }
+
+    fn step(&self, _at: &str) {
+        let n = self.steps.get() + 1;
+        self.steps.set(n);
+        if self.stop_at.get() == Some(n) {
+            resume_unwind(Box::new(Stopped));
+        }
+    }
+}
+
+/// The release folder a launcher starts, read from what it runs rather than from
+/// its mark line: on macOS and Linux the quoted Python after `exec`, on Windows the
+/// stand-in's own words.
+fn started_by(launcher: &[u8]) -> Option<PathBuf> {
+    let text = String::from_utf8_lossy(launcher);
+    if let Some(dir) = text.strip_prefix("launcher for ") {
+        return Some(PathBuf::from(dir));
+    }
+    let python = text.split("exec '").nth(1)?.split("' -P").next()?;
+    Some(
+        Path::new(python)
+            .parent()?
+            .parent()?
+            .parent()?
+            .to_path_buf(),
+    )
+}
+
+fn venv_python(release: &Path) -> Option<String> {
+    fs::read_to_string(release.join(".venv/bin/python")).ok()
+}
+
+/// Tests that start real programs hold this alone; tests that take the setup lock
+/// share it. A program started in another thread holds a copy of every open file
+/// from the moment it is created until it starts running, the setup lock's among
+/// them, and a lock is let go of only when its last copy closes. So a setup that
+/// ends just as another thread starts a program keeps the lock for that moment,
+/// and a test that runs the next setup at once would find it busy.
+static PROGRAMS: std::sync::RwLock<()> = std::sync::RwLock::new(());
+
+fn starts_programs() -> std::sync::RwLockWriteGuard<'static, ()> {
+    PROGRAMS.write().unwrap_or_else(|e| e.into_inner())
+}
+
+struct Fixture {
+    root: PathBuf,
+    uv: PathBuf,
+    layout: Layout,
+    env: Vec<(OsString, OsString)>,
+    _locks: Option<std::sync::RwLockReadGuard<'static, ()>>,
+}
+
+impl Fixture {
+    fn new(name: &str, os: Os) -> Fixture {
+        let locks = PROGRAMS.read().unwrap_or_else(|e| e.into_inner());
+        let mut f = Fixture::bare(name, os);
+        f._locks = Some(locks);
+        f
+    }
+
+    /// A fixture for a test that starts programs and takes no setup lock.
+    fn bare(name: &str, os: Os) -> Fixture {
+        let root = std::env::temp_dir().join(format!("cpp-prov-{name}-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        fs::create_dir_all(&root).unwrap();
+        let uv = root.join("uv");
+        fs::write(&uv, b"uv").unwrap();
+        let layout = Layout::new(root.join("app"), os);
+        let env = vec![
+            ("PATH".into(), "/usr/bin".into()),
+            ("HOME".into(), "/home/someone".into()),
+        ];
+        Fixture {
+            root,
+            uv,
+            layout,
+            env,
+            _locks: None,
+        }
+    }
+
+    fn setup<'a>(&'a self, sys: &'a dyn System, wanted: &'a Wanted) -> Setup<'a> {
+        Setup {
+            sys,
+            layout: &self.layout,
+            wanted,
+            uv: &self.uv,
+            env: &self.env,
+        }
+    }
+
+    fn run(&self, fake: &Fake, wanted: &Wanted) -> Result<State, Failure> {
+        self.setup(fake, wanted).run(&mut |_| {})
+    }
+
+    /// Runs a setup that stops at step `n`; true if it stopped there.
+    fn stopped_at(&self, fake: &Fake, wanted: &Wanted, n: usize) -> bool {
+        fake.steps.set(0);
+        fake.stop_at.set(Some(n));
+        let result = catch_unwind(AssertUnwindSafe(|| self.run(fake, wanted)));
+        fake.stop_at.set(None);
+        match result {
+            Err(payload) => {
+                assert!(payload.is::<Stopped>(), "a real panic");
+                true
+            }
+            Ok(done) => {
+                done.unwrap();
+                false
+            }
+        }
+    }
+
+    fn state(&self, fake: &Fake, wanted: &Wanted) -> State {
+        self.setup(fake, wanted).state()
+    }
+
+    /// The release folders, by name.
+    fn releases(&self) -> Vec<String> {
+        self.layout.releases().into_iter().map(|r| r.name).collect()
+    }
+
+    fn release(&self, name: &str) -> PathBuf {
+        self.layout.runtime().join(name)
+    }
+
+    /// The release the launcher starts, if it is a finished one.
+    fn started(&self) -> Option<String> {
+        let release = started_by(&fs::read(self.layout.launcher()).ok()?)?;
+        if !release.join("ready.json").is_file() {
+            return None;
+        }
+        Some(release.file_name()?.to_string_lossy().into_owned())
+    }
+}
+
+impl Drop for Fixture {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.root);
+    }
+}
+
+fn wanted(cpersona: &str, lock: &str) -> Wanted {
+    Wanted {
+        cpersona: cpersona.to_string(),
+        python: "3.13.18".to_string(),
+        fingerprint: format!("lock {lock}"),
+    }
+}
+
+/// Every file under `dir` with its contents.
+fn snapshot(dir: &Path) -> BTreeMap<PathBuf, Vec<u8>> {
+    let mut out = BTreeMap::new();
+    let mut queue = vec![dir.to_path_buf()];
+    while let Some(d) = queue.pop() {
+        for entry in fs::read_dir(&d).unwrap().flatten() {
+            let path = entry.path();
+            if path.is_dir() {
+                queue.push(path);
+            } else {
+                out.insert(path.clone(), fs::read(&path).unwrap());
+            }
+        }
+    }
+    out
+}
+
+fn ready(version: &str) -> State {
+    State::Ready {
+        version: version.to_string(),
+        launcher_current: true,
+    }
+}
+
+#[test]
+fn a_first_setup_installs_checks_and_points_the_launcher_at_the_new_release() {
+    let f = Fixture::new("first", Os::Unix);
+    let fake = Fake::new("2.7.0b1");
+    let w = wanted("2.7.0b1", "a");
+    assert_eq!(f.state(&fake, &w), State::NotSetUp);
+    assert_eq!(f.run(&fake, &w), Ok(ready("2.7.0b1")));
+    assert_eq!(f.releases(), ["2.7.0b1-1"]);
+    assert_eq!(f.started().as_deref(), Some("2.7.0b1-1"));
+    let written: Ready =
+        serde_json::from_slice(&fs::read(f.release("2.7.0b1-1").join("ready.json")).unwrap())
+            .unwrap();
+    assert_eq!(
+        (
+            written.cpersona.as_str(),
+            written.python.as_str(),
+            written.fingerprint.as_str()
+        ),
+        ("2.7.0b1", "3.13.18", "lock a")
+    );
+    assert!(f.release("2.7.0b1-1").join("uv.lock").is_file());
+    assert!(
+        !f.layout.cache().exists(),
+        "the downloads are removed once it works"
+    );
+    assert!(!f.layout.staged_launcher().exists());
+    assert_eq!(f.state(&fake, &w), ready("2.7.0b1"));
+    // A second run finds the release ready and downloads nothing.
+    fake.calls.borrow_mut().clear();
+    assert_eq!(f.run(&fake, &w), Ok(ready("2.7.0b1")));
+    assert_eq!(fake.uv_calls(), 0);
+    assert_eq!(f.releases(), ["2.7.0b1-1"]);
+}
+
+#[test]
+fn each_stage_reports_real_amounts_and_says_so_when_it_has_none() {
+    let f = Fixture::new("progress", Os::Unix);
+    let fake = Fake::new("2.7.0b1");
+    let mut seen = Vec::new();
+    f.setup(&fake, &wanted("2.7.0b1", "a"))
+        .run(&mut |p| seen.push(p.clone()))
+        .unwrap();
+    let of =
+        |stage: Stage| -> Vec<&Progress> { seen.iter().filter(|p| p.stage == stage).collect() };
+    let python = of(Stage::Python);
+    assert_eq!(python.first(), Some(&&Progress::unknown(Stage::Python)));
+    let bytes: Vec<u64> = python.iter().filter_map(|p| p.done).collect();
+    assert!(bytes.len() >= 3, "{python:?}");
+    assert!(bytes.windows(2).all(|w| w[0] <= w[1]), "{bytes:?}");
+    assert_eq!(bytes.last(), Some(&(ARCHIVE as u64)));
+    assert!(
+        python
+            .iter()
+            .all(|p| p.total.is_none() || p.total == Some(ARCHIVE as u64))
+    );
+    // Unpacking has no amount.
+    assert_eq!(python.last(), Some(&&Progress::unknown(Stage::Python)));
+    let packages = of(Stage::Packages);
+    let counts: Vec<u64> = packages.iter().map(|p| p.done.unwrap()).collect();
+    assert_eq!(counts.first(), Some(&0));
+    assert_eq!(counts.last(), Some(&(PACKAGES.len() as u64)));
+    assert!(counts.windows(2).all(|w| w[0] < w[1]), "{counts:?}");
+    assert!(
+        packages
+            .iter()
+            .all(|p| p.total == Some(5) && p.unit == Some(Unit::Packages))
+    );
+    assert!(
+        of(Stage::Launcher)
+            .iter()
+            .all(|p| p.done.is_none() && p.total.is_none())
+    );
+    let order: Vec<Stage> = seen.iter().map(|p| p.stage).collect();
+    let first_packages = order.iter().position(|s| *s == Stage::Packages).unwrap();
+    assert!(order[..first_packages].iter().all(|s| *s == Stage::Python));
+
+    // Without uv's size line and without a dry run it can read: no amounts.
+    drop(f);
+    let f = Fixture::new("progress-unknown", Os::Unix);
+    fake.no_size_line.set(true);
+    *fake.dry_run.borrow_mut() = Some(b"{\"schema\":{\"version\":\"v2\"}}".to_vec());
+    let mut seen = Vec::new();
+    f.setup(&fake, &wanted("2.7.0b1", "a"))
+        .run(&mut |p| seen.push(p.clone()))
+        .unwrap();
+    assert!(!seen.is_empty());
+    assert!(
+        seen.iter()
+            .all(|p| p.done.is_none() && p.total.is_none() && p.unit.is_none()),
+        "{seen:?}"
+    );
+}
+
+/// Stops a setup at each of its steps in turn, checking `invariant` after each
+/// stop, then runs it to the end; returns how many steps there were.
+fn stop_everywhere(
+    name: &str,
+    os: Os,
+    before: &dyn Fn(&Fixture, &Fake),
+    w: &Wanted,
+    invariant: &dyn Fn(&Fixture, &Fake, usize),
+) -> usize {
+    let mut n = 1;
+    loop {
+        let f = Fixture::new(&format!("{name}-{n}"), os);
+        let fake = Fake::new(&w.cpersona);
+        before(&f, &fake);
+        if !f.stopped_at(&fake, w, n) {
+            return n - 1;
+        }
+        invariant(&f, &fake, n);
+        // Run again, as the next start of the app would.
+        fake.calls.borrow_mut().clear();
+        assert_eq!(
+            f.run(&fake, w),
+            Ok(ready(&w.cpersona)),
+            "after a stop at step {n}"
+        );
+        assert_eq!(
+            f.state(&fake, w),
+            ready(&w.cpersona),
+            "after a stop at step {n}"
+        );
+        n += 1;
+    }
+}
+
+#[test]
+fn a_first_setup_stopped_at_any_step_leaves_no_launcher_or_one_that_starts_a_finished_release() {
+    for os in [Os::Unix, Os::Windows] {
+        let w = wanted("2.7.0b1", "a");
+        let steps = stop_everywhere("first-stop", os, &|_, _| {}, &w, &|f, fake, n| {
+            let launcher = f.layout.launcher().exists();
+            assert!(
+                !launcher || f.started().is_some(),
+                "{os:?}, step {n}: a launcher to an unfinished release"
+            );
+            match f.state(fake, &w) {
+                State::NotSetUp | State::Ready { .. } => {}
+                other => panic!("{os:?}, step {n}: {other:?}"),
+            }
+            // A stop after the release was finished needs no download to finish.
+            if f.layout.releases().iter().any(|r| r.ready().is_some()) {
+                fake.calls.borrow_mut().clear();
+                f.run(fake, &w).unwrap();
+                assert_eq!(fake.uv_calls(), 0, "{os:?}, step {n}");
+            }
+        });
+        assert!(steps >= 8, "{os:?}: {steps} steps");
+    }
+}
+
+#[test]
+fn an_upgrade_stopped_at_any_step_leaves_the_old_release_whole_and_started() {
+    for os in [Os::Unix, Os::Windows] {
+        let old = wanted("2.7.0b1", "a");
+        let new = wanted("2.7.0b2", "b");
+        let install_old = |f: &Fixture, _: &Fake| {
+            f.run(&Fake::new("2.7.0b1"), &old).unwrap();
+        };
+        let steps = stop_everywhere("upgrade-stop", os, &install_old, &new, &|f, fake, n| {
+            let old_dir = f.release("2.7.0b1-1");
+            let started = f.started();
+            // Windows alone has a moment with no launcher, between moving the
+            // running one aside and placing the new one.
+            if os == Os::Unix || f.layout.launcher().exists() {
+                assert!(
+                    matches!(started.as_deref(), Some("2.7.0b1-1" | "2.7.0b2-1")),
+                    "{os:?}, step {n}: {started:?}"
+                );
+            }
+            // The old release is the one before, so it is kept whole either way.
+            assert_eq!(
+                venv_python(&old_dir).as_deref(),
+                Some("version=2.7.0b1"),
+                "{os:?}, step {n}"
+            );
+            assert!(old_dir.join("ready.json").is_file(), "{os:?}, step {n}");
+            let _ = fake;
+        });
+        assert!(steps >= 8, "{os:?}: {steps} steps");
+    }
+}
+
+#[test]
+fn an_upgrade_builds_beside_the_old_release_and_keeps_only_the_one_before() {
+    let f = Fixture::new("upgrade", Os::Unix);
+    f.run(&Fake::new("2.7.0b1"), &wanted("2.7.0b1", "a"))
+        .unwrap();
+    let first = snapshot(&f.release("2.7.0b1-1"));
+    f.run(&Fake::new("2.7.0b2"), &wanted("2.7.0b2", "b"))
+        .unwrap();
+    assert_eq!(f.releases(), ["2.7.0b1-1", "2.7.0b2-1"]);
+    assert_eq!(
+        snapshot(&f.release("2.7.0b1-1")),
+        first,
+        "the old release is not edited"
+    );
+    assert_eq!(f.started().as_deref(), Some("2.7.0b2-1"));
+    let second = snapshot(&f.release("2.7.0b2-1"));
+    // A lock that changes without CPersona's version is another release too.
+    f.run(&Fake::new("2.7.0b2"), &wanted("2.7.0b2", "c"))
+        .unwrap();
+    assert_eq!(f.releases(), ["2.7.0b2-1", "2.7.0b2-2"]);
+    assert_eq!(snapshot(&f.release("2.7.0b2-1")), second);
+    assert_eq!(f.started().as_deref(), Some("2.7.0b2-2"));
+}
+
+#[test]
+fn a_release_a_running_program_was_started_from_is_kept() {
+    let f = Fixture::new("in-use", Os::Unix);
+    let fake = Fake::new("2.7.0b1");
+    f.run(&fake, &wanted("2.7.0b1", "a")).unwrap();
+    f.run(&fake, &wanted("2.7.0b1", "b")).unwrap();
+    fake.in_use.borrow_mut().push(f.release("2.7.0b1-1"));
+    f.run(&fake, &wanted("2.7.0b1", "c")).unwrap();
+    assert_eq!(f.releases(), ["2.7.0b1-1", "2.7.0b1-2", "2.7.0b1-3"]);
+    fake.in_use.borrow_mut().clear();
+    f.run(&fake, &wanted("2.7.0b1", "d")).unwrap();
+    assert_eq!(f.releases(), ["2.7.0b1-3", "2.7.0b1-4"]);
+}
+
+#[test]
+fn a_damaged_release_is_replaced_by_a_new_one_not_repaired_in_place() {
+    let f = Fixture::new("repair", Os::Unix);
+    let fake = Fake::new("2.7.0b1");
+    let w = wanted("2.7.0b1", "a");
+    f.run(&fake, &w).unwrap();
+    let numpy = f.release("2.7.0b1-1").join(".venv/lib/numpy");
+    fs::remove_dir_all(&numpy).unwrap();
+    assert_eq!(
+        f.state(&fake, &w),
+        State::Damaged {
+            reason: Damage::DoesNotStart
+        }
+    );
+    assert_eq!(f.run(&fake, &w), Ok(ready("2.7.0b1")));
+    assert_eq!(f.started().as_deref(), Some("2.7.0b1-2"));
+    assert!(!numpy.exists(), "the damaged release was not edited");
+    assert_eq!(f.state(&fake, &w), ready("2.7.0b1"));
+}
+
+#[test]
+fn the_state_tells_each_way_a_setup_can_be() {
+    let f = Fixture::new("states", Os::Unix);
+    let fake = Fake::new("2.7.0b1");
+    let w = wanted("2.7.0b1", "a");
+    assert_eq!(f.state(&fake, &w), State::NotSetUp);
+    f.run(&fake, &w).unwrap();
+    let launcher = f.layout.launcher();
+    let release = f.release("2.7.0b1-1");
+    let good = fs::read(&launcher).unwrap();
+    let damaged = |reason| State::Damaged { reason };
+
+    // The same CPersona with another lock, and another CPersona.
+    assert_eq!(
+        f.state(&fake, &wanted("2.7.0b1", "other")),
+        State::OtherVersion {
+            installed: "2.7.0b1".into(),
+            wanted: "2.7.0b1".into()
+        }
+    );
+    assert_eq!(
+        f.state(&fake, &wanted("2.7.0b2", "b")),
+        State::OtherVersion {
+            installed: "2.7.0b1".into(),
+            wanted: "2.7.0b2".into()
+        }
+    );
+
+    // A launcher an older app wrote, which still starts the release.
+    let older = String::from_utf8(good.clone())
+        .unwrap()
+        .replace("# Starts", "# Runs");
+    fs::write(&launcher, &older).unwrap();
+    assert_eq!(
+        f.state(&fake, &w),
+        State::Ready {
+            version: "2.7.0b1".into(),
+            launcher_current: false
+        }
+    );
+    fake.calls.borrow_mut().clear();
+    assert_eq!(f.run(&fake, &w), Ok(ready("2.7.0b1")));
+    assert_eq!(
+        fake.uv_calls(),
+        0,
+        "rewriting the launcher downloads nothing"
+    );
+    assert_eq!(fs::read(&launcher).unwrap(), good);
+
+    fs::write(&launcher, b"#!/bin/sh\nexec something-else\n").unwrap();
+    assert_eq!(f.state(&fake, &w), damaged(Damage::UnknownLauncher));
+    fs::write(
+        &launcher,
+        String::from_utf8(good.clone())
+            .unwrap()
+            .replace("2.7.0b1-1\n", "2.7.0b1-9\n"),
+    )
+    .unwrap();
+    assert_eq!(f.state(&fake, &w), damaged(Damage::UnknownLauncher));
+    fs::write(&launcher, &good).unwrap();
+
+    fake.launcher_fails.set(true);
+    assert_eq!(f.state(&fake, &w), damaged(Damage::LauncherFails));
+    fake.launcher_fails.set(false);
+
+    let python = release.join(".venv/bin/python");
+    fs::write(&python, b"version=2.7.1").unwrap();
+    assert_eq!(f.state(&fake, &w), damaged(Damage::Changed));
+    fs::write(&python, b"version=2.7.0b1").unwrap();
+
+    let ready_file = release.join("ready.json");
+    let kept = fs::read(&ready_file).unwrap();
+    fs::remove_file(&ready_file).unwrap();
+    assert_eq!(f.state(&fake, &w), damaged(Damage::Incomplete));
+    fs::write(&ready_file, kept).unwrap();
+
+    assert_eq!(f.state(&fake, &w), ready("2.7.0b1"));
+    fs::remove_file(&launcher).unwrap();
+    assert_eq!(f.state(&fake, &w), State::NotSetUp);
+}
+
+#[test]
+fn a_second_setup_while_one_holds_the_lock_is_refused_at_once() {
+    let f = Fixture::new("busy", Os::Unix);
+    let fake = Fake::new("2.7.0b1");
+    fs::create_dir_all(f.layout.runtime()).unwrap();
+    let held = File::create(f.layout.lock_file()).unwrap();
+    held.lock().unwrap();
+    let failure = f.run(&fake, &wanted("2.7.0b1", "a")).unwrap_err();
+    assert_eq!(
+        (failure.stage, failure.reason),
+        (Stage::Python, Reason::Busy)
+    );
+    assert!(f.releases().is_empty());
+    assert!(fake.calls.borrow().is_empty());
+    drop(held);
+    assert_eq!(f.run(&fake, &wanted("2.7.0b1", "a")), Ok(ready("2.7.0b1")));
+}
+
+#[test]
+fn a_python_archive_damaged_in_the_cache_is_dropped_so_the_next_try_works() {
+    let f = Fixture::new("bad-archive", Os::Unix);
+    let fake = Fake::new("2.7.0b1");
+    let w = wanted("2.7.0b1", "a");
+    fs::create_dir_all(f.layout.python_cache()).unwrap();
+    fs::write(
+        f.layout.python_cache().join("d48c41b0e-cpython.tar.gz"),
+        b"cut short",
+    )
+    .unwrap();
+    let failure = f.run(&fake, &w).unwrap_err();
+    assert_eq!(
+        (failure.stage, failure.reason),
+        (Stage::Python, Reason::HashMismatch)
+    );
+    assert!(
+        failure.detail.contains("unexpected end of file"),
+        "{}",
+        failure.detail
+    );
+    assert_eq!(f.run(&fake, &w), Ok(ready("2.7.0b1")));
+}
+
+#[test]
+fn a_failure_names_its_stage_and_reason_and_leaves_the_launcher_as_it_was() {
+    let f = Fixture::new("failures", Os::Unix);
+    let fake = Fake::new("2.7.0b1");
+    f.run(&fake, &wanted("2.7.0b1", "a")).unwrap();
+    let before = fs::read(f.layout.launcher()).unwrap();
+    let w = wanted("2.7.0b2", "b");
+    let failure = |fake: &Fake| f.run(fake, &w).unwrap_err();
+
+    *fake.python_fails.borrow_mut() = Some(
+        "error: x\n  cause: tcp connect error\n  cause: Connection refused (os error 61)".into(),
+    );
+    let python = failure(&fake);
+    assert_eq!(
+        (python.stage, python.reason),
+        (Stage::Python, Reason::Network)
+    );
+    assert!(python.detail.contains("Connection refused"));
+    *fake.python_fails.borrow_mut() = None;
+
+    *fake.sync_fails.borrow_mut() = Some(
+        "error: Failed to download `idna==3.10`\n  cause: Hash mismatch for `idna==3.10`".into(),
+    );
+    let packages = failure(&fake);
+    assert_eq!(
+        (packages.stage, packages.reason),
+        (Stage::Packages, Reason::HashMismatch)
+    );
+    *fake.sync_fails.borrow_mut() = None;
+
+    // It installed, but reports another version than the one asked for.
+    *fake.installs.borrow_mut() = "2.7.0b1".into();
+    let check = failure(&fake);
+    assert_eq!(
+        (check.stage, check.reason),
+        (Stage::Launcher, Reason::DoesNotStart)
+    );
+    *fake.installs.borrow_mut() = "2.7.0b2".into();
+
+    fake.launcher_fails.set(true);
+    let launch = failure(&fake);
+    assert_eq!(
+        (launch.stage, launch.reason),
+        (Stage::Launcher, Reason::DoesNotStart)
+    );
+    assert!(!f.layout.staged_launcher().exists());
+    fake.launcher_fails.set(false);
+
+    assert_eq!(
+        fs::read(f.layout.launcher()).unwrap(),
+        before,
+        "the old launcher stays"
+    );
+    assert_eq!(f.started().as_deref(), Some("2.7.0b1-1"));
+
+    fs::remove_file(&f.uv).unwrap();
+    let missing = failure(&fake);
+    assert_eq!(
+        (missing.stage, missing.reason),
+        (Stage::Python, Reason::InstallerMissing)
+    );
+    fs::write(&f.uv, b"uv").unwrap();
+    assert_eq!(f.run(&fake, &w), Ok(ready("2.7.0b2")));
+}
+
+#[test]
+fn on_windows_the_old_launcher_is_moved_aside_and_removed_once_free() {
+    let f = Fixture::new("windows", Os::Windows);
+    f.run(&Fake::new("2.7.0b1"), &wanted("2.7.0b1", "a"))
+        .unwrap();
+    assert_eq!(f.started().as_deref(), Some("2.7.0b1-1"));
+    f.run(&Fake::new("2.7.0b2"), &wanted("2.7.0b2", "b"))
+        .unwrap();
+    assert_eq!(f.started().as_deref(), Some("2.7.0b2-1"));
+    let bin: Vec<String> = fs::read_dir(f.layout.bin())
+        .unwrap()
+        .flatten()
+        .map(|e| e.file_name().to_string_lossy().into_owned())
+        .collect();
+    assert_eq!(bin, ["cpersona.exe"]);
+    assert_eq!(
+        f.state(&Fake::new("2.7.0b2"), &wanted("2.7.0b2", "b")),
+        ready("2.7.0b2")
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn the_launcher_starts_its_python_in_its_own_process_from_any_folder() {
+    use std::os::unix::fs::PermissionsExt;
+    let _programs = starts_programs();
+    let f = Fixture::bare("script", Os::Unix);
+    // A folder with a space and a quote in its name, as macOS's Application
+    // Support has the one and a user's name can have the other.
+    let layout = Layout::new(f.root.join("Application Support/it's mine"), Os::Unix);
+    let release = layout.release("2.7.0b1-1");
+    let python = release.python();
+    fs::create_dir_all(python.parent().unwrap()).unwrap();
+    fs::write(
+        &python,
+        "#!/bin/sh\necho \"pid=$$\"\necho \"home=${PYTHONHOME-unset} path=${PYTHONPATH-unset}\"\nfor a in \"$@\"; do echo \"arg=$a\"; done\nexit 7\n",
+    )
+    .unwrap();
+    fs::set_permissions(&python, fs::Permissions::from_mode(0o755)).unwrap();
+    let launcher = layout.launcher();
+    fs::create_dir_all(launcher.parent().unwrap()).unwrap();
+    fs::write(&launcher, release.launcher().unwrap()).unwrap();
+    fs::set_permissions(&launcher, fs::Permissions::from_mode(0o755)).unwrap();
+    let elsewhere = f.root.join("elsewhere");
+    fs::create_dir_all(&elsewhere).unwrap();
+    let child = Command::new(&launcher)
+        .args(["service", "it's \"quoted\""])
+        .current_dir(&elsewhere)
+        .env("PYTHONHOME", "/nowhere")
+        .env("PYTHONPATH", "/nowhere")
+        .stdout(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let pid = child.id();
+    let out = child.wait_with_output().unwrap();
+    assert_eq!(out.status.code(), Some(7));
+    let text = String::from_utf8(out.stdout).unwrap();
+    assert_eq!(
+        text,
+        format!(
+            "pid={pid}\nhome=unset path=unset\narg=-P\narg=-m\narg=cpersona\narg=service\narg=it's \"quoted\"\n"
+        )
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn the_computer_runs_a_program_with_only_the_environment_it_is_given() {
+    let _programs = starts_programs();
+    let mut lines = Vec::new();
+    let mut ticks = 0;
+    let call = Call {
+        program: "/bin/sh".into(),
+        args: [
+            "-c",
+            "echo \"$FOO-${HOME-unset}\"; echo one >&2; sleep 0.6; echo two >&2; exit 3",
+        ]
+        .map(OsString::from)
+        .to_vec(),
+        env: vec![
+            ("FOO".into(), "given".into()),
+            ("PATH".into(), "/bin:/usr/bin".into()),
+        ],
+        limit: None,
+    };
+    let out = Host
+        .run(&call, &mut |l| lines.push(l.to_string()), &mut || {
+            ticks += 1
+        })
+        .unwrap();
+    assert!(!out.success);
+    assert_eq!(out.stdout, b"given-unset\n");
+    assert_eq!(out.stderr, "one\ntwo");
+    assert_eq!(lines, ["one", "two"]);
+    assert!(ticks >= 1, "{ticks}");
+
+    let slow = Call {
+        program: "/bin/sh".into(),
+        args: ["-c", "sleep 30"].map(OsString::from).to_vec(),
+        env: Vec::new(),
+        limit: Some(Duration::from_millis(500)),
+    };
+    let started = Instant::now();
+    let out = Host.run(&slow, &mut |_| {}, &mut || {}).unwrap();
+    assert!(!out.success);
+    assert!(started.elapsed() < Duration::from_secs(10));
+    assert!(out.stderr.contains("stopped after"), "{}", out.stderr);
+}
+
+#[cfg(unix)]
+#[test]
+fn the_computer_tells_a_folder_a_running_program_was_started_from() {
+    let _programs = starts_programs();
+    let f = Fixture::bare("ps", Os::Unix);
+    let release = f.root.join("runtime/2.7.0b1-1");
+    let other = f.root.join("runtime/2.7.0b1-2");
+    // A program whose command line holds a path inside the release, as the relay's
+    // and the service's do (`<release>/.venv/bin/python -P -m cpersona`).
+    let mut child = {
+        use std::os::unix::process::CommandExt;
+        Command::new("/bin/sleep")
+            .arg0(release.join(".venv/bin/python"))
+            .arg("30")
+            .spawn()
+            .unwrap()
+    };
+    let seen = (0..20).any(|_| {
+        std::thread::sleep(Duration::from_millis(50));
+        Host.in_use(&release)
+    });
+    let other_seen = Host.in_use(&other);
+    // Only the process this test started.
+    child.kill().unwrap();
+    child.wait().unwrap();
+    assert!(seen);
+    assert!(!other_seen);
+}
+
+/// One real setup with the bundled uv, in a temporary home: it downloads Python
+/// and every package. Run it with
+/// `cargo test --locked provision::runner::tests::live -- --ignored --nocapture`
+/// after `node scripts/fetch-uv.mjs`.
+#[test]
+#[ignore = "downloads Python and CPersona"]
+fn live() {
+    let uv = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("binaries")
+        .join(Os::HERE.exe(&format!("{SIDECAR}-{}", env!("TAURI_ENV_TARGET_TRIPLE"))));
+    assert!(
+        uv.is_file(),
+        "run `node scripts/fetch-uv.mjs` first: {}",
+        uv.display()
+    );
+    let root = std::env::temp_dir().join(format!("cpp-prov-live-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&root);
+    let home = root.join("home");
+    fs::create_dir_all(&home).unwrap();
+    let layout = Layout::new(home.join("app"), Os::HERE);
+    // The user's own folders are out of reach: every default uv or Python would
+    // write to is under this home.
+    let env: Vec<(OsString, OsString)> = std::env::vars_os()
+        .filter(|(k, _)| {
+            ![
+                "HOME",
+                "USERPROFILE",
+                "XDG_CACHE_HOME",
+                "XDG_DATA_HOME",
+                "XDG_BIN_HOME",
+                "APPDATA",
+                "LOCALAPPDATA",
+            ]
+            .contains(&upper(k).as_str())
+        })
+        .chain([
+            ("HOME".into(), home.clone().into()),
+            ("USERPROFILE".into(), home.clone().into()),
+            ("APPDATA".into(), home.join("AppData/Roaming").into()),
+            ("LOCALAPPDATA".into(), home.join("AppData/Local").into()),
+        ])
+        .collect();
+    let wanted = Wanted::shipped();
+    struct Counting(Cell<usize>);
+    impl System for Counting {
+        fn run(
+            &self,
+            call: &Call,
+            line: &mut dyn FnMut(&str),
+            tick: &mut dyn FnMut(),
+        ) -> io::Result<Output> {
+            if call
+                .args
+                .first()
+                .is_some_and(|a| a == "python" || a == "sync")
+            {
+                self.0.set(self.0.get() + 1);
+            }
+            Host.run(call, line, tick)
+        }
+        fn in_use(&self, dir: &Path) -> bool {
+            Host.in_use(dir)
+        }
+    }
+    let sys = Counting(Cell::new(0));
+    let setup = Setup {
+        sys: &sys,
+        layout: &layout,
+        wanted: &wanted,
+        uv: &uv,
+        env: &env,
+    };
+    assert_eq!(setup.state(), State::NotSetUp);
+    let mut seen: Vec<Progress> = Vec::new();
+    let result = setup.run(&mut |p| {
+        println!("{p:?}");
+        seen.push(p.clone());
+    });
+    assert_eq!(result, Ok(ready(&wanted.cpersona)), "{result:?}");
+    let python_bytes: Vec<&Progress> = seen
+        .iter()
+        .filter(|p| p.stage == Stage::Python && p.total.is_some())
+        .collect();
+    assert!(!python_bytes.is_empty(), "uv named no size for Python");
+    assert!(python_bytes.iter().all(|p| p.done <= p.total));
+    let last_packages = seen.iter().rfind(|p| p.stage == Stage::Packages).unwrap();
+    assert!(
+        last_packages.total.is_some_and(|t| t > 30),
+        "{last_packages:?}"
+    );
+    assert_eq!(
+        last_packages.done, last_packages.total,
+        "the cache count reached the total"
+    );
+    assert_eq!(setup.state(), ready(&wanted.cpersona));
+
+    // The launcher works as an AI app would start it.
+    let services = home.join("services-check");
+    let out = Command::new(layout.launcher())
+        .args(["service", "list"])
+        .env_clear()
+        .envs(env.iter().cloned())
+        .env("CPERSONA_SERVICE_DIR", &services)
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert_eq!(
+        String::from_utf8_lossy(&out.stdout).trim(),
+        "No local services recorded."
+    );
+
+    // Ready: a second run asks nothing of uv.
+    let calls = sys.0.get();
+    assert_eq!(setup.run(&mut |_| {}), Ok(ready(&wanted.cpersona)));
+    assert_eq!(sys.0.get(), calls);
+
+    // A package removed from under it is found, and a run repairs it.
+    let numpy = walk_for(&layout.runtime(), "numpy").expect("numpy is installed");
+    fs::remove_dir_all(&numpy).unwrap();
+    assert_eq!(
+        setup.state(),
+        State::Damaged {
+            reason: Damage::DoesNotStart
+        }
+    );
+    assert_eq!(setup.run(&mut |_| {}), Ok(ready(&wanted.cpersona)));
+    assert_eq!(setup.state(), ready(&wanted.cpersona));
+
+    // Nothing was written in the home folder outside the app's own folder.
+    let mut top: Vec<String> = fs::read_dir(&home)
+        .unwrap()
+        .flatten()
+        .map(|e| e.file_name().to_string_lossy().into_owned())
+        .collect();
+    top.sort();
+    assert_eq!(top, ["app"]);
+    let _ = fs::remove_dir_all(&root);
+}
+
+/// The first folder named `name` under a `site-packages` below `dir`.
+fn walk_for(dir: &Path, name: &str) -> Option<PathBuf> {
+    for entry in fs::read_dir(dir).ok()?.flatten() {
+        let path = entry.path();
+        if !entry.file_type().ok()?.is_dir() {
+            continue;
+        }
+        if path.file_name()? == name && path.parent()?.file_name()? == "site-packages" {
+            return Some(path);
+        }
+        if let Some(found) = walk_for(&path, name) {
+            return Some(found);
+        }
+    }
+    None
+}

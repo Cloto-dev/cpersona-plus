@@ -1,0 +1,993 @@
+//! Setting CPersona up on a computer that has nothing installed.
+//!
+//! The app carries uv ([`SIDECAR`], next to its own executable) and two files: a
+//! `pyproject.toml` that names the exact CPersona and Python versions, and the
+//! `uv.lock` that pins every package with its hash. On first run uv installs that
+//! Python and those packages into the app's own data folder, and the app then
+//! writes a launcher at a path that does not change, which AI apps' settings will
+//! point to. Nothing here writes an AI app's settings.
+//!
+//! Under the app's local data folder:
+//!
+//! - `bin/cpersona` (`cpersona.exe` on Windows): the launcher, the one file meant
+//!   to stay in `bin`.
+//! - `runtime/setup.lock`: held while a setup runs, in this process or another.
+//! - `runtime/cache/`: uv's downloads, removed once a setup succeeds.
+//! - `runtime/<version>-<n>/`: a release, holding its own Python, the environment
+//!   CPersona runs in, and `ready.json`, written once the release has passed the
+//!   start check.
+//!
+//! Three rules make a setup safe to run again after it stops at any point:
+//!
+//! - A setup that has to install builds a new release folder; it never edits one
+//!   that exists.
+//! - The launcher is switched only to a release that has just passed the start
+//!   check, and the switch is the last step.
+//! - Everything else may be deleted. The active release and the one before it are
+//!   kept, as an AI app left open may still run the one before, and so is any
+//!   release a running program was started from.
+//!
+//! This file holds what can be decided without running anything: the wanted
+//! versions, the folder layout, each uv call as data, the launcher's contents and
+//! the reading of uv's output. [`runner`] runs them.
+
+mod runner;
+
+use std::ffi::{OsStr, OsString};
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::sync::Mutex;
+
+use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
+use tauri::{Emitter, Manager};
+
+use runner::{Host, Setup};
+
+/// The CPersona version and Python this app installs, and the lock that pins the
+/// rest. Both are compiled in, so a checkout needs no resource path to find them.
+pub const PYPROJECT: &str = include_str!("../runtime/pyproject.toml");
+pub const LOCK: &str = include_str!("../runtime/uv.lock");
+
+/// uv's name next to the app's executable, as Tauri's `externalBin` places it
+/// (tauri.bundle.conf.json; scripts/fetch-uv.mjs fetches it). Not plain `uv`:
+/// Linux packages put sidecars in `/usr/bin`, beside the user's own uv.
+pub const SIDECAR: &str = "cpersona-plus-uv";
+
+/// The line of the launcher (macOS and Linux) that names the release it starts.
+/// Later versions of the app keep this line, so any of them can tell which release
+/// a launcher written by another starts.
+const MARK: &str = "# cpersona-plus release: ";
+
+/// The event a running setup reports its progress on.
+pub const PROGRESS_EVENT: &str = "provision-progress";
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Os {
+    Unix,
+    Windows,
+}
+
+impl Os {
+    pub const HERE: Os = if cfg!(windows) { Os::Windows } else { Os::Unix };
+
+    fn exe(self, name: &str) -> String {
+        match self {
+            Os::Unix => name.to_string(),
+            Os::Windows => format!("{name}.exe"),
+        }
+    }
+}
+
+/// What this app installs.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Wanted {
+    pub cpersona: String,
+    pub python: String,
+    /// SHA-256 of the shipped `pyproject.toml` and `uv.lock` together. A release
+    /// made from other files is another version, even with the same CPersona
+    /// (a dependency's fix changes only the lock).
+    pub fingerprint: String,
+}
+
+impl Wanted {
+    /// What this build of the app installs.
+    pub fn shipped() -> Wanted {
+        Wanted::parse(PYPROJECT, LOCK)
+            .expect("the shipped pyproject.toml names CPersona and Python")
+    }
+
+    /// The versions `pyproject` names exactly: `cpersona==X` and `requires-python = "==Y"`.
+    pub fn parse(pyproject: &str, lock: &str) -> Result<Wanted, String> {
+        let table = pyproject
+            .parse::<toml::Table>()
+            .map_err(|e| format!("pyproject.toml is not TOML: {e}"))?;
+        let project = table
+            .get("project")
+            .and_then(toml::Value::as_table)
+            .ok_or("pyproject.toml has no [project] table")?;
+        let cpersona = project
+            .get("dependencies")
+            .and_then(toml::Value::as_array)
+            .into_iter()
+            .flatten()
+            .filter_map(toml::Value::as_str)
+            .find_map(|d| d.trim().strip_prefix("cpersona=="))
+            .ok_or("pyproject.toml does not pin cpersona with ==")?;
+        let python = project
+            .get("requires-python")
+            .and_then(toml::Value::as_str)
+            .and_then(|r| r.trim().strip_prefix("=="))
+            .ok_or("pyproject.toml does not pin Python with ==")?;
+        Ok(Wanted {
+            cpersona: cpersona.trim().to_string(),
+            python: python.trim().to_string(),
+            fingerprint: fingerprint(pyproject, lock),
+        })
+    }
+}
+
+fn hex(bytes: &[u8]) -> String {
+    bytes.iter().map(|b| format!("{b:02x}")).collect()
+}
+
+fn fingerprint(pyproject: &str, lock: &str) -> String {
+    let mut hash = Sha256::new();
+    for part in [pyproject, lock] {
+        hash.update((part.len() as u64).to_be_bytes());
+        hash.update(part.as_bytes());
+    }
+    hex(&hash.finalize())
+}
+
+/// Where everything lives, under one folder of the app's own.
+#[derive(Clone, Debug)]
+pub struct Layout {
+    root: PathBuf,
+    os: Os,
+}
+
+impl Layout {
+    pub fn new(root: PathBuf, os: Os) -> Layout {
+        Layout { root, os }
+    }
+
+    fn bin(&self) -> PathBuf {
+        self.root.join("bin")
+    }
+
+    /// The launcher AI apps' settings start; its path never changes.
+    pub fn launcher(&self) -> PathBuf {
+        self.bin().join(self.os.exe("cpersona"))
+    }
+
+    /// Where a new launcher is written and checked before it replaces the old one.
+    fn staged_launcher(&self) -> PathBuf {
+        match self.os {
+            Os::Unix => self.bin().join(".cpersona.new"),
+            Os::Windows => self.bin().join("cpersona.new.exe"),
+        }
+    }
+
+    fn runtime(&self) -> PathBuf {
+        self.root.join("runtime")
+    }
+
+    fn lock_file(&self) -> PathBuf {
+        self.runtime().join("setup.lock")
+    }
+
+    fn cache(&self) -> PathBuf {
+        self.runtime().join("cache")
+    }
+
+    /// uv keeps the Python archive here (`UV_PYTHON_CACHE_DIR`), and writes the
+    /// download here while it comes in.
+    fn python_cache(&self) -> PathBuf {
+        self.cache().join("python")
+    }
+
+    /// uv's cache of packages (`UV_CACHE_DIR`).
+    fn package_cache(&self) -> PathBuf {
+        self.cache().join("uv")
+    }
+
+    fn release(&self, name: &str) -> Release {
+        Release {
+            name: name.to_string(),
+            dir: self.runtime().join(name),
+            os: self.os,
+        }
+    }
+
+    /// The release folders, by name.
+    fn releases(&self) -> Vec<Release> {
+        let Ok(entries) = fs::read_dir(self.runtime()) else {
+            return Vec::new();
+        };
+        let mut found: Vec<Release> = entries
+            .flatten()
+            .filter(|e| e.path().is_dir())
+            .filter_map(|e| e.file_name().into_string().ok())
+            .filter(|name| release_number(name).is_some())
+            .map(|name| self.release(&name))
+            .collect();
+        found.sort_by(|a, b| a.name.cmp(&b.name));
+        found
+    }
+
+    /// A name no release folder has had yet for `version`: one past the highest.
+    fn next_release(&self, version: &str) -> Release {
+        let n = self
+            .releases()
+            .iter()
+            .filter_map(|r| {
+                let (v, n) = release_number(&r.name)?;
+                (v == version).then_some(n)
+            })
+            .max()
+            .unwrap_or(0);
+        self.release(&format!("{version}-{}", n + 1))
+    }
+}
+
+/// A release folder's name split into its CPersona version and its number.
+fn release_number(name: &str) -> Option<(&str, u32)> {
+    let (version, n) = name.rsplit_once('-')?;
+    let version_ok = !version.is_empty()
+        && version
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '+' | '_'));
+    if !version_ok || !n.chars().all(|c| c.is_ascii_digit()) {
+        return None;
+    }
+    Some((version, n.parse().ok()?))
+}
+
+/// One release folder.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Release {
+    pub name: String,
+    pub dir: PathBuf,
+    os: Os,
+}
+
+impl Release {
+    /// `UV_PYTHON_INSTALL_DIR` for this release: its own Python.
+    fn python_dir(&self) -> PathBuf {
+        self.dir.join("python")
+    }
+
+    fn venv(&self) -> PathBuf {
+        self.dir.join(".venv")
+    }
+
+    /// The Python of the environment CPersona is installed in.
+    fn python(&self) -> PathBuf {
+        match self.os {
+            Os::Unix => self.venv().join("bin").join("python"),
+            Os::Windows => self.venv().join("Scripts").join("python.exe"),
+        }
+    }
+
+    /// uv's own `cpersona.exe` for this environment, which holds the absolute path
+    /// of the environment's Python, so a copy of it starts this release from
+    /// anywhere.
+    fn console_script(&self) -> PathBuf {
+        self.venv().join("Scripts").join("cpersona.exe")
+    }
+
+    fn ready_file(&self) -> PathBuf {
+        self.dir.join("ready.json")
+    }
+
+    /// What `ready.json` says, if the release was finished.
+    fn ready(&self) -> Option<Ready> {
+        serde_json::from_slice(&fs::read(self.ready_file()).ok()?).ok()
+    }
+
+    /// The launcher that starts this release.
+    fn launcher(&self) -> std::io::Result<Vec<u8>> {
+        match self.os {
+            Os::Unix => Ok(launcher_script(&self.name, &self.python())),
+            Os::Windows => fs::read(self.console_script()),
+        }
+    }
+}
+
+/// Written into a release once it has passed the start check. Read loosely: a
+/// later app may add fields.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Ready {
+    pub cpersona: String,
+    pub python: String,
+    pub fingerprint: String,
+    /// Seconds since 1970; the latest finished release other than the active one
+    /// is the one kept as the one before.
+    #[serde(default)]
+    pub finished_at: u64,
+}
+
+/// A path quoted for `sh`, whatever characters it holds.
+fn sh_quoted(path: &Path) -> Vec<u8> {
+    let mut out = vec![b'\''];
+    for &b in path.as_os_str().as_encoded_bytes() {
+        if b == b'\'' {
+            out.extend_from_slice(b"'\\''");
+        } else {
+            out.push(b);
+        }
+    }
+    out.push(b'\'');
+    out
+}
+
+/// The launcher for macOS and Linux: a script that starts the release's Python on
+/// CPersona with the arguments it was given, in its own process (`exec`), so an AI
+/// app sees CPersona's own exit code and process id. It drops the two settings
+/// that would make that Python load another Python's library, and `-P` keeps the
+/// folder the AI app starts it in off the import path, as CPersona does when it
+/// starts its own service.
+fn launcher_script(name: &str, python: &Path) -> Vec<u8> {
+    let mut out = Vec::new();
+    out.extend_from_slice(b"#!/bin/sh\n");
+    out.extend_from_slice(format!("{MARK}{name}\n").as_bytes());
+    out.extend_from_slice(
+        b"# Starts the CPersona that CPersona+ installed. CPersona+ replaces this\n\
+          # file when it installs another version.\n\
+          unset PYTHONHOME PYTHONPATH\n\
+          exec ",
+    );
+    out.extend_from_slice(&sh_quoted(python));
+    out.extend_from_slice(b" -P -m cpersona \"$@\"\n");
+    out
+}
+
+/// The release a launcher (macOS and Linux) names on its mark line.
+fn marked_release(launcher: &[u8]) -> Option<&str> {
+    launcher
+        .split(|&b| b == b'\n')
+        .find_map(|line| line.strip_prefix(MARK.as_bytes()))
+        .and_then(|name| std::str::from_utf8(name).ok())
+        .filter(|name| release_number(name).is_some())
+}
+
+/// One program to run, with everything it is given. The environment is complete:
+/// the program gets nothing else from this process.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Call {
+    pub program: PathBuf,
+    pub args: Vec<OsString>,
+    pub env: Vec<(OsString, OsString)>,
+    /// How long it may run before it is stopped; None for uv, whose downloads take
+    /// as long as the connection needs.
+    pub limit: Option<std::time::Duration>,
+}
+
+/// The inherited environment, as `(name, value)`.
+pub type Env = [(OsString, OsString)];
+
+fn upper(name: &OsStr) -> String {
+    name.to_string_lossy().to_ascii_uppercase()
+}
+
+/// Whether a variable is dropped before uv or the start check runs: settings for
+/// uv, pip and Python themselves, another environment's, CPersona's and its
+/// embedding client's (so the check sees CPersona's defaults), and the library
+/// path a Linux AppImage sets for its own libraries. Proxy and certificate
+/// settings stay, as a company network needs them.
+fn dropped(name: &OsStr) -> bool {
+    let name = upper(name);
+    ["UV_", "PIP_", "PYTHON", "CPERSONA_", "EMBEDDING_"]
+        .iter()
+        .any(|p| name.starts_with(p))
+        || ["VIRTUAL_ENV", "CONDA_PREFIX", "LD_LIBRARY_PATH"].contains(&name.as_str())
+}
+
+fn with(mut env: Vec<(OsString, OsString)>, set: &[(&str, &OsStr)]) -> Vec<(OsString, OsString)> {
+    for (name, value) in set {
+        env.retain(|(n, _)| upper(n) != *name);
+        env.push((OsString::from(name), value.to_os_string()));
+    }
+    env
+}
+
+/// The environment uv runs in. `UV_NO_CONFIG` keeps the user's own uv settings
+/// (another package index, for one) out; it also drops the project's `[tool.uv]`
+/// settings, which is why `--no-build` is given on the command line. The Python
+/// folder is set for both stages: without it, the packages stage looks for Python
+/// in uv's folder in the user's home, not in the release.
+fn uv_env(inherited: &Env, layout: &Layout, release: &Release) -> Vec<(OsString, OsString)> {
+    let kept = inherited
+        .iter()
+        .filter(|(n, _)| !dropped(n))
+        .cloned()
+        .collect();
+    with(
+        kept,
+        &[
+            ("UV_NO_CONFIG", OsStr::new("1")),
+            // The system's certificates, so a company network that inspects
+            // connections works for uv when it works for the browser.
+            ("UV_SYSTEM_CERTS", OsStr::new("1")),
+            ("UV_CACHE_DIR", layout.package_cache().as_os_str()),
+            ("UV_PYTHON_CACHE_DIR", layout.python_cache().as_os_str()),
+            ("UV_PYTHON_INSTALL_DIR", release.python_dir().as_os_str()),
+        ],
+    )
+}
+
+fn args(list: &[&OsStr]) -> Vec<OsString> {
+    list.iter().map(|a| a.to_os_string()).collect()
+}
+
+/// The Python stage: the release's own Python, with no command added to the
+/// user's PATH and nothing written to the Windows registry.
+fn python_install(
+    uv: &Path,
+    inherited: &Env,
+    layout: &Layout,
+    release: &Release,
+    wanted: &Wanted,
+) -> Call {
+    Call {
+        program: uv.to_path_buf(),
+        args: args(&[
+            "python".as_ref(),
+            "install".as_ref(),
+            wanted.python.as_ref(),
+            "--no-bin".as_ref(),
+            "--no-registry".as_ref(),
+            "--color".as_ref(),
+            "never".as_ref(),
+        ]),
+        env: uv_env(inherited, layout, release),
+        limit: None,
+    }
+}
+
+/// The packages stage: exactly what the lock names (`--frozen`), no package built
+/// from source, into the release's environment, with the release's Python only.
+/// With `dry_run`, uv only reports what it would install, as JSON.
+fn sync(
+    uv: &Path,
+    inherited: &Env,
+    layout: &Layout,
+    release: &Release,
+    wanted: &Wanted,
+    dry_run: bool,
+) -> Call {
+    let mut list: Vec<&OsStr> = vec![
+        "sync".as_ref(),
+        "--frozen".as_ref(),
+        "--no-dev".as_ref(),
+        "--no-build".as_ref(),
+        "--managed-python".as_ref(),
+        "--no-python-downloads".as_ref(),
+        "--python".as_ref(),
+        wanted.python.as_ref(),
+        "--project".as_ref(),
+        release.dir.as_os_str(),
+        "--color".as_ref(),
+        "never".as_ref(),
+    ];
+    if dry_run {
+        list.extend::<[&OsStr; 5]>([
+            "--dry-run".as_ref(),
+            "--output-format".as_ref(),
+            "json".as_ref(),
+            // The JSON output is marked experimental; this keeps uv's notice about
+            // that out of the error output read for failures.
+            "--preview-features".as_ref(),
+            "json-output".as_ref(),
+        ]);
+    }
+    Call {
+        program: uv.to_path_buf(),
+        args: args(&list),
+        env: uv_env(inherited, layout, release),
+        limit: None,
+    }
+}
+
+/// The checks run with a home folder of their own, so nothing CPersona does on
+/// start (it reads its settings from `~/.cpersona`) touches the user's.
+fn check_home(env: Vec<(OsString, OsString)>, home: &Path) -> Vec<(OsString, OsString)> {
+    let services = home.join("services");
+    with(
+        env,
+        &[
+            ("HOME", home.as_os_str()),
+            ("USERPROFILE", home.as_os_str()),
+            ("CPERSONA_SERVICE_DIR", services.as_os_str()),
+        ],
+    )
+}
+
+const CHECK_LIMIT: std::time::Duration = std::time::Duration::from_secs(120);
+
+/// Asks the release's own Python for the CPersona version it has, after importing
+/// the server and everything it uses, so a package file that is gone shows. `-I`
+/// keeps Python's own settings and the working folder out.
+fn import_check(release: &Release, inherited: &Env, home: &Path) -> Call {
+    let kept = inherited
+        .iter()
+        .filter(|(n, _)| !dropped(n))
+        .cloned()
+        .collect();
+    Call {
+        program: release.python(),
+        args: args(&[
+            "-I".as_ref(),
+            "-c".as_ref(),
+            "import importlib.metadata, cpersona.server; print(importlib.metadata.version('cpersona'))"
+                .as_ref(),
+        ]),
+        env: check_home(kept, home),
+        limit: Some(CHECK_LIMIT),
+    }
+}
+
+/// Starts a launcher the way an AI app does, with this app's environment as it is
+/// (Python's own settings included), on a command that only lists services. Only
+/// CPersona's settings are left out, and its home and services folder are the
+/// check's own.
+fn launcher_check(launcher: &Path, inherited: &Env, home: &Path) -> Call {
+    let kept = inherited
+        .iter()
+        .filter(|(n, _)| {
+            let n = upper(n);
+            !n.starts_with("CPERSONA_") && !n.starts_with("EMBEDDING_")
+        })
+        .cloned()
+        .collect();
+    Call {
+        program: launcher.to_path_buf(),
+        args: args(&["service".as_ref(), "list".as_ref()]),
+        env: check_home(kept, home),
+        limit: Some(CHECK_LIMIT),
+    }
+}
+
+/// The stages a setup reports.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Stage {
+    Python,
+    Packages,
+    /// The start check and the switch of the launcher.
+    Launcher,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Unit {
+    Bytes,
+    Packages,
+}
+
+/// How far a stage is. `done` and `total` are both None while the amount is not
+/// known (the stage's start, unpacking Python, the start check); no percentage is
+/// made up for them.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct Progress {
+    pub stage: Stage,
+    pub done: Option<u64>,
+    pub total: Option<u64>,
+    pub unit: Option<Unit>,
+}
+
+impl Progress {
+    fn unknown(stage: Stage) -> Progress {
+        Progress {
+            stage,
+            done: None,
+            total: None,
+            unit: None,
+        }
+    }
+}
+
+/// A count that never goes down and never passes its total.
+#[derive(Default)]
+struct Meter {
+    total: Option<u64>,
+    done: u64,
+}
+
+impl Meter {
+    fn measure(&mut self, now: u64) -> Option<u64> {
+        let total = self.total?;
+        self.done = self.done.max(now.min(total));
+        Some(self.done)
+    }
+}
+
+/// The Python stage's progress. The total is the size uv announces for the
+/// archive; what is done is the size of what uv has written to its cache so far,
+/// where it downloads the archive. Unpacking has no amount to report.
+#[derive(Default)]
+struct PythonMeter {
+    meter: Meter,
+    unpacking: bool,
+    last: Option<Progress>,
+}
+
+impl PythonMeter {
+    /// What a line of uv's error output changes; `cached` is the cache's size now.
+    fn line(&mut self, line: &str, cached: u64) -> Option<Progress> {
+        if unpacking(line) {
+            self.unpacking = true;
+            return self.changed(Progress::unknown(Stage::Python));
+        }
+        if self.unpacking {
+            return None;
+        }
+        if let Some(size) = download_size(line) {
+            self.meter.total = Some(size);
+        }
+        // Any line is a moment to measure: uv's line when the download is
+        // complete comes after the last tick can have seen it.
+        self.tick(cached)
+    }
+
+    /// The progress now, if it changed.
+    fn tick(&mut self, cached: u64) -> Option<Progress> {
+        if self.unpacking || self.meter.total.is_none() {
+            return None;
+        }
+        let p = Progress {
+            stage: Stage::Python,
+            done: self.meter.measure(cached),
+            total: self.meter.total,
+            unit: Some(Unit::Bytes),
+        };
+        self.changed(p)
+    }
+
+    fn changed(&mut self, p: Progress) -> Option<Progress> {
+        if self.last.as_ref() == Some(&p) {
+            return None;
+        }
+        self.last = Some(p.clone());
+        Some(p)
+    }
+}
+
+fn without_colors(line: &str) -> String {
+    let mut out = String::new();
+    let mut chars = line.chars();
+    while let Some(c) = chars.next() {
+        if c == '\u{1b}' {
+            for c in chars.by_ref() {
+                if c.is_ascii_alphabetic() {
+                    break;
+                }
+            }
+        } else {
+            out.push(c);
+        }
+    }
+    out
+}
+
+/// The size uv announces for a download, from its line
+/// `Downloading <name> (21.9MiB)`. uv writes the line only for a download over
+/// 1 MiB, and rounds it to a tenth.
+fn download_size(line: &str) -> Option<u64> {
+    let line = without_colors(line);
+    let rest = line.trim().strip_prefix("Downloading ")?;
+    let size = rest.strip_suffix(')')?.rsplit_once('(')?.1.trim();
+    let split = size.find(|c: char| !(c.is_ascii_digit() || c == '.'))?;
+    let (number, unit) = size.split_at(split);
+    let scale: u64 = match unit.trim() {
+        "B" => 1,
+        "KiB" => 1 << 10,
+        "MiB" => 1 << 20,
+        "GiB" => 1 << 30,
+        _ => return None,
+    };
+    let number: f64 = number.parse().ok()?;
+    Some((number * scale as f64).round() as u64)
+}
+
+/// uv's line when it starts unpacking an archive, which has no amount to report.
+fn unpacking(line: &str) -> bool {
+    without_colors(line).trim_start().starts_with("Extracting ")
+}
+
+/// The packages `uv sync --dry-run --output-format json` would install. None when
+/// the answer is not in the (experimental) form this was written against, so a
+/// changed form shows as an unknown amount rather than a wrong one.
+fn planned(json: &[u8]) -> Option<Vec<String>> {
+    let value: serde_json::Value = serde_json::from_slice(json).ok()?;
+    if value.pointer("/schema/version")?.as_str()? != "preview" {
+        return None;
+    }
+    value
+        .pointer("/sync/changes")?
+        .as_array()?
+        .iter()
+        .filter(|c| c.get("action").and_then(|a| a.as_str()) != Some("removed"))
+        .map(|c| c.get("name")?.as_str().map(str::to_string))
+        .collect()
+}
+
+/// How many of `names` uv has finished downloading: a package's folder in uv's
+/// cache gets an `.http` file (its cache policy) once a download is complete,
+/// while one that is still coming in or failed its hash has only a `.lock`.
+fn fetched(cache: &Path, names: &[String]) -> u64 {
+    let Ok(buckets) = fs::read_dir(cache) else {
+        return 0;
+    };
+    let buckets: Vec<PathBuf> = buckets
+        .flatten()
+        .filter(|b| b.file_name().to_string_lossy().starts_with("wheels-v"))
+        .map(|b| b.path().join("pypi"))
+        .collect();
+    names
+        .iter()
+        .filter(|name| {
+            buckets.iter().any(|b| {
+                fs::read_dir(b.join(name.as_str())).is_ok_and(|files| {
+                    files
+                        .flatten()
+                        .any(|f| f.path().extension().is_some_and(|x| x == "http"))
+                })
+            })
+        })
+        .count() as u64
+}
+
+/// The size of every file under `dir`.
+fn bytes_under(dir: &Path) -> u64 {
+    let Ok(entries) = fs::read_dir(dir) else {
+        return 0;
+    };
+    entries
+        .flatten()
+        .map(|e| match e.file_type() {
+            Ok(t) if t.is_dir() => bytes_under(&e.path()),
+            Ok(t) if t.is_file() => e.metadata().map(|m| m.len()).unwrap_or(0),
+            _ => 0,
+        })
+        .sum()
+}
+
+/// Why a setup stopped.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Reason {
+    /// This build carries no uv (a development build without the sidecar).
+    InstallerMissing,
+    /// Another setup is running, in this app or another copy of it.
+    Busy,
+    /// A download could not connect or was cut off.
+    Network,
+    /// What arrived is not what was pinned: its hash differs, or the archive
+    /// cannot be unpacked.
+    HashMismatch,
+    DiskFull,
+    Permission,
+    /// Everything installed, but CPersona or its launcher does not start.
+    DoesNotStart,
+    Other,
+}
+
+/// A setup that stopped: at which stage, why, and the last lines of what the
+/// program said. A failure before any stage began names the first.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct Failure {
+    pub stage: Stage,
+    pub reason: Reason,
+    pub detail: String,
+}
+
+impl Failure {
+    fn new(stage: Stage, reason: Reason, detail: impl Into<String>) -> Failure {
+        Failure {
+            stage,
+            reason,
+            detail: redacted(&detail.into()),
+        }
+    }
+
+    fn io(stage: Stage, what: &str, e: &std::io::Error) -> Failure {
+        let reason = match e.kind() {
+            std::io::ErrorKind::PermissionDenied => Reason::Permission,
+            std::io::ErrorKind::StorageFull => Reason::DiskFull,
+            _ => reason_of(&e.to_string()),
+        };
+        Failure::new(stage, reason, format!("{what}: {e}"))
+    }
+}
+
+/// The reason a failed uv run gives, from its error output. The words are uv's
+/// and the system's (Rust's `std::io::Error` text on each OS).
+fn reason_of(text: &str) -> Reason {
+    let text = text.to_ascii_lowercase();
+    let any = |words: &[&str]| words.iter().any(|w| text.contains(w));
+    if any(&[
+        "no space left on device",
+        "not enough space on the disk",
+        "os error 28",
+        "os error 112",
+    ]) {
+        Reason::DiskFull
+    } else if any(&[
+        "permission denied",
+        "access is denied",
+        "os error 13",
+        "os error 5)",
+    ]) {
+        Reason::Permission
+    } else if any(&["hash mismatch", "failed to extract archive"]) {
+        Reason::HashMismatch
+    } else if any(&[
+        "error sending request",
+        "failed to fetch",
+        "failed to download",
+        "tcp connect error",
+        "dns error",
+        "connection refused",
+        "connection reset",
+        "timed out",
+        "unexpected end of file",
+    ]) {
+        Reason::Network
+    } else {
+        Reason::Other
+    }
+}
+
+/// `text` with any password in an address (`scheme://user:password@host`, as a
+/// proxy setting can hold) replaced, so a failure shown on screen carries none.
+fn redacted(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut rest = text;
+    while let Some(at) = rest.find("://") {
+        let (head, tail) = rest.split_at(at + 3);
+        out.push_str(head);
+        let end = tail
+            .find(|c: char| c.is_whitespace() || matches!(c, '/' | ')' | '`' | '\'' | '"'))
+            .unwrap_or(tail.len());
+        match tail[..end].rfind('@') {
+            Some(user_end) => {
+                out.push_str("***");
+                out.push_str(&tail[user_end..end]);
+            }
+            None => out.push_str(&tail[..end]),
+        }
+        rest = &tail[end..];
+    }
+    out.push_str(rest);
+    out
+}
+
+/// Whether CPersona is set up, as the launcher an AI app would start finds it.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+#[serde(tag = "state", rename_all = "snake_case")]
+pub enum State {
+    /// The launcher starts the version this app installs. `launcher_current` is
+    /// false when an older app wrote the launcher; a setup rewrites it without
+    /// downloading.
+    Ready {
+        version: String,
+        launcher_current: bool,
+    },
+    /// There is no launcher.
+    NotSetUp,
+    /// There is a launcher, but what it starts is unknown, unfinished, or does not
+    /// start.
+    Damaged { reason: Damage },
+    /// It works, but it is not what this app installs: another CPersona version,
+    /// or the same one with another lock. A setup would replace it, which moves
+    /// CPersona back when this app is the older one.
+    OtherVersion { installed: String, wanted: String },
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Damage {
+    /// The launcher is not one this app wrote for a release that exists.
+    UnknownLauncher,
+    /// The release it starts was never finished.
+    Incomplete,
+    /// The release's Python cannot import CPersona's server.
+    DoesNotStart,
+    /// The release runs another CPersona version than it was made with: something
+    /// installed into it afterwards.
+    Changed,
+    /// The release works, but the launcher does not start it.
+    LauncherFails,
+}
+
+/// The setup running in this process, and what it last reported.
+#[derive(Default)]
+pub struct Running(Mutex<Option<Progress>>);
+
+/// The state, and the progress of a setup in flight in this app, so a screen that
+/// loads in the middle of one can catch up.
+#[derive(Serialize)]
+pub struct StateAnswer {
+    pub state: State,
+    pub running: Option<Progress>,
+}
+
+/// Where this app keeps CPersona, and where its uv is: next to its executable.
+fn this_app(app: &tauri::AppHandle) -> Result<(Layout, PathBuf), String> {
+    let root = app
+        .path()
+        .app_local_data_dir()
+        .map_err(|_| "the app's data folder could not be found".to_string())?;
+    let exe = std::env::current_exe().map_err(|e| e.to_string())?;
+    let uv = exe
+        .parent()
+        .map(|dir| dir.join(Os::HERE.exe(SIDECAR)))
+        .ok_or("the app's folder could not be found")?;
+    Ok((Layout::new(root, Os::HERE), uv))
+}
+
+/// Whether CPersona is set up. Runs the start check, so it takes about a second.
+#[tauri::command]
+pub async fn provision_state(app: tauri::AppHandle) -> Result<StateAnswer, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let (layout, uv) = this_app(&app)?;
+        let env: Vec<_> = std::env::vars_os().collect();
+        let wanted = Wanted::shipped();
+        let setup = Setup {
+            sys: &Host,
+            layout: &layout,
+            wanted: &wanted,
+            uv: &uv,
+            env: &env,
+        };
+        let state = setup.state();
+        let running = app.state::<Running>().0.lock().unwrap().clone();
+        Ok(StateAnswer { state, running })
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+/// Installs what this app names, or repairs or replaces what is there, and
+/// reports each stage on [`PROGRESS_EVENT`]. Safe to call again after any failure.
+#[tauri::command]
+pub async fn provision_run(app: tauri::AppHandle) -> Result<State, Failure> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let (layout, uv) =
+            this_app(&app).map_err(|e| Failure::new(Stage::Python, Reason::Other, e))?;
+        let running = app.state::<Running>();
+        {
+            let mut current = running.0.lock().unwrap();
+            if current.is_some() {
+                return Err(Failure::new(
+                    Stage::Python,
+                    Reason::Busy,
+                    "a setup is already running",
+                ));
+            }
+            *current = Some(Progress::unknown(Stage::Python));
+        }
+        let env: Vec<_> = std::env::vars_os().collect();
+        let wanted = Wanted::shipped();
+        let setup = Setup {
+            sys: &Host,
+            layout: &layout,
+            wanted: &wanted,
+            uv: &uv,
+            env: &env,
+        };
+        let result = setup.run(&mut |progress| {
+            *running.0.lock().unwrap() = Some(progress.clone());
+            let _ = app.emit(PROGRESS_EVENT, progress);
+        });
+        *running.0.lock().unwrap() = None;
+        result
+    })
+    .await
+    .unwrap_or_else(|e| Err(Failure::new(Stage::Python, Reason::Other, e.to_string())))
+}
+
+#[cfg(test)]
+mod tests;
