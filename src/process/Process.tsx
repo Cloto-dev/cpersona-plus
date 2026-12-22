@@ -143,7 +143,7 @@ export function Processes() {
           </div>
           {embedding && (
             <div>
-              <h2 className="shd">共有</h2>
+              <h2 className="shd">全記録先で共有</h2>
               <div className="box">
                 <Row
                   name="埋め込みサーバー"

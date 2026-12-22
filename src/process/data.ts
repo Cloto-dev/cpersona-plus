@@ -114,7 +114,7 @@ const FAILED: Record<Verb, string> = {
  *  what holds now, as it stays until the next one. */
 export function failure(act: Act | null): string | null {
   if (act?.stage === "busy")
-    return "ベクトルの埋め込み中のため、一時停止できませんでした。";
+    return "記憶をベクトルに変換中のため、埋め込みサーバーを一時停止できませんでした。";
   return act?.stage === "failed" ? FAILED[act.verb] : null;
 }
 
@@ -123,8 +123,10 @@ export function failure(act: Act | null): string | null {
 export function leftHeld(store: Store, verbs: Verbs): string | null {
   if (!runsWhileHeld(store)) return null;
   const left =
-    "停止が解除されていないため、記憶を使用できないAIアプリがあります。";
-  return verbs.start ? `${left}「起動」を押すと解除されます。` : left;
+    "「停止」が解除されておらず、サービスは実行中ですが、記憶を使用できないAIアプリがあります。";
+  return verbs.start
+    ? `${left}「起動」ボタンを押すと停止が解除されます。`
+    : left;
 }
 
 /** A button of a row. `to` is the state it leads to, which its id carries. */

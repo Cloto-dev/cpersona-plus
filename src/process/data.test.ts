@@ -156,7 +156,7 @@ describe("a service that runs although its store is kept stopped", () => {
 
   it("says that some AI apps are refused, and can be started, which lifts the hold", () => {
     expect(leftHeld(left, both)).toBe(
-      "停止が解除されていないため、記憶を使用できないAIアプリがあります。「起動」を押すと解除されます。",
+      "「停止」が解除されておらず、サービスは実行中ですが、記憶を使用できないAIアプリがあります。「起動」ボタンを押すと停止が解除されます。",
     );
     expect(labels(left, both)).toEqual([
       ["起動", "start", false],
@@ -166,7 +166,7 @@ describe("a service that runs although its store is kept stopped", () => {
 
   it("names no button and keeps the pause where CPersona cannot start it", () => {
     expect(leftHeld(left, neither)).toBe(
-      "停止が解除されていないため、記憶を使用できないAIアプリがあります。",
+      "「停止」が解除されておらず、サービスは実行中ですが、記憶を使用できないAIアプリがあります。",
     );
     expect(labels(left, neither)).toEqual([
       ["一時停止", "pause", false],
@@ -202,7 +202,7 @@ describe("what the app does to a service", () => {
     expect(failure(act("hold", "failed"))).toBe("停止できませんでした。");
     expect(failure(act("start", "failed"))).toBe("起動できませんでした。");
     expect(failure(act("pause", "busy"))).toBe(
-      "ベクトルの埋め込み中のため、一時停止できませんでした。",
+      "記憶をベクトルに変換中のため、埋め込みサーバーを一時停止できませんでした。",
     );
     expect(failure(act("pause", "doing"))).toBeNull();
     expect(failure(null)).toBeNull();
