@@ -129,7 +129,7 @@ export interface Results {
   top: Hit[];
   /** The graph view's hits, best first; null when it has none to light. */
   graph: number[] | null;
-  /** What the ranking lacks. */
+  /** What the ranking lacks, and how much of it the graph view does not draw. */
   notes: string[];
 }
 
@@ -185,6 +185,11 @@ export function results(
     };
   if (!drawn) return { ...NONE, query };
   const hits = graphHits(rows, drawn);
+  // The label counts the points lit. The graph draws only the newest memories of a
+  // large store, so the results that have no point are counted beside them.
+  const undrawn = rows.filter((r) => !drawn.has(r.id)).length;
+  if (undrawn)
+    said.unshift(`グラフビューに表示されていない結果が${undrawn}件あります。`);
   return {
     query,
     n: hits.length,

@@ -264,6 +264,23 @@ describe("results", () => {
     expect(r.top.map((h) => h.id)).toEqual([8, 10]);
   });
 
+  it("says how many results the graph view does not draw", () => {
+    const said = (ranked: number[], drawn: number[]) =>
+      results("net", memories("login", ranked), new Set(drawn)).notes;
+    const note = (n: number) => [
+      `グラフビューに表示されていない結果が${n}件あります。`,
+    ];
+    expect(said([7, 8, 9], [8])).toEqual(note(2));
+    expect(said([7, 8, 9], [1])).toEqual(note(3));
+    expect(said([7, 8, 9], [7, 8, 9, 10])).toEqual([]);
+    // The ones drawn past the 30 lit are not counted.
+    expect(said(range(1, 50), range(1, 49))).toEqual(note(1));
+    // The memory list shows them all.
+    expect(
+      results("list", memories("login", [7, 8, 9]), new Set([8])).notes,
+    ).toEqual([]);
+  });
+
   it("waits for the graph view to be drawn before it counts", () => {
     const r = results("net", memories("login", [7, 8]), null);
     expect(r).toMatchObject({ query: "login", n: null, graph: null });
