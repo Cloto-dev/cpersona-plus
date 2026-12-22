@@ -35,6 +35,19 @@ A setup does not replace a newer CPersona, set up by a newer copy of the app,
 unless it is asked to move CPersona back: the newer version may have changed
 the store in a way the older one does not read.
 
+## In the menu bar
+
+The app stays in the menu bar (the tray on Windows and Linux) when its window is
+closed. Its icon is faint while no CPersona service runs. A click on it opens a menu with
+the service's state in words and lines to open the window and to quit. On Linux the menu
+opens with a right click, and a left click opens the window where the desktop hands the
+click to the app. Where a Linux desktop shows no tray icons, closing the window ends the
+app. Launching the app again opens the window of the one that runs.
+
+Neither closing the window nor quitting the app stops CPersona's service: AI apps keep
+using memory without the app. The icon asks the service only whether it runs, which the
+service does not count as use, so it still stops by itself when no one uses it.
+
 ## Development
 
 The app is a [Tauri 2](https://tauri.app/) shell around screens written in

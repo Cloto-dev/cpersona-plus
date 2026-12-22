@@ -126,24 +126,34 @@ fn listed(stores: &[Store], path: &str) -> Option<usize> {
     stores.iter().position(|s| same_file(&s.path, path))
 }
 
-/// The stores to list: those whose record's service answers, and those `configured`
-/// names (the stores the AI apps' settings have CPersona open), each once under the
-/// first spelling seen, the settings' before the records'. `alive` tells whether a
-/// record's service runs now; it is asked once per record, all at once, as a
-/// service that does not answer takes seconds to give up on. `noted` only gives
-/// each listed store its last use.
-pub fn gather(
-    records: &[Record],
-    noted: &[Noted],
-    configured: &[String],
-    alive: impl Fn(&Record) -> bool + Sync,
-) -> Vec<Store> {
-    let running: Vec<bool> = std::thread::scope(|scope| {
+/// Whether each of `records`' services runs now, in their order. `alive` is asked once
+/// per record, all at once, as a service that does not answer takes seconds to give
+/// up on.
+fn ask(records: &[Record], alive: impl Fn(&Record) -> bool + Sync) -> Vec<bool> {
+    std::thread::scope(|scope| {
         let asks: Vec<_> = records.iter().map(|r| scope.spawn(|| alive(r))).collect();
         asks.into_iter()
             .map(|ask| ask.join().unwrap_or(false))
             .collect()
-    });
+    })
+}
+
+/// Whether each of `records`' services runs now, in their order, told by its proof alone:
+/// asking is not use, however often it is done.
+pub fn running(records: &[Record]) -> Vec<bool> {
+    ask(records, service::answers)
+}
+
+/// The stores to list: those whose record's service runs (`running`, as `ask` tells it),
+/// and those `configured` names (the stores the AI apps' settings have CPersona open),
+/// each once under the first spelling seen, the settings' before the records'. `noted`
+/// only gives each listed store its last use.
+pub fn gather(
+    records: &[Record],
+    running: &[bool],
+    noted: &[Noted],
+    configured: &[String],
+) -> Vec<Store> {
     let unlisted = |path: &str| Store {
         path: path.to_string(),
         version: None,
@@ -161,7 +171,7 @@ pub fn gather(
             stores.push(unlisted(path));
         }
     }
-    for (record, _) in records.iter().zip(&running).filter(|(_, runs)| **runs) {
+    for (record, _) in records.iter().zip(running).filter(|(_, runs)| **runs) {
         let Some(path) = record.store() else {
             continue;
         };
@@ -177,7 +187,7 @@ pub fn gather(
             store.started_at = Some(record.started_at);
         }
     }
-    for (record, _) in records.iter().zip(&running).filter(|(_, runs)| !**runs) {
+    for (record, _) in records.iter().zip(running).filter(|(_, runs)| !**runs) {
         // A record left by a service that did not end cleanly lists no store of its
         // own. For a listed store whose service does not run, it tells when the
         // service last started, which gives a store not used since a place in the
@@ -214,7 +224,7 @@ pub async fn services(app: tauri::AppHandle) -> Result<Stores, String> {
             connections::configured_stores(&connections::Places::of_this_computer(home.clone()));
         Ok(Stores {
             home: home.to_string_lossy().into_owned(),
-            stores: gather(&records, &noted, &configured, service::answers),
+            stores: gather(&records, &running(&records), &noted, &configured),
         })
     })
     .await
@@ -273,7 +283,8 @@ mod tests {
             let records = service::records(&self.0.join("services"));
             let noted = noted(&self.0.join("stores.json"));
             let configured: Vec<String> = configured.iter().map(|c| c.to_string()).collect();
-            gather(&records, &noted, &configured, |r| live.contains(&r.port))
+            let running = ask(&records, |r| live.contains(&r.port));
+            gather(&records, &running, &noted, &configured)
         }
     }
 
@@ -487,7 +498,7 @@ mod tests {
         let mut records = service::records(&f.0.join("services"));
         // Whichever order the records come in.
         for _ in 0..2 {
-            let stores = gather(&records, &[], &[], |_| true);
+            let stores = gather(&records, &ask(&records, |_| true), &[], &[]);
             assert_eq!(brief(&stores), [("a.db".into(), true, Some("2.7.0b1"))]);
             assert_eq!(stores[0].started_at, Some(20.0));
             records.reverse();

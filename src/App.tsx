@@ -1,10 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import {
-  type ApiError,
-  apiGet,
-  asApiError,
-  type Overview as OverviewData,
-} from "./api";
+import { apiGet, asApiError, type Overview as OverviewData } from "./api";
 import { mountFlutedGallery } from "./background/flutedGallery";
 import { Connections, filterCounts } from "./connections/Connections";
 import { useConnections } from "./connections/status";
@@ -22,6 +17,7 @@ import {
 import { Empty } from "./memory/Empty";
 import { Episodes } from "./memory/Episodes";
 import { List } from "./memory/List";
+import { type Loaded, overviewLoader } from "./memory/loading";
 import { Overview } from "./memory/Overview";
 import { Unavailable } from "./memory/Unavailable";
 import { overlaidTitleBar } from "./platform";
@@ -38,12 +34,13 @@ import {
 import { ranker } from "./search/ranker";
 import { useSearch } from "./search/useSearch";
 import { Settings } from "./settings/Settings";
+import { useShown } from "./useShown";
 
-/** The store's overview, once asked for. */
-type Loaded =
-  | { state: "loading" }
-  | { state: "ready"; data: OverviewData }
-  | { state: "failed"; error: ApiError };
+const askOverview = () =>
+  apiGet<OverviewData>("overview").then(
+    (data): Loaded => ({ state: "ready", data }),
+    (e): Loaded => ({ state: "failed", error: asApiError(e) }),
+  );
 
 /** The side list's counts, by screen, from the overview. */
 function sideCount(id: MemoryScreen, loaded: Loaded): React.ReactNode {
@@ -73,26 +70,32 @@ export default function App() {
   const [section, setSection] = useState<SettingsSection>("general");
   const [connectionFilter, setConnectionFilter] = useState("all");
   const [loaded, setLoaded] = useState<Loaded>({ state: "loading" });
-  const found = useConnections(view === "conn");
+  // While the window is closed nothing runs behind it, and when it opens again the
+  // screens read again, as at launch: it may have been closed for days.
+  const shown = useShown();
+  const found = useConnections(shown && view === "conn");
   const connectionCounts = filterCounts(found);
   // The agent the graph view's card sends to the profile screen.
   const [profileFocus, setProfileFocus] = useState<string | null>(null);
   const takeProfileFocus = useCallback(() => setProfileFocus(null), []);
 
-  const load = useCallback(() => {
-    setLoaded({ state: "loading" });
-    apiGet<OverviewData>("overview").then(
-      (data) => setLoaded({ state: "ready", data }),
-      (e) => setLoaded({ state: "failed", error: asApiError(e) }),
-    );
-  }, []);
-  useEffect(load, [load]);
+  const [overview] = useState(() => overviewLoader(askOverview, setLoaded));
+  useEffect(() => {
+    if (!shown) return;
+    overview.load();
+    return overview.drop;
+  }, [shown, overview]);
 
   const showMemory = useCallback((screen: MemoryScreen) => {
     setView("mem");
     setMemoryScreen(screen);
   }, []);
-  const search = useSearch(ranker, view, memoryScreen, showMemory);
+  const search = useSearch(
+    shown ? ranker : null,
+    view,
+    memoryScreen,
+    showMemory,
+  );
 
   const main = () => {
     if (view === "set") return <Settings section={section} />;
@@ -104,7 +107,7 @@ export default function App() {
       return <Placeholder title={screenTitle(view, memoryScreen, section)} />;
     if (loaded.state === "loading") return <main />;
     if (loaded.state === "failed")
-      return <Unavailable error={loaded.error} onRetry={load} />;
+      return <Unavailable error={loaded.error} onRetry={overview.load} />;
     if (memoryScreen === "overview")
       return loaded.data.counts.memories ? (
         <Overview data={loaded.data} />
@@ -160,7 +163,7 @@ export default function App() {
           <span data-tauri-drag-region />
         </div>
       )}
-      <WindowBackground />
+      {shown && <WindowBackground />}
       <div id="wb">
         <div className="ap">
           <nav className="nv" aria-label="表示">
@@ -250,7 +253,7 @@ export default function App() {
               ))}
             </div>
           )}
-          {view === "proc" && <Processes />}
+          {shown && view === "proc" && <Processes />}
           {view === "set" && (
             <div className="sd">
               <div className="h">設定</div>
