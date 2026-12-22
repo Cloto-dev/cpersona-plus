@@ -112,8 +112,8 @@ pub struct Look {
     pub by: Option<&'static str>,
     /// The app's own link or `Path` entry is there, so it can be removed.
     pub added: bool,
-    /// The folder adding makes a link in, or on Windows puts on `Path`. None while adding
-    /// is not offered.
+    /// Where adding puts it: the folder it makes a link in, or `PATH` on Windows. None
+    /// while adding is not offered.
     pub place: Option<String>,
     pub line: Option<Line>,
     /// CPersona is set up, so there is a command to add.
@@ -180,7 +180,10 @@ impl Terminal<'_> {
         };
         look.at = seen.first.as_ref().map(|(_, found)| self.shown(found));
         if self.set_up && look.finds != Finds::Ours {
-            look.place = self.place(seen).map(|dir| self.shown(&dir));
+            look.place = self.place(seen).map(|dir| match cfg!(windows) {
+                true => "PATH".to_owned(),
+                false => self.shown(&dir),
+            });
             if look.place.is_none() && look.finds == Finds::Nothing {
                 look.line = self.line();
             }

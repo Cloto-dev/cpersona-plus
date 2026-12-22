@@ -555,7 +555,7 @@ fn a_registry_path_gets_the_folder_and_loses_it_again() {
     let done = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
         let before = terminal.look();
         assert_eq!((before.finds, before.added), (Finds::Nothing, false));
-        assert_eq!(before.place.as_deref(), Some(r"~\app\bin"));
+        assert_eq!(before.place.as_deref(), Some("PATH"));
         let added = terminal.add(None).unwrap();
         assert_eq!((added.finds, added.added), (Finds::Ours, true));
         let path: String = key.get_value("Path").unwrap();
