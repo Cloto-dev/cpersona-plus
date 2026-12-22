@@ -338,6 +338,26 @@ describe("the steps", () => {
     expect(picked(s)).toEqual([]);
   });
 
+  it("lead to a run without an app when the store has another app's settings", () => {
+    // Told before CPersona is set up, though that is in the way too.
+    const s = act(
+      initial(null),
+      {
+        type: "apps",
+        found: [
+          row("code", { other: true }),
+          row("codex", { blocked: "store_settings" }),
+          row("desktop", { blocked: "store_settings" }),
+        ],
+      },
+      next,
+      next,
+      next,
+    );
+    expect(s.run?.plan.apps).toEqual([]);
+    expect(s.run?.rows.apps).toEqual({ at: "done" });
+  });
+
   it("take the agreement back when the step is gone through again without it", () => {
     const s = act(
       initial(null),

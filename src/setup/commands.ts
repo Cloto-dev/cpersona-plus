@@ -58,7 +58,8 @@ export interface ModelAnswer {
   running?: ModelProgress | null;
 }
 
-/** An AI app, with why it cannot be connected when the build tells that. */
+/** An AI app, with why it cannot be connected when the build tells that. `not_set_up` is
+ *  told only of an app that nothing else is in the way of: the setup offers it. */
 export type AppRow = AppStatus & { blocked?: string | null };
 
 /** The store the app and its connections use. */
