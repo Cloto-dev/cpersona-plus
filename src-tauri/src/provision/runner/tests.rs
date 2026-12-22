@@ -29,6 +29,9 @@ struct Fake {
     in_use: RefCell<Vec<PathBuf>>,
     /// A file removed when the setup reaches the step of this name.
     remove_at: RefCell<Option<(&'static str, PathBuf)>>,
+    /// Each check's home folder, and whether it was an empty folder when the
+    /// check ran.
+    homes: RefCell<Vec<(PathBuf, bool)>>,
 }
 
 fn env_of<'c>(call: &'c Call, name: &str) -> Option<&'c Path> {
@@ -222,6 +225,11 @@ impl System for Fake {
     ) -> io::Result<Output> {
         self.calls.borrow_mut().push(call.clone());
         let first = call.args.first().and_then(|a| a.to_str());
+        if !call.program.ends_with("uv") {
+            let home = env_of(call, "HOME").unwrap().to_path_buf();
+            let fresh = fs::read_dir(&home).is_ok_and(|mut files| files.next().is_none());
+            self.homes.borrow_mut().push((home, fresh));
+        }
         if call.program.ends_with("uv") {
             match first {
                 Some("python") => self.python(call, line, tick),
@@ -1045,6 +1053,39 @@ fn a_run_that_leaves_the_launcher_where_it_was_removes_no_finished_release() {
         Ok(ready("2.7.0b2"))
     );
     assert_eq!(f.releases(), all);
+}
+
+#[test]
+fn each_check_runs_in_a_new_home_inside_the_apps_own_folder() {
+    let f = Fixture::new("check-home", Os::Unix);
+    let fake = Fake::new("2.7.0b1");
+    let w = wanted("2.7.0b1", "a");
+    f.run(&fake, &w).unwrap();
+    assert_eq!(f.state(&fake, &w), ready("2.7.0b1"));
+    let homes = fake.homes.borrow().clone();
+    assert!(homes.len() >= 4, "{homes:?}");
+    let checks = f.layout.checks();
+    for (home, fresh) in &homes {
+        assert!(home.starts_with(&checks), "{home:?}");
+        assert!(fresh, "{home:?} was not a new, empty folder");
+        assert!(!home.exists(), "{home:?} was left behind");
+    }
+    let distinct: BTreeMap<_, _> = homes.iter().cloned().collect();
+    assert_eq!(distinct.len(), homes.len(), "a home was used twice");
+
+    // A home that cannot be made stops the check before it runs.
+    fs::remove_dir_all(&checks).unwrap();
+    fs::write(&checks, b"").unwrap();
+    fake.calls.borrow_mut().clear();
+    assert_eq!(
+        f.state(&fake, &w),
+        State::Damaged {
+            reason: Damage::DoesNotStart
+        }
+    );
+    assert!(fake.calls.borrow().is_empty(), "a check ran without a home");
+    fs::remove_file(&checks).unwrap();
+    assert_eq!(f.state(&fake, &w), ready("2.7.0b1"));
 }
 
 #[cfg(unix)]

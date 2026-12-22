@@ -13,6 +13,8 @@
 //!   to stay in `bin`.
 //! - `runtime/setup.lock`: held while a setup runs, in this process or another.
 //! - `runtime/cache/`: uv's downloads, removed once a setup succeeds.
+//! - `runtime/checks/`: a home folder for each start check, removed when the
+//!   check ends.
 //! - `runtime/<version>-<n>/`: a release, holding its own Python, the environment
 //!   CPersona runs in, and `ready.json`, written once the release has passed the
 //!   start check.
@@ -291,6 +293,11 @@ impl Layout {
 
     fn cache(&self) -> PathBuf {
         self.runtime().join("cache")
+    }
+
+    /// Where each start check gets a home folder of its own.
+    fn checks(&self) -> PathBuf {
+        self.runtime().join("checks")
     }
 
     /// uv keeps the Python archive here (`UV_PYTHON_CACHE_DIR`), and writes the

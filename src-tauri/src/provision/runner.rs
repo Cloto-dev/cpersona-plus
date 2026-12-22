@@ -190,20 +190,27 @@ enum Active {
     Release { release: Release, current: bool },
 }
 
-/// A home folder of its own for one check, removed when the check ends.
+/// A home folder of its own for one check, removed when the check ends. It is
+/// made in the app's own folder, not in the system's temporary folder: on Linux
+/// that is `/tmp`, shared by every user, where another user could make a folder
+/// of the same name first and so choose what the check finds.
 struct CheckHome(PathBuf);
 
 impl CheckHome {
-    fn new() -> CheckHome {
+    fn new(layout: &Layout) -> io::Result<CheckHome> {
         static N: AtomicU64 = AtomicU64::new(0);
-        let dir = std::env::temp_dir().join(format!(
-            "cpersona-plus-check-{}-{}",
+        let checks = layout.checks();
+        let dir = checks.join(format!(
+            "{}-{}",
             std::process::id(),
             N.fetch_add(1, Ordering::Relaxed)
         ));
+        fs::create_dir_all(&checks)?;
+        // Only this user writes here, so a folder of this name is one that an
+        // earlier process with the same number left when it was stopped.
         let _ = fs::remove_dir_all(&dir);
-        let _ = fs::create_dir_all(&dir);
-        CheckHome(dir)
+        fs::create_dir(&dir)?;
+        Ok(CheckHome(dir))
     }
 }
 
@@ -263,7 +270,7 @@ impl Setup<'_> {
     /// The CPersona version the release's Python reports, after importing the
     /// server; the error output when it cannot.
     fn import(&self, release: &Release) -> Result<String, String> {
-        let home = CheckHome::new();
+        let home = CheckHome::new(self.layout).map_err(|e| format!("the check's home: {e}"))?;
         let call = import_check(release, self.env, &home.0);
         match self.sys.run(&call, &mut |_| {}, &mut || {}) {
             Ok(out) if out.success => Ok(String::from_utf8_lossy(&out.stdout).trim().to_string()),
@@ -274,7 +281,7 @@ impl Setup<'_> {
 
     /// Whether `launcher` starts CPersona as an AI app would start it.
     fn launches(&self, launcher: &Path) -> Result<(), String> {
-        let home = CheckHome::new();
+        let home = CheckHome::new(self.layout).map_err(|e| format!("the check's home: {e}"))?;
         let call = launcher_check(launcher, self.env, &home.0);
         match self.sys.run(&call, &mut |_| {}, &mut || {}) {
             Ok(out) if out.success => Ok(()),
