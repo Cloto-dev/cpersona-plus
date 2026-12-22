@@ -1,5 +1,6 @@
 mod connections;
 mod processes;
+mod provision;
 mod service;
 mod tray;
 
@@ -79,6 +80,7 @@ pub fn run() {
         // addresses the capability allows.
         .plugin(tauri_plugin_opener::init())
         .manage(Current::default())
+        .manage(provision::Running::default())
         .manage(tray::Tray::default())
         .setup(|app| {
             // Without its icon the app still works, and ends when its window closes.
@@ -92,6 +94,8 @@ pub fn run() {
             api_get,
             connections_status,
             processes::services,
+            provision::provision_state,
+            provision::provision_run,
             tray::tray_act
         ])
         .build(tauri::generate_context!())

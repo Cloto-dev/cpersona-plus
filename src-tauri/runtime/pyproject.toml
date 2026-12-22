@@ -1,0 +1,38 @@
+# The CPersona version this app installs and the Python it runs on. The app
+# carries this file and uv.lock beside it (src-tauri/src/provision.rs), and on
+# first run has uv install exactly what the lock names, with every file checked
+# against its hash. The app's own version is separate from CPersona's.
+#
+# To move to another CPersona or Python version, change it here, then run
+# `uv lock` in this folder with the uv the app bundles (README.md).
+
+[project]
+name = "cpersona-plus-runtime"
+version = "0"
+requires-python = "==3.13.18"
+dependencies = ["cpersona==2.7.0b1"]
+
+[tool.uv]
+# Nothing here is built or installed as a package of its own: the folder only
+# holds the dependency on CPersona.
+package = false
+# The computers the app is built for. Locking for these alone makes a computer
+# outside them fail at once instead of resolving something untested.
+environments = [
+  "sys_platform == 'darwin' and platform_machine == 'arm64'",
+  "sys_platform == 'darwin' and platform_machine == 'x86_64'",
+  "sys_platform == 'win32' and platform_machine == 'AMD64'",
+  "sys_platform == 'linux' and platform_machine == 'x86_64'",
+]
+required-environments = [
+  "sys_platform == 'darwin' and platform_machine == 'arm64'",
+  "sys_platform == 'darwin' and platform_machine == 'x86_64'",
+  "sys_platform == 'win32' and platform_machine == 'AMD64'",
+  "sys_platform == 'linux' and platform_machine == 'x86_64'",
+]
+# cryptography publishes no Intel Mac wheels after 48.0.1, and the app never
+# builds a package from source, so Intel Macs keep the last version that has
+# one. Its published advisories are listed in the README.
+constraint-dependencies = [
+  "cryptography<49; sys_platform == 'darwin' and platform_machine == 'x86_64'",
+]
