@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { APPS, type AppId, type AppStatus, type Way } from "./apps";
+import { APPS, type AppId, type AppStatus, type Plan, type Way } from "./apps";
 import { connectionBoard, type Known } from "./board";
 
 /** Every app found, with an entry of ours in those named. */
@@ -11,6 +11,8 @@ const rows = (...ours: AppId[]): AppStatus[] =>
     other: false,
     unreadable: false,
     blocked: null,
+    switch_blocked: null,
+    undo: null,
     through: null,
   }));
 
@@ -21,30 +23,50 @@ function board() {
   const changes: {
     id: AppId;
     dir: Way;
+    agreed?: Plan;
     end: (refused?: unknown) => void;
   }[] = [];
+  const asked: { id: AppId; end: (plan: Plan | Error) => void }[] = [];
   const b = connectionBoard(
     () =>
       new Promise((answer, refuse) =>
         reads.push((list) => (list ? answer(list) : refuse("no"))),
       ),
-    (id, dir) =>
+    (id, dir, agreed) =>
       new Promise((answer, refuse) =>
         changes.push({
           id,
           dir,
+          agreed,
           end: (refused) => (refused ? refuse(refused) : answer(null)),
         }),
       ),
     (known) => {
       last = known;
     },
+    (id) =>
+      new Promise((answer, refuse) =>
+        asked.push({
+          id,
+          end: (plan) => ("entry" in plan ? answer(plan) : refuse(plan)),
+        }),
+      ),
   );
   const settle = () => new Promise((done) => setTimeout(done));
   return {
     ...b,
     reads,
     changes,
+    asked,
+    told: async (ask: number, plan: Plan | Error) => {
+      asked[ask].end(plan);
+      await settle();
+    },
+    /** What the screen has of a row's plan. */
+    plan: (id: AppId) =>
+      last.state === "ready"
+        ? last.notes[APPS.findIndex((a) => a.id === id)].plan
+        : undefined,
     answer: async (read: number, list: AppStatus[] | null) => {
       reads[read](list);
       await settle();
@@ -188,5 +210,107 @@ describe("connectionBoard", () => {
     b.read();
     await b.answer(2, rows("code"));
     expect(b.row("code")).toBe("on");
+  });
+
+  const PLAN: Plan = {
+    entry: "cpersona",
+    starts: "uvx",
+    from: "2.6.7",
+    to: "2.7.0b1",
+    store: "/s.db",
+    keeps: [],
+  };
+  const refusal = (reason: string) => Object.assign(new Error(), { reason });
+
+  it("passes on whether a switch is offered and can be undone", async () => {
+    const b = board();
+    b.read();
+    const found = rows("code");
+    found[0].undo = "ready";
+    found[1].blocked = "other_install";
+    found[2].blocked = "other_install";
+    found[2].switch_blocked = "remote";
+    await b.answer(0, found);
+    const known = b.known();
+    const notes = known.state === "ready" ? known.notes : [];
+    expect(notes.map((n) => n.undo)).toEqual(["ready", ...Array(5).fill(null)]);
+    expect(notes[1].switchBlocked).toBe(null);
+    expect(notes[2].switchBlocked).toBe("remote");
+  });
+
+  it("switches a row only as the plan it showed says", async () => {
+    const b = await ready();
+    b.set("cursor", "switch");
+    b.ask("cursor");
+    b.ask("cursor");
+    expect(b.asked).toHaveLength(1);
+    expect(b.plan("cursor")).toBe("asking");
+    // Nothing was shown yet to agree to.
+    b.set("cursor", "switch");
+    expect(b.changes).toHaveLength(0);
+    await b.told(0, PLAN);
+    expect(b.plan("cursor")).toEqual(PLAN);
+    expect(b.plan("code")).toBeUndefined();
+
+    b.set("cursor", "switch");
+    expect(b.changes[0]).toMatchObject({ id: "cursor", dir: "switch" });
+    expect(b.changes[0].agreed).toEqual(PLAN);
+    expect(b.row("cursor")).toBe("busy:switch");
+    expect(b.plan("cursor")).toBeUndefined();
+    b.ask("cursor");
+    expect(b.asked).toHaveLength(1);
+    await b.end(0, { reason: "changed" });
+    await b.answer(1, rows());
+    expect(b.row("cursor")).toBe("off!changed");
+    // The next try asks again.
+    b.set("cursor", "switch");
+    expect(b.changes).toHaveLength(1);
+  });
+
+  it("changes nothing when the user cancels, or leaves the screen", async () => {
+    const b = await ready();
+    b.ask("cursor");
+    await b.told(0, PLAN);
+    b.cancel("cursor");
+    expect(b.plan("cursor")).toBeUndefined();
+    b.set("cursor", "switch");
+
+    // An answer that comes after that is not shown.
+    b.ask("codex");
+    b.leave();
+    b.read();
+    await b.answer(1, rows());
+    await b.told(1, PLAN);
+    expect(b.plan("codex")).toBeUndefined();
+    b.ask("codex");
+    b.leave();
+    await b.told(2, refusal("newer"));
+    expect(b.reads).toHaveLength(2);
+    b.read();
+    await b.answer(2, rows());
+    expect(b.row("codex")).toBe("off");
+    expect(b.changes).toHaveLength(0);
+  });
+
+  it("says why a switch cannot be made, and reads the settings again", async () => {
+    const b = await ready();
+    b.ask("cursor");
+    await b.told(0, refusal("newer"));
+    expect(b.reads).toHaveLength(2);
+    await b.answer(1, rows());
+    expect(b.row("cursor")).toBe("off!newer");
+    expect(b.plan("cursor")).toBeUndefined();
+    b.ask("cursor");
+    expect(b.row("cursor")).toBe("off");
+  });
+
+  it("undoes a switch as any other change, without a plan", async () => {
+    const b = await ready("cursor");
+    b.set("cursor", "undo");
+    expect(b.changes[0]).toMatchObject({ dir: "undo", agreed: undefined });
+    expect(b.row("cursor")).toBe("busy:undo");
+    await b.end(0);
+    await b.answer(1, rows());
+    expect(b.row("cursor")).toBe("off");
   });
 });

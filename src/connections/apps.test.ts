@@ -8,6 +8,8 @@ import {
   counts,
   listed,
   type Note,
+  type Plan,
+  planLines,
   type Reason,
   removable,
   rowView,
@@ -30,6 +32,8 @@ const found = (
   other: false,
   unreadable: false,
   blocked: null,
+  switch_blocked: null,
+  undo: null,
   through: null,
   ...more,
 });
@@ -139,6 +143,132 @@ describe("rowView", () => {
       }),
     ).toBe(
       "CPersona+以外で導入されたCPersonaが設定済みです。 | 未接続 | 接続#b-cn-codex-",
+    );
+  });
+});
+
+describe("an entry of another install", () => {
+  const THERE = "CPersona+以外で導入されたCPersonaが設定済みです。";
+  const row = (note: Partial<Note>) =>
+    drawn("cursor", { state: "off" }, false, {
+      blocked: "other_install",
+      switchBlocked: null,
+      ...note,
+    });
+
+  it("can be switched, in place of connecting beside it", () => {
+    expect(row({})).toBe(
+      `${THERE}CPersona+に付属するCPersonaに切り替えられます。 | 未接続 | 切り替え#b-sw-cursor*`,
+    );
+    // While the app works out what that does, and once it is shown below the row.
+    expect(row({ plan: "asking" })).toMatch(/ \| 確認中$/);
+    expect(row({ plan: PLAN })).toMatch(/ \| 未接続$/);
+  });
+
+  it("is offered for such an entry alone", () => {
+    expect(row({ blocked: null })).toBe(
+      "MCPの設定を1行追加します。 | 未接続 | 接続#b-cn-cursor*",
+    );
+    expect(row({ blocked: "not_set_up" })).toMatch(/ \| 接続#b-cn-cursor-$/);
+  });
+
+  it("says why it cannot be, and offers neither", () => {
+    const why = (switchBlocked: Reason) => {
+      const [said, ...rest] = row({ switchBlocked }).split(" | ");
+      expect(rest).toEqual(["未接続", "接続#b-cn-cursor-"]);
+      expect(said.startsWith(THERE)).toBe(true);
+      return said.slice(THERE.length);
+    };
+    const said = (
+      [
+        "remote",
+        "not_told",
+        "newer",
+        "folder_only",
+        "store_settings",
+        "not_set_up",
+      ] as const
+    ).map(why);
+    expect(new Set(said).size).toBe(6);
+    expect(said.every((s) => s.endsWith("。"))).toBe(true);
+    expect(said[4]).toBe(
+      "同じ記録先が異なる設定でも使用されているため、切り替えるとCPersonaが一方の接続を拒否します。",
+    );
+    // The entry is another app's, whose servers this one takes: that row says more.
+    expect(why("other_install")).toBe("");
+  });
+
+  it("says why a switch did not happen, and offers it again", () => {
+    for (const failed of [
+      "unversioned",
+      "newer",
+      "changed",
+      "no_copy",
+    ] as const)
+      expect(row({ failed })).toMatch(
+        /^!.+。 \| 未接続 \| 切り替え#b-sw-cursor\*$/,
+      );
+    expect(row({ failed: "unversioned" })).toContain(
+      "バージョンを確認できない",
+    );
+    // Once it cannot be switched any more, that is what counts.
+    expect(row({ failed: "changed", switchBlocked: "newer" })).toMatch(
+      /^CPersona\+以外で/,
+    );
+  });
+
+  it("can be put back once switched, until the file changed", () => {
+    const on = (undo: Note["undo"], more: Partial<Note> = {}) =>
+      drawn("cursor", { state: "on" }, false, { blocked: null, undo, ...more });
+    const DONE = "CPersona+に付属するCPersonaに切り替え済みです。";
+    expect(on("ready")).toBe(
+      `${DONE} | 接続済み | 元に戻す#b-un-cursor | 解除#b-dc-cursor`,
+    );
+    expect(on("changed")).toBe(
+      `${DONE}切り替え後に設定ファイルが変更されたため、元の設定には戻せません。 | 接続済み | 解除#b-dc-cursor`,
+    );
+    expect(on("ready", { blocked: "unsupported" })).toBe(
+      "このOSでは接続機能に未対応です。 | 接続済み | 解除#b-dc-cursor-",
+    );
+    expect(on(null)).toMatch(/^MCPの設定を1行追加済みです。/);
+  });
+
+  it("while it is switched or put back, shows the text of the state it leaves", () => {
+    expect(drawn("cursor", { state: "busy", dir: "switch" })).toBe(
+      `${THERE} | 処理中`,
+    );
+    expect(drawn("cursor", { state: "busy", dir: "undo" })).toBe(
+      "CPersona+に付属するCPersonaに切り替え済みです。 | 処理中",
+    );
+    expect(connected({ state: "busy", dir: "switch" })).toBe(false);
+    expect(connected({ state: "busy", dir: "undo" })).toBe(true);
+  });
+});
+
+const PLAN: Plan = {
+  entry: "memory",
+  starts: "uvx",
+  from: "2.6.7",
+  to: "2.7.0b1",
+  store: "/Users/someone/memory.db",
+  keeps: ["EMBEDDING_API_KEY", "timeout"],
+};
+
+describe("planLines", () => {
+  const lines = (more: Partial<Plan>) =>
+    planLines({ ...PLAN, ...more }).map((l) => `${l.label}: ${l.value}`);
+
+  it("says what changes and what stays, by name", () => {
+    expect(lines({})).toEqual([
+      "設定名: memory",
+      "現在: uvxで起動するCPersona 2.6.7",
+      "切り替え後: CPersona+に付属するCPersona 2.7.0b1",
+      "記録先: /Users/someone/memory.db",
+      "引き継ぐ設定: EMBEDDING_API_KEY、timeout",
+    ]);
+    expect(lines({ keeps: [] })[4]).toBe("引き継ぐ設定: なし");
+    expect(lines({ starts: "checkout" })[1]).toBe(
+      "現在: ソースコードから起動するCPersona 2.6.7",
     );
   });
 });

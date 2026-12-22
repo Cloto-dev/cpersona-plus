@@ -49,7 +49,26 @@ export type Reason =
   | "no_command"
   | "no_copy"
   | "changed"
-  | "failed";
+  | "failed"
+  | "remote"
+  | "not_told"
+  | "newer"
+  | "unversioned"
+  | "folder_only";
+
+/** What switching an entry of another install to the app's own CPersona does, as the
+ * app works it out. It names the settings the entry keeps and holds no value. */
+export interface Plan {
+  /** The entry's name, which stays. */
+  entry: string;
+  starts: "uvx" | "pipx" | "uv" | "command" | "python" | "checkout";
+  /** The CPersona version it starts now, and after the switch. */
+  from: string;
+  to: string;
+  /** The store it opens, which stays. */
+  store: string;
+  keeps: string[];
+}
 
 /** What the app found for one AI app (the connections_status command). */
 export interface AppStatus {
@@ -60,6 +79,12 @@ export interface AppStatus {
   unreadable: boolean;
   /** Why the MCP line may not be added; null when it may, and when it is there. */
   blocked: Reason | null;
+  /** Where `blocked` is "other_install": why the entry of that install may not be
+   * switched to the app's own CPersona; null when it may. */
+  switch_blocked: Reason | null;
+  /** The MCP line is one that was switched, and whether it can be put back: not once
+   * the settings file was changed after the switch. */
+  undo: "ready" | "changed" | null;
   /**
    * The other app whose settings hold the MCP line and whose servers this app may
    * load too, so that it can use CPersona without a line of its own.
@@ -67,13 +92,9 @@ export interface AppStatus {
   through: AppId | null;
 }
 
-/**
- * A row's state. While busy, `dir` says which way: connecting ("on") or
- * disconnecting ("off").
- */
+/** A row's state. While busy, `dir` says which way. */
 export type Conn =
-  | { state: "miss" | "off" | "pending" | "on" }
-  | { state: "busy"; dir: "on" | "off" };
+  { state: "miss" | "off" | "pending" | "on" } | { state: "busy"; dir: Way };
 
 /**
  * The state a row starts in, from what was found. An app whose hooks need the
@@ -98,12 +119,12 @@ export function connsOf(found: AppStatus[]): Conn[] {
   );
 }
 
-/** Connected: on, waiting for approval, or busy disconnecting. */
+/** Connected: on, waiting for approval, or busy leaving that. */
 export function connected(c: Conn): boolean {
   return (
     c.state === "on" ||
     c.state === "pending" ||
-    (c.state === "busy" && c.dir === "off")
+    (c.state === "busy" && (c.dir === "off" || c.dir === "undo"))
   );
 }
 
@@ -120,14 +141,16 @@ export function listed(c: Conn, filter: string): boolean {
   return filter === "all" || (filter === "on") === connected(c);
 }
 
-/** Connect ("on") or disconnect ("off"). */
-export type Way = "on" | "off";
+/** Connect ("on") or disconnect ("off"); have the entry of another install start the
+ * app's own CPersona ("switch"), or put that entry back ("undo"). */
+export type Way = "on" | "off" | "switch" | "undo";
 
 export interface Action {
   label: string;
   id: string;
-  /** What the button does: change the row that way, or show the approval steps. */
-  does: Way | "help";
+  /** What the button does: change the row that way, ask what a switch would do, or show
+   * the approval steps. */
+  does: Exclude<Way, "switch"> | "plan" | "help";
   primary?: boolean;
   disabled?: boolean;
 }
@@ -146,6 +169,40 @@ export interface Note {
   /** Why the last change of this row did not happen. */
   failed?: Reason;
   through?: AppId | null;
+  switchBlocked?: Reason | null;
+  undo?: AppStatus["undo"];
+  /** What a switch would do, for the user to agree to; "asking" until it is known. */
+  plan?: Plan | "asking";
+}
+
+/** Whether a row offers to switch the entry of another install: the app said that nothing
+ * is in the way. */
+function switchable(note: Note): boolean {
+  return note.blocked === "other_install" && note.switchBlocked === null;
+}
+
+const STARTS: Record<Plan["starts"], string> = {
+  uvx: "uvxで起動するCPersona",
+  pipx: "pipxで起動するCPersona",
+  uv: "uvで起動するCPersona",
+  command: "cpersonaコマンドで起動するCPersona",
+  python: "Pythonで起動するCPersona",
+  checkout: "ソースコードから起動するCPersona",
+};
+
+/** What a plan says, as labelled lines; `id` where the value is an identifier. */
+export function planLines(
+  plan: Plan,
+): { label: string; value: string; id?: boolean }[] {
+  return [
+    { label: "設定名", value: plan.entry, id: true },
+    { label: "現在", value: `${STARTS[plan.starts]} ${plan.from}` },
+    { label: "切り替え後", value: `CPersona+に付属するCPersona ${plan.to}` },
+    { label: "記録先", value: plan.store, id: true },
+    plan.keeps.length
+      ? { label: "引き継ぐ設定", value: plan.keeps.join("、"), id: true }
+      : { label: "引き継ぐ設定", value: "なし" },
+  ];
 }
 
 /** The rows すべての接続を解除 disconnects: each connected one that may be changed. */
@@ -170,6 +227,16 @@ function why(app: AiApp, reason: Reason): string {
       return "CPersona+の初回セットアップが完了していません。";
     case "store_settings":
       return "記録先がCPersona+と異なる設定で使用されているため、CPersonaが一方の接続を拒否します。";
+    case "remote":
+      return "ネットワーク上のCPersonaに接続する設定のため、切り替えの対象外です。";
+    case "not_told":
+      return "記録先・起動方法・設定のいずれかを確認できないため、切り替えの対象外です。";
+    case "newer":
+      return "CPersona+に付属するCPersonaより新しいバージョンが記録先を使用しているため、切り替えられません。";
+    case "unversioned":
+      return "設定済みのCPersonaのバージョンを確認できないため、切り替えられません。";
+    case "folder_only":
+      return "特定のフォルダーでのみ有効な設定のため、切り替えの対象外です。";
     case "no_command":
       return `${app.name}の設定用コマンドが見つかりません。設定は変更されていません。`;
     case "no_copy":
@@ -179,6 +246,31 @@ function why(app: AiApp, reason: Reason): string {
     case "failed":
       return "設定を変更できませんでした。再試行すると成功する場合があります。";
   }
+}
+
+/** What a row says of an entry of another install: that it is there, and whether it can
+ * be switched to the app's own CPersona. */
+function otherInstall(app: AiApp, note: Note): string {
+  const there = why(app, "other_install");
+  switch (note.switchBlocked) {
+    case null:
+      return `${there}CPersona+に付属するCPersonaに切り替えられます。`;
+    case undefined:
+    case "other_install":
+      return there;
+    case "store_settings":
+      return `${there}同じ記録先が異なる設定でも使用されているため、切り替えるとCPersonaが一方の接続を拒否します。`;
+    default:
+      return there + why(app, note.switchBlocked);
+  }
+}
+
+/** What a row says of its MCP line once it was switched. */
+function switchedText(undo: AppStatus["undo"]): string {
+  const done = "CPersona+に付属するCPersonaに切り替え済みです。";
+  return undo === "changed"
+    ? `${done}切り替え後に設定ファイルが変更されたため、元の設定には戻せません。`
+    : done;
 }
 
 /** What a row shows. `helpOpen`: the approval steps are shown. */
@@ -201,11 +293,18 @@ export function rowView(
     ...(note.blocked && { disabled: true }),
   };
   const lender = APPS.find((a) => a.id === note.through);
-  // What holds now says more than what went wrong before it.
-  const reason = note.blocked ?? note.failed;
+  const offers = switchable(note);
+  // What holds now says more than what went wrong before it, except where a switch is
+  // offered: that one can be tried again.
+  const reason = (offers ? note.failed : null) ?? note.blocked ?? note.failed;
   const said = (text: string) => ({
-    description: reason ? why(app, reason) : text,
-    warn: reason ? !note.blocked || reason === "unreadable" : false,
+    description:
+      reason === "other_install"
+        ? otherInstall(app, note)
+        : reason
+          ? why(app, reason)
+          : text,
+    warn: reason ? reason !== note.blocked || reason === "unreadable" : false,
   });
   switch (c.state) {
     case "miss":
@@ -222,14 +321,30 @@ export function rowView(
             ? `未接続でも、${lender.name}の設定を読み込んでCPersonaを利用できる場合があります。`
             : app.off,
         ),
-        status: "未接続",
-        actions: [
-          connect(note.blocked ? { disabled: true } : { primary: true }),
-        ],
+        status: note.plan === "asking" ? "確認中" : "未接続",
+        actions: offers
+          ? // Once it is known what a switch does, the buttons are below that.
+            note.plan
+            ? []
+            : [
+                {
+                  label: "切り替え",
+                  id: `b-sw-${app.id}`,
+                  does: "plan",
+                  primary: true,
+                },
+              ]
+          : [connect(note.blocked ? { disabled: true } : { primary: true })],
       };
     case "busy":
+      // What the state it is leaving says.
       return {
-        description: c.dir === "on" ? app.off : app.on,
+        description: {
+          on: app.off,
+          off: app.on,
+          switch: why(app, "other_install"),
+          undo: switchedText("ready"),
+        }[c.dir],
         warn: false,
         status: "処理中",
         actions: [],
@@ -250,9 +365,20 @@ export function rowView(
       };
     case "on":
       return {
-        ...said(app.on),
+        ...said(note.undo ? switchedText(note.undo) : app.on),
         status: "接続済み",
-        actions: [disconnect],
+        actions: [
+          ...(note.undo === "ready" && !note.blocked
+            ? [
+                {
+                  label: "元に戻す",
+                  id: `b-un-${app.id}`,
+                  does: "undo" as const,
+                },
+              ]
+            : []),
+          disconnect,
+        ],
       };
   }
 }

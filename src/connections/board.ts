@@ -9,6 +9,7 @@ import {
   type Conn,
   connsOf,
   type Note,
+  type Plan,
   type Reason,
   type Way,
 } from "./apps";
@@ -33,12 +34,15 @@ function reasonOf(e: unknown): Reason {
 
 export function connectionBoard(
   look: () => Promise<AppStatus[]>,
-  change: (id: AppId, dir: Way) => Promise<unknown>,
+  change: (id: AppId, dir: Way, agreed?: Plan) => Promise<unknown>,
   tell: (known: Known) => void,
+  plan: (id: AppId) => Promise<Plan>,
 ) {
   const tickets = latest();
   const changes = new Map<AppId, Change>();
   const failed = new Map<AppId, Reason>();
+  // What a switch of a row would do, once asked for: the plan, or null until it comes.
+  const plans = new Map<AppId, { plan: Plan | null }>();
   let found: AppStatus[] | null = null;
 
   const show = () => {
@@ -54,6 +58,9 @@ export function connectionBoard(
         blocked: row?.blocked ?? null,
         failed: failed.get(id),
         through: row?.through,
+        switchBlocked: row?.switch_blocked,
+        undo: row?.undo,
+        plan: plans.has(id) ? (plans.get(id)?.plan ?? "asking") : undefined,
       };
     });
     tell({ state: "ready", conns, notes });
@@ -79,19 +86,50 @@ export function connectionBoard(
 
   return {
     read,
-    /** The screen was left: what went wrong was seen, and a read to come is dropped. */
+    /** The screen was left: what went wrong and what a switch would do were seen, and a
+     * read or an answer to come is dropped. */
     leave: () => {
       tickets.next();
       failed.clear();
+      plans.clear();
     },
-    /** Changes one row, unless a change of it is under way. */
-    set: (id: AppId, dir: Way) => {
-      if (changes.has(id)) return;
-      const running: Change = { dir };
-      changes.set(id, running);
+    /** Asks what switching a row does, for the user to agree to. Changes nothing. */
+    ask: (id: AppId) => {
+      if (changes.has(id) || plans.has(id)) return;
+      const asked: { plan: Plan | null } = { plan: null };
+      plans.set(id, asked);
       failed.delete(id);
       show();
-      change(id, dir)
+      plan(id).then(
+        (answer) => {
+          asked.plan = answer;
+          if (plans.get(id) === asked) show();
+        },
+        (e) => {
+          if (plans.get(id) !== asked) return;
+          plans.delete(id);
+          failed.set(id, reasonOf(e));
+          // The settings may be others than the row shows.
+          read();
+        },
+      );
+    },
+    /** The user does not want the switch. */
+    cancel: (id: AppId) => {
+      plans.delete(id);
+      show();
+    },
+    /** Changes one row, unless a change of it is under way. A switch is made only as the
+     * plan shown says. */
+    set: (id: AppId, dir: Way) => {
+      const agreed = plans.get(id)?.plan ?? undefined;
+      if (changes.has(id) || (dir === "switch" && !agreed)) return;
+      const running: Change = { dir };
+      changes.set(id, running);
+      plans.delete(id);
+      failed.delete(id);
+      show();
+      change(id, dir, dir === "switch" ? agreed : undefined)
         .then(() => null, reasonOf)
         .then((end) => {
           running.end = end;

@@ -4,20 +4,32 @@
 import { invoke } from "@tauri-apps/api/core";
 import { useEffect, useState } from "react";
 import { inApp } from "../platform";
-import type { AppId, AppStatus, Way } from "./apps";
+import type { AppId, AppStatus, Plan, Way } from "./apps";
 import { connectionBoard, type Known } from "./board";
 
 export type Found =
   | { state: "outside" }
   | Exclude<Known, { state: "ready" }>
   | (Extract<Known, { state: "ready" }> & {
-      /** Connects or disconnects one app. */
+      /** Changes one app's settings; a switch, as the plan shown says. */
       set: (id: AppId, dir: Way) => void;
+      /** Shows what switching one app does, for the user to agree to. */
+      ask: (id: AppId) => void;
+      /** Takes that away again. */
+      cancel: (id: AppId) => void;
     });
 
-/** Has the app change one AI app's settings, and ends when it did or could not. */
-export const change = (id: AppId, dir: Way) =>
-  invoke(dir === "on" ? "connect_app" : "disconnect_app", { id });
+const COMMANDS: Record<Way, string> = {
+  on: "connect_app",
+  off: "disconnect_app",
+  switch: "switch_app",
+  undo: "undo_switch",
+};
+
+/** Has the app change one AI app's settings, and ends when it did or could not. A switch
+ * takes the plan the user agreed to. */
+export const change = (id: AppId, dir: Way, plan?: Plan) =>
+  invoke(COMMANDS[dir], plan ? { id, plan } : { id });
 
 /** Looks again each time the screen is shown (`shown` turns true). */
 export function useConnections(shown: boolean): Found {
@@ -27,6 +39,7 @@ export function useConnections(shown: boolean): Found {
       () => invoke<AppStatus[]>("connections_status"),
       change,
       setKnown,
+      (id) => invoke<Plan>("plan_switch", { id }),
     ),
   );
   useEffect(() => {
@@ -35,5 +48,7 @@ export function useConnections(shown: boolean): Found {
     return board.leave;
   }, [shown, board]);
   if (!inApp) return { state: "outside" };
-  return known.state === "ready" ? { ...known, set: board.set } : known;
+  return known.state === "ready"
+    ? { ...known, set: board.set, ask: board.ask, cancel: board.cancel }
+    : known;
 }

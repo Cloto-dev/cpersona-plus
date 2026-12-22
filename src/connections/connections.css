@@ -1,6 +1,6 @@
 /* The connections screen's own rules, moved here from the prototype's
    stylesheet: the warning description, the approval steps under a row, and
-   the footer. */
+   the footer. What a switch does is shown as those steps are. */
 .d.w {
   color: var(--warn);
 }
@@ -15,6 +15,16 @@
 .help ol {
   margin: 0;
   padding-left: 20px;
+}
+.help .kv3 {
+  color: var(--text);
+}
+.help .mono2 {
+  overflow-wrap: anywhere;
+}
+.help .acts {
+  width: auto;
+  justify-content: flex-start;
 }
 .foot2 {
   display: flex;
