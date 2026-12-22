@@ -154,6 +154,29 @@ impl Action {
             Action::Dismiss => "dismiss",
         }
     }
+
+    /// What the menu line of this name does, if anything.
+    fn of_line(id: &str) -> Option<Action> {
+        [Action::Open, Action::Quit]
+            .into_iter()
+            .find(|action| action.id() == id)
+    }
+}
+
+/// What the app does when asked, apart from who asks, so that a test can note it instead.
+trait Does {
+    fn open_window(&self);
+    fn hide_panel(&self);
+    /// End the app's process.
+    fn quit(&self);
+}
+
+fn act(app: &impl Does, action: Action) {
+    match action {
+        Action::Open => app.open_window(),
+        Action::Quit => app.quit(),
+        Action::Dismiss => app.hide_panel(),
+    }
 }
 
 /// A line of the native menu; one without an action only says something.
@@ -361,6 +384,20 @@ pub struct Tray {
     looker: OnceLock<SyncSender<()>>,
 }
 
+impl Tray {
+    /// The app's window is closed, or is brought back: see `if_closed`.
+    fn set_closed(&self, closed: bool) {
+        self.closed.store(closed, Ordering::Relaxed);
+    }
+
+    /// Hide the app's window with `hide`, unless it was opened again since it was closed.
+    fn if_closed(&self, hide: impl FnOnce()) {
+        if self.closed.load(Ordering::Relaxed) {
+            hide();
+        }
+    }
+}
+
 #[derive(Default)]
 struct Panel {
     shown: bool,
@@ -448,10 +485,8 @@ fn put_icon(app: &AppHandle) -> tauri::Result<()> {
         });
     if !PANEL {
         icon = icon.menu(&menu(app, unknown)?).on_menu_event(|app, event| {
-            for action in [Action::Open, Action::Quit] {
-                if event.id().as_ref() == action.id() {
-                    act(app, action);
-                }
+            if let Some(action) = Action::of_line(event.id().as_ref()) {
+                act(app, action);
             }
         });
     }
@@ -607,7 +642,7 @@ fn hide_panel(app: &AppHandle) {
 /// Bring the app's window up, from hidden, from the Dock or from behind other windows.
 pub fn open_window(app: &AppHandle) {
     hide_panel(app);
-    app.state::<Tray>().closed.store(false, Ordering::Relaxed);
+    app.state::<Tray>().set_closed(false);
     if let Some(window) = app.get_webview_window(MAIN) {
         let _ = app.emit_to(MAIN, SHOWN, true);
         let _ = window.show();
@@ -619,13 +654,12 @@ pub fn open_window(app: &AppHandle) {
 fn hide_window(window: &Window) {
     let hide = |window: &Window| {
         let app = window.app_handle();
-        if app.state::<Tray>().closed.load(Ordering::Relaxed) {
+        app.state::<Tray>().if_closed(|| {
             let _ = window.hide();
             let _ = app.emit_to(MAIN, SHOWN, false);
-        }
+        });
     };
-    let app = window.app_handle();
-    app.state::<Tray>().closed.store(true, Ordering::Relaxed);
+    window.app_handle().state::<Tray>().set_closed(true);
     if MACOS && window.is_fullscreen().unwrap_or(false) {
         // macOS moves a window out of its full-screen space with an animation, and a
         // window hidden before the animation ends leaves the empty space behind.
@@ -640,12 +674,18 @@ fn hide_window(window: &Window) {
     }
 }
 
-fn act(app: &AppHandle, action: Action) {
-    match action {
-        Action::Open => open_window(app),
+impl Does for AppHandle {
+    fn open_window(&self) {
+        open_window(self);
+    }
+
+    fn hide_panel(&self) {
+        hide_panel(self);
+    }
+
+    fn quit(&self) {
         // Only this process: a service is one of its own, and stays.
-        Action::Quit => app.exit(0),
-        Action::Dismiss => hide_panel(app),
+        self.exit(0);
     }
 }
 
@@ -832,6 +872,42 @@ mod tests {
     }
 
     #[test]
+    fn each_menu_line_does_what_it_says() {
+        for entry in menu_entries(RUNNING) {
+            if let Some(action) = entry.action {
+                assert_eq!(Action::of_line(action.id()), Some(action));
+            }
+        }
+        assert_eq!(Action::of_line("state"), None);
+    }
+
+    #[test]
+    fn quitting_ends_the_app_and_nothing_else_does() {
+        #[derive(Default)]
+        struct Noted(std::cell::RefCell<Vec<&'static str>>);
+        impl Does for Noted {
+            fn open_window(&self) {
+                self.0.borrow_mut().push("open the window");
+            }
+            fn hide_panel(&self) {
+                self.0.borrow_mut().push("hide the panel");
+            }
+            fn quit(&self) {
+                self.0.borrow_mut().push("end the app");
+            }
+        }
+        for (action, does) in [
+            (Action::Open, "open the window"),
+            (Action::Quit, "end the app"),
+            (Action::Dismiss, "hide the panel"),
+        ] {
+            let app = Noted::default();
+            act(&app, action);
+            assert_eq!(app.0.into_inner(), [does], "{action:?}");
+        }
+    }
+
+    #[test]
     fn a_press_closes_an_open_panel_and_opens_a_closed_one() {
         let ago = |ms| Some(Duration::from_millis(ms));
         assert!(opens(false, None));
@@ -873,6 +949,21 @@ mod tests {
         assert!(!hides(MAIN, || false));
         assert!(hides(TRAY, || false));
         assert!(!hides("another", || true));
+    }
+
+    #[test]
+    fn a_closed_window_is_hidden_unless_it_was_opened_again() {
+        let tray = Tray::default();
+        let hides = || {
+            let mut hidden = false;
+            tray.if_closed(|| hidden = true);
+            hidden
+        };
+        assert!(!hides());
+        tray.set_closed(true);
+        assert!(hides());
+        tray.set_closed(false);
+        assert!(!hides());
     }
 
     const SIZE: (f64, f64) = (368.0, 330.0);
@@ -1037,6 +1128,20 @@ mod tests {
                 assert_eq!(a[..3], b[..3]);
                 assert!((f64::from(a[3]) * 0.4 - f64::from(b[3])).abs() <= 1.0);
             }
+        }
+    }
+
+    #[test]
+    fn the_icon_is_strong_only_while_a_service_runs() {
+        for (now, strongest) in [(RUNNING, 255), (STOPPED, 102), (NO_STORE, 102)] {
+            let icon = icon(now);
+            let pixels = icon.rgba();
+            let alphas = pixels.iter().skip(3).step_by(4);
+            assert_eq!(alphas.max(), Some(&strongest), "{now:?}");
+            // The macOS menu bar takes a black shape; a taskbar shows the pixels as they
+            // are, and black ones would not be seen on a dark one.
+            let black = pixels.chunks(4).all(|p| p[..3] == [0, 0, 0]);
+            assert_eq!(black, cfg!(target_os = "macos"), "{now:?}");
         }
     }
 }
