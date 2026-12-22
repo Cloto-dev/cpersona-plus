@@ -161,23 +161,23 @@ function why(app: AiApp, reason: Reason): string {
     case "missing":
       return "このPCでは検出されませんでした。";
     case "unsupported":
-      return "このOSでの接続にはまだ対応していません。";
+      return "このOSでは接続機能に未対応です。";
     case "unreadable":
-      return "設定ファイルを読み取れないため、接続できません。";
+      return "設定ファイルを読み取れません。";
     case "other_install":
-      return "別の方法でインストールされたCPersonaが設定されているため、接続できません。";
+      return "CPersona+以外で導入されたCPersonaが設定済みです。";
     case "not_set_up":
-      return "CPersonaのセットアップが完了していないため、接続できません。";
+      return "CPersona+の初回セットアップが完了していません。";
     case "store_settings":
-      return "ほかのAIアプリが同じ記録先を異なる設定で使用しているため、接続できません。";
+      return "記録先がCPersona+と異なる設定で使用されているため、CPersonaが一方の接続を拒否します。";
     case "no_command":
-      return `${app.name}のコマンドが見つからないため、設定を変更できませんでした。`;
+      return `${app.name}の設定用コマンドが見つかりません。設定は変更されていません。`;
     case "no_copy":
-      return "設定のバックアップを作成できないため、設定を変更しませんでした。";
+      return "設定ファイルのバックアップを作成できませんでした。設定は変更されていません。";
     case "busy":
     case "changed":
     case "failed":
-      return "設定を変更できませんでした。もう一度お試しください。";
+      return "設定を変更できませんでした。再試行すると成功する場合があります。";
   }
 }
 
@@ -219,7 +219,7 @@ export function rowView(
       return {
         ...said(
           lender
-            ? `${lender.name}の設定からCPersonaを読み込む場合があります。`
+            ? `未接続でも、${lender.name}の設定を読み込んでCPersonaを利用できる場合があります。`
             : app.off,
         ),
         status: "未接続",

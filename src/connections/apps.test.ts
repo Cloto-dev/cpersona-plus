@@ -98,40 +98,38 @@ describe("rowView", () => {
     const row = (blocked: Reason) =>
       drawn("cursor", { state: "off" }, false, { blocked });
     expect(row("other_install")).toBe(
-      "別の方法でインストールされたCPersonaが設定されているため、接続できません。 | 未接続 | 接続#b-cn-cursor-",
+      "CPersona+以外で導入されたCPersonaが設定済みです。 | 未接続 | 接続#b-cn-cursor-",
     );
     expect(row("not_set_up")).toBe(
-      "CPersonaのセットアップが完了していないため、接続できません。 | 未接続 | 接続#b-cn-cursor-",
+      "CPersona+の初回セットアップが完了していません。 | 未接続 | 接続#b-cn-cursor-",
     );
     expect(row("store_settings")).toBe(
-      "ほかのAIアプリが同じ記録先を異なる設定で使用しているため、接続できません。 | 未接続 | 接続#b-cn-cursor-",
+      "記録先がCPersona+と異なる設定で使用されているため、CPersonaが一方の接続を拒否します。 | 未接続 | 接続#b-cn-cursor-",
     );
     expect(row("unsupported")).toBe(
-      "このOSでの接続にはまだ対応していません。 | 未接続 | 接続#b-cn-cursor-",
+      "このOSでは接続機能に未対応です。 | 未接続 | 接続#b-cn-cursor-",
     );
     // A file that cannot be read is something wrong, so that one is a warning.
     expect(row("unreadable")).toBe(
-      "!設定ファイルを読み取れないため、接続できません。 | 未接続 | 接続#b-cn-cursor-",
+      "!設定ファイルを読み取れません。 | 未接続 | 接続#b-cn-cursor-",
     );
     expect(
       drawn("cursor", { state: "on" }, false, { blocked: "unsupported" }),
-    ).toBe(
-      "このOSでの接続にはまだ対応していません。 | 接続済み | 解除#b-dc-cursor-",
-    );
+    ).toBe("このOSでは接続機能に未対応です。 | 接続済み | 解除#b-dc-cursor-");
   });
 
   it("warns of a change that did not happen, and offers it again", () => {
     const row = (state: "on" | "off", failed: Reason) =>
       drawn("codex", { state }, false, { blocked: null, failed });
     expect(row("off", "no_command")).toBe(
-      "!Codexのコマンドが見つからないため、設定を変更できませんでした。 | 未接続 | 接続#b-cn-codex*",
+      "!Codexの設定用コマンドが見つかりません。設定は変更されていません。 | 未接続 | 接続#b-cn-codex*",
     );
     expect(row("off", "no_copy")).toBe(
-      "!設定のバックアップを作成できないため、設定を変更しませんでした。 | 未接続 | 接続#b-cn-codex*",
+      "!設定ファイルのバックアップを作成できませんでした。設定は変更されていません。 | 未接続 | 接続#b-cn-codex*",
     );
     for (const reason of ["failed", "changed", "busy"] as const)
       expect(row("on", reason)).toBe(
-        "!設定を変更できませんでした。もう一度お試しください。 | 接続済み | 解除#b-dc-codex",
+        "!設定を変更できませんでした。再試行すると成功する場合があります。 | 接続済み | 解除#b-dc-codex",
       );
     // What holds now is said rather than what went wrong before.
     expect(
@@ -140,7 +138,7 @@ describe("rowView", () => {
         failed: "failed",
       }),
     ).toBe(
-      "別の方法でインストールされたCPersonaが設定されているため、接続できません。 | 未接続 | 接続#b-cn-codex-",
+      "CPersona+以外で導入されたCPersonaが設定済みです。 | 未接続 | 接続#b-cn-codex-",
     );
   });
 });
@@ -155,10 +153,10 @@ describe("an app that may load CPersona through another's settings", () => {
 
   it("says so while it is not connected itself, and may still be connected", () => {
     expect(through("off")).toBe(
-      "Claude Codeの設定からCPersonaを読み込む場合があります。 | 未接続 | 接続#b-cn-grok*",
+      "未接続でも、Claude Codeの設定を読み込んでCPersonaを利用できる場合があります。 | 未接続 | 接続#b-cn-grok*",
     );
     expect(through("off", { through: "cursor" })).toMatch(
-      /^Cursorの設定からCPersonaを読み込む場合があります。 /,
+      /^未接続でも、Cursorの設定を読み込んでCPersonaを利用できる場合があります。 /,
     );
     expect(through("on")).toBe(
       "MCPの設定を1行追加済みです。 | 接続済み | 解除#b-dc-grok",
@@ -167,10 +165,10 @@ describe("an app that may load CPersona through another's settings", () => {
 
   it("says first why it is blocked, or what went wrong", () => {
     expect(through("off", { blocked: "not_set_up" })).toBe(
-      "CPersonaのセットアップが完了していないため、接続できません。 | 未接続 | 接続#b-cn-grok-",
+      "CPersona+の初回セットアップが完了していません。 | 未接続 | 接続#b-cn-grok-",
     );
     expect(through("off", { failed: "failed" })).toBe(
-      "!設定を変更できませんでした。もう一度お試しください。 | 未接続 | 接続#b-cn-grok*",
+      "!設定を変更できませんでした。再試行すると成功する場合があります。 | 未接続 | 接続#b-cn-grok*",
     );
   });
 });
