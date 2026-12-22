@@ -25,6 +25,7 @@ sha2 = "0.11"
 # linux-ksni: the tray icon goes over D-Bus by itself. The default way loads a system
 # library when the icon is made, and the app would not start where it is missing.
 tauri = { version = "2.13", features = ["linux-ksni", "tray-icon"] }
+tauri-plugin-autostart = "2.7"
 tauri-plugin-opener = "2.7.3"
 tauri-plugin-single-instance = "2.5"
 toml = "1.2"
@@ -32,6 +33,10 @@ toml = "1.2"
 # Whether a Linux desktop shows tray icons is asked on the session bus.
 [target.'cfg(target_os = "linux")'.dependencies]
 zbus = "5.9"
+
+# The system's version, for the settings screen's report; Linux says it in a file.
+[target.'cfg(not(target_os = "linux"))'.dependencies]
+os_info = { version = "3.15", default-features = false }
 
 [dev-dependencies]
 # The pattern matcher the opener plugin checks its scope with (tests/opener_scope.rs).

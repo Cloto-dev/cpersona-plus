@@ -1,4 +1,6 @@
+mod computer;
 mod connections;
+mod general;
 mod processes;
 mod provision;
 mod service;
@@ -73,9 +75,17 @@ pub fn run() {
     tauri::Builder::default()
         // First, so a second launch ends before it opens anything: the running app
         // opens its window instead.
-        .plugin(tauri_plugin_single_instance::init(|app, _, _| {
-            tray::open_window(app)
+        .plugin(tauri_plugin_single_instance::init(|app, args, _| {
+            if !general::at_login(args) {
+                tray::open_window(app);
+            }
         }))
+        // Starts the app at login while the user has that turned on.
+        .plugin(
+            tauri_plugin_autostart::Builder::new()
+                .arg(general::AT_LOGIN)
+                .build(),
+        )
         // Hands links that open a new window to the system's browser, within the
         // addresses the capability allows.
         .plugin(tauri_plugin_opener::init())
@@ -83,9 +93,13 @@ pub fn run() {
         .manage(provision::Running::default())
         .manage(tray::Tray::default())
         .setup(|app| {
-            // Without its icon the app still works, and ends when its window closes.
-            if let Err(e) = tray::build(app.handle()) {
-                eprintln!("no icon in the menu bar or the tray: {e}");
+            general::start(app.handle());
+            tray::start(app.handle());
+            // The window is made hidden (tauri.conf.json), so none flashes up at login.
+            if general::at_login(std::env::args()) {
+                tray::stay_closed(app.handle());
+            } else {
+                tray::open_window(app.handle());
             }
             Ok(())
         })
@@ -93,6 +107,9 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             api_get,
             connections_status,
+            computer::computer,
+            general::general,
+            general::general_set,
             processes::services,
             provision::provision_state,
             provision::provision_run
