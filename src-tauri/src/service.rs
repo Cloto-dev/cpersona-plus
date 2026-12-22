@@ -525,6 +525,34 @@ mod tests {
         served.join().unwrap();
     }
 
+    #[test]
+    fn a_refusal_reaches_the_screens_with_its_status() {
+        // The screens tell a service without a feature by the status, so the names and
+        // the values are the ones src/api.ts reads.
+        let (port, served) = serve_once(
+            "right",
+            400,
+            r#"{"ok":false,"error":"sort is one of new, old, recalled"}"#,
+        );
+        let err = get(&record(port, "right"), "search", &[]).unwrap_err();
+        served.join().unwrap();
+        assert_eq!(
+            serde_json::to_value(&err).unwrap(),
+            serde_json::json!({
+                "kind": "http",
+                "status": 400,
+                "message": "sort is one of new, old, recalled"
+            })
+        );
+        let gone = ApiError::Unreachable {
+            message: "no service".into(),
+        };
+        assert_eq!(
+            serde_json::to_value(&gone).unwrap(),
+            serde_json::json!({ "kind": "unreachable", "message": "no service" })
+        );
+    }
+
     /// What the stand-in was asked after the proof, once it is done; a test fails
     /// rather than waits when the stand-in was never asked at all.
     fn asked_after_proof(served: thread::JoinHandle<String>) -> String {
@@ -689,5 +717,57 @@ mod live {
                 .iter()
                 .all(|n| n["mem"].is_number() && n["agent"].is_string())
         );
+    }
+
+    /// Asks for a search as the screens do. A service that ranks a search as a recall
+    /// does answers an empty query with no rows, and one from before that refuses it;
+    /// either is told from what it answers.
+    #[test]
+    #[ignore = "needs a running CPersona service"]
+    fn live_search() {
+        let home = PathBuf::from(std::env::var_os("HOME").unwrap());
+        let (record, instance) =
+            first_running(&records(&service_dir(&home))).expect("a running service");
+        // What the screens tell one service from the next by.
+        let (key, version, pid) = (&instance["key"], &instance["version"], &instance["pid"]);
+        println!("instance: key {key} version {version} pid {pid}");
+        assert!(key.is_string() && version.is_string() && pid.is_number());
+        let search = |kind: &str, q: &str, sort: &str| {
+            let query = [("sort", sort), ("kind", kind), ("q", q), ("limit", "50")]
+                .map(|(k, v)| (k.to_string(), v.to_string()));
+            get(&record, "search", &query)
+        };
+        // What the screens are given for a refusal.
+        let refused = |err: ApiError| {
+            let seen = serde_json::to_value(err).unwrap();
+            println!("refused: {seen}");
+            assert_eq!(
+                (&seen["kind"], &seen["status"]),
+                (&"http".into(), &400.into())
+            );
+            assert!(seen["message"].as_str().is_some_and(|m| !m.is_empty()));
+        };
+        refused(search("memories", "", "no-such-order").unwrap_err());
+        let empty = match search("memories", "", "relevance") {
+            Ok(answer) => answer,
+            Err(err) => return refused(err),
+        };
+        println!("empty query: {empty}");
+        assert_eq!(empty["rows"], serde_json::json!([]));
+        assert!(empty["vector"].is_null());
+        for kind in ["memories", "episodes"] {
+            let answer = search(kind, "ログイン login & 設定", "relevance").unwrap();
+            println!("{kind}: {answer}");
+            assert!(
+                answer["rows"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .all(|r| r["snippet"].is_string() && r["id"].is_number())
+            );
+            assert!(answer["vector"].is_string() || answer["vector"].is_null());
+            let agents = &answer["agents"];
+            assert!(agents["searched"].as_u64().unwrap() <= agents["readable"].as_u64().unwrap());
+        }
     }
 }
