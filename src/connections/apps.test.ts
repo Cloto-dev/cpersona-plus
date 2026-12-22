@@ -197,6 +197,19 @@ describe("rowView", () => {
     );
   });
 
+  it("names the file that keeps the plugin from being removed", () => {
+    expect(
+      drawn("code", { state: "on" }, false, {
+        blocked: null,
+        plugin: null,
+        failed: "plugin_settings",
+        asked: "off",
+      }),
+    ).toBe(
+      "!設定ファイル(~/.claude/settings.json)を読み取れません。設定は変更されていません。 | 接続済み | 解除#b-dc-code",
+    );
+  });
+
   it("offers to remove a plugin left alone whatever is in the way of connecting", () => {
     const row = (blocked: Reason) =>
       drawn("code", { state: "off" }, false, { blocked, plugin: "installed" });

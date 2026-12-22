@@ -809,6 +809,61 @@ fn plugin_settings_that_cannot_be_read_tell_nothing_and_are_not_changed() {
     assert!(d.asked().is_empty());
 }
 
+/// Claude Code turns every plugin off while it cannot read these settings, and does not
+/// remove one.
+#[test]
+fn disconnecting_goes_on_without_the_plugin_settings_only_where_no_plugin_can_be() {
+    let unreadable = "{ // a comment\n}";
+    // The app never installed one.
+    let d = Desk::with_package("plugin-unreadable-none");
+    let file = d.write("home/.claude/settings.json", unreadable);
+    assert_eq!(d.connect_all("code"), Err(Reason::Plugin));
+    assert!(d.row("code").app.ours);
+    assert!(!d.disconnect_all("code").unwrap().app.ours);
+    assert_eq!(fs::read_to_string(&file).unwrap(), unreadable);
+    assert!(d.asked().is_empty());
+
+    // It has one there.
+    let d = Desk::with_package("plugin-unreadable-one");
+    d.connect_all("code").unwrap();
+    let asked = d.asked().len();
+    d.write("home/.claude/settings.json", unreadable);
+    assert_eq!(d.disconnect_all("code"), Err(Reason::PluginSettings));
+    assert!(d.row("code").app.ours && d.marketplace().exists());
+    assert_eq!(d.asked().len(), asked);
+
+    // Codex has the one file for both.
+    let d = Desk::with_package("plugin-unreadable-codex");
+    d.connect_all("codex").unwrap();
+    d.write("home/.codex/config.toml", "[");
+    assert_eq!(d.disconnect_all("codex"), Err(Reason::Unreadable));
+}
+
+#[test]
+fn settings_with_a_byte_order_mark_are_read_as_claude_code_reads_them() {
+    let d = Desk::with_package("plugin-bom");
+    d.connect_all("code").unwrap();
+    let file = d.plugins_file("code");
+    let text = fs::read_to_string(&file).unwrap();
+    fs::write(&file, format!("\u{feff}{text}")).unwrap();
+    assert_eq!(d.row("code").plugin, Some(Plugin::Installed));
+    fs::write(&file, "\u{feff}").unwrap();
+    assert_eq!(d.row("code").plugin, Some(Plugin::Absent));
+}
+
+#[test]
+fn nothing_is_removed_on_a_system_whose_places_were_not_confirmed() {
+    for id in WITH_PLUGIN {
+        let mut d = Desk::with_package(&format!("plugin-unconfirmed-{id}"));
+        d.connect_all(id).unwrap();
+        let ran = d.commands().len();
+        d.confirmed = false;
+        assert_eq!(d.disconnect_all(id), Err(Reason::Unsupported), "{id}");
+        assert_eq!(d.commands().len(), ran, "{id}");
+        assert_eq!(d.plugins(id), [OURS], "{id}");
+    }
+}
+
 #[test]
 fn a_connected_app_gets_no_plugin_before_cpersona_is_set_up() {
     let mut d = Desk::with_package("plugin-not-set-up");
@@ -902,5 +957,10 @@ fn a_row_tells_the_plugin_in_the_words_the_screen_reads() {
     ] {
         assert_eq!(serde_json::to_value(plugin).unwrap(), word);
     }
-    assert_eq!(serde_json::to_value(Reason::Plugin).unwrap(), "plugin");
+    for (reason, word) in [
+        (Reason::Plugin, "plugin"),
+        (Reason::PluginSettings, "plugin_settings"),
+    ] {
+        assert_eq!(serde_json::to_value(reason).unwrap(), word);
+    }
 }

@@ -78,6 +78,9 @@ pub enum Reason {
     /// The plugin could not be installed, or removed. The entry is there: it is added
     /// before the plugin, and stays while the plugin does.
     Plugin,
+    /// Claude Code's settings of its plugins, a file of their own, cannot be read, and the
+    /// plugin can be in them. So nothing was removed, the entry included.
+    PluginSettings,
 }
 
 /// Why a change did not happen, as the screens get it.

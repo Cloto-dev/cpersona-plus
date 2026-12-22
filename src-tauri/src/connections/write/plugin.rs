@@ -190,10 +190,12 @@ impl Connector<'_> {
     fn said(&self, app: &App) -> Option<Said> {
         let file = app.plugins.as_ref()?;
         let text = text(file).ok()?.unwrap_or_default();
+        // Claude Code reads a file that begins with a byte order mark.
+        let text = text.trim_start_matches('\u{feff}');
         let settings = match file.extension().and_then(OsStr::to_str) {
-            Some("toml") => toml::from_str(&text).ok()?,
+            Some("toml") => toml::from_str(text).ok()?,
             _ if text.trim().is_empty() => Json::Null,
-            _ => serde_json::from_str(&text).ok()?,
+            _ => serde_json::from_str(text).ok()?,
         };
         Some(Said::of(app.id, settings))
     }
@@ -316,10 +318,18 @@ impl Connector<'_> {
     ) -> Result<(), Reason> {
         let all = apps(self.places);
         let app = named(&all, id)?;
-        if app.plugins.is_none() {
+        let Some(file) = &app.plugins else {
             return Ok(());
-        }
-        let said = self.said(app).ok_or(Reason::Unreadable)?;
+        };
+        let Some(said) = self.said(app) else {
+            // No app has a plugin of CPersona+'s while the folder it comes from is not
+            // there, so what the settings would say does not matter.
+            return match self.marketplace.exists() {
+                false => Ok(()),
+                true if *file == app.file => Err(Reason::Unreadable),
+                true => Err(Reason::PluginSettings),
+            };
+        };
         let mut calls = Vec::new();
         if said.ours().is_some() {
             self.note_agent_id(app, &said)?;

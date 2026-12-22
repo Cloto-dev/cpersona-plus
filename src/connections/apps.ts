@@ -49,7 +49,8 @@ export type Reason =
   | "no_copy"
   | "changed"
   | "failed"
-  | "plugin";
+  | "plugin"
+  | "plugin_settings";
 
 /** What the app found for one AI app (the connections_status command). */
 export interface AppStatus {
@@ -194,6 +195,8 @@ function why(app: AiApp, reason: Reason, note: Note): string {
       return hasPlugin(note)
         ? "プラグインを削除できませんでした。再試行すると成功する場合があります。"
         : NOT_CHANGED;
+    case "plugin_settings":
+      return "設定ファイル(~/.claude/settings.json)を読み取れません。設定は変更されていません。";
     case "busy":
     case "changed":
     case "failed":

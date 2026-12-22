@@ -95,7 +95,10 @@ An agent with the memory tools alone does not know when to use them. CPersona's 
 Claude Code and Codex has hooks that remind it at the right moments, and skills that say
 how. Connecting one of the two installs the plugin after the entry was added, and
 disconnecting removes it before the entry goes. When it cannot be installed, the connection
-stays, and the row says that the plugin is missing and offers to install it.
+stays, and the row says that the plugin is missing and offers to install it. When it cannot
+be removed, the connection stays too, so that no hook sends the agent to tools it does not
+have. That is so when `~/.claude/settings.json` is not valid JSON, for one: Claude Code
+then removes no plugin, and the row names the file to correct.
 
 The app writes no AI app's plugin folder. It keeps a marketplace named `cpersona-plus` in
 its own data folder and has each app install from it with that app's own command
