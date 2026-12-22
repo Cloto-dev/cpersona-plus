@@ -915,6 +915,64 @@ fn an_older_app_does_not_move_cpersona_back_unless_asked_to() {
     assert_eq!(f.started().as_deref(), Some("2.8.0-1"));
 }
 
+#[test]
+fn tries_that_fail_one_after_another_leave_at_most_one_unfinished_release() {
+    let f = Fixture::new("failed-tries", Os::Unix);
+    f.run(&Fake::new("2.7.0b1"), &wanted("2.7.0b1", "a"))
+        .unwrap();
+    let fake = Fake::new("2.7.0b2");
+    let w = wanted("2.7.0b2", "b");
+    *fake.sync_fails.borrow_mut() =
+        Some("error: Failed to install\n  cause: No space left on device (os error 28)".into());
+    let unfinished = || -> Vec<String> {
+        f.layout
+            .releases()
+            .into_iter()
+            .filter(|r| r.ready().is_none())
+            .map(|r| r.name)
+            .collect()
+    };
+    for _ in 0..3 {
+        let failure = f.run(&fake, &w).unwrap_err();
+        assert_eq!(
+            (failure.stage, failure.reason),
+            (Stage::Packages, Reason::DiskFull)
+        );
+        assert_eq!(unfinished().len(), 1, "{:?}", f.releases());
+    }
+    // One a running program was started from stays.
+    let held = f.release(&unfinished()[0]);
+    fake.in_use.borrow_mut().push(held.clone());
+    f.run(&fake, &w).unwrap_err();
+    assert_eq!(unfinished().len(), 2, "{:?}", f.releases());
+    assert!(held.is_dir());
+    fake.in_use.borrow_mut().clear();
+
+    *fake.sync_fails.borrow_mut() = None;
+    assert_eq!(f.run(&fake, &w), Ok(ready("2.7.0b2")));
+    assert!(unfinished().is_empty(), "{:?}", f.releases());
+    assert_eq!(f.releases().len(), 2, "{:?}", f.releases());
+    assert_eq!(f.started().as_deref(), Some(f.releases()[1].as_str()));
+}
+
+#[test]
+fn an_unfinished_release_the_launcher_starts_is_not_swept_away() {
+    let f = Fixture::new("unfinished-active", Os::Unix);
+    let w = wanted("2.7.0b1", "a");
+    f.run(&Fake::new("2.7.0b1"), &w).unwrap();
+    fs::remove_file(f.release("2.7.0b1-1").join("ready.json")).unwrap();
+    let fake = Fake::new("2.7.0b2");
+    *fake.sync_fails.borrow_mut() = Some("error: tcp connect error".into());
+    f.run(&fake, &wanted("2.7.0b2", "b")).unwrap_err();
+    assert!(f.release("2.7.0b1-1").join(".venv").is_dir());
+    assert_eq!(
+        f.state(&fake, &w),
+        State::Damaged {
+            reason: Damage::Incomplete
+        }
+    );
+}
+
 #[cfg(unix)]
 #[test]
 fn the_launcher_starts_its_python_in_its_own_process_from_any_folder() {

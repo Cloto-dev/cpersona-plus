@@ -387,6 +387,7 @@ impl Setup<'_> {
                 ),
             ));
         }
+        self.sweep(&before);
         let release = match self.reusable(&before) {
             Some(release) => release,
             None => self.build(report)?,
@@ -568,6 +569,22 @@ impl Setup<'_> {
         fs::rename(&staged, &launcher).map_err(|e| failed("the launcher", e))
     }
 
+    /// Removes what tries that stopped or failed left, before a setup builds
+    /// anything: deletions cut short, and releases never finished, so failing
+    /// again and again does not fill the disk. The release the launcher starts
+    /// and any a running program was started from stay.
+    fn sweep(&self, before: &Active) {
+        self.remove_trash();
+        for release in self.layout.releases() {
+            let started =
+                matches!(before, Active::Release { release: r, .. } if r.name == release.name);
+            if started || release.ready().is_some() || self.sys.in_use(&release.dir) {
+                continue;
+            }
+            self.discard(&release);
+        }
+    }
+
     /// Removes what is no longer needed: releases other than `active` and the
     /// latest finished one before it, unless a running program was started from
     /// one; the download cache; and what a stopped run left. Nothing here is
@@ -580,17 +597,7 @@ impl Setup<'_> {
             .filter_map(|r| r.ready().map(|ready| (ready.finished_at, r)))
             .max_by(|(a, x), (b, y)| a.cmp(b).then_with(|| x.name.cmp(&y.name)))
             .map(|(_, r)| r.name.clone());
-        let runtime = self.layout.runtime();
-        // A folder is renamed before it is deleted, so a deletion that stops part
-        // way never leaves a release name on half a release.
-        if let Ok(entries) = fs::read_dir(&runtime) {
-            for entry in entries.flatten() {
-                if entry.file_name().to_string_lossy().starts_with(".trash-") {
-                    self.sys.step("clean");
-                    let _ = fs::remove_dir_all(entry.path());
-                }
-            }
-        }
+        self.remove_trash();
         for release in releases {
             if release.name == active.name || Some(&release.name) == previous.as_ref() {
                 continue;
@@ -598,11 +605,7 @@ impl Setup<'_> {
             if self.sys.in_use(&release.dir) {
                 continue;
             }
-            let trash = runtime.join(format!(".trash-{}", release.name));
-            self.sys.step("clean");
-            if fs::rename(&release.dir, &trash).is_ok() {
-                let _ = fs::remove_dir_all(&trash);
-            }
+            self.discard(&release);
         }
         self.sys.step("clean");
         let _ = fs::remove_dir_all(self.layout.cache());
@@ -615,6 +618,32 @@ impl Setup<'_> {
                 {
                     let _ = fs::remove_file(entry.path());
                 }
+            }
+        }
+    }
+
+    /// Deletes a release folder. It is renamed first, so a deletion that stops
+    /// part way never leaves a release name on half a release.
+    fn discard(&self, release: &Release) {
+        let trash = self
+            .layout
+            .runtime()
+            .join(format!(".trash-{}", release.name));
+        self.sys.step("clean");
+        if fs::rename(&release.dir, &trash).is_ok() {
+            let _ = fs::remove_dir_all(&trash);
+        }
+    }
+
+    /// Finishes the deletions an earlier run began.
+    fn remove_trash(&self) {
+        let Ok(entries) = fs::read_dir(self.layout.runtime()) else {
+            return;
+        };
+        for entry in entries.flatten() {
+            if entry.file_name().to_string_lossy().starts_with(".trash-") {
+                self.sys.step("clean");
+                let _ = fs::remove_dir_all(entry.path());
             }
         }
     }

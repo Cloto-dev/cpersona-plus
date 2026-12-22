@@ -20,7 +20,7 @@
 //! Three rules make a setup safe to run again after it stops at any point:
 //!
 //! - A setup that has to install builds a new release folder; it never edits one
-//!   that exists.
+//!   that exists. The unfinished folders of earlier tries are deleted first.
 //! - The launcher is switched only to a release that has just passed the start
 //!   check, and the switch is the last step.
 //! - Everything else may be deleted. The active release and the one before it are
