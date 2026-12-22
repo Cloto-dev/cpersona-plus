@@ -500,6 +500,20 @@ fn the_clients_of_a_store_have_to_give_the_settings_the_entry_gives() {
         theirs["envFile"] = ".env".into();
         d.settings(other, serde_json::json!({"memory": theirs}));
         stays(&d, id, Reason::NotTold);
+        // One that is turned off can be turned on, so it has to give the same too.
+        for (member, value) in [("enabled", false), ("disabled", true)] {
+            let d = desk(&format!("other-{member}-{id}"));
+            d.settings(id, serde_json::json!({"memory": d.theirs(none())}));
+            let off = |with: Json| {
+                let mut theirs = d.theirs(with);
+                theirs[member] = value.into();
+                d.settings(other, serde_json::json!({"memory": theirs}));
+            };
+            off(key(KEY));
+            stays(&d, id, Reason::StoreSettings);
+            off(none());
+            assert_eq!(d.row(id).switch_blocked, None, "{id} {member}");
+        }
     }
     // A folder's entry is a client too, though it cannot be switched itself.
     let d = desk("folder-client");
@@ -1245,6 +1259,32 @@ fn of_several_entries_the_first_that_can_be_is_switched() {
             serde_json::json!({NAME: url, "memory": uvx(serde_json::json!({}))}),
         );
         stays(&d, id, Reason::Remote);
+    }
+}
+
+#[test]
+fn the_last_switch_is_undone_first_wherever_its_entry_is() {
+    for id in ALL {
+        let d = desk(&format!("undo-order-{id}"));
+        let elsewhere = uvx(serde_json::json!({DB_PATH: "/another.db"}));
+        let first = d.theirs(serde_json::json!({}));
+        d.settings(id, serde_json::json!({"a": first, "b": elsewhere}));
+        let before = d.now(id);
+        // Another client keeps the first entry from a switch, for now.
+        let other = beside(id);
+        let keyed = d.theirs(serde_json::json!({"EMBEDDING_API_KEY": KEY}));
+        d.settings(other, serde_json::json!({"memory": keyed}));
+        assert_eq!(d.plan(id).unwrap().entry, "b", "{id}");
+        d.switch(id).unwrap();
+        let one = d.now(id);
+        fs::remove_file(d.file(other)).unwrap();
+        assert_eq!(d.plan(id).unwrap().entry, "a", "{id}");
+        assert_eq!(d.switch(id).unwrap().undo, Some(Undo::Ready), "{id}");
+
+        assert_eq!(d.undo(id).unwrap().undo, Some(Undo::Ready), "{id}");
+        assert_eq!(d.now(id), one, "{id}");
+        assert_eq!(d.undo(id).unwrap().undo, None, "{id}");
+        assert_eq!(d.now(id), before, "{id}");
     }
 }
 
