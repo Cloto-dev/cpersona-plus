@@ -17,6 +17,7 @@
   padding-left: 20px;
 }
 .help .kv3 {
+  grid-template-columns: 144px minmax(0, 1fr);
   color: var(--text);
 }
 .help .mono2 {
