@@ -1328,6 +1328,64 @@ fn the_computer_runs_a_program_with_only_the_environment_it_is_given() {
     assert!(out.stderr.contains("stopped after"), "{}", out.stderr);
 }
 
+/// Runs `script` with `sh` on this computer, and tells how long that took.
+#[cfg(unix)]
+fn sh(script: &str, limit: Duration) -> (Output, Duration) {
+    let call = Call {
+        program: "/bin/sh".into(),
+        args: ["-c", script].map(OsString::from).to_vec(),
+        env: vec![("PATH".into(), "/bin:/usr/bin".into())],
+        limit: Some(limit),
+    };
+    let started = Instant::now();
+    let out = Host.run(&call, &mut |_| {}, &mut || {}).unwrap();
+    (out, started.elapsed())
+}
+
+#[cfg(unix)]
+#[test]
+fn a_program_that_left_another_running_is_not_waited_for() {
+    let _programs = starts_programs();
+    // A shell's files can start a helper that holds the output, the error output or
+    // both open, for as long as it runs.
+    for held in ["2>/dev/null", ">/dev/null", ""] {
+        let script = format!("sleep 30 {held} & echo $!; echo said >&2");
+        let (out, took) = sh(&script, Duration::from_secs(20));
+        let said = String::from_utf8(out.stdout).unwrap();
+        // Only the program this test started.
+        let left = Command::new("/bin/kill").arg(said.trim()).status().unwrap();
+        assert!(left.success(), "{held:?}: it was still running: {said:?}");
+        assert!(took < Duration::from_secs(10), "{held:?}: {took:?}");
+        assert!(out.success, "{held:?}: {}", out.stderr);
+        assert_eq!(out.stderr, "said", "{held:?}");
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn the_limit_holds_whatever_a_program_does_with_its_output() {
+    let _programs = starts_programs();
+    let limit = Duration::from_millis(500);
+    for (script, said) in [
+        ("echo said; exec sleep 30", "said\n"),
+        ("echo said; exec sleep 30 >/dev/null 2>&1", "said\n"),
+        ("echo said; exec 2>/dev/null sleep 30", "said\n"),
+        ("exec sleep 30", ""),
+    ] {
+        let (out, took) = sh(script, limit);
+        assert!(took >= limit, "{script}: {took:?}");
+        assert!(took < Duration::from_secs(10), "{script}: {took:?}");
+        assert!(!out.success, "{script}");
+        // What it said before it was stopped is kept.
+        assert_eq!(String::from_utf8(out.stdout).unwrap(), said, "{script}");
+        assert!(
+            out.stderr.contains("stopped after"),
+            "{script}: {}",
+            out.stderr
+        );
+    }
+}
+
 #[cfg(unix)]
 #[test]
 fn the_computer_tells_a_folder_a_running_program_was_started_from() {
