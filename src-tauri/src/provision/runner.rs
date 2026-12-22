@@ -186,8 +186,9 @@ pub struct Setup<'a> {
 /// The release the launcher starts, as far as its contents tell.
 enum Active {
     Missing,
-    /// It starts no release that is there. `named` is the one its mark line names,
-    /// when that release's folder is gone.
+    /// It starts no release this app can tell is there. `named` is the one it
+    /// names: on its mark line, or on Windows in the path of the Python it holds.
+    /// That release's folder may be gone, or on Windows hold another launcher.
     Unknown {
         named: Option<Release>,
     },
