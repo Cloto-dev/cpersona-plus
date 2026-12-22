@@ -9,6 +9,7 @@ import {
   type Conn,
   connsOf,
   type Note,
+  type Plugin,
   type Reason,
   type Way,
 } from "./apps";
@@ -33,7 +34,7 @@ function reasonOf(e: unknown): Reason {
 
 export function connectionBoard(
   look: () => Promise<AppStatus[]>,
-  change: (id: AppId, dir: Way) => Promise<unknown>,
+  change: (id: AppId, dir: Way, plugin?: Plugin | null) => Promise<unknown>,
   tell: (known: Known) => void,
 ) {
   const tickets = latest();
@@ -86,14 +87,15 @@ export function connectionBoard(
       tickets.next();
       failed.clear();
     },
-    /** Changes one row, unless a change of it is under way. */
+    /** Changes one row, unless a change of it is under way. The change is told which
+     * plugin the row shows, so that none is removed that the user does not know of. */
     set: (id: AppId, dir: Way) => {
       if (changes.has(id)) return;
       const running: Change = { dir };
       changes.set(id, running);
       failed.delete(id);
       show();
-      change(id, dir)
+      change(id, dir, found?.find((f) => f.id === id)?.plugin)
         .then(() => null, reasonOf)
         .then((end) => {
           running.end = end;

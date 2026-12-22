@@ -1,5 +1,12 @@
 import { describe, expect, it } from "vitest";
-import { APPS, type AppId, type AppStatus, connected, type Way } from "./apps";
+import {
+  APPS,
+  type AppId,
+  type AppStatus,
+  connected,
+  type Plugin,
+  type Way,
+} from "./apps";
 import { connectionBoard, type Known } from "./board";
 
 /** Every app found, with an entry of ours in those named. */
@@ -22,6 +29,7 @@ function board() {
   const changes: {
     id: AppId;
     dir: Way;
+    plugin?: Plugin | null;
     end: (refused?: unknown) => void;
   }[] = [];
   const b = connectionBoard(
@@ -29,11 +37,12 @@ function board() {
       new Promise((answer, refuse) =>
         reads.push((list) => (list ? answer(list) : refuse("no"))),
       ),
-    (id, dir) =>
+    (id, dir, plugin) =>
       new Promise((answer, refuse) =>
         changes.push({
           id,
           dir,
+          plugin,
           end: (refused) => (refused ? refuse(refused) : answer(null)),
         }),
       ),
@@ -197,6 +206,21 @@ describe("connectionBoard", () => {
     await b.answer(2, rows("code", "codex"));
     expect([b.at("code").asked, b.at("codex").asked]).toEqual(["off", "on"]);
     expect(b.at("cursor").asked).toBeUndefined();
+  });
+
+  it("tells a change the plugin its row shows", async () => {
+    const b = board();
+    b.read();
+    const found = rows("code");
+    found[0].plugin = "other";
+    found[1].plugin = "absent";
+    await b.answer(0, found);
+    for (const id of ["code", "codex", "cursor"] as const) b.set(id, "on");
+    expect(b.changes.map((c) => [c.id, c.plugin])).toEqual([
+      ["code", "other"],
+      ["codex", "absent"],
+      ["cursor", null],
+    ]);
   });
 
   it("leaves a row connected or not, as it is, while it changes", async () => {

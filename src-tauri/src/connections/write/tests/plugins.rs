@@ -298,8 +298,14 @@ impl Desk {
         write(&file, &all);
     }
 
+    /// Connects as the user does who sees the row as it is.
     fn connect_all(&self, id: &str) -> Result<Row, Reason> {
-        self.with(|c| c.connect(id)).map_err(|f| f.reason)
+        self.connect_shown(id, self.row(id).plugin)
+    }
+
+    /// Connects from a row that showed this plugin.
+    fn connect_shown(&self, id: &str, shown: Option<Plugin>) -> Result<Row, Reason> {
+        self.with(|c| c.connect(id, shown)).map_err(|f| f.reason)
     }
 
     fn disconnect_all(&self, id: &str) -> Result<Row, Reason> {
@@ -438,6 +444,23 @@ fn the_public_plugin_is_removed_first_and_its_agent_id_is_kept() {
         d.public(id);
         d.disconnect_all(id).unwrap();
         assert_eq!(d.plugins(id), [PUBLIC], "{id}");
+    }
+}
+
+#[test]
+fn another_plugin_that_the_row_did_not_show_is_not_removed() {
+    for id in WITH_PLUGIN {
+        for shown in [None, Some(Plugin::Absent)] {
+            let d = Desk::with_package(&format!("public-not-shown-{id}"));
+            d.public(id);
+            assert_eq!(d.connect_shown(id, shown), Err(Reason::Plugin), "{id}");
+            assert_eq!(d.plugins(id), [PUBLIC], "{id}: {shown:?}");
+            // The row shows it now, and that connecting again removes it.
+            let row = d.row(id);
+            assert_eq!((row.app.ours, row.plugin), (true, Some(Plugin::Other)));
+            assert_eq!(d.connect_all(id).unwrap().plugin, installed(id), "{id}");
+            assert_eq!(d.plugins(id), [OURS], "{id}: {shown:?}");
+        }
     }
 }
 
@@ -956,6 +979,11 @@ fn a_row_tells_the_plugin_in_the_words_the_screen_reads() {
         (Plugin::Installed, "installed"),
     ] {
         assert_eq!(serde_json::to_value(plugin).unwrap(), word);
+        // The screen says it back when it connects.
+        assert_eq!(
+            serde_json::from_value::<Plugin>(word.into()).unwrap(),
+            plugin
+        );
     }
     for (reason, word) in [
         (Reason::Plugin, "plugin"),

@@ -1444,7 +1444,7 @@ fn live() {
                 change(&connector, id).map_err(|f| f.reason)
             })
         };
-        match work(|c, id| c.connect(id)) {
+        match work(|c, id| c.connect(id, None)) {
             Err(Reason::NoCommand) => {
                 println!("{id}: its command is not on this computer");
                 continue;
@@ -1465,7 +1465,7 @@ fn live() {
             d.set_agent_id(plugins::OURS, Some("a=b \"c\" 日本"));
             work(|c, id| c.disconnect(id)).unwrap();
             assert_eq!(d.agent_id(plugins::OURS), None);
-            work(|c, id| c.connect(id)).unwrap();
+            work(|c, id| c.connect(id, None)).unwrap();
             let kept = d.agent_id(plugins::OURS);
             assert_eq!(kept.as_deref(), Some("a=b \"c\" 日本"));
         }

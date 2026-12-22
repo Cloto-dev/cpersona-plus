@@ -4,7 +4,7 @@
 import { invoke } from "@tauri-apps/api/core";
 import { useEffect, useState } from "react";
 import { inApp } from "../platform";
-import type { AppId, AppStatus, Way } from "./apps";
+import type { AppId, AppStatus, Plugin, Way } from "./apps";
 import { connectionBoard, type Known } from "./board";
 
 export type Found =
@@ -17,9 +17,12 @@ export type Found =
       look: () => Promise<void>;
     });
 
-/** Has the app change one AI app's settings, and ends when it did or could not. */
-export const change = (id: AppId, dir: Way) =>
-  invoke(dir === "on" ? "connect_app" : "disconnect_app", { id });
+/** Has the app change one AI app's settings, and ends when it did or could not.
+ * Connecting is told which plugin the row showed. */
+export const change = (id: AppId, dir: Way, plugin?: Plugin | null) =>
+  dir === "on"
+    ? invoke("connect_app", { id, plugin })
+    : invoke("disconnect_app", { id });
 
 /** Looks again each time the screen is shown (`shown` turns true). */
 export function useConnections(shown: boolean): Found {

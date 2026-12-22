@@ -834,7 +834,7 @@ pub fn rows(app: &tauri::AppHandle) -> Result<Vec<Row>, String> {
 async fn change(
     app: tauri::AppHandle,
     id: String,
-    work: fn(&Connector, &str) -> Result<Row, Failure>,
+    work: impl FnOnce(&Connector, &str) -> Result<Row, Failure> + Send + 'static,
 ) -> Result<Row, Failure> {
     tauri::async_runtime::spawn_blocking(move || {
         let changing = app.state::<Changing>();
@@ -846,10 +846,15 @@ async fn change(
 }
 
 /// Adds CPersona+'s entry to one AI app's settings, and the plugin to one that takes it,
-/// and answers with its row as the settings then read.
+/// and answers with its row as the settings then read. `plugin` is the one its row showed:
+/// another marketplace's is removed only when the user was shown it.
 #[tauri::command]
-pub async fn connect_app(app: tauri::AppHandle, id: String) -> Result<Row, Failure> {
-    change(app, id, |c, id| c.connect(id)).await
+pub async fn connect_app(
+    app: tauri::AppHandle,
+    id: String,
+    plugin: Option<plugin::Plugin>,
+) -> Result<Row, Failure> {
+    change(app, id, move |c, id| c.connect(id, plugin)).await
 }
 
 /// Removes CPersona+'s entry from one AI app's settings, and its plugin, and answers with

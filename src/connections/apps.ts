@@ -254,10 +254,10 @@ export function rowView(
   // What holds now says more than what went wrong before it.
   const reason = note.blocked ?? note.failed;
   // Beside a reason, a row still says which plugin a press of its buttons would remove.
-  const removes =
-    c.state === "off" && note.blocked && hasPlugin(note)
-      ? "CPersona+のプラグインはインストール済みです。"
-      : "";
+  let removes = "";
+  if (plugin === "other" && !note.blocked) removes = text;
+  else if (c.state === "off" && note.blocked && hasPlugin(note))
+    removes = "CPersona+のプラグインはインストール済みです。";
   const said = {
     description: reason ? why(app, reason, note) + removes : text,
     warn: reason ? !note.blocked || reason === "unreadable" : false,

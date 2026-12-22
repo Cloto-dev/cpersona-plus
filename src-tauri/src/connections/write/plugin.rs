@@ -29,6 +29,10 @@
 //! So a plugin is never there without the entry by the app's doing: its hooks would send
 //! the agent to tools it does not have.
 //!
+//! Another marketplace's plugin is removed only when the screen showed that there is one,
+//! as it says there that connecting removes it. One that came since stops the change
+//! before that step.
+//!
 //! Claude Code keeps the agent_id a user gave a plugin with that plugin, and drops it when
 //! the plugin goes, or its marketplace. The agent's memories are kept under that id, so
 //! whatever removes a plugin here first notes its id in a file of the app's own
@@ -50,7 +54,7 @@ const PLUGIN: &str = "cpersona";
 const HOOK_LIMIT: u32 = 5;
 
 /// CPersona's plugin in an AI app that takes one.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Plugin {
     Absent,
@@ -232,8 +236,8 @@ impl Connector<'_> {
     }
 
     /// Adds CPersona+'s entry and then, to an app that takes one, the plugin. What is there
-    /// already stays as it is.
-    pub fn connect(&self, id: &str) -> Result<Row, Failure> {
+    /// already stays as it is. `shown` is the plugin the screen showed there.
+    pub fn connect(&self, id: &str, shown: Option<Plugin>) -> Result<Row, Failure> {
         let command = self.command(id);
         let row = self.connect_entry(id, &command)?;
         let takes_one = named(&apps(self.places), id)?.plugins.is_some();
@@ -245,7 +249,8 @@ impl Connector<'_> {
         }
         let command = command?.ok_or(Reason::NoCommand)?;
         let _turn = marketplace_turn();
-        self.add_plugin(id, &command).map_err(|_| Reason::Plugin)?;
+        self.add_plugin(id, &command, shown)
+            .map_err(|_| Reason::Plugin)?;
         let row = self.settled(id, |_| true)?;
         match row.plugin {
             Some(Plugin::Installed | Plugin::Unapproved) => Ok(row),
@@ -263,7 +268,7 @@ impl Connector<'_> {
         self.disconnect_entry(id, &command)
     }
 
-    fn add_plugin(&self, id: &str, command: &Command) -> Result<(), Reason> {
+    fn add_plugin(&self, id: &str, command: &Command, shown: Option<Plugin>) -> Result<(), Reason> {
         let all = apps(self.places);
         let app = named(&all, id)?;
         let said = self.said(app).ok_or(Reason::Unreadable)?;
@@ -289,6 +294,9 @@ impl Connector<'_> {
         }
         let others: Vec<_> = said.others().map(|from| uninstalling(id, from)).collect();
         if !others.is_empty() {
+            if shown != Some(Plugin::Other) {
+                return Err(Reason::Changed);
+            }
             self.run_for_plugin(app, command, &others)?;
             let said = self.said(app).ok_or(Reason::Unreadable)?;
             if said.others().next().is_some() {

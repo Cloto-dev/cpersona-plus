@@ -238,6 +238,22 @@ describe("rowView", () => {
     );
   });
 
+  it("says that the other plugin will be removed beside what went wrong, too", () => {
+    const row = (state: "on" | "off", failed: Reason) =>
+      drawn("code", { state }, false, {
+        blocked: null,
+        plugin: "other",
+        failed,
+        asked: "on",
+      });
+    expect(row("on", "plugin")).toBe(
+      "!プラグインをインストールできませんでした。MCPの設定は追加済みです。別の配布元のCPersonaプラグインがインストールされています。切り替えると、そのプラグインは削除されます。 | 接続済み | 切り替え#b-pl-code | 解除#b-dc-code",
+    );
+    expect(row("off", "failed")).toBe(
+      "!設定を変更できませんでした。再試行すると成功する場合があります。MCPの設定1行とプラグインをインストールします。別の配布元のCPersonaプラグインは削除されます。 | 未接続 | 接続#b-cn-code*",
+    );
+  });
+
   it("offers no connecting where it is blocked, and says why", () => {
     const row = (blocked: Reason) =>
       drawn("cursor", { state: "off" }, false, { blocked });
