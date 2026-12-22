@@ -1,0 +1,306 @@
+// What the setup's screens say of each state, in the design prototype's words where it
+// has them.
+import { APPS, type AppId } from "../connections/apps";
+import { parseStored, ymd } from "../format";
+import { SWORD, shortPath, WORD } from "../process/data";
+import type { AppRow, ModelAnswer } from "./commands";
+import { answersForModel, fetchable } from "./controller";
+import {
+  type Amount,
+  connectable,
+  currentRow,
+  failed,
+  type Problem,
+  type RowId,
+  type Run,
+  type Setup,
+} from "./machine";
+
+const mb = (bytes: number) => Math.floor(bytes / 1e6);
+
+/** An amount in words, as far as it is known. */
+function amount({ done, total, unit }: Amount): string {
+  if (unit === "packages") return `${done} / ${total}個`;
+  return total === null ? `${mb(done)} MB` : `${mb(done)} / ${mb(total)} MB`;
+}
+
+const nameOf = (app: AppId) => APPS.find((a) => a.id === app)?.name ?? app;
+
+/** The model's name as the screens write it. */
+const modelName = (model?: string | null) =>
+  !model || model === "bge-m3-int8" ? "bge-m3 (int8)" : model;
+
+/** Why something could not be done. */
+const REASONS: Record<string, string> = {
+  installer_missing:
+    "このビルドには、Pythonのインストールに必要なuvが含まれていません。",
+  busy: "別の処理が実行中です。終了してから再試行してください。",
+  network: "ダウンロードできませんでした。ネットワーク接続を確認してください。",
+  hash_mismatch: "ダウンロードしたファイルのSHA-256が一致しませんでした。",
+  disk_full: "ディスクの空き容量が不足しています。",
+  permission: "ファイルへのアクセスが許可されていません。",
+  does_not_start: "インストールしたCPersonaを起動できませんでした。",
+  newer_installed:
+    "CPersona+が対応するバージョンより新しいCPersonaがインストールされています。",
+  // An AI app's settings.
+  missing: "このPCでは検出されませんでした。",
+  unsupported: "このOSでは、設定の追加に対応していません。",
+  unreadable: "設定ファイルを読み取れませんでした。",
+  other_install: "ほかの方法で追加されたCPersonaの設定があります。",
+  store_settings: "ほかのAIアプリが、同じ記録先を異なる設定で使用しています。",
+  no_command: "設定の追加に使用するコマンドが見つかりませんでした。",
+  no_copy: "元の設定のバックアップを作成できませんでした。",
+  changed: "設定ファイルが同時に変更されたため、設定を追加しませんでした。",
+  failed: "設定を追加できませんでした。",
+};
+
+export function problemText({ reason, app }: Problem): string {
+  const text = REASONS[reason] ?? "処理を完了できませんでした。";
+  return app ? `${nameOf(app)}: ${text}` : text;
+}
+
+const UNAVAILABLE = "利用不可";
+
+/** What is said where the setup gets no model: the installed CPersona or this build
+ *  cannot fetch it, or nothing would use it. */
+export const NO_MODEL =
+  "このバージョンのセットアップでは、埋め込みモデルは設定されません。新しい記録先の記憶は、キーワード検索のみで検索されます。";
+
+/** What a row says that this build or the installed CPersona cannot do: its status, and
+ *  the line under it. */
+function absent(id: RowId, why?: string): [string, string?] {
+  switch (id) {
+    case "model":
+      return [UNAVAILABLE, NO_MODEL];
+    case "apps":
+      return [UNAVAILABLE, "このバージョンではAIアプリを接続できません。"];
+    case "service":
+      return why === "no_app"
+        ? [
+            "未起動",
+            "AIアプリを接続すると、AIアプリが記憶を使用するときに自動で起動します。",
+          ]
+        : // A service that starts at its next use is what the app calls paused.
+          [
+            SWORD.stopped,
+            "AIアプリが次に記憶を使用するときに自動で起動します。",
+          ];
+    default:
+      return [UNAVAILABLE];
+  }
+}
+
+export interface RowView {
+  label: string;
+  status: string;
+  /** The status is an end that was reached. */
+  ok: boolean;
+  /** How full the bar is, from 0 to 1; null when there is none to draw. */
+  bar: number | null;
+  note: { text: string; warn: boolean } | null;
+}
+
+function label(id: RowId, versions: Setup["versions"]): string {
+  switch (id) {
+    case "python": {
+      const minor = versions?.python.split(".").slice(0, 2).join(".");
+      return minor ? `Python ${minor}` : "Python";
+    }
+    case "cpersona":
+      return versions ? `CPersona ${versions.cpersona}` : "CPersona";
+    case "model":
+      return "埋め込みモデル(bge-m3 int8)";
+    case "check":
+      return "検証(SHA-256)";
+    case "apps":
+      return "AIアプリとの接続";
+    case "service":
+      return "サービスの起動";
+  }
+}
+
+const RUNNING: Record<RowId, string> = {
+  python: "処理中",
+  cpersona: "処理中",
+  model: "処理中",
+  check: "検証中",
+  apps: "処理中",
+  service: WORD.starting,
+};
+
+export function rowView(
+  id: RowId,
+  run: Run,
+  versions: Setup["versions"],
+): RowView {
+  const row = run.rows[id];
+  const view = (status: string, more: Partial<RowView> = {}): RowView => ({
+    label: label(id, versions),
+    status,
+    ok: false,
+    bar: null,
+    note: null,
+    ...more,
+  });
+  switch (row.at) {
+    case "wait":
+      return view(id === "model" && run.offer ? "確認待ち" : "待機中");
+    case "run": {
+      const a = row.amount;
+      if (!a) return view(RUNNING[id]);
+      return view(amount(a), { bar: a.total ? a.done / a.total : null });
+    }
+    case "done":
+      return view(
+        id === "check" ? "一致" : id === "service" ? WORD.running : "完了",
+        { ok: true },
+      );
+    case "absent": {
+      const [status, text] = absent(id, row.why);
+      return view(status, { note: text ? { text, warn: false } : null });
+    }
+    case "failed":
+      return view("失敗", {
+        note: { text: problemText(row.problem), warn: true },
+      });
+  }
+}
+
+/** The rows the table has: the AI apps' only when some are to be connected. */
+export const rowsOf = (run: Run): RowId[] =>
+  (["python", "cpersona", "model", "check", "apps", "service"] as const).filter(
+    (id) => id !== "apps" || run.plan.apps.length > 0,
+  );
+
+const NOW: Record<RowId, string> = {
+  python: "Pythonを準備しています",
+  cpersona: "CPersonaをインストールしています",
+  model: "埋め込みモデルをダウンロードしています",
+  check: "ダウンロードしたモデルを検証しています",
+  apps: "AIアプリを接続しています",
+  service: "サービスを起動しています",
+};
+
+/** The line under the table: what is done now, and how much of it. */
+export function statusLine(run: Run): {
+  text: string;
+  meta: string;
+  violet: boolean;
+} {
+  const quiet = (text: string) => ({ text, meta: "", violet: false });
+  const id = currentRow(run);
+  if (!id) return quiet("セットアップが完了しました");
+  if (failed(run)) return quiet("セットアップを中断しました");
+  if (run.offer) return quiet("ダウンロードの確認を待っています");
+  const row = run.rows[id];
+  if (id === "check") return { text: NOW[id], meta: "SHA-256", violet: true };
+  if (id === "apps" && run.app)
+    return { text: NOW[id], meta: nameOf(run.app), violet: false };
+  return {
+    text: NOW[id],
+    meta: row.at === "run" && row.amount ? amount(row.amount) : "",
+    violet: false,
+  };
+}
+
+/** The model's size, as far as the command tells it. */
+const sizeOf = (model: ModelAnswer) =>
+  model.offer?.total ? `約${mb(model.offer.total)}MB` : null;
+
+const homeOf = (store: Setup["store"]) =>
+  typeof store === "string" ? "" : store.home;
+
+/** What the step for the model shows. */
+export type ModelStep =
+  /** It is being asked for. */
+  | { state: "asking" }
+  /** The setup gets none (`NO_MODEL`). */
+  | { state: "absent" }
+  /** It is on this computer. */
+  | { state: "ready"; rows: [string, string][]; dir: string }
+  /** What a download fetches. */
+  | { state: "offer"; rows: [string, string][]; dir: string; said: string }
+  /** There is no CPersona to ask yet, so whether it can fetch the model is not known: it
+   *  is asked, and the user before a download, once it is installed. */
+  | { state: "later" };
+
+export function modelStep({ store, model }: Setup): ModelStep {
+  if (store === "asking") return { state: "asking" };
+  if (store !== "failed" && !store.embeds) return { state: "absent" };
+  if (model === "asking") return { state: "asking" };
+  if (model === "missing") return { state: "absent" };
+  if (model === "failed" || model.state === "not_set_up")
+    return { state: "later" };
+  if (!answersForModel(model)) return { state: "absent" };
+  const home = homeOf(store);
+  const dir = model.dir ? shortPath(model.dir, home) : "";
+  const name: [string, string] = ["モデル", modelName(model.model)];
+  if (!fetchable(model)) return { state: "ready", rows: [name], dir };
+  // Nothing is agreed to that is not shown: without the size or the host, the
+  // command's own sentence says what it fetches, and without that the question waits.
+  const size = sizeOf(model);
+  const host = model.offer?.host;
+  const said = size && host ? "" : (model.offer?.statement ?? "");
+  if (!said && !(size && host)) return { state: "later" };
+  const rows = [name];
+  if (size) rows.push(["サイズ", size]);
+  if (host)
+    rows.push(["ダウンロード元", `${host}(ダウンロード後にSHA-256で検証)`]);
+  return { state: "offer", rows, dir, said };
+}
+
+/** What the user is asked to agree to when the run reaches the model. */
+export function offerText(model: ModelAnswer, store: Setup["store"]): string {
+  const size = sizeOf(model);
+  const host = model.offer?.host;
+  const what =
+    size && host
+      ? `${host}から${size}をダウンロードします。`
+      : (model.offer?.statement ?? "埋め込みモデルをダウンロードします。");
+  return model.dir
+    ? `${what}保存先は${shortPath(model.dir, homeOf(store))}です。`
+    : what;
+}
+
+/** What the setup's steps are named, and the line under each in the list of them. */
+export function steps(state: Setup): { label: string; sub: string }[] {
+  const { store, model } = state;
+  const known = typeof model === "string" ? null : model;
+  const none = modelStep(state).state === "absent";
+  return [
+    {
+      label: "記録先の選択",
+      sub:
+        typeof store === "string"
+          ? ""
+          : store.exists
+            ? "既存の記録先を使用"
+            : "新規作成",
+    },
+    {
+      label: "埋め込みモデル",
+      sub: none ? UNAVAILABLE : ((known && sizeOf(known)) ?? "bge-m3 (int8)"),
+    },
+    { label: "AIアプリとの接続", sub: "AIアプリを選択" },
+    {
+      label: "セットアップ",
+      sub: none ? "Python・本体" : "Python・本体・モデル",
+    },
+  ];
+}
+
+/** The day a store was last used, for the sentence that says so. */
+export function lastUsed(at: string | null): string {
+  const day = parseStored(at);
+  return day ? `最終使用日は${ymd(day)}です。` : "";
+}
+
+/** What an AI app's row says at its step. */
+export function appNote(app: AppRow): string {
+  if (connectable(app)) return "MCPの設定を1行追加します。";
+  if (!app.present) return REASONS.missing;
+  if (app.ours) return "MCPの設定を1行追加済みです。";
+  if (app.other) return REASONS.other_install;
+  if (app.unreadable) return REASONS.unreadable;
+  return REASONS[app.blocked ?? ""] ?? REASONS.failed;
+}

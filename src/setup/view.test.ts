@@ -1,0 +1,292 @@
+import { describe, expect, it } from "vitest";
+import type { AppRow, ModelAnswer } from "./commands";
+import {
+  advance,
+  begun,
+  initial,
+  JOBS,
+  type Job,
+  type Run,
+  type RunEvent,
+  type Setup,
+} from "./machine";
+import {
+  appNote,
+  lastUsed,
+  modelStep,
+  NO_MODEL,
+  offerText,
+  problemText,
+  rowsOf,
+  rowView,
+  statusLine,
+  steps,
+} from "./view";
+
+const versions = { python: "3.13.18", cpersona: "2.7.0b1" };
+const play = (run: Run, ...events: RunEvent[]) => events.reduce(advance, run);
+const at = (job: Job) =>
+  play(
+    begun({ apps: ["code"], agreed: true }),
+    ...JOBS.slice(0, JOBS.indexOf(job)).flatMap((j): RunEvent[] => [
+      { type: "begin", job: j },
+      { type: "done", job: j },
+    ]),
+    { type: "begin", job },
+  );
+const HOME = "/Users/someone";
+const model: ModelAnswer = {
+  state: "absent",
+  model: "bge-m3-int8",
+  dir: `${HOME}/.cembedding/models/bge-m3-int8`,
+  offer: { host: "huggingface.co", total: 590348288, statement: "It fetches." },
+};
+
+const store = {
+  home: HOME,
+  path: "/s.db",
+  exists: true,
+  last_used: null,
+  embeds: true,
+};
+const knows = (more: Partial<Setup>): Setup => ({
+  ...initial(null),
+  store,
+  ...more,
+});
+
+describe("a row", () => {
+  it("shows an amount and a bar only where both ends are known", () => {
+    const bytes = (done: number | null, total: number | null) =>
+      rowView(
+        "python",
+        play(at("runtime"), {
+          type: "runtime",
+          progress: {
+            stage: "python",
+            done,
+            total,
+            unit: total === null ? null : "bytes",
+          },
+        }),
+        versions,
+      );
+    expect(bytes(11e6, 22e6)).toMatchObject({
+      label: "Python 3.13",
+      status: "11 / 22 MB",
+      bar: 0.5,
+      ok: false,
+    });
+    expect(bytes(null, null)).toMatchObject({ status: "処理中", bar: null });
+    const received = play(at("model"), {
+      type: "model",
+      progress: { received: 7e6, total: null, stage: "download" },
+    });
+    expect(rowView("model", received, versions)).toMatchObject({
+      status: "7 MB",
+      bar: null,
+    });
+    const packages = play(at("runtime"), {
+      type: "runtime",
+      progress: { stage: "packages", done: 13, total: 39, unit: "packages" },
+    });
+    expect(rowView("cpersona", packages, versions)).toMatchObject({
+      label: "CPersona 2.7.0b1",
+      status: "13 / 39個",
+      bar: 13 / 39,
+    });
+  });
+
+  it("names what it did by the prototype's words", () => {
+    const run = play(at("service"), { type: "done", job: "service" });
+    expect(rowsOf(run).map((id) => rowView(id, run, versions).status)).toEqual([
+      "完了",
+      "完了",
+      "完了",
+      "一致",
+      "完了",
+      "実行中",
+    ]);
+  });
+
+  it("is not there for the AI apps when none was chosen", () => {
+    expect(rowsOf(begun({ apps: [], agreed: true }))).toEqual([
+      "python",
+      "cpersona",
+      "model",
+      "check",
+      "service",
+    ]);
+  });
+
+  it("says that memory is searched by keyword when there is no model", () => {
+    const run = play(at("model"), { type: "absent", job: "model" });
+    const view = rowView("model", run, versions);
+    expect(view.status).toBe("利用不可");
+    expect(view.note?.text).toContain("キーワード検索のみ");
+    expect(view.note?.warn).toBe(false);
+  });
+
+  it("does not call a service that was not started running", () => {
+    const run = play(at("service"), { type: "absent", job: "service" });
+    expect(rowView("service", run, versions)).toMatchObject({
+      status: "一時停止中",
+      ok: false,
+      note: { text: "AIアプリが次に記憶を使用するときに自動で起動します。" },
+    });
+    // With no AI app connected, nothing starts it before one is.
+    const alone = rowView(
+      "service",
+      play(at("service"), { type: "absent", job: "service", why: "no_app" }),
+      versions,
+    );
+    expect(alone).toMatchObject({ status: "未起動", ok: false });
+    expect(alone.note?.text).toMatch(/^AIアプリを接続すると/);
+  });
+
+  it("warns with the reason, and the AI app it is about", () => {
+    const run = play(at("apps"), {
+      type: "failed",
+      job: "apps",
+      row: "apps",
+      problem: { reason: "no_command", detail: "", app: "codex" },
+    });
+    const view = rowView("apps", run, versions);
+    expect(view.status).toBe("失敗");
+    expect(view.note?.warn).toBe(true);
+    expect(view.note?.text).toMatch(/^Codex: .+コマンド/);
+    // A reason this build has no words for is still a failure.
+    expect(problemText({ reason: "new", detail: "" })).toBe(
+      "処理を完了できませんでした。",
+    );
+  });
+});
+
+describe("the line under the table", () => {
+  it("follows the run to its end", () => {
+    expect(statusLine(at("runtime"))).toMatchObject({
+      text: "Pythonを準備しています",
+      meta: "",
+    });
+    expect(statusLine(at("check"))).toEqual({
+      text: "ダウンロードしたモデルを検証しています",
+      meta: "SHA-256",
+      violet: true,
+    });
+    const connecting = play(at("apps"), { type: "connecting", app: "code" });
+    expect(statusLine(connecting).meta).toBe("Claude Code");
+    const done = play(at("service"), { type: "done", job: "service" });
+    expect(statusLine(done).text).toBe("セットアップが完了しました");
+  });
+
+  it("does not say that work goes on while it waits or has stopped", () => {
+    const stopped = play(at("model"), {
+      type: "failed",
+      job: "model",
+      row: "model",
+      problem: { reason: "network", detail: "" },
+    });
+    expect(statusLine(stopped).text).toBe("セットアップを中断しました");
+    const waiting = play(at("model"), { type: "offer", offer: model });
+    expect(statusLine(waiting).text).toBe("ダウンロードの確認を待っています");
+    expect(rowView("model", waiting, versions).status).toBe("確認待ち");
+  });
+});
+
+describe("the step for the model", () => {
+  it("offers a download only with what it fetches in view", () => {
+    expect(modelStep(knows({ model }))).toEqual({
+      state: "offer",
+      rows: [
+        ["モデル", "bge-m3 (int8)"],
+        ["サイズ", "約590MB"],
+        ["ダウンロード元", "huggingface.co(ダウンロード後にSHA-256で検証)"],
+      ],
+      dir: "~/.cembedding/models/bge-m3-int8",
+      said: "",
+    });
+    // Without the size the command's own sentence is shown.
+    const vague = { host: null, total: null, statement: "It fetches." };
+    expect(
+      modelStep(knows({ model: { ...model, offer: vague } })),
+    ).toMatchObject({ state: "offer", said: "It fetches." });
+    expect(modelStep(knows({ model: { ...model, offer: null } })).state).toBe(
+      "later",
+    );
+  });
+
+  it("tells what is there, what is not yet known and what cannot be done apart", () => {
+    const state = (m: Setup["model"]) => modelStep(knows({ model: m })).state;
+    expect(state("asking")).toBe("asking");
+    expect(state("missing")).toBe("absent");
+    expect(state({ state: "unavailable" })).toBe("absent");
+    expect(state("failed")).toBe("later");
+    expect(state({ state: "not_set_up" })).toBe("later");
+    expect(state({ ...model, state: "ready", offer: null })).toBe("ready");
+    expect(state({ ...model, state: "damaged" })).toBe("offer");
+  });
+
+  it("offers no model that nothing would use", () => {
+    const unused = { ...store, embeds: false };
+    const ready: ModelAnswer = { ...model, state: "ready", offer: null };
+    for (const m of [model, ready, "asking"] as const) {
+      const state = knows({ store: unused, model: m });
+      expect(modelStep(state)).toEqual({ state: "absent" });
+      expect(steps(state).map((s) => s.sub)).toEqual([
+        "既存の記録先を使用",
+        "利用不可",
+        "AIアプリを選択",
+        "Python・本体",
+      ]);
+    }
+    expect(NO_MODEL).toContain("キーワード検索のみ");
+    // Until the store is known, nothing is said either way.
+    expect(modelStep(knows({ store: "asking", model })).state).toBe("asking");
+    expect(modelStep(knows({ store: "failed", model })).state).toBe("offer");
+  });
+
+  it("asks in a sentence once the run is at the download", () => {
+    expect(offerText(model, store)).toBe(
+      "huggingface.coから約590MBをダウンロードします。保存先は~/.cembedding/models/bge-m3-int8です。",
+    );
+    expect(offerText({ state: "absent" }, store)).toBe(
+      "埋め込みモデルをダウンロードします。",
+    );
+  });
+});
+
+describe("the other steps", () => {
+  it("name the store that is used, and only what is known of it", () => {
+    const sub = (exists: boolean) =>
+      steps(knows({ store: { ...store, exists } }))[0].sub;
+    expect([sub(true), sub(false)]).toEqual(["既存の記録先を使用", "新規作成"]);
+    expect(lastUsed("2026-12-20T20:00:00+00:00")).toBe(
+      "最終使用日は2026-12-21です。",
+    );
+    expect(lastUsed(null)).toBe("");
+  });
+
+  it("say why an AI app cannot be connected", () => {
+    const app: AppRow = {
+      id: "code",
+      present: true,
+      ours: false,
+      other: false,
+      unreadable: false,
+    };
+    const notes = [
+      app,
+      { ...app, blocked: "not_set_up" },
+      { ...app, present: false },
+      { ...app, ours: true },
+      { ...app, other: true },
+      { ...app, unreadable: true },
+      { ...app, blocked: "store_settings" },
+      { ...app, blocked: "something new" },
+    ].map(appNote);
+    expect(notes[1]).toBe(notes[0]);
+    expect(new Set(notes).size).toBe(7);
+    expect(notes[2]).toBe("このPCでは検出されませんでした。");
+    expect(notes[3]).toBe("MCPの設定を1行追加済みです。");
+  });
+});

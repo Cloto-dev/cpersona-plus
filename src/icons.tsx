@@ -85,6 +85,23 @@ export const SettingsIcon = () => (
   </svg>
 );
 
+// Not the prototype's: it has no way back into a setup that was left.
+export const SetupIcon = () => (
+  <svg
+    aria-hidden="true"
+    width="18"
+    height="18"
+    viewBox="0 0 18 18"
+    {...line}
+    strokeWidth="1.4"
+    strokeLinecap="round"
+    strokeLinejoin="round"
+  >
+    <path d="M9 2.5v8M5.8 7.4 9 10.5l3.2-3.1" />
+    <path d="M2.8 11.5v3.3h12.4v-3.3" />
+  </svg>
+);
+
 // The frame the memory screens' list icons share; each passes its own shapes.
 export const ListIcon = ({ children }: { children: ReactNode }) => (
   <svg

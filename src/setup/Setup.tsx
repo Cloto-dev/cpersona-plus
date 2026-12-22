@@ -1,0 +1,385 @@
+// The first-run setup, as the design prototype draws it: the steps on the left over
+// the fluted glass, and the step that shows on the right.
+import { useEffect, useRef } from "react";
+import { useDark } from "../agentMark";
+import { mountFlutedGallery } from "../background/flutedGallery";
+import { APPS } from "../connections/apps";
+import { shortPath } from "../process/data";
+import { Loader } from "./Loader";
+import {
+  canGoBack,
+  connectable,
+  due,
+  finished,
+  picked,
+  type RowId,
+  type Run,
+  type SetupEvent,
+  type Setup as State,
+} from "./machine";
+import {
+  appNote,
+  lastUsed,
+  type ModelStep,
+  modelStep,
+  NO_MODEL,
+  offerText,
+  rowsOf,
+  rowView,
+  steps,
+} from "./view";
+import "./setup.css";
+
+type Send = (event: SetupEvent) => void;
+
+export function Setup({ state, send }: { state: State; send: Send }) {
+  const model = modelStep(state);
+  return (
+    <div className="su">
+      <Steps state={state} />
+      <div className="su-r">
+        <div className="k" id="sk">
+          ステップ{state.step}/4
+        </div>
+        <div id="sc" className="in" key={state.step}>
+          {state.step === 1 && <StoreStep state={state} />}
+          {state.step === 2 && <EmbeddingStep model={model} />}
+          {state.step === 3 && <AppsStep state={state} send={send} />}
+          {state.step === 4 && state.run && (
+            <RunStep state={state} run={state.run} send={send} />
+          )}
+        </div>
+        <Buttons state={state} model={model} send={send} />
+      </div>
+    </div>
+  );
+}
+
+const Check = () => (
+  <svg width="12" height="12" viewBox="0 0 12 12" aria-hidden="true">
+    <path
+      d="M2.5 6.2 5 8.6 9.6 3.6"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="1.6"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+    />
+  </svg>
+);
+
+function Steps({ state }: { state: State }) {
+  const ref = useRef<HTMLDivElement>(null);
+  const dark = useDark();
+  useEffect(() => {
+    const el = ref.current;
+    if (!el) return;
+    const background = mountFlutedGallery(el, {
+      dark,
+      reduced: matchMedia("(prefers-reduced-motion: reduce)").matches,
+      strength: 1,
+    });
+    el.firstElementChild?.setAttribute("data-nbg", "1");
+    return () => background.destroy();
+  }, [dark]);
+  return (
+    <div
+      className="su-l"
+      ref={ref}
+      style={{ "--sbgo": dark ? 0.45 : 0.85 } as React.CSSProperties}
+    >
+      <h1 className="vt">セットアップ</h1>
+      <div className="rail">
+        <div id="rl">
+          {steps(state).map(({ label, sub }, i) => {
+            const n = i + 1;
+            const at =
+              n < state.step ? " done" : n === state.step ? " cur" : "";
+            // The step just left has its mark drawn.
+            const left =
+              at === " done" && n === state.before && state.step > state.before;
+            return (
+              <div className="rs" key={label}>
+                <div className="col">
+                  <div className={`dot${at}${left ? " new" : ""}`}>
+                    {at === " cur" && <span className="pill" />}
+                    {at === " done" ? <Check /> : <b>{n}</b>}
+                  </div>
+                  {n < 4 && <div className="vl" />}
+                </div>
+                <div style={{ paddingTop: 1 }}>
+                  <div className={`lb${at}`}>{label}</div>
+                  <div className="sub">{sub}</div>
+                </div>
+              </div>
+            );
+          })}
+        </div>
+        <p className="foot">AIアプリとの接続は、あとから変更できます。</p>
+      </div>
+    </div>
+  );
+}
+
+// Nothing keeps a choice of store yet, so the step shows the one that is used.
+function StoreStep({ state: { store } }: { state: State }) {
+  return (
+    <>
+      <h2>記録先の選択</h2>
+      <p className="lead">記憶はこのPC内のファイルに保存されます。</p>
+      {store === "asking" && <p className="small">確認しています…</p>}
+      {store === "failed" && (
+        <p className="d w">記録先を確認できませんでした。</p>
+      )}
+      {typeof store !== "string" && (
+        <div className="opts">
+          <label className="opt on">
+            <input type="radio" name="store" id="st-store" checked readOnly />
+            <span className="oc">
+              <b>{store.exists ? "既存の記録先を使用" : "新規作成"}</b>
+              <span className="d">
+                {store.exists
+                  ? `既存の記録先が検出されました。${lastUsed(store.last_used)}`
+                  : "空の記録先を新規作成します。"}
+              </span>
+              <span className="mono">{shortPath(store.path, store.home)}</span>
+            </span>
+          </label>
+        </div>
+      )}
+    </>
+  );
+}
+
+const WHAT_FOR =
+  "埋め込みモデルは、表現が異なっても記憶を検索できるようにするためのモデルです。";
+const LEAD: Record<Exclude<ModelStep["state"], "absent">, string> = {
+  asking: WHAT_FOR,
+  later: WHAT_FOR,
+  ready:
+    "表現が異なっても記憶を検索できるようにする埋め込みモデルは、ダウンロード済みです。",
+  offer:
+    "表現が異なっても記憶を検索できるよう、埋め込みモデルをダウンロードします。ダウンロード中もCPersona+を使用できます。",
+};
+
+function EmbeddingStep({ model }: { model: ModelStep }) {
+  if (model.state === "absent")
+    return (
+      <>
+        <h2>埋め込みモデル</h2>
+        <p className="lead">{NO_MODEL}</p>
+      </>
+    );
+  const rows: [string, React.ReactNode][] =
+    model.state === "offer" || model.state === "ready"
+      ? model.rows
+      : [["モデル", "bge-m3 (int8)"]];
+  return (
+    <>
+      <h2>埋め込みモデル</h2>
+      <p className="lead">{LEAD[model.state]}</p>
+      <div className="kv">
+        {rows.map(([name, value]) => (
+          <Pair name={name} key={name}>
+            <span>{value}</span>
+          </Pair>
+        ))}
+        {(model.state === "offer" || model.state === "ready") && model.dir && (
+          <Pair name="保存先">
+            <span className="mono" style={{ paddingTop: 2 }}>
+              {model.dir}
+            </span>
+          </Pair>
+        )}
+      </div>
+      {model.state === "asking" && <p className="small">確認しています…</p>}
+      {model.state === "later" && (
+        <p className="small">
+          CPersonaのインストール後に、このバージョンで埋め込みモデルをダウンロードできるかどうかを確認します。ダウンロードできる場合は、サイズとダウンロード元が表示されます。許可するまでダウンロードは開始されません。
+        </p>
+      )}
+      {model.state === "offer" && model.said && (
+        <p className="small" lang="en">
+          {model.said}
+        </p>
+      )}
+    </>
+  );
+}
+
+function Pair(props: { name: string; children: React.ReactNode }) {
+  return (
+    <>
+      <span className="k2">{props.name}</span>
+      {props.children}
+    </>
+  );
+}
+
+function AppsStep({ state, send }: { state: State; send: Send }) {
+  const { apps } = state;
+  return (
+    <>
+      <h2>AIアプリとの接続</h2>
+      <p className="lead s">
+        接続するAIアプリを選択します。選択したアプリにはCPersona用の設定が1行追加され、書き換え前に元の設定のバックアップが作成されます。
+      </p>
+      {apps === "failed" && (
+        <p className="d w">AIアプリの設定を確認できませんでした。</p>
+      )}
+      {typeof apps !== "string" && (
+        <div className="lst">
+          {APPS.map(({ id, name }) => {
+            const app = apps.find((a) => a.id === id);
+            if (!app) return null;
+            const can = connectable(app);
+            return (
+              <label className={can ? "app" : "app miss"} key={id}>
+                <input
+                  type="checkbox"
+                  id={`pk-${id}`}
+                  checked={can ? state.pick[id] : app.ours}
+                  disabled={!can}
+                  onChange={(e) =>
+                    send({ type: "pick", app: id, on: e.target.checked })
+                  }
+                />
+                <span className="nm">
+                  <b>{name}</b>
+                  <span className="nt">{appNote(app)}</span>
+                </span>
+              </label>
+            );
+          })}
+        </div>
+      )}
+    </>
+  );
+}
+
+function RunStep(props: { state: State; run: Run; send: Send }) {
+  const { state, run, send } = props;
+  return (
+    <>
+      <h2>セットアップ中</h2>
+      <p className="lead s">
+        {due(run) || finished(run)
+          ? "完了まで数分かかります。この画面を閉じてもセットアップは継続されます。"
+          : "この画面を閉じた場合は、次に開いたときに続きから再開できます。"}
+      </p>
+      <div className="tasks">
+        {rowsOf(run).map((id) => (
+          <Task key={id} id={id} state={state} run={run} send={send} />
+        ))}
+      </div>
+      <Loader run={run} />
+    </>
+  );
+}
+
+function Task(props: { id: RowId; state: State; run: Run; send: Send }) {
+  const { id, state, run, send } = props;
+  const row = run.rows[id];
+  const { label, status, ok, bar, note } = rowView(id, run, state.versions);
+  const offer = id === "model" ? run.offer : null;
+  const detail = row.at === "failed" ? row.problem.detail : "";
+  return (
+    <div className="task" id={`t-${id}`}>
+      <span className="nm">
+        {label}
+        {note && <span className={note.warn ? "nt w" : "nt"}>{note.text}</span>}
+        {detail && <span className="nt mono said">{detail}</span>}
+        {offer && <span className="nt">{offerText(offer, state.store)}</span>}
+      </span>
+      {bar !== null && (
+        <span className="pb">
+          <i style={{ width: `${bar * 100}%` }} />
+        </span>
+      )}
+      <span className={ok ? "st ok" : "st"}>{status}</span>
+      {row.at === "failed" && (
+        <button
+          type="button"
+          className="btn"
+          id="b-setup-retry"
+          onClick={() => send({ type: "retry" })}
+        >
+          再試行
+        </button>
+      )}
+      {offer && (
+        <button
+          type="button"
+          className="btn p"
+          id="b-setup-agree"
+          onClick={() => send({ type: "agree" })}
+        >
+          ダウンロード
+        </button>
+      )}
+    </div>
+  );
+}
+
+function Buttons(props: { state: State; model: ModelStep; send: Send }) {
+  const { state, model, send } = props;
+  const { step, run } = state;
+  const done = run !== null && finished(run);
+  const back = step === 2 || step === 3 || (step === 4 && canGoBack(state));
+  // The way to the app's own screens, wherever the setup would otherwise hold the
+  // user: before the first step, and while a run goes on or has stopped.
+  const leave = step === 1 || (step === 4 && !done);
+  const agrees = step === 2 && model.state === "offer";
+  const next =
+    step === 4
+      ? "完了"
+      : agrees
+        ? "ダウンロードして次へ"
+        : step === 3 && picked(state).length
+          ? "接続して次へ"
+          : "次へ";
+  const waits =
+    (step === 1 && state.store === "asking") ||
+    (step === 2 && model.state === "asking") ||
+    (step === 3 && state.apps === "asking") ||
+    (step === 4 && !done);
+  return (
+    <div className="nav2">
+      <div className="acts">
+        {back && (
+          <button
+            type="button"
+            className="btn lg b"
+            id="back"
+            onClick={() => send({ type: "back" })}
+          >
+            戻る
+          </button>
+        )}
+        {leave && (
+          <button
+            type="button"
+            className="btn lg b"
+            id="b-setup-leave"
+            onClick={() => send({ type: "leave" })}
+          >
+            管理画面を開く
+          </button>
+        )}
+      </div>
+      <button
+        type="button"
+        className="btn p lg"
+        id="next"
+        disabled={waits}
+        onClick={() =>
+          send(
+            step === 4 ? { type: "finish" } : { type: "next", agreed: agrees },
+          )
+        }
+      >
+        {next}
+      </button>
+    </div>
+  );
+}
