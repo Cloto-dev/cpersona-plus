@@ -45,12 +45,15 @@ click to the app. Launching the app again opens the window of the one that runs.
 
 The settings can hide the icon and have the app start at login, which is off at first.
 The app runs without its window only while the desktop shows its icon: started at login
-it shows the icon alone. With the icon hidden, or on a Linux desktop that shows no tray
-icons, closing the window ends the app, and a start at login opens the window. Whether
-the icon is hidden is kept in `settings.json` in the app's data folder; starting at login
-is an entry of the system's own (`~/Library/LaunchAgents/CPersona+.plist` on macOS, the
-registry's `Run` key on Windows, `~/.config/autostart/CPersona+.desktop` on Linux), which
-the app writes again when it is started from another place.
+it opens no window. On macOS it is also in the Dock while it runs, and macOS may bring it
+to the front as it starts, at login too. With the icon hidden, or on a Linux desktop that
+shows no tray icons, closing the window ends the app, and a start at login opens the
+window. Whether the icon is hidden is kept in `settings.json` in the app's data folder;
+starting at login is an entry of the system's own
+(`~/Library/LaunchAgents/CPersona+.plist` on macOS, the registry's `Run` key on Windows,
+`~/.config/autostart/CPersona+.desktop` on Linux). The entry starts the copy of the app
+it was turned on in; when that copy is gone, as after a move, the next copy that is
+started takes its place.
 
 Neither closing the window nor quitting the app stops CPersona's service: AI apps keep
 using memory without the app. The icon asks the service only whether it runs, which the

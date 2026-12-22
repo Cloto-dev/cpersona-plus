@@ -5,7 +5,7 @@
 //!   user's `Run` key on Windows, an autostart file on Linux). The entry itself is the
 //!   setting: there is none until the user turns it on, and one the user removes in the
 //!   system's settings reads as off. It starts the app with [`AT_LOGIN`], and the app then
-//!   stays without its window (`tray::stay_closed`).
+//!   stays without its window (`tray::begin`).
 //! - The icon is kept in `settings.json` in the app's data folder, and is shown unless
 //!   that says otherwise.
 //!
@@ -139,7 +139,8 @@ fn write_login(system: &impl System, file: &Path) -> Result<(), String> {
 }
 
 /// As the app starts: put the icon up if it is wanted, and have the login entry, if there
-/// is one, start this copy. An entry already written for it is left alone.
+/// is one, start this copy when the one it was written for is gone. A copy that is still
+/// there keeps the entry: this one can be on a disk image that is soon ejected.
 fn begin(system: &impl System, file: &Path) {
     let kept = Kept::read(file);
     if kept.icon
@@ -150,6 +151,7 @@ fn begin(system: &impl System, file: &Path) {
     }
     if system.login() == Ok(true)
         && system.this_copy() != kept.login
+        && !kept.login.is_some_and(|copy| copy.exists())
         && let Err(e) = write_login(system, file)
     {
         eprintln!("the app will not start at login: {e}");
@@ -378,6 +380,35 @@ mod tests {
             assert_eq!(app.written.get(), 2);
         }
         assert_eq!(app.entry.borrow().as_deref(), Some(Path::new("/apps/two")));
+    }
+
+    #[test]
+    fn another_copy_takes_the_entry_only_when_the_entrys_own_is_gone() {
+        let app = Fake::new("copies");
+        fs::create_dir_all(&app.folder).unwrap();
+        let [first, second] = ["first", "second"].map(|name| app.folder.join(name));
+        for copy in [&first, &second] {
+            fs::write(copy, b"").unwrap();
+        }
+        let starts = || app.entry.borrow().clone();
+        *app.copy.borrow_mut() = first.clone();
+        app.begin();
+        app.set(Setting::Login, true);
+
+        *app.copy.borrow_mut() = second.clone();
+        assert_eq!(app.begin(), (ON, ON));
+        assert_eq!((starts(), app.written.get()), (Some(first.clone()), 1));
+
+        fs::remove_file(&first).unwrap();
+        assert_eq!(app.begin(), (ON, ON));
+        assert_eq!((starts(), app.written.get()), (Some(second), 2));
+
+        // Turned on by the user, it is for the copy that did it.
+        fs::write(&first, b"").unwrap();
+        *app.copy.borrow_mut() = first.clone();
+        app.set(Setting::Login, false);
+        app.set(Setting::Login, true);
+        assert_eq!(starts(), Some(first));
     }
 
     #[test]
