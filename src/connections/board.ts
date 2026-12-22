@@ -54,16 +54,17 @@ export function connectionBoard(
         blocked: row?.blocked ?? null,
         failed: failed.get(id),
         through: row?.through,
+        plugin: row?.plugin,
       };
     });
     tell({ state: "ready", conns, notes });
   };
 
-  /** Reads the settings. Only the last read counts, so one that began before a change
-   * ended is never taken for what came of it. */
+  /** Reads the settings, and ends when they were read. Only the last read counts, so
+   * one that began before a change ended is never taken for what came of it. */
   const read = () => {
     const ticket = tickets.next();
-    look()
+    return look()
       .catch(() => null)
       .then((list) => {
         if (!tickets.isLatest(ticket)) return;

@@ -12,6 +12,7 @@ const rows = (...ours: AppId[]): AppStatus[] =>
     unreadable: false,
     blocked: null,
     through: null,
+    plugin: null,
   }));
 
 /** A board whose reads and changes are answered by hand, and what it last told. */
@@ -84,6 +85,7 @@ describe("connectionBoard", () => {
     const found = rows("code");
     found[3].blocked = "other_install";
     found[5].through = "code";
+    found[1].plugin = "other";
     await b.answer(0, found);
     expect(b.row("code")).toBe("on");
     const known = b.known();
@@ -93,6 +95,20 @@ describe("connectionBoard", () => {
     expect(
       known.state === "ready" && known.notes.map((n) => n.through),
     ).toEqual([null, null, null, null, null, "code"]);
+    expect(known.state === "ready" && known.notes.map((n) => n.plugin)).toEqual(
+      [null, "other", null, null, null, null],
+    );
+  });
+
+  it("ends a read once what it found is shown", async () => {
+    const b = await ready();
+    let shown = "";
+    const read = b.read().then(() => {
+      shown = b.row("code");
+    });
+    await b.answer(1, rows("code"));
+    await read;
+    expect(shown).toBe("on");
   });
 
   it("says so when the apps could not be looked for", async () => {

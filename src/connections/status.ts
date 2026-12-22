@@ -13,6 +13,8 @@ export type Found =
   | (Extract<Known, { state: "ready" }> & {
       /** Connects or disconnects one app. */
       set: (id: AppId, dir: Way) => void;
+      /** Reads the settings again. */
+      look: () => Promise<void>;
     });
 
 /** Has the app change one AI app's settings, and ends when it did or could not. */
@@ -35,5 +37,7 @@ export function useConnections(shown: boolean): Found {
     return board.leave;
   }, [shown, board]);
   if (!inApp) return { state: "outside" };
-  return known.state === "ready" ? { ...known, set: board.set } : known;
+  return known.state === "ready"
+    ? { ...known, set: board.set, look: board.read }
+    : known;
 }
