@@ -27,6 +27,8 @@ struct Fake {
     no_size_line: Cell<bool>,
     dry_run: RefCell<Option<Vec<u8>>>,
     in_use: RefCell<Vec<PathBuf>>,
+    /// A file removed when the setup reaches the step of this name.
+    remove_at: RefCell<Option<(&'static str, PathBuf)>>,
 }
 
 fn env_of<'c>(call: &'c Call, name: &str) -> Option<&'c Path> {
@@ -237,7 +239,12 @@ impl System for Fake {
         self.in_use.borrow().iter().any(|d| d == dir)
     }
 
-    fn step(&self, _at: &str) {
+    fn step(&self, at: &str) {
+        if let Some((name, path)) = self.remove_at.borrow().as_ref()
+            && *name == at
+        {
+            fs::remove_file(path).unwrap();
+        }
         let n = self.steps.get() + 1;
         self.steps.set(n);
         if self.stop_at.get() == Some(n) {
@@ -861,6 +868,26 @@ fn on_windows_the_old_launcher_is_moved_aside_and_removed_once_free() {
         f.state(&Fake::new("2.7.0b2"), &wanted("2.7.0b2", "b")),
         ready("2.7.0b2")
     );
+}
+
+#[test]
+fn on_windows_a_switch_that_fails_puts_the_old_launcher_back() {
+    let f = Fixture::new("windows-undo", Os::Windows);
+    let old = wanted("2.7.0b1", "a");
+    f.run(&Fake::new("2.7.0b1"), &old).unwrap();
+    let fake = Fake::new("2.7.0b2");
+    // The new launcher cannot be moved into place once the old one is aside.
+    *fake.remove_at.borrow_mut() = Some(("moved aside", f.layout.staged_launcher()));
+    let failure = f.run(&fake, &wanted("2.7.0b2", "b")).unwrap_err();
+    assert_eq!(failure.stage, Stage::Launcher, "{failure:?}");
+    let bin: Vec<String> = fs::read_dir(f.layout.bin())
+        .unwrap()
+        .flatten()
+        .map(|e| e.file_name().to_string_lossy().into_owned())
+        .collect();
+    assert_eq!(bin, ["cpersona.exe"]);
+    assert_eq!(f.started().as_deref(), Some("2.7.0b1-1"));
+    assert_eq!(f.state(&Fake::new("2.7.0b1"), &old), ready("2.7.0b1"));
 }
 
 #[test]

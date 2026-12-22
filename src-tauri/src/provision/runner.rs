@@ -534,7 +534,8 @@ impl Setup<'_> {
     /// Points the launcher at `release`, after checking the new launcher from its
     /// final folder. On macOS and Linux the switch is one rename. On Windows a
     /// running `.exe` cannot be replaced, only moved, so the old one is moved
-    /// aside first; between the two renames there is no launcher.
+    /// aside first; between the two renames there is no launcher, and when the
+    /// second fails the old one is moved back.
     fn switch(&self, release: &Release, report: &mut dyn FnMut(&Progress)) -> Result<(), Failure> {
         report(&Progress::unknown(Stage::Launcher));
         let failed = |what: &str, e: io::Error| Failure::io(Stage::Launcher, what, &e);
@@ -569,6 +570,13 @@ impl Setup<'_> {
                 .join(format!("cpersona.old-{}.exe", now()));
             fs::rename(&launcher, &aside).map_err(|e| failed("the old launcher", e))?;
             self.sys.step("moved aside");
+            return fs::rename(&staged, &launcher).map_err(|e| {
+                // The old launcher goes back, so AI apps keep starting what they
+                // did. Should that fail too, there is no launcher until the next
+                // setup writes one.
+                let _ = fs::rename(&aside, &launcher);
+                failed("the launcher", e)
+            });
         }
         fs::rename(&staged, &launcher).map_err(|e| failed("the launcher", e))
     }
