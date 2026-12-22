@@ -37,8 +37,8 @@
 //! would drop the rest of the entry.
 //!
 //! The user is shown a [`Plan`] and agrees to it. The switch is worked out again then,
-//! and is not made when it became another one. The plan names the settings it keeps and
-//! holds no value of them.
+//! and is not made when it became another one, unless only fewer AI apps are left behind.
+//! The plan names the settings it keeps and holds no value of them.
 
 use std::cmp::Reverse;
 use std::collections::HashMap;
@@ -610,7 +610,12 @@ impl Connector<'_> {
 
     /// Has the app's entry start CPersona+'s CPersona, as the user agreed to.
     pub fn switch(&self, id: &str, agreed: &Plan) -> Result<Row, Failure> {
-        let (plan, entry) = self.planned(id)?;
+        let (mut plan, entry) = self.planned(id)?;
+        // One that was switched too since the plan was shown no longer stays on another
+        // install: the user agreed to more than what is left.
+        if plan.others.iter().all(|app| agreed.others.contains(app)) {
+            plan.others.clone_from(&agreed.others);
+        }
         if plan != *agreed {
             return Err(Reason::Changed.into());
         }

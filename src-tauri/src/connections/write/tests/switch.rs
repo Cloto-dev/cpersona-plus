@@ -1200,6 +1200,23 @@ fn a_plan_names_the_apps_that_stay_on_another_install() {
         assert_eq!(d.agree(id, &plan), Err(Reason::Changed), "{id}");
         assert!(d.switch(id).unwrap().app.ours, "{id}");
         assert_eq!(d.servers(other)["memory"], entry("cpersona", &d.store));
+
+        // One came beside the one it names, and then in its place. Once that one is
+        // switched too and no other is there, the user agreed to more than what is left.
+        let d = desk(&format!("fewer-others-{id}"));
+        let mine = entry("cpersona", &d.store);
+        for app in [id, other] {
+            d.settings(app, serde_json::json!({"memory": mine}));
+        }
+        let plan = d.plan(id).unwrap();
+        assert_eq!(plan.others, [other], "{id}");
+        let third = if id == "agy" { "cursor" } else { "agy" };
+        d.settings(third, serde_json::json!({"memory": mine}));
+        assert_eq!(d.agree(id, &plan), Err(Reason::Changed), "{id}");
+        d.switch(other).unwrap();
+        assert_eq!(d.agree(id, &plan), Err(Reason::Changed), "{id}");
+        fs::remove_file(d.file(third)).unwrap();
+        assert!(d.agree(id, &plan).unwrap().app.ours, "{id}");
     }
 }
 

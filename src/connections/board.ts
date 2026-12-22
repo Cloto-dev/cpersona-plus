@@ -43,7 +43,8 @@ export function connectionBoard(
   const tickets = latest();
   const changes = new Map<AppId, Change>();
   const failed = new Map<AppId, Reason>();
-  // What a switch of a row would do, once asked for: the plan, or null until it comes.
+  // What a switch of a row would do, once asked for: the plan, or null until it comes. It
+  // rests on the settings of every app, so it is asked for again when a change of any ends.
   const plans = new Map<AppId, { plan: Plan | null }>();
   let found: AppStatus[] | null = null;
 
@@ -78,13 +79,36 @@ export function connectionBoard(
       .then((list) => {
         if (!tickets.isLatest(ticket)) return;
         found = list;
+        let ended = false;
         for (const [id, { end }] of changes) {
           if (end === undefined) continue;
+          ended = true;
           changes.delete(id);
           if (end) failed.set(id, end);
         }
+        if (ended) for (const id of plans.keys()) work(id);
         show();
       });
+  };
+
+  /** Has the app work out what switching a row does. An answer to an earlier question for
+   * the row is dropped. */
+  const work = (id: AppId) => {
+    const asked: { plan: Plan | null } = { plan: null };
+    plans.set(id, asked);
+    plan(id).then(
+      (answer) => {
+        asked.plan = answer;
+        if (plans.get(id) === asked) show();
+      },
+      (e) => {
+        if (plans.get(id) !== asked) return;
+        plans.delete(id);
+        failed.set(id, reasonOf(e));
+        // The settings may be others than the row shows.
+        read();
+      },
+    );
   };
 
   return {
@@ -99,23 +123,9 @@ export function connectionBoard(
     /** Asks what switching a row does, for the user to agree to. Changes nothing. */
     ask: (id: AppId) => {
       if (changes.has(id) || plans.has(id)) return;
-      const asked: { plan: Plan | null } = { plan: null };
-      plans.set(id, asked);
       failed.delete(id);
+      work(id);
       show();
-      plan(id).then(
-        (answer) => {
-          asked.plan = answer;
-          if (plans.get(id) === asked) show();
-        },
-        (e) => {
-          if (plans.get(id) !== asked) return;
-          plans.delete(id);
-          failed.set(id, reasonOf(e));
-          // The settings may be others than the row shows.
-          read();
-        },
-      );
     },
     /** The user does not want the switch. */
     cancel: (id: AppId) => {

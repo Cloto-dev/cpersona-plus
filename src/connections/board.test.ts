@@ -331,6 +331,66 @@ describe("connectionBoard", () => {
     expect(b.row("cursor")).toBe("off");
   });
 
+  it("asks for the open plans again when the change of another row has ended", async () => {
+    const b = await ready();
+    b.ask("code");
+    await b.told(0, { ...PLAN, others: ["codex", "cursor"] });
+    b.ask("cursor");
+    b.ask("codex");
+    await b.told(2, { ...PLAN, others: ["code", "cursor"] });
+    b.set("codex", "switch");
+    // Until it ends, what is shown holds.
+    expect(b.plan("code")).toEqual({ ...PLAN, others: ["codex", "cursor"] });
+    await b.end(0);
+    expect(b.asked).toHaveLength(3);
+    await b.answer(1, rows("codex"));
+    // The row that was changed is not asked for.
+    expect(b.asked.slice(3).map((a) => a.id)).toEqual(["code", "cursor"]);
+    expect([b.plan("code"), b.plan("cursor"), b.plan("codex")]).toEqual([
+      "asking",
+      "asking",
+      undefined,
+    ]);
+    // There is nothing to agree to until the answer comes.
+    b.set("code", "switch");
+    expect(b.changes).toHaveLength(1);
+    // An answer from before that change is dropped.
+    await b.told(1, { ...PLAN, others: ["code", "codex"] });
+    expect(b.plan("cursor")).toBe("asking");
+
+    await b.told(3, { ...PLAN, others: ["cursor"] });
+    expect(b.plan("code")).toEqual({ ...PLAN, others: ["cursor"] });
+    b.set("code", "switch");
+    expect(b.changes[1].agreed).toEqual({ ...PLAN, others: ["cursor"] });
+    // What the change left can be in the way of a switch.
+    await b.told(4, refusal("store_settings"));
+    await b.answer(2, rows("codex"));
+    expect(b.row("cursor")).toBe("off!store_settings");
+    expect(b.plan("cursor")).toBeUndefined();
+  });
+
+  it("does not ask for the open plans again when nothing was changed", async () => {
+    const b = await ready();
+    b.ask("code");
+    await b.told(0, PLAN);
+    b.set("codex", "on");
+    // A read that began before the change ended.
+    b.read();
+    await b.answer(1, rows());
+    expect(b.plan("code")).toEqual(PLAN);
+    expect(b.asked).toHaveLength(1);
+    // Whatever came of the change, the settings can be others.
+    await b.end(0, { reason: "failed" });
+    await b.answer(2, rows());
+    expect(b.asked).toHaveLength(2);
+    // One the user took away is not asked for.
+    b.cancel("code");
+    b.set("codex", "on");
+    await b.end(1);
+    await b.answer(3, rows("codex"));
+    expect(b.asked).toHaveLength(2);
+  });
+
   it("undoes a switch as any other change, without a plan", async () => {
     const b = await ready("cursor");
     b.set("cursor", "undo");
