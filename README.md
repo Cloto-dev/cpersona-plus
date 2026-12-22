@@ -35,6 +35,50 @@ A setup does not replace a newer CPersona, set up by a newer copy of the app,
 unless it is asked to move CPersona back: the newer version may have changed
 the store in a way the older one does not read.
 
+## How the app connects AI apps
+
+Connecting an AI app adds one MCP server entry, `cpersona`, to that app's own settings.
+The entry holds the launcher's absolute path and `CPERSONA_DB_PATH`, the store to open, and
+nothing else: no plugin and no hooks. Every entry names a store, because without one
+CPersona opens a file in whatever folder the AI app starts it in. The store is one that
+the AI apps on the computer already use, so that they share one memory; when they use
+none, it is the one the app's screens show, or a new `~/.cpersona/memory.db`.
+
+| AI app | How its settings are changed | The settings file |
+| --- | --- | --- |
+| Claude Code | `claude mcp add` and `remove`, for the user | `~/.claude.json` |
+| Codex | `codex mcp add` and `remove` | `~/.codex/config.toml`, or in `CODEX_HOME` |
+| Antigravity | `agy mcp add` and `remove` | `~/.gemini/config/mcp_config.json` |
+| Grok Build | `grok mcp add` and `remove`, for the user | `~/.grok/config.toml` |
+| Claude Desktop | the file itself | `~/Library/Application Support/Claude/claude_desktop_config.json` |
+| Cursor | the file itself | `~/.cursor/mcp.json` |
+
+An AI app that has a command for this is changed only through it. The command is looked
+for where it is usually installed and on the `PATH` of your login shell; when it is not
+found, nothing is changed and the row says so. A file the app edits itself keeps every
+other value as it is written and its permissions, and is replaced whole. The app gives up
+when another program changed the file meanwhile, and never writes a file it cannot read as
+JSON, comments in it included. After every change the settings are read again, and the
+screen shows what they hold.
+
+Disconnecting removes only entries that start this app's launcher, from the settings file
+in the table. An app that already starts a CPersona installed another way is not connected
+beside it: its row says so. Neither is one whose store is open with settings the entry does
+not carry (`EMBEDDING_MODE`, for one), as CPersona refuses the clients of a store whose
+settings differ. The app knows of those from the settings files above and from CPersona's
+running services, so it cannot tell when they are in another program's settings and its
+service does not run.
+
+Before every change the settings file is copied to `settings-copies` in the app's data
+folder, which only you can open. **A copy holds everything the file held, so it can hold
+other servers' tokens.** The last ten of each AI app are kept. They are for you to look
+into; the app never puts one back.
+
+This works on macOS only so far. On Windows and Linux the rows show what was found and
+connect nothing, until the settings' places there have been checked. Grok Build may also
+load the servers in Claude Code's and Cursor's settings, so it can use CPersona through
+them while its own row is not connected; the row says when that can be.
+
 ## In the menu bar
 
 The app stays in the menu bar (the tray on Windows and Linux) when its window is
@@ -104,9 +148,9 @@ Not decided yet:
 - CPersona checks PyPI for updates by default and suggests a `pip` or `uv pip`
   command for the environment it runs in. Running that inside the app's folder
   changes the installed version, and the app then reports the setup as damaged
-  and replaces it. Whether the launcher turns the check off is left to the
-  change that writes AI apps' settings: it is a setting of the store, which
-  every client of one store has to share.
+  and replaces it. The entries the app adds do not turn the check off: that is a
+  setting of the store, which every client of one store has to give alike, so an
+  app connected to CPersona in another way would then be refused.
 - Intel Macs: cryptography publishes no Intel Mac wheels after 48.0.1, which
   has published advisories fixed only in 49.0.0 and 50.0.0
   ([GHSA-jwv3-5hgf-82ww](https://github.com/advisories/GHSA-jwv3-5hgf-82ww),
