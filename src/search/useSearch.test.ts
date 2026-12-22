@@ -173,7 +173,7 @@ describe("useSearch", () => {
     await s.type("login");
     expect(s.at().screen).toBe("list");
     expect(s.asked()).toEqual(["memories:login"]);
-    expect(s.bar()?.count).toBe("検索できませんでした");
+    expect(s.bar()?.count).toBe("検索エラー");
     // Closed, and on a screen that shows no results, it is not needed.
     await s.cmdK();
     await s.move({ screen: "overview" });

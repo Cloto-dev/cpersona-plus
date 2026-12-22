@@ -20,7 +20,7 @@ export function SearchHead({
       <span>
         {ranking
           ? `「${query}」の想起の結果 ${ranking.rows.length}件`
-          : `「${query}」を検索中`}
+          : `「${query}」の想起の結果を検索中…`}
         {ranking &&
           notes(ranking).map((note) => (
             <small className="fsn" key={note}>

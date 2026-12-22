@@ -108,13 +108,15 @@ describe("barText", () => {
   });
 
   it("says a search runs until the answer to the query applied comes", () => {
-    expect(barText("list", "login", null, null)).toBe("検索中");
-    expect(barText("list", "login", memories("log", [1, 2]), 2)).toBe("検索中");
-    expect(barText("eps", "signin", failed, null)).toBe("検索中");
+    expect(barText("list", "login", null, null)).toBe("検索中…");
+    expect(barText("list", "login", memories("log", [1, 2]), 2)).toBe(
+      "検索中…",
+    );
+    expect(barText("eps", "signin", failed, null)).toBe("検索中…");
   });
 
   it("says that the search failed", () => {
-    expect(barText("list", "login", failed, null)).toBe("検索できませんでした");
+    expect(barText("list", "login", failed, null)).toBe("検索エラー");
   });
 
   it("says where the results go without a query", () => {
@@ -130,7 +132,7 @@ describe("barText", () => {
 
 describe("notes", () => {
   const WORDS =
-    "埋め込みモデルを使用せずに検索した結果が含まれます。表現が異なる内容は見つからないことがあります。";
+    "埋め込みモデルを使用せずに検索された結果が含まれています。意味が近く表現が異なる内容は見つからないことがあります。";
   const all = { searched: 3, readable: 3 };
 
   it("says nothing of a ranking that lacks nothing, or ranked nothing", () => {
@@ -147,7 +149,7 @@ describe("notes", () => {
   it("says how many agents were searched when some were left out", () => {
     const agents = { searched: 2, readable: 5 };
     expect(notes({ rows: [], vector: "used", agents })).toEqual([
-      "エージェント5件のうち2件を検索しました。",
+      "タイムアウトのため、エージェント5件のうち2件のみを検索しました。",
     ]);
     expect(notes({ rows: [], vector: "off", agents })).toHaveLength(2);
   });
@@ -268,7 +270,7 @@ describe("results", () => {
     const said = (ranked: number[], drawn: number[]) =>
       results("net", memories("login", ranked), new Set(drawn)).notes;
     const note = (n: number) => [
-      `グラフビューに表示されていない結果が${n}件あります。`,
+      `グラフビューには新しい記憶のみが表示されるため、検索結果のうち${n}件は表示されていません。`,
     ];
     expect(said([7, 8, 9], [8])).toEqual(note(2));
     expect(said([7, 8, 9], [1])).toEqual(note(3));

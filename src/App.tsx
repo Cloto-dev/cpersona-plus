@@ -174,7 +174,7 @@ export default function App() {
               className="srch"
               title={
                 search.refused
-                  ? "検索 (お使いのバージョンのCPersonaでは使用できません)"
+                  ? "実行中のCPersonaのバージョンはこの検索機能に未対応のため、検索できません。"
                   : "検索 (⌘K)"
               }
               aria-keyshortcuts="Meta+K Control+K"

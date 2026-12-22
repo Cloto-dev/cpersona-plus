@@ -64,8 +64,8 @@ export function barText(
 ): string {
   if (!query) return countText(dest, null);
   // An answer to an earlier query stays on show, and its count is not this query's.
-  if (answer?.ranked.query !== query) return "検索中";
-  if ("error" in answer.ranked) return "検索できませんでした";
+  if (answer?.ranked.query !== query) return "検索中…";
+  if ("error" in answer.ranked) return "検索エラー";
   return countText(dest, n);
 }
 
@@ -76,11 +76,11 @@ export function notes({ vector, agents }: Ranking<unknown>): string[] {
   const said: string[] = [];
   if (agents && agents.searched < agents.readable)
     said.push(
-      `エージェント${agents.readable}件のうち${agents.searched}件を検索しました。`,
+      `タイムアウトのため、エージェント${agents.readable}件のうち${agents.searched}件のみを検索しました。`,
     );
   if (vector && vector !== "used")
     said.push(
-      "埋め込みモデルを使用せずに検索した結果が含まれます。表現が異なる内容は見つからないことがあります。",
+      "埋め込みモデルを使用せずに検索された結果が含まれています。意味が近く表現が異なる内容は見つからないことがあります。",
     );
   return said;
 }
@@ -189,7 +189,9 @@ export function results(
   // large store, so the results that have no point are counted beside them.
   const undrawn = rows.filter((r) => !drawn.has(r.id)).length;
   if (undrawn)
-    said.unshift(`グラフビューに表示されていない結果が${undrawn}件あります。`);
+    said.unshift(
+      `グラフビューには新しい記憶のみが表示されるため、検索結果のうち${undrawn}件は表示されていません。`,
+    );
   return {
     query,
     n: hits.length,
