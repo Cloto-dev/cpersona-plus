@@ -429,7 +429,13 @@ mod unix {
         let d = Desk::new("cannot-run");
         fs::write(d.dir("usr/cpersona"), "").unwrap();
         fs::create_dir_all(d.dir("brew/cpersona")).unwrap();
-        let mut dirs = vec![PathBuf::from("."), PathBuf::from("")];
+        // One that can run, reached from the folder this test runs in.
+        program(&d.dir("other/cpersona"));
+        let up = std::env::current_dir().unwrap();
+        let up: PathBuf = up.iter().skip(1).map(|_| "..").collect();
+        let relative = up.join(d.dir("other").strip_prefix("/").unwrap());
+        assert!(relative.join("cpersona").is_file());
+        let mut dirs = vec![relative, PathBuf::from("")];
         dirs.extend(d.sys.path.borrow().clone().unwrap());
         *d.sys.path.borrow_mut() = Some(dirs);
         assert_eq!(d.look().finds, Finds::Nothing);

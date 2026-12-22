@@ -596,6 +596,28 @@ fn codex_waits_until_every_hook_is_approved() {
 }
 
 #[test]
+fn codex_has_no_plugin_while_its_copy_is_missing_or_of_other_files() {
+    let d = Desk::with_package("copy");
+    d.connect_all("codex").unwrap();
+    d.approve(0);
+    let manifest = read(&d.marketplace().join("cpersona/.codex-plugin/plugin.json"));
+    let part = |name: &str| manifest[name].as_str().unwrap().to_owned();
+    let copies = d.places.codex_dir().join("plugins/cache/cpersona-plus");
+    let copy = copies
+        .join("cpersona")
+        .join(part("version"))
+        .join(part("hooks"));
+    assert!(copy.is_file());
+    let other = copy.with_file_name("codex-0000000000000000.json");
+    fs::rename(&copy, &other).unwrap();
+    assert_eq!(d.row("codex").plugin, Some(Plugin::Absent));
+    fs::rename(&other, &copy).unwrap();
+    assert_eq!(d.row("codex").plugin, Some(Plugin::Installed));
+    fs::remove_dir_all(&copies).unwrap();
+    assert_eq!(d.row("codex").plugin, Some(Plugin::Absent));
+}
+
+#[test]
 fn hooks_that_start_another_launcher_are_no_plugin_and_connecting_writes_them_anew() {
     for id in WITH_PLUGIN {
         let mut d = Desk::with_package(&format!("moved-{id}"));
