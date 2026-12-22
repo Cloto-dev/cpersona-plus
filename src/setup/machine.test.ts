@@ -201,14 +201,15 @@ describe("a run", () => {
   });
 });
 
-const row = (id: AppRow["id"], more: Partial<AppRow> = {}): AppRow => ({
-  id,
-  present: true,
-  ours: false,
-  other: false,
-  unreadable: false,
-  ...more,
-});
+const row = (id: AppRow["id"], more: Partial<AppRow> = {}) =>
+  ({
+    id,
+    present: true,
+    ours: false,
+    other: false,
+    unreadable: false,
+    ...more,
+  }) as AppRow;
 const act = (state: Setup, ...events: SetupEvent[]) =>
   events.reduce(reduce, state);
 const next: SetupEvent = { type: "next", agreed: false };

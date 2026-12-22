@@ -296,14 +296,14 @@ describe("the other steps", () => {
   });
 
   it("say why an AI app cannot be connected", () => {
-    const app: AppRow = {
+    const app = {
       id: "code",
       present: true,
       ours: false,
       other: false,
       unreadable: false,
-    };
-    const notes = [
+    } as AppRow;
+    const rows = [
       app,
       { ...app, blocked: "not_set_up" },
       { ...app, present: false },
@@ -312,7 +312,8 @@ describe("the other steps", () => {
       { ...app, unreadable: true },
       { ...app, blocked: "store_settings" },
       { ...app, blocked: "something new" },
-    ].map(appNote);
+    ];
+    const notes = (rows as AppRow[]).map(appNote);
     expect(notes[1]).toBe(notes[0]);
     expect(new Set(notes).size).toBe(7);
     expect(notes[2]).toBe("このPCでは検出されませんでした。");

@@ -22,14 +22,15 @@ const otherVersion = (installed: string, newer: boolean): RuntimeAnswer => ({
   ...runtime("ready"),
   state: { state: "other_version", installed, newer },
 });
-const row = (id: AppRow["id"], more: Partial<AppRow> = {}): AppRow => ({
-  id,
-  present: true,
-  ours: false,
-  other: false,
-  unreadable: false,
-  ...more,
-});
+const row = (id: AppRow["id"], more: Partial<AppRow> = {}) =>
+  ({
+    id,
+    present: true,
+    ours: false,
+    other: false,
+    unreadable: false,
+    ...more,
+  }) as AppRow;
 const missing = (command: string) => () =>
   Promise.reject(`Command ${command} not found`);
 

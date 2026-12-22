@@ -1450,7 +1450,8 @@ mod tests {
                 true => rules(&path),
                 false => {
                     let text = fs::read_to_string(path).unwrap_or_default();
-                    text.matches(concat!("fn store_to_", "name(")).count()
+                    text.matches(concat!("store_to_", "name(running: &"))
+                        .count()
                 }
             };
             files.map(count).sum()
