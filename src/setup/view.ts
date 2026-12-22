@@ -10,6 +10,7 @@ import {
   connectable,
   currentRow,
   failed,
+  finished,
   type Problem,
   type RowId,
   type Run,
@@ -33,33 +34,40 @@ const modelName = (model?: string | null) =>
 /** Why something could not be done. */
 const REASONS: Record<string, string> = {
   installer_missing:
-    "このビルドには、Pythonのインストールに必要なuvが含まれていません。",
-  busy: "別の処理が実行中です。終了してから再試行してください。",
-  network: "ダウンロードできませんでした。ネットワーク接続を確認してください。",
-  hash_mismatch: "ダウンロードしたファイルのSHA-256が一致しませんでした。",
+    "このCPersona+にはPythonの導入に必要なuvが同梱されていません。",
+  busy: "別のセットアップが実行中のため開始できません。",
+  network: "ネットワークの問題によりダウンロードできませんでした。",
+  hash_mismatch:
+    "ダウンロードしたファイルのSHA-256が正しい値と一致しませんでした。",
   disk_full: "ディスクの空き容量が不足しています。",
-  permission: "ファイルへのアクセスが許可されていません。",
-  does_not_start: "インストールしたCPersonaを起動できませんでした。",
+  permission: "ファイルまたはフォルダーへのアクセスが許可されていません。",
+  does_not_start: "インストールしたCPersonaが起動しません。",
   newer_installed:
-    "CPersona+が対応するバージョンより新しいCPersonaがインストールされています。",
-  // An AI app's settings.
+    "CPersona+の対応バージョンより新しいCPersonaが導入済みです。",
+};
+
+/** Why an AI app could not be connected, or cannot be: the words of the screen that
+ *  connects the apps. */
+const APP_REASONS: Record<string, string> = {
   missing: "このPCでは検出されませんでした。",
-  unsupported: "このOSでは、設定の追加に対応していません。",
-  unreadable: "設定ファイルを読み取れませんでした。",
-  other_install: "ほかの方法で追加されたCPersonaの設定があります。",
-  store_settings: "ほかのAIアプリが、同じ記録先を異なる設定で使用しています。",
-  no_command: "設定の追加に使用するコマンドが見つかりませんでした。",
-  no_copy: "元の設定のバックアップを作成できませんでした。",
-  changed: "設定ファイルが同時に変更されたため、設定を追加しませんでした。",
-  failed: "設定を追加できませんでした。",
+  unsupported: "このOSでは接続機能に未対応です。",
+  unreadable: "設定ファイルを読み取れません。",
+  other_install: "CPersona+以外で導入されたCPersonaが設定済みです。",
+  store_settings:
+    "記録先がCPersona+と異なる設定で使用されているため、CPersonaが一方の接続を拒否します。",
+  no_command: "設定用コマンドが見つかりません。設定は変更されていません。",
+  no_copy:
+    "設定ファイルのバックアップを作成できませんでした。設定は変更されていません。",
+  failed: "設定を変更できませんでした。再試行すると成功する場合があります。",
 };
 
 export function problemText({ reason, app }: Problem): string {
-  const text = REASONS[reason] ?? "処理を完了できませんでした。";
-  return app ? `${nameOf(app)}: ${text}` : text;
+  if (app)
+    return `${nameOf(app)}: ${APP_REASONS[reason] ?? APP_REASONS.failed}`;
+  return REASONS[reason] ?? "処理が完了しませんでした。";
 }
 
-const UNAVAILABLE = "利用不可";
+const UNAVAILABLE = "非対応";
 
 /** What is said where the setup gets no model: the installed CPersona or this build
  *  cannot fetch it, or nothing would use it. The store it is about, new or not, is then
@@ -67,9 +75,9 @@ const UNAVAILABLE = "利用不可";
 export function noModel(store: Setup["store"]): string {
   const about =
     typeof store === "string" || store.search === "others"
-      ? "新しい記録先"
-      : "この記録先";
-  return `このバージョンのセットアップでは、埋め込みモデルは設定されません。${about}の記憶は、キーワード検索のみで検索されます。`;
+      ? "新規の記録先"
+      : "選択中の既存の記録先";
+  return `現在のCPersonaは初回セットアップで埋め込みモデルを用意できません。${about}の記憶はキーワード検索のみとなります。`;
 }
 
 /** What a row says that this build or the installed CPersona cannot do: its status, and
@@ -83,12 +91,12 @@ function absent(
     case "model":
       return [UNAVAILABLE, noModel(store)];
     case "apps":
-      return [UNAVAILABLE, "このバージョンではAIアプリを接続できません。"];
+      return [UNAVAILABLE, "このCPersona+にはAIアプリ接続機能がありません。"];
     case "service":
       return why === "no_app"
         ? [
             "未起動",
-            "AIアプリを接続すると、AIアプリが記憶を使用するときに自動で起動します。",
+            "接続したAIアプリが記憶を使用するときに、サービスが自動で起動します。",
           ]
         : // A service that starts at its next use is what the app calls paused.
           [
@@ -154,7 +162,7 @@ export function rowView(
   });
   switch (row.at) {
     case "wait":
-      return view(id === "model" && run.offer ? "確認待ち" : "待機中");
+      return view(id === "model" && run.offer ? "許可待ち" : "待機中");
     case "run": {
       const a = row.amount;
       if (!a) return view(RUNNING[id]);
@@ -187,9 +195,32 @@ const NOW: Record<RowId, string> = {
   cpersona: "CPersonaをインストールしています",
   model: "埋め込みモデルをダウンロードしています",
   check: "ダウンロードしたモデルを検証しています",
-  apps: "AIアプリを接続しています",
+  apps: "AIアプリの設定にCPersonaを追加しています",
   service: "サービスを起動しています",
 };
+
+/** The heading of the step that runs, and the line under it. */
+export function runHead(run: Run): { title: string; lead: string } {
+  const again =
+    "この画面を閉じても、次回CPersona+を開いたときに途中から再開できます。";
+  if (finished(run)) {
+    const { service } = run.rows;
+    const unconnected = service.at === "absent" && service.why === "no_app";
+    return {
+      title: "セットアップ完了",
+      lead: unconnected
+        ? "左メニューの「接続」画面でAIアプリを接続すると、CPersonaを使用できます。"
+        : "接続したAIアプリを再起動すると、CPersonaを使用できます。",
+    };
+  }
+  if (failed(run)) return { title: "セットアップ失敗", lead: again };
+  return {
+    title: "セットアップ中",
+    lead: run.offer
+      ? again
+      : "完了まで数分かかります。この画面を閉じてもセットアップは継続されます。",
+  };
+}
 
 /** The line under the table: what is done now, and how much of it. */
 export function statusLine(run: Run): {
@@ -200,8 +231,8 @@ export function statusLine(run: Run): {
   const quiet = (text: string) => ({ text, meta: "", violet: false });
   const id = currentRow(run);
   if (!id) return quiet("セットアップが完了しました");
-  if (failed(run)) return quiet("セットアップを中断しました");
-  if (run.offer) return quiet("ダウンロードの確認を待っています");
+  if (failed(run)) return quiet("セットアップに失敗しました");
+  if (run.offer) return quiet("埋め込みモデルのダウンロード許可を待っています");
   const row = run.rows[id];
   if (id === "check") return { text: NOW[id], meta: "SHA-256", violet: true };
   if (id === "apps" && run.app)
@@ -309,9 +340,9 @@ export function lastUsed(at: string | null): string {
 /** What an AI app's row says at its step. */
 export function appNote(app: AppRow): string {
   if (connectable(app)) return "MCPの設定を1行追加します。";
-  if (!app.present) return REASONS.missing;
+  if (!app.present) return APP_REASONS.missing;
   if (app.ours) return "MCPの設定を1行追加済みです。";
-  if (app.other) return REASONS.other_install;
-  if (app.unreadable) return REASONS.unreadable;
-  return REASONS[app.blocked ?? ""] ?? REASONS.failed;
+  if (app.other) return APP_REASONS.other_install;
+  if (app.unreadable) return APP_REASONS.unreadable;
+  return APP_REASONS[app.blocked ?? ""] ?? APP_REASONS.failed;
 }

@@ -9,7 +9,6 @@ import { Loader } from "./Loader";
 import {
   canGoBack,
   connectable,
-  due,
   finished,
   picked,
   type RowId,
@@ -26,6 +25,7 @@ import {
   offerText,
   rowsOf,
   rowView,
+  runHead,
   steps,
 } from "./view";
 import "./setup.css";
@@ -117,7 +117,7 @@ function Steps({ state }: { state: State }) {
             );
           })}
         </div>
-        <p className="foot">AIアプリとの接続は、あとから変更できます。</p>
+        <p className="foot">AIアプリの接続はセットアップ後も変更できます。</p>
       </div>
     </div>
   );
@@ -131,7 +131,7 @@ function StoreStep({ state: { store } }: { state: State }) {
       <p className="lead">記憶はこのPC内のファイルに保存されます。</p>
       {store === "asking" && <p className="small">確認しています…</p>}
       {store === "failed" && (
-        <p className="d w">記録先を確認できませんでした。</p>
+        <p className="d w">記録先の情報を読み込めませんでした。</p>
       )}
       {typeof store !== "string" && (
         <div className="opts">
@@ -154,12 +154,11 @@ function StoreStep({ state: { store } }: { state: State }) {
 }
 
 const WHAT_FOR =
-  "埋め込みモデルは、表現が異なっても記憶を検索できるようにするためのモデルです。";
+  "異なる表現でも意味の近い記憶を検索できるようにするモデルです。";
 const LEAD: Record<Exclude<ModelStep["state"], "absent">, string> = {
   asking: WHAT_FOR,
   later: WHAT_FOR,
-  ready:
-    "表現が異なっても記憶を検索できるようにする埋め込みモデルは、ダウンロード済みです。",
+  ready: `${WHAT_FOR}ダウンロードは完了しています。`,
   offer:
     "表現が異なっても記憶を検索できるよう、埋め込みモデルをダウンロードします。ダウンロード中もCPersona+を使用できます。",
 };
@@ -198,7 +197,7 @@ function EmbeddingStep(props: { model: ModelStep; store: State["store"] }) {
       {model.state === "asking" && <p className="small">確認しています…</p>}
       {model.state === "later" && (
         <p className="small">
-          CPersonaのインストール後に、このバージョンで埋め込みモデルをダウンロードできるかどうかを確認します。ダウンロードできる場合は、サイズとダウンロード元が表示されます。許可するまでダウンロードは開始されません。
+          CPersona未導入のため、ダウンロード可否は未確認です。CPersona導入後に確認し、可能な場合はサイズとダウンロード元を表示します。許可するまでダウンロードは開始されません。
         </p>
       )}
       {model.state === "offer" && model.said && (
@@ -228,7 +227,7 @@ function AppsStep({ state, send }: { state: State; send: Send }) {
         接続するAIアプリを選択します。選択したアプリにはCPersona用の設定が1行追加され、書き換え前に元の設定のバックアップが作成されます。
       </p>
       {apps === "failed" && (
-        <p className="d w">AIアプリの設定を確認できませんでした。</p>
+        <p className="d w">AIアプリの設定を読み込めませんでした。</p>
       )}
       {typeof apps !== "string" && (
         <div className="lst">
@@ -262,14 +261,11 @@ function AppsStep({ state, send }: { state: State; send: Send }) {
 
 function RunStep(props: { state: State; run: Run; send: Send }) {
   const { state, run, send } = props;
+  const { title, lead } = runHead(run);
   return (
     <>
-      <h2>セットアップ中</h2>
-      <p className="lead s">
-        {due(run) || finished(run)
-          ? "完了まで数分かかります。この画面を閉じてもセットアップは継続されます。"
-          : "この画面を閉じた場合は、次に開いたときに続きから再開できます。"}
-      </p>
+      <h2>{title}</h2>
+      <p className="lead s">{lead}</p>
       <div className="tasks">
         {rowsOf(run).map((id) => (
           <Task key={id} id={id} state={state} run={run} send={send} />

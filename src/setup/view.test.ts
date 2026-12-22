@@ -19,6 +19,7 @@ import {
   problemText,
   rowsOf,
   rowView,
+  runHead,
   statusLine,
   steps,
 } from "./view";
@@ -55,9 +56,9 @@ const knew = {
 /** What is said of a store that gets no model. */
 const SAID = {
   words:
-    "このバージョンのセットアップでは、埋め込みモデルは設定されません。この記録先の記憶は、キーワード検索のみで検索されます。",
+    "現在のCPersonaは初回セットアップで埋め込みモデルを用意できません。選択中の既存の記録先の記憶はキーワード検索のみとなります。",
   others:
-    "このバージョンのセットアップでは、埋め込みモデルは設定されません。新しい記録先の記憶は、キーワード検索のみで検索されます。",
+    "現在のCPersonaは初回セットアップで埋め込みモデルを用意できません。新規の記録先の記憶はキーワード検索のみとなります。",
 };
 const knows = (more: Partial<Setup>): Setup => ({
   ...initial(null),
@@ -139,7 +140,7 @@ describe("a row", () => {
             store: { ...store, exists, search },
           }),
         ).toMatchObject({
-          status: "利用不可",
+          status: "非対応",
           note: { text: SAID[search], warn: false },
         });
   });
@@ -158,7 +159,7 @@ describe("a row", () => {
       knew,
     );
     expect(alone).toMatchObject({ status: "未起動", ok: false });
-    expect(alone.note?.text).toMatch(/^AIアプリを接続すると/);
+    expect(alone.note?.text).toMatch(/^接続したAIアプリが/);
   });
 
   it("warns with the reason, and the AI app it is about", () => {
@@ -174,8 +175,12 @@ describe("a row", () => {
     expect(view.note?.text).toMatch(/^Codex: .+コマンド/);
     // A reason this build has no words for is still a failure.
     expect(problemText({ reason: "new", detail: "" })).toBe(
-      "処理を完了できませんでした。",
+      "処理が完了しませんでした。",
     );
+    // An app's settings can be busy too, which is not another setup.
+    const busy = { reason: "busy", detail: "" };
+    expect(problemText({ ...busy, app: "codex" })).toMatch(/^Codex: 設定を/);
+    expect(problemText(busy)).toContain("別のセットアップ");
   });
 });
 
@@ -203,10 +208,57 @@ describe("the line under the table", () => {
       row: "model",
       problem: { reason: "network", detail: "" },
     });
-    expect(statusLine(stopped).text).toBe("セットアップを中断しました");
+    expect(statusLine(stopped).text).toBe("セットアップに失敗しました");
     const waiting = play(at("model"), { type: "offer", offer: model });
-    expect(statusLine(waiting).text).toBe("ダウンロードの確認を待っています");
-    expect(rowView("model", waiting, knew).status).toBe("確認待ち");
+    expect(statusLine(waiting).text).toBe(
+      "埋め込みモデルのダウンロード許可を待っています",
+    );
+    expect(rowView("model", waiting, knew).status).toBe("許可待ち");
+  });
+});
+
+describe("the heading of the step that runs", () => {
+  it("says that the setup goes on only while it does", () => {
+    expect(runHead(at("model"))).toEqual({
+      title: "セットアップ中",
+      lead: expect.stringContaining("継続されます"),
+    });
+    const waiting = play(at("model"), { type: "offer", offer: model });
+    expect(runHead(waiting)).toEqual({
+      title: "セットアップ中",
+      lead: expect.stringContaining("途中から再開できます"),
+    });
+    const problem = { reason: "network", detail: "" };
+    const stopped = play(at("model"), {
+      type: "failed",
+      job: "model",
+      row: "model",
+      problem,
+    });
+    expect(runHead(stopped)).toEqual({
+      title: "セットアップ失敗",
+      lead: expect.stringContaining("途中から再開できます"),
+    });
+  });
+
+  it("says at the end what is left to do", () => {
+    const done = play(at("service"), { type: "done", job: "service" });
+    expect(runHead(done)).toEqual({
+      title: "セットアップ完了",
+      lead: expect.stringContaining("再起動すると"),
+    });
+    const alone = play(at("service"), {
+      type: "absent",
+      job: "service",
+      why: "no_app",
+    });
+    expect(runHead(alone)).toEqual({
+      title: "セットアップ完了",
+      lead: expect.stringContaining("「接続」画面"),
+    });
+    // One that starts at its next use has an app to start it.
+    const later = play(at("service"), { type: "absent", job: "service" });
+    expect(runHead(later).lead).toContain("再起動すると");
   });
 });
 
@@ -253,7 +305,7 @@ describe("the step for the model", () => {
       expect(modelStep(state)).toEqual({ state: "absent" });
       expect(steps(state).map((s) => s.sub)).toEqual([
         "既存の記録先を使用",
-        "利用不可",
+        "非対応",
         "AIアプリを選択",
         "Python・本体",
       ]);
