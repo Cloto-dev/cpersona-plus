@@ -1,22 +1,31 @@
-// The process screen: the stores whose CPersona service runs and the stores an AI
-// app's MCP settings have CPersona open, each with its service's state, as the
-// design prototype lays them out. A store that is only in CPersona's list of stores,
-// such as a test store no AI app uses, is not listed. It reads; starting, stopping
-// and pausing a service, the embedding server's state and the log are not there
-// yet, so their buttons show and do nothing.
+// The process screen: the stores whose CPersona service runs, the stores an AI app's
+// MCP settings have CPersona open and the ones kept stopped, each with its service's
+// state and the buttons that stop and start it, as the design prototype lays them out;
+// and, in a box of its own, the embedding server, which is one for all of them. A store
+// that is only in CPersona's list of stores, such as a test store no AI app uses, is not
+// listed. The log is not there yet, so its buttons show and do nothing.
 import { invoke } from "@tauri-apps/api/core";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { inApp } from "../platform";
 import {
+  type Act,
+  type Control,
   chosen,
+  failure,
   ordered,
   type ProcessState,
+  pressed,
   type Stores,
   SWORD,
+  serviceControls,
   serviceDescription,
   serviceState,
   shortPath,
+  type Verb,
+  type Verbs,
+  WORD,
 } from "./data";
+import { looks } from "./looks";
 import "./process.css";
 
 /** How often the states are looked at again while the screen is open. Asking is
@@ -29,39 +38,66 @@ type Shown =
   // Outside the desktop app there is no list of services to read.
   | { state: "none" };
 
+/** The embedding server among the services whose buttons were pressed; a store's is its
+ *  path. */
+const EMBEDDING = "";
+
 export function Processes() {
   const [shown, setShown] = useState<Shown>(
     inApp ? { state: "loading" } : { state: "none" },
   );
   const [picked, setPicked] = useState<string | null>(null);
 
+  // Neither until CPersona has answered which it has, and with none set up.
+  const [verbs, setVerbs] = useState<Verbs>({ hold: false, start: false });
+  const [pressedFor, setPressedFor] = useState<Record<string, Verb>>({});
+  const looking = useRef<ReturnType<typeof looks> | null>(null);
+
   useEffect(() => {
     if (!inApp) return;
-    let timer: ReturnType<typeof setTimeout> | undefined;
     let live = true;
-    const look = () => {
+    const look = () =>
       invoke<Stores>("services")
         .then(
           (data): Shown => ({ state: "ready", data }),
           (): Shown => ({ state: "none" }),
         )
         .then((next) => {
-          if (!live) return;
-          setShown(next);
-          // The next look waits for this one, so two never overlap.
-          timer = setTimeout(look, REFRESH_MS);
+          if (live) setShown(next);
         });
-    };
-    look();
+    looking.current = looks(look, REFRESH_MS);
+    invoke<Verbs>("service_verbs").then(
+      (has) => live && setVerbs(has),
+      () => {},
+    );
     return () => {
       live = false;
-      clearTimeout(timer);
+      looking.current?.stop();
     };
   }, []);
 
-  const stores = shown.state === "ready" ? ordered(shown.data.stores) : [];
+  // The command ends when the service is in the state asked for or could not be brought
+  // there. Which of the two is in the next look, and until then the button stays pressed.
+  const act = async (target: string, verb: Verb) => {
+    setPressedFor((before) => ({ ...before, [target]: verb }));
+    await (target === EMBEDDING
+      ? invoke("embedding_pause")
+      : invoke("service_act", { verb, store: target })
+    ).catch(() => {});
+    await looking.current?.now();
+    setPressedFor(({ [target]: _, ...others }) => others);
+  };
+
+  const stores =
+    shown.state === "ready"
+      ? ordered(shown.data.stores).map((s) => pressed(s, pressedFor[s.path]))
+      : [];
   const home = shown.state === "ready" ? shown.data.home : "";
   const current = chosen(stores, picked);
+  const embedding =
+    shown.state === "ready"
+      ? pressed(shown.data.embedding, pressedFor[EMBEDDING])
+      : null;
 
   return (
     <>
@@ -106,20 +142,51 @@ export function Processes() {
             <Row
               name="CPersonaサービス"
               description={serviceDescription(current)}
+              act={current.act}
               state={serviceState(current)}
-              actions={serviceActions(
-                serviceState(current),
-                stores.indexOf(current),
-              )}
-            />
-            {/* The embedding server's state is not known to the app yet. */}
-            <Row
-              name="埋め込みサーバー"
-              description={null}
-              state={null}
-              actions={[logButton("emb")]}
+              words={SWORD}
+              actions={[
+                ...serviceControls(current, verbs).map((c) =>
+                  controlButton(
+                    c,
+                    `b-svc-${c.to}-${stores.indexOf(current)}`,
+                    () => act(current.path, c.verb),
+                  ),
+                ),
+                logButton("svc"),
+              ]}
             />
           </div>
+          {embedding && (
+            <div>
+              <h2 className="shd">共有</h2>
+              <div className="box">
+                <Row
+                  name="埋め込みサーバー"
+                  description={serviceDescription(embedding)}
+                  act={embedding.act}
+                  state={embedding.running ? "running" : "stopped"}
+                  words={WORD}
+                  actions={[
+                    // Not the prototype's restart: the app only stops it, and the
+                    // next client that needs embeddings starts it again.
+                    embedding.running &&
+                      controlButton(
+                        {
+                          verb: "pause",
+                          label: "一時停止",
+                          to: "stopped",
+                          disabled: embedding.act?.stage === "doing",
+                        },
+                        "b-emb",
+                        () => act(EMBEDDING, "pause"),
+                      ),
+                    logButton("emb"),
+                  ]}
+                />
+              </div>
+            </div>
+          )}
           <div className="ex">
             <b>一時停止</b>
             <span>
@@ -142,60 +209,52 @@ export function Processes() {
   );
 }
 
-// A row of the box. The mark and the word are the service's (SWORD); a row whose
-// state is not known shows neither.
+// A row of a box. The mark and the word are the service's or the server's: the two name
+// their states differently (`words`). An act that failed is said in a line of its own.
 function Row(props: {
   name: string;
   description: string | null;
-  state: ProcessState | null;
+  act: Act | null;
+  state: ProcessState;
+  words: Record<ProcessState, string>;
   actions: React.ReactNode[];
 }) {
+  const failed = failure(props.act);
   return (
     <div className="row pr">
       <div className="f1">
         <div className="t">{props.name}</div>
         {props.description && <div className="d">{props.description}</div>}
+        {failed && (
+          <div className="d w" role="alert">
+            {failed}
+          </div>
+        )}
       </div>
       <div className="ps">
-        {props.state && (
-          <>
-            <span className={`mk ${props.state} svc`} />
-            <span>{SWORD[props.state]}</span>
-          </>
-        )}
+        <span
+          className={`mk ${props.state}${props.words === SWORD ? " svc" : ""}`}
+        />
+        <span>{props.words[props.state]}</span>
       </div>
       <div className="acts w236">{props.actions}</div>
     </div>
   );
 }
 
-// The prototype's buttons for a service that runs and for one that starts again
-// when an AI app uses memory: every listed store whose service does not run is one
-// an AI app's settings name (the app tells no other state yet). They do nothing
-// yet.
-function serviceActions(state: ProcessState, index: number): React.ReactNode[] {
-  const button = (label: string, to: ProcessState, primary = false) => (
+function controlButton(control: Control, id: string, onClick: () => void) {
+  return (
     <button
       type="button"
-      className={primary ? "btn p" : "btn"}
-      id={`b-svc-${to}-${index}`}
-      key={to}
-      disabled
+      className={control.primary ? "btn p" : "btn"}
+      id={id}
+      key={control.to}
+      disabled={control.disabled}
+      onClick={onClick}
     >
-      {label}
+      {control.label}
     </button>
   );
-  if (state === "running")
-    return [
-      button("一時停止", "stopped"),
-      button("停止", "paused"),
-      logButton("svc"),
-    ];
-  return [
-    button("起動", "running", true),
-    button("停止", "paused"),
-    logButton("svc"),
-  ];
 }
 
 function logButton(of: "svc" | "emb") {
