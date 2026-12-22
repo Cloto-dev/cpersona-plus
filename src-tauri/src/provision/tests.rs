@@ -381,8 +381,14 @@ fn the_wheel_reader_tells_a_wheel_for_another_computer_or_python() {
     ));
 }
 
+/// `text` with `from` replaced, which must be in it.
+fn replaced(text: &str, from: &str, to: &str) -> String {
+    assert!(text.contains(from), "{from:?} is not in the text");
+    text.replace(from, to)
+}
+
 #[test]
-fn the_shipped_files_name_exact_versions_and_a_change_to_either_is_another_version() {
+fn the_shipped_files_name_exact_versions_and_a_change_to_what_they_say_is_another_version() {
     let wanted = Wanted::shipped();
     assert!(wanted.cpersona.starts_with(char::is_numeric), "{wanted:?}");
     assert!(wanted.python.starts_with("3.13."), "{wanted:?}");
@@ -390,8 +396,32 @@ fn the_shipped_files_name_exact_versions_and_a_change_to_either_is_another_versi
     let relocked = Wanted::parse(PYPROJECT, &format!("{LOCK}\n")).unwrap();
     assert_eq!(relocked.cpersona, wanted.cpersona);
     assert_ne!(relocked.fingerprint, wanted.fingerprint);
-    let moved = PYPROJECT.replace(&format!("cpersona=={}", wanted.cpersona), "cpersona==9.9.9");
-    assert_eq!(Wanted::parse(&moved, LOCK).unwrap().cpersona, "9.9.9");
+    let moved = replaced(
+        PYPROJECT,
+        &format!("cpersona=={}", wanted.cpersona),
+        "cpersona==9.9.9",
+    );
+    let moved = Wanted::parse(&moved, LOCK).unwrap();
+    assert_eq!(moved.cpersona, "9.9.9");
+    assert_ne!(moved.fingerprint, wanted.fingerprint);
+    // A setting uv reads changes it too.
+    let constrained = replaced(PYPROJECT, "\"cryptography<49", "\"cryptography<48");
+    assert_ne!(
+        Wanted::parse(&constrained, LOCK).unwrap().fingerprint,
+        wanted.fingerprint
+    );
+    // Comments and spacing are not what is installed.
+    let reworded = replaced(
+        PYPROJECT,
+        "# The CPersona version",
+        "# Which CPersona version",
+    );
+    let reworded = replaced(&reworded, "\n[project]\n", "\n\n[project]  # the project\n");
+    let reworded = replaced(&reworded, "package = false", "package   =   false");
+    assert_eq!(
+        Wanted::parse(&reworded, LOCK).unwrap().fingerprint,
+        wanted.fingerprint
+    );
 }
 
 #[test]

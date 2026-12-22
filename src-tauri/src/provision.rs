@@ -84,9 +84,10 @@ impl Os {
 pub struct Wanted {
     pub cpersona: String,
     pub python: String,
-    /// SHA-256 of the shipped `pyproject.toml` and `uv.lock` together. A release
-    /// made from other files is another version, even with the same CPersona
-    /// (a dependency's fix changes only the lock).
+    /// SHA-256 of what the shipped `pyproject.toml` says (its parsed contents, so
+    /// a comment is not part of it) and of `uv.lock`. A release made from other
+    /// files is another version, even with the same CPersona (a dependency's fix
+    /// changes only the lock).
     pub fingerprint: String,
 }
 
@@ -119,10 +120,14 @@ impl Wanted {
             .and_then(toml::Value::as_str)
             .and_then(|r| r.trim().strip_prefix("=="))
             .ok_or("pyproject.toml does not pin Python with ==")?;
+        // Written out again from what was read, so comments and spacing drop out:
+        // changing them must not make every user's setup download everything again.
+        let said = toml::to_string(&table)
+            .map_err(|e| format!("pyproject.toml cannot be written out again: {e}"))?;
         Ok(Wanted {
             cpersona: cpersona.trim().to_string(),
             python: python.trim().to_string(),
-            fingerprint: fingerprint(pyproject, lock),
+            fingerprint: fingerprint(&said, lock),
         })
     }
 }
