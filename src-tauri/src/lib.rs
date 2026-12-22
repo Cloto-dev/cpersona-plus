@@ -1,5 +1,6 @@
 mod connections;
 mod embedding;
+mod instructions;
 mod processes;
 mod provision;
 mod service;
@@ -101,7 +102,8 @@ pub fn run() {
             processes::services,
             provision::provision_state,
             provision::provision_run,
-            tool_surface::tool_surface_choose
+            tool_surface::tool_surface_choose,
+            tool_surface::tool_surface_instructions
         ])
         .build(tauri::generate_context!())
         .expect("error while running tauri application")
