@@ -107,7 +107,10 @@ pub fn run() {
             connections::write::disconnect_app,
             processes::services,
             provision::provision_state,
-            provision::provision_run
+            provision::provision_run,
+            provision::terminal::terminal_command,
+            provision::terminal::terminal_command_add,
+            provision::terminal::terminal_command_remove
         ])
         .build(tauri::generate_context!())
         .expect("error while running tauri application")

@@ -528,6 +528,8 @@ dependencies = [
  "tauri-plugin-opener",
  "tauri-plugin-single-instance",
  "toml",
+ "windows-sys 0.61.2",
+ "winreg",
  "zbus",
 ]
 

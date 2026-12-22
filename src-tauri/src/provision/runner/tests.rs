@@ -300,7 +300,7 @@ fn venv_python(release: &Path) -> Option<String> {
 /// and a test that runs the next setup at once would find it busy.
 static PROGRAMS: std::sync::RwLock<()> = std::sync::RwLock::new(());
 
-fn starts_programs() -> std::sync::RwLockWriteGuard<'static, ()> {
+pub(crate) fn starts_programs() -> std::sync::RwLockWriteGuard<'static, ()> {
     PROGRAMS.write().unwrap_or_else(|e| e.into_inner())
 }
 

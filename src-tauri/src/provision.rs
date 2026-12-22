@@ -10,7 +10,7 @@
 //! Under the app's local data folder:
 //!
 //! - `bin/cpersona` (`cpersona.exe` on Windows): the launcher, the one file meant
-//!   to stay in `bin`.
+//!   to stay in `bin`. [`terminal`] puts it on the user's `PATH` when they ask.
 //! - `runtime/setup.lock`: held while a setup runs, in this process or another.
 //! - `runtime/cache/`: uv's downloads, removed once a setup succeeds.
 //! - `runtime/checks/`: a home folder for each start check, removed when the
@@ -40,6 +40,7 @@
 //! the reading of uv's output. [`runner`] runs them.
 
 mod runner;
+pub mod terminal;
 
 use std::ffi::{OsStr, OsString};
 use std::fs;
@@ -1203,6 +1204,9 @@ pub async fn provision_run(
     .await
     .unwrap_or_else(|e| Err(Failure::new(Stage::Python, Reason::Other, e.to_string())))
 }
+
+#[cfg(test)]
+pub(crate) use runner::tests::starts_programs;
 
 #[cfg(test)]
 mod tests;

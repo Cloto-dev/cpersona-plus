@@ -30,6 +30,7 @@ use tauri::Manager;
 
 use super::*;
 use crate::processes::{self, Noted, same_file};
+use crate::provision::terminal::{SYSTEM_PATH, shell_path, user_env};
 use crate::provision::{self, Call, Env, Host, System};
 use crate::service::Record;
 
@@ -40,8 +41,6 @@ const NAME: &str = "cpersona";
 const COPIES: usize = 10;
 /// How long an app's command may take. It only edits a file.
 const COMMAND_LIMIT: Duration = Duration::from_secs(60);
-/// How long the user's shell may take to start.
-const SHELL_LIMIT: Duration = Duration::from_secs(10);
 
 /// Why connecting is not offered, or why a change did not happen.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
@@ -348,48 +347,24 @@ impl Connector<'_> {
     /// nothing else of this app's. A setting of an AI app's own would point its command
     /// at another settings file than the one read here.
     fn env_for_programs(&self, path: &OsStr) -> Vec<(OsString, OsString)> {
-        const KEPT: [&str; 7] = [
-            "USER", "LOGNAME", "SHELL", "LANG", "LC_ALL", "LC_CTYPE", "TMPDIR",
-        ];
-        let kept = self.env.iter().filter(|(n, _)| KEPT.iter().any(|k| n == k));
-        kept.cloned()
-            .chain([
-                ("HOME".into(), self.places.home.clone().into()),
-                ("PATH".into(), path.to_owned()),
-            ])
-            .collect()
+        user_env(self.env, &self.places.home, path)
     }
 
     /// Where programs are looked for: the folders the user's login shell sets, then the
     /// shared ones. An app started from the Finder has only the system's own, and an AI
     /// app's command can be a script that needs another program (Node.js, for one).
     fn search_path(&self) -> OsString {
-        const MARK: &str = "cpersona-plus-path=";
-        const SYSTEM: &str = "/usr/bin:/bin:/usr/sbin:/sbin";
-        let said = self.shell.and_then(|shell| {
-            let ask = format!("/usr/bin/printenv PATH | /usr/bin/sed 's/^/{MARK}/'");
-            let call = Call {
-                program: shell.to_path_buf(),
-                // Interactive too: many set PATH in a file only such a shell reads.
-                args: ["-l", "-i", "-c", &ask].map(OsString::from).to_vec(),
-                env: self.env_for_programs(SYSTEM.as_ref()),
-                limit: Some(SHELL_LIMIT),
-            };
-            let out = self.sys.run(&call, &mut |_| {}, &mut || {}).ok()?;
-            // The user's shell files can print lines of their own.
-            let out = String::from_utf8(out.stdout).ok()?;
-            out.lines()
-                .rev()
-                .find_map(|line| line.strip_prefix(MARK))
-                .map(str::to_owned)
-        });
+        let env = self.env_for_programs(SYSTEM_PATH.as_ref());
+        let said = self
+            .shell
+            .and_then(|shell| shell_path(self.sys, shell, env));
         let dirs: Vec<PathBuf> = std::env::split_paths(said.as_deref().unwrap_or_default())
             .chain(self.places.bin_dirs.iter().cloned())
-            .chain(std::env::split_paths(SYSTEM))
+            .chain(std::env::split_paths(SYSTEM_PATH))
             // Any other is a place relative to the folder this app runs in.
             .filter(|dir| dir.is_absolute())
             .collect();
-        std::env::join_paths(dirs).unwrap_or_else(|_| SYSTEM.into())
+        std::env::join_paths(dirs).unwrap_or_else(|_| SYSTEM_PATH.into())
     }
 
     /// Keeps a copy of the app's settings file, for a person to look into: it is never

@@ -746,4 +746,4 @@ fn finished(stage: Stage, out: io::Result<Output>) -> Result<(), Failure> {
 }
 
 #[cfg(test)]
-mod tests;
+pub(super) mod tests;
