@@ -698,9 +698,10 @@ fn stores_in_use(places: &Places) -> Vec<Used> {
 ///
 /// It is a store in use, so that the AI apps share one memory: one they open (`used`),
 /// which is the one whose service runs (`running`, the one this app's screens show first),
-/// else the last used of them; or, when they open none, the one the screens show. An app's settings can still name a store that is long gone, so one whose
-/// file is not there comes after these, unless CPersona+'s own entry names it: that one is
-/// only waiting for its first use.
+/// else the last used of them; or, when they open none, the one the screens show. An app's
+/// settings can still name a store that is long gone, so one whose file is not there comes
+/// after these, unless CPersona+'s own entry names it: that one is only waiting for its
+/// first use.
 ///
 /// When none is in use, it is the last one CPersona noted, which a user who removed every
 /// connection had, but only if it is known to have been used with nothing but its path. A
