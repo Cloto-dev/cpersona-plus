@@ -391,6 +391,10 @@ fn replaced(text: &str, from: &str, to: &str) -> String {
 fn the_shipped_files_name_exact_versions_and_a_change_to_what_they_say_is_another_version() {
     let wanted = Wanted::shipped();
     assert!(wanted.cpersona.starts_with(char::is_numeric), "{wanted:?}");
+    assert!(
+        Version::parse(&wanted.cpersona).is_some(),
+        "the version can be compared: {wanted:?}"
+    );
     assert!(wanted.python.starts_with("3.13."), "{wanted:?}");
     assert_eq!(wanted.fingerprint.len(), 64);
     let relocked = Wanted::parse(PYPROJECT, &format!("{LOCK}\n")).unwrap();
@@ -422,6 +426,37 @@ fn the_shipped_files_name_exact_versions_and_a_change_to_what_they_say_is_anothe
         Wanted::parse(&reworded, LOCK).unwrap().fingerprint,
         wanted.fingerprint
     );
+}
+
+#[test]
+fn versions_are_ordered_as_pep_440_orders_them() {
+    let ascending = [
+        "2.7.0.dev1",
+        "2.7.0a1",
+        "2.7.0a2.dev1",
+        "2.7.0a2",
+        "2.7.0b1",
+        "2.7.0b2",
+        "2.7.0rc1",
+        "2.7.0",
+        "2.7.0.post1",
+        "2.7.1",
+        "2.9.0",
+        "2.10.0",
+        "10.0.0",
+    ];
+    for (i, a) in ascending.iter().enumerate() {
+        for (j, b) in ascending.iter().enumerate() {
+            assert_eq!(newer(a, b), i > j, "{a} against {b}");
+        }
+    }
+    assert!(!newer("2.7", "2.7.0") && !newer("2.7.0", "2.7"));
+    // A version that cannot be read is not known to be older.
+    for unread in ["1!2.0", "2.7.0+local", "2.7.0-beta", "2.7.0a", "2.7.", "v2"] {
+        assert!(Version::parse(unread).is_none(), "{unread}");
+        assert!(newer(unread, "2.7.0"), "{unread}");
+    }
+    assert!(!newer("2.7.0+local", "2.7.0+local"));
 }
 
 #[test]
@@ -939,6 +974,19 @@ fn the_answers_the_screens_get_are_tagged_by_name() {
     assert_eq!(
         serde_json::to_value(State::NotSetUp).unwrap(),
         serde_json::json!({"state": "not_set_up"})
+    );
+    assert_eq!(
+        serde_json::to_value(State::OtherVersion {
+            installed: "2.8.0".into(),
+            wanted: "2.7.0b1".into(),
+            newer: true
+        })
+        .unwrap(),
+        serde_json::json!({"state": "other_version", "installed": "2.8.0", "wanted": "2.7.0b1", "newer": true})
+    );
+    assert_eq!(
+        serde_json::to_value(Reason::NewerInstalled).unwrap(),
+        serde_json::json!("newer_installed")
     );
     let failure =
         serde_json::to_value(Failure::new(Stage::Packages, Reason::HashMismatch, "x")).unwrap();

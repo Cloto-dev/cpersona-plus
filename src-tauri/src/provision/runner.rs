@@ -319,6 +319,7 @@ impl Setup<'_> {
         }
         if ready.fingerprint != self.wanted.fingerprint {
             return State::OtherVersion {
+                newer: newer(&ready.cpersona, &self.wanted.cpersona),
                 installed: ready.cpersona,
                 wanted: self.wanted.cpersona.clone(),
             };
@@ -331,7 +332,13 @@ impl Setup<'_> {
 
     /// Installs what the app names, or repairs or replaces what is there, and
     /// leaves the launcher starting it. Reports each stage's progress to `report`.
-    pub fn run(&self, report: &mut dyn FnMut(&Progress)) -> Result<State, Failure> {
+    /// When the launcher starts a newer CPersona, it changes nothing unless
+    /// `move_back` is true.
+    pub fn run(
+        &self,
+        move_back: bool,
+        report: &mut dyn FnMut(&Progress),
+    ) -> Result<State, Failure> {
         if !self.uv.is_file() {
             return Err(Failure::new(
                 Stage::Python,
@@ -366,6 +373,20 @@ impl Setup<'_> {
             }
         }
         let before = self.active();
+        if let Active::Release { release, .. } = &before
+            && let Some(ready) = release.ready()
+            && newer(&ready.cpersona, &self.wanted.cpersona)
+            && !move_back
+        {
+            return Err(Failure::new(
+                Stage::Python,
+                Reason::NewerInstalled,
+                format!(
+                    "the launcher starts CPersona {}, newer than this app's {}",
+                    ready.cpersona, self.wanted.cpersona
+                ),
+            ));
+        }
         let release = match self.reusable(&before) {
             Some(release) => release,
             None => self.build(report)?,

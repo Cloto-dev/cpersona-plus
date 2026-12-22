@@ -27,6 +27,11 @@
 //!   kept, as an AI app left open may still run the one before, and so is any
 //!   release a running program was started from.
 //!
+//! A setup does not replace a newer CPersona than the one this app names (another
+//! copy of the app, newer, set it up) unless it is asked to move CPersona back:
+//! the newer version may already have changed the store in a way the older one
+//! does not read.
+//!
 //! This file holds what can be decided without running anything: the wanted
 //! versions, the folder layout, each uv call as data, the launcher's contents and
 //! the reading of uv's output. [`runner`] runs them.
@@ -143,6 +148,108 @@ fn fingerprint(pyproject: &str, lock: &str) -> String {
         hash.update(part.as_bytes());
     }
     hex(&hash.finalize())
+}
+
+/// A CPersona version, ordered as PEP 440 orders it, for the forms CPersona's
+/// versions take: release numbers, then an optional pre-release (`aN`, `bN`,
+/// `rcN`), post-release (`.postN`) and development release (`.devN`). Other forms
+/// (an epoch, a local part, spellings PyPI writes in another way) are not read.
+#[derive(Debug, PartialEq, Eq, PartialOrd, Ord)]
+struct Version {
+    /// Without trailing zeros, as `2.7` and `2.7.0` are the same version.
+    release: Vec<u64>,
+    pre: Pre,
+    /// None sorts first: a post-release comes after its release.
+    post: Option<u64>,
+    dev: Dev,
+}
+
+/// The pre-release part, in PEP 440's order.
+#[derive(Debug, PartialEq, Eq, PartialOrd, Ord)]
+enum Pre {
+    /// A development release of a final release (`2.7.0.dev1`), which comes before
+    /// its pre-releases.
+    DevOfFinal,
+    /// `a` = 0, `b` = 1, `rc` = 2, then the number.
+    Tagged(u8, u64),
+    Absent,
+}
+
+/// The development part: a development release comes before what it leads to.
+#[derive(Debug, PartialEq, Eq, PartialOrd, Ord)]
+enum Dev {
+    Tagged(u64),
+    Absent,
+}
+
+/// The digits at the start of `text`, and what follows them.
+fn leading_number(text: &str) -> Option<(u64, &str)> {
+    let end = text
+        .find(|c: char| !c.is_ascii_digit())
+        .unwrap_or(text.len());
+    if end == 0 {
+        return None;
+    }
+    Some((text[..end].parse().ok()?, &text[end..]))
+}
+
+/// The number after `tag` at the start of `rest`, moving `rest` past both; None
+/// when `rest` does not start with `tag`, Err when no number follows it.
+fn tagged(rest: &mut &str, tag: &str) -> Result<Option<u64>, ()> {
+    let Some(after) = rest.strip_prefix(tag) else {
+        return Ok(None);
+    };
+    let (n, tail) = leading_number(after).ok_or(())?;
+    *rest = tail;
+    Ok(Some(n))
+}
+
+impl Version {
+    fn parse(text: &str) -> Option<Version> {
+        let (first, mut rest) = leading_number(text)?;
+        let mut release = vec![first];
+        while let Some((n, tail)) = rest.strip_prefix('.').and_then(leading_number) {
+            release.push(n);
+            rest = tail;
+        }
+        while release.len() > 1 && release.last() == Some(&0) {
+            release.pop();
+        }
+        let mut pre = None;
+        for (tag, phase) in [("a", 0), ("b", 1), ("rc", 2)] {
+            if let Some(n) = tagged(&mut rest, tag).ok()? {
+                pre = Some((phase, n));
+                break;
+            }
+        }
+        let post = tagged(&mut rest, ".post").ok()?;
+        let dev = tagged(&mut rest, ".dev").ok()?;
+        if !rest.is_empty() {
+            return None;
+        }
+        let pre = match (pre, post, dev) {
+            (Some((phase, n)), _, _) => Pre::Tagged(phase, n),
+            (None, None, Some(_)) => Pre::DevOfFinal,
+            (None, _, _) => Pre::Absent,
+        };
+        Some(Version {
+            release,
+            pre,
+            post,
+            dev: dev.map_or(Dev::Absent, Dev::Tagged),
+        })
+    }
+}
+
+/// Whether CPersona `installed` is newer than `wanted`. A version that cannot be
+/// read counts as newer unless it is the same text: whether a setup would move
+/// CPersona back is then not known, and moving back is the change a store may not
+/// survive.
+fn newer(installed: &str, wanted: &str) -> bool {
+    match (Version::parse(installed), Version::parse(wanted)) {
+        (Some(installed), Some(wanted)) => installed > wanted,
+        _ => installed != wanted,
+    }
 }
 
 /// Where everything lives, under one folder of the app's own.
@@ -776,6 +883,9 @@ pub enum Reason {
     Permission,
     /// Everything installed, but CPersona or its launcher does not start.
     DoesNotStart,
+    /// The launcher starts a newer CPersona than this app installs, and the setup
+    /// was not asked to move CPersona back.
+    NewerInstalled,
     Other,
 }
 
@@ -886,9 +996,14 @@ pub enum State {
     /// start.
     Damaged { reason: Damage },
     /// It works, but it is not what this app installs: another CPersona version,
-    /// or the same one with another lock. A setup would replace it, which moves
-    /// CPersona back when this app is the older one.
-    OtherVersion { installed: String, wanted: String },
+    /// or the same one with another lock. `newer` is true when the installed
+    /// CPersona is newer than this app's, or its version cannot be compared; a
+    /// setup then replaces it only when asked to move CPersona back.
+    OtherVersion {
+        installed: String,
+        wanted: String,
+        newer: bool,
+    },
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
@@ -957,8 +1072,12 @@ pub async fn provision_state(app: tauri::AppHandle) -> Result<StateAnswer, Strin
 
 /// Installs what this app names, or repairs or replaces what is there, and
 /// reports each stage on [`PROGRESS_EVENT`]. Safe to call again after any failure.
+/// It replaces a newer CPersona with this app's only when `move_back` is true.
 #[tauri::command]
-pub async fn provision_run(app: tauri::AppHandle) -> Result<State, Failure> {
+pub async fn provision_run(
+    app: tauri::AppHandle,
+    move_back: Option<bool>,
+) -> Result<State, Failure> {
     tauri::async_runtime::spawn_blocking(move || {
         let (layout, uv) =
             this_app(&app).map_err(|e| Failure::new(Stage::Python, Reason::Other, e))?;
@@ -983,7 +1102,7 @@ pub async fn provision_run(app: tauri::AppHandle) -> Result<State, Failure> {
             uv: &uv,
             env: &env,
         };
-        let result = setup.run(&mut |progress| {
+        let result = setup.run(move_back.unwrap_or(false), &mut |progress| {
             *running.0.lock().unwrap() = Some(progress.clone());
             let _ = app.emit(PROGRESS_EVENT, progress);
         });

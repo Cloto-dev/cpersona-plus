@@ -31,6 +31,9 @@ in that folder. Its path never changes, so AI apps' settings can point to it. A
 setup builds each version in a folder of its own beside the one in use, checks
 that it starts, and switches the launcher last, so it can be run again after it
 stops at any point; the version before is kept for AI apps still running it.
+A setup does not replace a newer CPersona, set up by a newer copy of the app,
+unless it is asked to move CPersona back: the newer version may have changed
+the store in a way the older one does not read.
 
 ## Development
 

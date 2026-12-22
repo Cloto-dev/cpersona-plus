@@ -328,7 +328,7 @@ impl Fixture {
     }
 
     fn run(&self, fake: &Fake, wanted: &Wanted) -> Result<State, Failure> {
-        self.setup(fake, wanted).run(&mut |_| {})
+        self.setup(fake, wanted).run(false, &mut |_| {})
     }
 
     /// Runs a setup that stops at step `n`; true if it stopped there.
@@ -450,7 +450,7 @@ fn each_stage_reports_real_amounts_and_says_so_when_it_has_none() {
     let fake = Fake::new("2.7.0b1");
     let mut seen = Vec::new();
     f.setup(&fake, &wanted("2.7.0b1", "a"))
-        .run(&mut |p| seen.push(p.clone()))
+        .run(false, &mut |p| seen.push(p.clone()))
         .unwrap();
     let of =
         |stage: Stage| -> Vec<&Progress> { seen.iter().filter(|p| p.stage == stage).collect() };
@@ -493,7 +493,7 @@ fn each_stage_reports_real_amounts_and_says_so_when_it_has_none() {
     *fake.dry_run.borrow_mut() = Some(b"{\"schema\":{\"version\":\"v2\"}}".to_vec());
     let mut seen = Vec::new();
     f.setup(&fake, &wanted("2.7.0b1", "a"))
-        .run(&mut |p| seen.push(p.clone()))
+        .run(false, &mut |p| seen.push(p.clone()))
         .unwrap();
     assert!(!seen.is_empty());
     assert!(
@@ -669,14 +669,16 @@ fn the_state_tells_each_way_a_setup_can_be() {
         f.state(&fake, &wanted("2.7.0b1", "other")),
         State::OtherVersion {
             installed: "2.7.0b1".into(),
-            wanted: "2.7.0b1".into()
+            wanted: "2.7.0b1".into(),
+            newer: false
         }
     );
     assert_eq!(
         f.state(&fake, &wanted("2.7.0b2", "b")),
         State::OtherVersion {
             installed: "2.7.0b1".into(),
-            wanted: "2.7.0b2".into()
+            wanted: "2.7.0b2".into(),
+            newer: false
         }
     );
 
@@ -859,6 +861,58 @@ fn on_windows_the_old_launcher_is_moved_aside_and_removed_once_free() {
         f.state(&Fake::new("2.7.0b2"), &wanted("2.7.0b2", "b")),
         ready("2.7.0b2")
     );
+}
+
+#[test]
+fn an_older_app_does_not_move_cpersona_back_unless_asked_to() {
+    let f = Fixture::new("move-back", Os::Unix);
+    let old = wanted("2.7.0b1", "a");
+    let new = wanted("2.8.0", "b");
+    f.run(&Fake::new("2.7.0b1"), &old).unwrap();
+    f.run(&Fake::new("2.8.0"), &new).unwrap();
+    // The older app, opened again, finds the newer CPersona.
+    let fake = Fake::new("2.7.0b1");
+    assert_eq!(
+        f.state(&fake, &old),
+        State::OtherVersion {
+            installed: "2.8.0".into(),
+            wanted: "2.7.0b1".into(),
+            newer: true
+        }
+    );
+    let app = f.root.join("app");
+    let kept = snapshot(&app);
+    fake.calls.borrow_mut().clear();
+    let refused = f.setup(&fake, &old).run(false, &mut |_| {}).unwrap_err();
+    assert_eq!(
+        (refused.stage, refused.reason),
+        (Stage::Python, Reason::NewerInstalled)
+    );
+    assert!(refused.detail.contains("2.8.0"), "{}", refused.detail);
+    assert!(fake.calls.borrow().is_empty(), "nothing was run");
+    assert_eq!(snapshot(&app), kept, "nothing was changed");
+    assert_eq!(f.started().as_deref(), Some("2.8.0-1"));
+
+    // Asked to, it moves back to the release kept as the one before.
+    assert_eq!(
+        f.setup(&fake, &old).run(true, &mut |_| {}),
+        Ok(ready("2.7.0b1"))
+    );
+    assert_eq!(f.started().as_deref(), Some("2.7.0b1-1"));
+    assert_eq!(fake.uv_calls(), 0);
+
+    // The newer app is not held back by an older CPersona.
+    let fake = Fake::new("2.8.0");
+    assert_eq!(
+        f.state(&fake, &new),
+        State::OtherVersion {
+            installed: "2.7.0b1".into(),
+            wanted: "2.8.0".into(),
+            newer: false
+        }
+    );
+    assert_eq!(f.run(&fake, &new), Ok(ready("2.8.0")));
+    assert_eq!(f.started().as_deref(), Some("2.8.0-1"));
 }
 
 #[cfg(unix)]
@@ -1052,7 +1106,7 @@ fn live() {
     };
     assert_eq!(setup.state(), State::NotSetUp);
     let mut seen: Vec<Progress> = Vec::new();
-    let result = setup.run(&mut |p| {
+    let result = setup.run(false, &mut |p| {
         println!("{p:?}");
         seen.push(p.clone());
     });
@@ -1095,7 +1149,7 @@ fn live() {
 
     // Ready: a second run asks nothing of uv.
     let calls = sys.0.get();
-    assert_eq!(setup.run(&mut |_| {}), Ok(ready(&wanted.cpersona)));
+    assert_eq!(setup.run(false, &mut |_| {}), Ok(ready(&wanted.cpersona)));
     assert_eq!(sys.0.get(), calls);
 
     // A package removed from under it is found, and a run repairs it.
@@ -1107,7 +1161,7 @@ fn live() {
             reason: Damage::DoesNotStart
         }
     );
-    assert_eq!(setup.run(&mut |_| {}), Ok(ready(&wanted.cpersona)));
+    assert_eq!(setup.run(false, &mut |_| {}), Ok(ready(&wanted.cpersona)));
     assert_eq!(setup.state(), ready(&wanted.cpersona));
 
     // Nothing was written in the home folder outside the app's own folder.
