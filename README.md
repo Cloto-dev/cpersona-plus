@@ -18,11 +18,13 @@ will name the CPersona version it was tested against.
 ## In the menu bar
 
 The app stays in the menu bar (the tray on Windows and Linux) when its window is
-closed. Its icon is faint while no CPersona service runs, and a click on it shows the
-state in words, the number of memories, and lines to open the window and to quit. On
-Linux it is a menu without the number of memories, and where the desktop shows no tray
-icons, closing the window ends the app. Launching the app again opens the window of the
-one that runs.
+closed. Its icon is faint while no CPersona service runs. On macOS and Windows a click on
+it shows the state in words, the number of memories while a service runs, and lines to
+open the window and to quit. On Linux a right click shows a menu with the state and the
+same two lines, without the number of memories, and a left click opens the window where
+the desktop hands the click to the app. Where a Linux desktop shows no tray icons,
+closing the window ends the app. Launching the app again opens the window of the one that
+runs.
 
 Neither closing the window nor quitting the app stops CPersona's service: AI apps keep
 using memory without the app. The icon asks the service only whether it runs, which the

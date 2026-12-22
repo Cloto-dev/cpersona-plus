@@ -3,10 +3,11 @@
 //! ends only when it is quit.
 //!
 //! On macOS and Windows a click opens a small panel at the icon, a window of its own
-//! that the screens draw (`src/tray`). Linux does not tell where the icon is, so there
-//! the icon has a native menu with the same words. It leaves out the number of memories:
-//! reading that is use of the service, so it is read only when the panel opens, and
-//! nothing tells when a menu does.
+//! that the screens draw (`src/tray`). Linux does not tell where the icon is, so there a
+//! right click shows a native menu with the panel's words, and a left click, where the
+//! desktop hands it to the app, opens the app's window. The menu leaves out the number of
+//! memories: reading that is use of the service, so it is read only when the panel opens,
+//! and nothing tells when a menu does.
 //!
 //! The icon's state is looked at again every `LOOK_EVERY`. Whether a service runs is told
 //! by its proof, which is not use, so a resident app does not keep an idle service from
@@ -39,7 +40,8 @@ const TRAY: &str = "tray";
 const SHOWN: &str = "shown";
 
 const MACOS: bool = cfg!(target_os = "macos");
-/// Whether a click opens the panel; else the icon has a native menu.
+/// Whether a click opens the panel; else it opens the app's window, and the icon has a
+/// native menu.
 const PANEL: bool = cfg!(not(target_os = "linux"));
 
 /// How often the icon's state is looked at again.
