@@ -162,7 +162,10 @@ impl Fake {
             fs::write(dir.join(format!("{name}.lock")), b"")?;
             tick();
             fs::write(dir.join(format!("{name}.http")), b"")?;
-            tick();
+            // uv ends before the tick that would have seen the last package.
+            if i + 1 < PACKAGES.len() {
+                tick();
+            }
             if i == 2 {
                 self.step("uv sync halfway");
             }

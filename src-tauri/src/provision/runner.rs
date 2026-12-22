@@ -555,13 +555,16 @@ impl Setup<'_> {
         let mut last = measure();
         report(&last);
         let call = sync(self.uv, self.env, self.layout, release, self.wanted, false);
-        let out = self.sys.run(&call, &mut |_| {}, &mut || {
+        let mut tick = || {
             let p = measure();
             if p != last {
                 report(&p);
                 last = p;
             }
-        });
+        };
+        let out = self.sys.run(&call, &mut |_| {}, &mut tick);
+        // What came in between the last tick and uv's end.
+        tick();
         finished(Stage::Packages, out)
     }
 
