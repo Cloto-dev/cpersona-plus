@@ -381,6 +381,10 @@ impl Fixture {
         self.setup(fake, wanted).finished()
     }
 
+    fn package(&self, fake: &Fake, wanted: &Wanted) -> Option<(PathBuf, String)> {
+        self.setup(fake, wanted).package()
+    }
+
     /// The release folders, by name.
     fn releases(&self) -> Vec<String> {
         self.layout.releases().into_iter().map(|r| r.name).collect()
@@ -704,6 +708,29 @@ fn a_setup_is_finished_only_while_the_launcher_names_a_finished_release() {
     fs::remove_file(&launcher).unwrap();
     assert!(!f.finished(&fake, &w), "there is no launcher");
     assert!(fake.calls.borrow().is_empty(), "no program is run to tell");
+}
+
+#[test]
+fn the_package_is_the_one_of_the_finished_release_the_launcher_starts() {
+    for (os, lib) in [
+        (Os::Unix, ".venv/lib/python3.13"),
+        (Os::Windows, ".venv/Lib"),
+    ] {
+        let f = Fixture::new("package", os);
+        let fake = Fake::new("2.7.0b1");
+        let w = wanted("2.7.0b1", "a");
+        assert_eq!(f.package(&fake, &w), None, "nothing is there");
+        f.run(&fake, &w).unwrap();
+        let of = |release: &str| f.release(release).join(lib).join("site-packages/cpersona");
+        assert_eq!(f.package(&fake, &w), None, "the release has no package");
+        fs::create_dir_all(of("2.7.0b1-1")).unwrap();
+        // Another release's is not taken, nor one of the same that was never finished.
+        fs::create_dir_all(of("2.7.0b1-2")).unwrap();
+        let found = Some((of("2.7.0b1-1"), "2.7.0b1".to_owned()));
+        assert_eq!(f.package(&fake, &w), found);
+        fs::remove_file(f.release("2.7.0b1-1").join("ready.json")).unwrap();
+        assert_eq!(f.package(&fake, &w), None, "the release was not finished");
+    }
 }
 
 #[test]

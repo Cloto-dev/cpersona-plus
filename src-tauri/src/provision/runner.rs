@@ -315,6 +315,16 @@ impl Setup<'_> {
         matches!(self.active(), Active::Release { release, .. } if release.ready().is_some())
     }
 
+    /// The package of the finished release the launcher starts, and its version.
+    pub fn package(&self) -> Option<(PathBuf, String)> {
+        match self.active() {
+            Active::Release { release, .. } => {
+                Some((release.package()?, release.ready()?.cpersona))
+            }
+            _ => None,
+        }
+    }
+
     /// The CPersona version the release's Python reports, after importing the
     /// server; the error output when it cannot.
     fn import(&self, release: &Release) -> Result<String, String> {

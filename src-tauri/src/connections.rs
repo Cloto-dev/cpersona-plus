@@ -247,6 +247,9 @@ struct App {
     file: PathBuf,
     /// The app's command that edits `file`; None where it has none.
     cli: Option<Cli>,
+    /// The settings file that says which plugins are installed; None for an app that
+    /// CPersona has no plugin for.
+    plugins: Option<PathBuf>,
     /// `file` first, when it is there; then the narrower scopes.
     reads: Vec<Read>,
 }
@@ -540,6 +543,7 @@ fn claude_code(p: &Places) -> App {
             name: "claude",
             known,
         }),
+        plugins: Some(p.home.join(".claude/settings.json")),
         reads,
     }
 }
@@ -556,6 +560,7 @@ fn codex(p: &Places) -> App {
         id: "codex",
         present: dir.exists() || known.iter().any(|c| c.exists()),
         reads: vec![toml_servers(&file)],
+        plugins: Some(file.clone()),
         file,
         cli: Some(Cli {
             name: "codex",
@@ -574,6 +579,7 @@ fn claude_desktop(p: &Places) -> App {
         reads: vec![json_servers(&file)],
         file,
         cli: None,
+        plugins: None,
     }
 }
 
@@ -590,6 +596,7 @@ fn cursor(p: &Places) -> App {
         reads: vec![json_servers(&file)],
         file,
         cli: None,
+        plugins: None,
     }
 }
 
@@ -606,6 +613,7 @@ fn antigravity(p: &Places) -> App {
             name: "agy",
             known: p.commands("agy"),
         }),
+        plugins: None,
     }
 }
 
@@ -623,6 +631,7 @@ fn grok(p: &Places) -> App {
             name: "grok",
             known,
         }),
+        plugins: None,
     }
 }
 

@@ -1,4 +1,5 @@
-//! Adding CPersona+'s one MCP entry to an AI app's settings, and removing it.
+//! Adding CPersona+'s one MCP entry to an AI app's settings, and removing it. For the apps
+//! that take one, [`plugin`] adds and removes CPersona's plugin with it.
 //!
 //! The settings belong to another program, which may write them at any time, and are
 //! changed through that program's own command where it has one. So a change can fail
@@ -15,6 +16,8 @@
 //! An entry is ours when its command is CPersona+'s launcher, whatever its name, and
 //! only such an entry is ever removed. A file that cannot be read as settings is never
 //! written.
+
+pub mod plugin;
 
 use std::ffi::{OsStr, OsString};
 use std::fs;
@@ -72,6 +75,9 @@ pub enum Reason {
     Changed,
     /// The settings, read again, do not hold what they should.
     Failed,
+    /// The plugin could not be installed, or removed. The entry is there: it is added
+    /// before the plugin, and stays while the plugin does.
+    Plugin,
 }
 
 /// Why a change did not happen, as the screens get it.
@@ -98,6 +104,9 @@ pub struct Row {
     /// The other AI app, by its id, in whose settings CPersona+'s entry is and whose
     /// servers this app starts too: without an entry of its own it still can use CPersona.
     pub through: Option<&'static str>,
+    /// CPersona's plugin there; None for an app that takes none, and when its settings do
+    /// not tell.
+    pub plugin: Option<plugin::Plugin>,
 }
 
 /// What a change needs of this computer. Everything is passed in, so tests point it
@@ -117,6 +126,10 @@ pub struct Connector<'a> {
     pub noted: &'a [Noted],
     /// Where copies of settings files are kept.
     pub copies: &'a Path,
+    /// The folder of CPersona+'s own marketplace, whether or not it is there.
+    pub marketplace: &'a Path,
+    /// The package of the CPersona that is set up, and its version.
+    pub package: Option<(&'a Path, &'a str)>,
     /// The user's login shell.
     pub shell: Option<&'a Path>,
     /// This app's environment.
@@ -146,6 +159,7 @@ impl Connector<'_> {
             app: app.status(self.launcher()),
             blocked: self.blocked(app, all),
             through: lenders.find(|lender| lender.ours).map(|lender| lender.id),
+            plugin: self.plugin(app),
         }
     }
 
@@ -204,8 +218,11 @@ impl Connector<'_> {
 
     /// Adds CPersona+'s entry to the app's settings. Where one is there already,
     /// nothing is changed.
-    pub fn connect(&self, id: &str) -> Result<Row, Failure> {
-        let command = self.command(id);
+    fn connect_entry(
+        &self,
+        id: &str,
+        command: &Result<Option<Command>, Reason>,
+    ) -> Result<Row, Failure> {
         let all = apps(self.places);
         let app = named(&all, id)?;
         let row = self.row(app, &all);
@@ -216,10 +233,10 @@ impl Connector<'_> {
             return Ok(row);
         }
         let launcher = self.launcher().ok_or(Reason::NotSetUp)?;
-        match command? {
+        match command.as_ref().map_err(|reason| *reason)? {
             Some(command) => {
                 let store = format!("{DB_PATH}={}", self.store);
-                self.run(app, &command, &[adding(app.id, &store, launcher)])?;
+                self.run(app, command, &[adding(app.id, &store, launcher)])?;
             }
             None => self.add(app, launcher)?,
         }
@@ -235,8 +252,11 @@ impl Connector<'_> {
     /// Removes every entry that starts CPersona+'s launcher from the app's own
     /// settings file, the one place CPersona+ adds one to. Where none is there,
     /// nothing is changed.
-    pub fn disconnect(&self, id: &str) -> Result<Row, Failure> {
-        let command = self.command(id);
+    fn disconnect_entry(
+        &self,
+        id: &str,
+        command: &Result<Option<Command>, Reason>,
+    ) -> Result<Row, Failure> {
         let all = apps(self.places);
         let app = named(&all, id)?;
         if !self.confirmed {
@@ -249,12 +269,12 @@ impl Connector<'_> {
             .map(|e| e.name.as_str())
             .collect();
         if !ours.is_empty() {
-            match command? {
+            match command.as_ref().map_err(|reason| *reason)? {
                 Some(command) => {
                     // A name that starts with a dash would be read as a flag.
                     let names = ours.iter().filter(|name| !name.starts_with('-'));
                     let calls: Vec<_> = names.map(|name| removing(app.id, name)).collect();
-                    self.run(app, &command, &calls)?;
+                    self.run(app, command, &calls)?;
                 }
                 None => self.edit(app, |servers| {
                     servers.retain(|server| self.kind(server) != Some(Kind::Ours));
@@ -326,8 +346,19 @@ impl Connector<'_> {
     /// Runs the app's own command on its settings, once for each of `calls`. How it
     /// ends is not looked at: the caller reads the settings.
     fn run(&self, app: &App, command: &Command, calls: &[Vec<OsString>]) -> Result<(), Reason> {
+        self.run_on(&app.file, app.id, command, calls)
+    }
+
+    /// Runs `calls`, which change the settings file `file`. Its copies are named `label`.
+    fn run_on(
+        &self,
+        file: &Path,
+        label: &str,
+        command: &Command,
+        calls: &[Vec<OsString>],
+    ) -> Result<(), Reason> {
         for (done, args) in calls.iter().enumerate() {
-            match self.keep_copy(app) {
+            match self.keep_copy(file, label) {
                 // What the calls before this one changed is for the settings to tell.
                 Err(_) if done > 0 => break,
                 copy => copy?,
@@ -367,15 +398,15 @@ impl Connector<'_> {
         std::env::join_paths(dirs).unwrap_or_else(|_| SYSTEM_PATH.into())
     }
 
-    /// Keeps a copy of the app's settings file, for a person to look into: it is never
+    /// Keeps a copy of an app's settings file, for a person to look into: it is never
     /// put back by itself. Returns what was copied; None when there is no file.
-    fn keep_copy(&self, app: &App) -> Result<Option<Vec<u8>>, Reason> {
-        let bytes = match fs::read(&app.file) {
+    fn keep_copy(&self, file: &Path, label: &str) -> Result<Option<Vec<u8>>, Reason> {
+        let bytes = match fs::read(file) {
             Ok(bytes) => bytes,
             Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(None),
             Err(_) => return Err(Reason::Unreadable),
         };
-        let mine = format!("{}-", app.id);
+        let mine = format!("{label}-");
         let number = |path: &Path| -> Option<u64> {
             let name = path.file_stem()?.to_str()?;
             name.strip_prefix(&mine)?.parse().ok()
@@ -391,7 +422,7 @@ impl Connector<'_> {
             .duration_since(UNIX_EPOCH)
             .map_or(0, |d| d.as_millis() as u64);
         let next = kept.last().map_or(now, |(last, _)| now.max(last + 1));
-        let kind = app.file.extension().and_then(OsStr::to_str).unwrap_or("");
+        let kind = file.extension().and_then(OsStr::to_str).unwrap_or("");
         let copy = self.copies.join(format!("{mine}{next:013}.{kind}"));
         write_new(&copy, &bytes, 0o600).map_err(|_| Reason::NoCopy)?;
         for (_, old) in kept.iter().rev().skip(COPIES - 1) {
@@ -406,7 +437,7 @@ impl Connector<'_> {
         app: &App,
         change: impl FnOnce(&mut Vec<(String, Node)>) -> Result<(), Reason>,
     ) -> Result<(), Reason> {
-        let before = self.keep_copy(app)?;
+        let before = self.keep_copy(&app.file, app.id)?;
         let text = std::str::from_utf8(before.as_deref().unwrap_or_default())
             .map_err(|_| Reason::Unreadable)?;
         let after = edited(text, change)?;
@@ -759,6 +790,7 @@ fn on_this_computer<T>(
         .app_local_data_dir()
         .map_err(|_| "the app's data folder could not be found".to_string())?;
     let (launcher, set_up) = provision::launcher(app)?;
+    let package = provision::package(app);
     let mut places = Places::of_this_computer(home.clone());
     places.launcher = Some(launcher);
     let running = crate::running_services(app);
@@ -782,6 +814,10 @@ fn on_this_computer<T>(
         running: &running,
         noted: &noted,
         copies: &data.join("settings-copies"),
+        marketplace: &data.join("marketplace"),
+        package: package
+            .as_ref()
+            .map(|(dir, version)| (dir.as_path(), version.as_str())),
         shell: Some(&shell),
         env: &env,
     }))
@@ -806,15 +842,15 @@ async fn change(
     .unwrap_or(Err(Reason::Failed.into()))
 }
 
-/// Adds CPersona+'s entry to one AI app's settings, and answers with its row as the
-/// settings then read.
+/// Adds CPersona+'s entry to one AI app's settings, and the plugin to one that takes it,
+/// and answers with its row as the settings then read.
 #[tauri::command]
 pub async fn connect_app(app: tauri::AppHandle, id: String) -> Result<Row, Failure> {
     change(app, id, |c, id| c.connect(id)).await
 }
 
-/// Removes CPersona+'s entry from one AI app's settings, and answers with its row as
-/// the settings then read.
+/// Removes CPersona+'s entry from one AI app's settings, and its plugin, and answers with
+/// its row as the settings then read.
 #[tauri::command]
 pub async fn disconnect_app(app: tauri::AppHandle, id: String) -> Result<Row, Failure> {
     change(app, id, |c, id| c.disconnect(id)).await

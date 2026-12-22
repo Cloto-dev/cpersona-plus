@@ -460,6 +460,24 @@ impl Release {
             .or_else(|| release_number(&self.name).map(|(version, _)| version.to_string()))
     }
 
+    /// The folder CPersona's package is in, with the parts of the agent plugin it carries.
+    fn package(&self) -> Option<PathBuf> {
+        let lib = match self.os {
+            Os::Unix => self.venv().join("lib"),
+            Os::Windows => self.venv().join("Lib"),
+        };
+        let python = |e: fs::DirEntry| {
+            let name = e.file_name();
+            (name.to_string_lossy().starts_with("python3")).then(|| e.path())
+        };
+        let packages = match self.os {
+            Os::Unix => fs::read_dir(lib).ok()?.flatten().find_map(python)?,
+            Os::Windows => lib,
+        };
+        let package = packages.join("site-packages").join("cpersona");
+        package.is_dir().then_some(package)
+    }
+
     /// The launcher that starts this release.
     fn launcher(&self) -> std::io::Result<Vec<u8>> {
         match self.os {
@@ -483,7 +501,7 @@ pub struct Ready {
 }
 
 /// A path quoted for `sh`, whatever characters it holds.
-fn sh_quoted(path: &Path) -> Vec<u8> {
+pub fn sh_quoted(path: &Path) -> Vec<u8> {
     let mut out = vec![b'\''];
     for &b in path.as_os_str().as_encoded_bytes() {
         if b == b'\'' {
@@ -1138,6 +1156,20 @@ pub fn launcher(app: &tauri::AppHandle) -> Result<(PathBuf, bool), String> {
         env: &[],
     };
     Ok((layout.launcher(), setup.finished()))
+}
+
+/// The package of the CPersona the launcher starts, and its version; None when no setup
+/// was finished.
+pub fn package(app: &tauri::AppHandle) -> Option<(PathBuf, String)> {
+    let (layout, uv) = this_app(app).ok()?;
+    let setup = Setup {
+        sys: &Host,
+        layout: &layout,
+        wanted: &Wanted::shipped(),
+        uv: &uv,
+        env: &[],
+    };
+    setup.package()
 }
 
 /// Whether CPersona is set up. Runs the start check, so it takes about a second.

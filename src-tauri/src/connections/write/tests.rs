@@ -4,6 +4,8 @@
 
 use std::cell::{Cell, RefCell};
 
+mod plugins;
+
 use super::*;
 use crate::provision::Output;
 
@@ -32,6 +34,8 @@ struct Fake {
     shell_says: RefCell<String>,
     /// Servers another program writes to a settings file while the shell starts.
     while_shell_starts: RefCell<Option<(PathBuf, Json)>>,
+    /// The commands about plugins that fail and write nothing, by how they begin.
+    refuses: RefCell<Vec<&'static str>>,
     calls: RefCell<Vec<Call>>,
 }
 
@@ -110,6 +114,11 @@ impl System for Fake {
             _ => {}
         }
         let said = words(call);
+        if said[0] == "plugin" {
+            let refused = self.refuses.borrow();
+            let refused = refused.iter().any(|r| said.join(" ").starts_with(r));
+            return answer(!refused && plugins::obey(call, tool, &said).is_some(), "");
+        }
         // The forms each real command took: another order fails, or means another thing.
         let (name, added) = match (tool, said.as_slice()) {
             (
@@ -183,6 +192,8 @@ struct Desk {
     noted: Vec<Noted>,
     set_up: bool,
     confirmed: bool,
+    /// The package of the CPersona that is set up.
+    package: Option<PathBuf>,
     env: Vec<(OsString, OsString)>,
 }
 
@@ -206,12 +217,14 @@ impl Desk {
                 behaves: Cell::new(Behaves::Works),
                 shell_says: RefCell::new(String::new()),
                 while_shell_starts: RefCell::new(None),
+                refuses: RefCell::new(Vec::new()),
                 calls: RefCell::new(Vec::new()),
             },
             running: Vec::new(),
             noted: Vec::new(),
             set_up: true,
             confirmed: true,
+            package: None,
             env: Vec::new(),
             root,
         };
@@ -245,6 +258,10 @@ impl Desk {
         self.root.join("copies")
     }
 
+    fn marketplace(&self) -> PathBuf {
+        self.root.join("marketplace")
+    }
+
     fn with<T>(&self, work: impl FnOnce(&Connector) -> T) -> T {
         work(&Connector {
             sys: &self.fake,
@@ -255,17 +272,21 @@ impl Desk {
             running: &self.running,
             noted: &self.noted,
             copies: &self.copies(),
+            marketplace: &self.marketplace(),
+            package: self.package.as_ref().map(|dir| (dir.as_path(), "2.7.0")),
             shell: Some(Path::new("/some/shell")),
             env: &self.env,
         })
     }
 
     fn connect(&self, id: &str) -> Result<Row, Reason> {
-        self.with(|c| c.connect(id)).map_err(|f| f.reason)
+        let entry = |c: &Connector| c.connect_entry(id, &c.command(id));
+        self.with(entry).map_err(|f| f.reason)
     }
 
     fn disconnect(&self, id: &str) -> Result<Row, Reason> {
-        self.with(|c| c.disconnect(id)).map_err(|f| f.reason)
+        let entry = |c: &Connector| c.disconnect_entry(id, &c.command(id));
+        self.with(entry).map_err(|f| f.reason)
     }
 
     fn row(&self, id: &str) -> Row {
@@ -1380,7 +1401,8 @@ fn a_row_carries_no_path_and_no_setting() {
         serde_json::to_value(d.row("cursor")).unwrap(),
         serde_json::json!({
             "id": "cursor", "present": true, "ours": false, "other": true,
-            "unreadable": false, "blocked": "other_install", "through": null
+            "unreadable": false, "blocked": "other_install", "through": null,
+            "plugin": null
         })
     );
     assert_eq!(
@@ -1389,15 +1411,15 @@ fn a_row_carries_no_path_and_no_setting() {
     );
 }
 
-/// Connects and disconnects with each AI app's real command that is on this computer,
-/// in a temporary home, found through a real login shell. Run by hand when an app
+/// Connects and disconnects with each AI app's real command that is on this computer, the
+/// plugin of those that take one included, in a temporary home, found through a real login shell. Run by hand when an app
 /// changes its command:
 /// `cargo test --locked connections::write::tests::live -- --ignored --nocapture`
 #[cfg(target_os = "macos")]
 #[test]
 #[ignore = "runs the AI apps' own commands"]
 fn live() {
-    let mut d = Desk::new("live");
+    let mut d = Desk::with_package("live");
     fs::remove_dir_all(d.root.join("bin")).unwrap();
     let real = PathBuf::from(std::env::var_os("HOME").unwrap());
     d.write(
@@ -1427,12 +1449,23 @@ fn live() {
                 println!("{id}: its command is not on this computer");
                 continue;
             }
-            row => assert!(row.unwrap().app.ours, "{id}"),
+            row => {
+                let row = row.unwrap();
+                assert!(row.app.ours, "{id}");
+                let takes_one = ["code", "codex"].contains(&id);
+                let plugin = takes_one.then(|| plugins::installed(id)).flatten();
+                assert_eq!(row.plugin, plugin, "{id}");
+            }
         }
         let entry = d.servers(id)[NAME].clone();
         assert_eq!(entry["command"], d.launcher(), "{id}");
         assert_eq!(entry["env"], serde_json::json!({DB_PATH: d.store}), "{id}");
-        assert!(!work(|c, id| c.disconnect(id)).unwrap().app.ours, "{id}");
+        let row = work(|c, id| c.disconnect(id)).unwrap();
+        assert!(!row.app.ours, "{id}");
+        assert_ne!(row.plugin, plugins::installed(id), "{id}");
+        if row.plugin.is_some() {
+            assert!(d.marketplaces(id).is_empty(), "{id}");
+        }
         assert_eq!(d.servers(id).keys().collect::<Vec<_>>(), ["files"], "{id}");
         println!("{id}: connected and disconnected");
     }
