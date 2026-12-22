@@ -9,3 +9,6 @@ src-tauri/gen/
 .env.*
 .DS_Store
 *.log
+
+# Local notes for coding agents
+CLAUDE.md
