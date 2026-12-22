@@ -223,6 +223,11 @@ enum Dev {
     Absent,
 }
 
+/// Whether `text` is a CPersona version that can be compared with another.
+pub fn is_version(text: &str) -> bool {
+    Version::parse(text).is_some()
+}
+
 /// The digits at the start of `text`, and what follows them.
 fn leading_number(text: &str) -> Option<(u64, &str)> {
     let end = text
@@ -286,7 +291,7 @@ impl Version {
 /// read counts as newer unless it is the same text: whether a setup would move
 /// CPersona back is then not known, and moving back is the change a store may not
 /// survive.
-fn newer(installed: &str, wanted: &str) -> bool {
+pub fn newer(installed: &str, wanted: &str) -> bool {
     match (Version::parse(installed), Version::parse(wanted)) {
         (Some(installed), Some(wanted)) => installed > wanted,
         _ => installed != wanted,
@@ -1124,10 +1129,10 @@ fn this_app(app: &tauri::AppHandle) -> Result<(Layout, PathBuf), String> {
     Ok((Layout::new(root, Os::HERE), uv))
 }
 
-/// The launcher AI apps' settings start, and whether it starts a setup that was
-/// finished. No program is run, so a screen can ask this each time it is shown;
-/// whether that CPersona still starts is [`provision_state`]'s to tell.
-pub fn launcher(app: &tauri::AppHandle) -> Result<(PathBuf, bool), String> {
+/// The launcher AI apps' settings start, and the CPersona version it starts; None while
+/// no setup was finished. No program is run, so a screen can ask this each time it is
+/// shown; whether that CPersona still starts is [`provision_state`]'s to tell.
+pub fn launcher(app: &tauri::AppHandle) -> Result<(PathBuf, Option<String>), String> {
     let (layout, uv) = this_app(app)?;
     let setup = Setup {
         sys: &Host,
@@ -1136,7 +1141,7 @@ pub fn launcher(app: &tauri::AppHandle) -> Result<(PathBuf, bool), String> {
         uv: &uv,
         env: &[],
     };
-    Ok((layout.launcher(), setup.finished()))
+    Ok((layout.launcher(), setup.installed()))
 }
 
 /// Whether CPersona is set up. Runs the start check, so it takes about a second.

@@ -1,4 +1,5 @@
-//! Adding CPersona+'s one MCP entry to an AI app's settings, and removing it.
+//! Adding CPersona+'s one MCP entry to an AI app's settings, and removing it; [`switch`]
+//! has an entry of another install start CPersona+'s CPersona.
 //!
 //! The settings belong to another program, which may write them at any time, and are
 //! changed through that program's own command where it has one. So a change can fail
@@ -16,6 +17,8 @@
 //! only such an entry is ever removed. A file that cannot be read as settings is never
 //! written.
 
+pub mod switch;
+
 use std::ffi::{OsStr, OsString};
 use std::fs;
 use std::io::{self, Write};
@@ -30,8 +33,9 @@ use tauri::Manager;
 
 use super::*;
 use crate::processes::{self, Noted, same_file};
-use crate::provision::{self, Call, Env, Host, System};
+use crate::provision::{self, Call, Env, Host, System, Wanted};
 use crate::service::{Record, Settings};
+use switch::Undo;
 
 /// The name of the entry CPersona+ adds.
 const NAME: &str = "cpersona";
@@ -58,7 +62,7 @@ pub enum Reason {
     OtherInstall,
     /// CPersona+ has not finished setting CPersona up.
     NotSetUp,
-    /// The same store is opened with other settings than the entry would give, by
+    /// The same store is opened with other settings than the entry gives or would give, by
     /// another AI app's entry or by the service that runs for it, or ran last. CPersona
     /// refuses the clients of a store whose settings differ, so one of the two would be left
     /// without its memory.
@@ -73,6 +77,18 @@ pub enum Reason {
     Changed,
     /// The settings, read again, do not hold what they should.
     Failed,
+    /// The entry of the other install is for a server reached over a network.
+    Remote,
+    /// The entry does not tell which store it opens, how CPersona is started, or all the
+    /// settings it is given.
+    NotTold,
+    /// A CPersona newer than CPersona+'s opens the store. It may have changed the store in
+    /// a way the older one does not read.
+    Newer,
+    /// The version of the CPersona the entry starts could not be told.
+    Unversioned,
+    /// Only a folder's own settings start the other install.
+    FolderOnly,
 }
 
 /// Why a change did not happen, as the screens get it.
@@ -96,6 +112,11 @@ pub struct Row {
     /// Only `unsupported` can stand beside an entry of ours, which then cannot be
     /// removed here either.
     pub blocked: Option<Reason>,
+    /// Where `blocked` is `other_install`: why the entry of that install may not be
+    /// switched to CPersona+'s CPersona; None when it may.
+    pub switch_blocked: Option<Reason>,
+    /// Whether the entry of ours is one that was switched, and can be put back.
+    pub undo: Option<Undo>,
     /// The other AI app, by its id, in whose settings CPersona+'s entry is and whose
     /// servers this app starts too: without an entry of its own it still can use CPersona.
     pub through: Option<&'static str>,
@@ -108,6 +129,8 @@ pub struct Connector<'a> {
     pub places: &'a Places,
     /// CPersona+'s launcher starts a setup that was finished.
     pub set_up: bool,
+    /// The CPersona version the launcher starts, or will once it is set up.
+    pub version: &'a str,
     /// This is a system the settings' places were confirmed on.
     pub confirmed: bool,
     /// The store the entry names.
@@ -143,9 +166,13 @@ impl Connector<'_> {
 
     fn row(&self, app: &App, all: &[App]) -> Row {
         let mut lenders = self.lenders(app, all);
+        let blocked = self.blocked(app, all);
+        let switchable = (blocked == Some(Reason::OtherInstall)).then(|| self.switchable(app, all));
         Row {
             app: app.status(self.launcher()),
-            blocked: self.blocked(app, all),
+            blocked,
+            switch_blocked: switchable.and_then(Result::err),
+            undo: self.undoable(app),
             through: lenders.find(|lender| lender.ours).map(|lender| lender.id),
         }
     }
@@ -416,8 +443,9 @@ impl Connector<'_> {
         Ok(kept)
     }
 
-    /// Keeps a copy of the app's settings file, for a person to look into: it is never
-    /// put back by itself. Returns what was copied; None when there is no file.
+    /// Keeps a copy of the app's settings file, for a person to look into, and for the
+    /// user to put back after a switch. Returns what was copied; None when there is no
+    /// file.
     fn keep_copy(&self, app: &App) -> Result<Option<Vec<u8>>, Reason> {
         let bytes = match fs::read(&app.file) {
             Ok(bytes) => bytes,
@@ -447,10 +475,20 @@ impl Connector<'_> {
         app: &App,
         change: impl FnOnce(&mut Vec<(String, Node)>) -> Result<(), Reason>,
     ) -> Result<(), Reason> {
+        self.rewrite(app, |text| edited(text, change))
+    }
+
+    /// Replaces the app's settings file with what `change` makes of its text, once a copy
+    /// of it is kept.
+    fn rewrite(
+        &self,
+        app: &App,
+        change: impl FnOnce(&str) -> Result<String, Reason>,
+    ) -> Result<(), Reason> {
         let before = self.keep_copy(app)?;
         let text = std::str::from_utf8(before.as_deref().unwrap_or_default())
             .map_err(|_| Reason::Unreadable)?;
-        let after = edited(text, change)?;
+        let after = change(text)?;
         replace(&app.file, before.as_deref(), after.as_bytes())
     }
 }
@@ -800,7 +838,7 @@ fn on_this_computer<T>(
         .path()
         .app_local_data_dir()
         .map_err(|_| "the app's data folder could not be found".to_string())?;
-    let (launcher, set_up) = provision::launcher(app)?;
+    let (launcher, installed) = provision::launcher(app)?;
     let mut places = Places::of_this_computer(home.clone());
     places.launcher = Some(launcher);
     let running = crate::running_services(app);
@@ -818,7 +856,8 @@ fn on_this_computer<T>(
     Ok(work(&Connector {
         sys: &Host,
         places: &places,
-        set_up,
+        set_up: installed.is_some(),
+        version: &installed.unwrap_or_else(|| Wanted::shipped().cpersona),
         confirmed: cfg!(target_os = "macos"),
         store: &store,
         running: &running,
@@ -837,7 +876,7 @@ pub fn rows(app: &tauri::AppHandle) -> Result<Vec<Row>, String> {
 async fn change(
     app: tauri::AppHandle,
     id: String,
-    work: fn(&Connector, &str) -> Result<Row, Failure>,
+    work: impl FnOnce(&Connector, &str) -> Result<Row, Failure> + Send + 'static,
 ) -> Result<Row, Failure> {
     tauri::async_runtime::spawn_blocking(move || {
         let changing = app.state::<Changing>();

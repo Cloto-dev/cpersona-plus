@@ -1,0 +1,652 @@
+//! Having an AI app start CPersona+'s CPersona in place of one installed another way.
+//!
+//! A switch changes what one entry starts, its command and its arguments, and nothing
+//! else. The entry keeps its name, its place, its store and every setting, and so does
+//! the rest of the file, byte for byte. The other CPersona stays installed and is not
+//! stopped: a service of it that runs is replaced by CPersona's own rule when the AI app
+//! next starts CPersona.
+//!
+//! So a switch is offered when the entry itself tells all that has to stay the same, and
+//! when the store can take CPersona+'s CPersona with the settings the entry gives:
+//!
+//! | The entry, or its store | What comes of it |
+//! | --- | --- |
+//! | It is for a server reached over a network, or CPersona's relay to one | [`Reason::Remote`] |
+//! | It does not tell the store, how CPersona is started, or all the settings (ssh, docker, a script, a path relative to a folder, a file of settings), or another entry of the store does not tell its settings | [`Reason::NotTold`] |
+//! | Another entry of the store, or its service, is of a newer CPersona | [`Reason::Newer`] |
+//! | Another entry of the store gives other settings, or its service has others: the one that runs, else the last that ran | [`Reason::StoreSettings`] |
+//! | CPersona+ is not set up yet | [`Reason::NotSetUp`] |
+//! | The version it starts is newer than CPersona+'s | [`Reason::Newer`] |
+//! | The version it starts cannot be told | [`Reason::Unversioned`] |
+//! | No other client uses the store, or all give the same settings | offered |
+//! | Only a folder's own settings hold it | [`Reason::FolderOnly`] |
+//! | The settings file cannot be read | [`Reason::Unreadable`], as for connecting |
+//!
+//! CPersona refuses the clients of one store whose settings differ. As the entry keeps
+//! its settings and the others are left alone, they are alike after a switch exactly when
+//! they are before it, which is what is checked.
+//!
+//! The settings file itself is edited, also where the AI app has a command: such a
+//! command only writes a whole entry, so it would be given the values of the settings,
+//! API keys among them, as arguments, which every program of the user can read, and it
+//! would drop the rest of the entry.
+//!
+//! The user is shown a [`Plan`] and agrees to it. The switch is worked out again then,
+//! and is not made when it became another one. The plan names the settings it keeps and
+//! holds no value of them.
+
+use std::cmp::Reverse;
+use std::collections::HashMap;
+use std::ops::Range;
+
+use toml::Spanned;
+
+use super::*;
+use crate::provision::{is_version, newer};
+
+/// The setting that names the server CPersona's relay reaches.
+const REMOTE_URL: &str = "CPERSONA_REMOTE_URL";
+
+/// An entry's members with which an AI app takes environment variables from elsewhere:
+/// Cursor from a file, Codex from its own environment.
+const FROM_ELSEWHERE: [&str; 2] = ["envFile", "env_vars"];
+
+/// Has a Python say the version of its CPersona, or of the checkout whose folder follows
+/// and nothing else. The folder Python is started in is not looked in. A package from
+/// before it named its version is told by its installation; such a checkout is not.
+const SAY_VERSION: &str = r#"import sys
+from importlib.metadata import version
+checkout = sys.argv[1:]
+sys.path[:] = checkout or sys.path[1:]
+try:
+    from cpersona import __version__ as said
+except ImportError:
+    said = "" if checkout else version("cpersona")
+print(said)"#;
+
+/// How an entry starts the CPersona it does, for the screen to put in words.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Start {
+    Uvx,
+    Pipx,
+    /// In a project's environment, by uv.
+    Uv,
+    /// The `cpersona` command pip, pipx or uv installed.
+    Command,
+    Python,
+    /// From a source checkout's own files.
+    Checkout,
+}
+
+/// What a switch does, for the user to agree to.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Plan {
+    /// The entry's name, which stays.
+    pub entry: String,
+    pub starts: Start,
+    /// The CPersona version it starts now.
+    pub from: String,
+    /// The one it starts after the switch.
+    pub to: String,
+    /// The store it opens, which stays.
+    pub store: String,
+    /// The names of everything else it holds, which stays.
+    pub keeps: Vec<String>,
+}
+
+/// Whether an entry that was switched can be put back.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Undo {
+    Ready,
+    /// The settings file was changed after the switch. The copy is of the whole file, so
+    /// putting it back would undo that change too.
+    Changed,
+}
+
+/// What is asked for the version of an install.
+#[derive(Debug, PartialEq)]
+enum Ask {
+    /// A program, with these arguments.
+    Program(String, Vec<String>),
+    /// The Python that this script starts with.
+    Script(String),
+}
+
+/// What an entry's command line tells of the CPersona it starts.
+#[derive(Debug, PartialEq)]
+pub(super) struct Install {
+    starts: Start,
+    /// The version it names itself.
+    pinned: Option<String>,
+    /// None when no way is known.
+    ask: Option<Ask>,
+}
+
+/// Where the first word of `args` is that is neither an option nor the value of one. An
+/// option that takes a value and is not listed here gets that value taken for the word,
+/// which is then nothing that starts CPersona.
+fn first_word(args: &[&str]) -> Option<usize> {
+    const TAKE_A_VALUE: [&str; 15] = [
+        "--from",
+        "--spec",
+        "--with",
+        "--python",
+        "--index",
+        "--default-index",
+        "--index-url",
+        "--prerelease",
+        "--directory",
+        "--project",
+        "-i",
+        "-p",
+        "-w",
+        "-W",
+        "-X",
+    ];
+    let mut rest = args.iter().enumerate();
+    while let Some((i, arg)) = rest.next() {
+        if TAKE_A_VALUE.contains(arg) {
+            rest.next();
+        } else if !arg.starts_with('-') {
+            return Some(i);
+        }
+    }
+    None
+}
+
+/// The value one of `options` has in `args`.
+fn option<'a>(args: &[&'a str], options: &[&str]) -> Option<&'a str> {
+    args.iter().enumerate().find_map(|(i, arg)| {
+        let (name, value) = match arg.split_once('=') {
+            Some((name, value)) => (name, Some(value)),
+            None => (*arg, args.get(i + 1).copied()),
+        };
+        value.filter(|_| options.contains(&name))
+    })
+}
+
+fn is_the_package(requirement: &str) -> bool {
+    package_name(requirement).eq_ignore_ascii_case("cpersona")
+}
+
+/// The version a requirement names exactly (`cpersona@2.7.0`, `cpersona[x]==2.7.0`).
+fn pinned(requirement: &str) -> Option<String> {
+    let rest = &requirement[package_name(requirement).len()..];
+    let extras = rest.strip_prefix('[').and_then(|r| r.split_once(']'));
+    let rest = extras.map_or(rest, |(_, rest)| rest).trim_start();
+    let version = rest.strip_prefix("==").or(rest.strip_prefix('@'))?.trim();
+    (is_the_package(requirement) && is_version(version)).then(|| version.to_owned())
+}
+
+/// The arguments with which a Python, after `options`, says the version of its CPersona,
+/// or of the one in the folder `checkout`.
+fn asking(options: &[&str], checkout: Option<&str>) -> Vec<String> {
+    let said = ["-B", "-c", SAY_VERSION];
+    let args = options.iter().chain(&said).copied().chain(checkout);
+    args.map(str::to_owned).collect()
+}
+
+/// What the command line of an entry tells; None when it is no form of starting CPersona
+/// here alone, with nothing said that CPersona+'s launcher would not be told.
+fn install(e: &Entry) -> Option<Install> {
+    let args: Vec<&str> = e.args.iter().map(String::as_str).collect();
+    install_of(e.command.as_deref()?, &args)
+}
+
+fn install_of(command: &str, args: &[&str]) -> Option<Install> {
+    // A file of settings is read by no launcher.
+    if args.iter().any(|arg| arg.starts_with("--env-file")) {
+        return None;
+    }
+    let name = file_name(command).to_lowercase();
+    match (name.strip_suffix(".exe").unwrap_or(&name), args) {
+        ("cpersona", []) => Some(Install {
+            starts: Start::Command,
+            pinned: None,
+            ask: Some(Ask::Script(command.to_owned())),
+        }),
+        ("uvx", rest) => tool(command, &[], rest),
+        ("uv", ["tool", "run", rest @ ..]) => tool(command, &["tool", "run"], rest),
+        ("uv", ["run", rest @ ..]) => project(rest),
+        ("pipx", ["run", rest @ ..]) => {
+            let requirement = requirement(rest, "--spec")?;
+            Some(Install {
+                starts: Start::Pipx,
+                pinned: pinned(requirement),
+                ask: None,
+            })
+        }
+        (_, args) if is_python(command) => {
+            let (options, checkout) = started_by_python(args)?;
+            Some(Install {
+                starts: checkout.map_or(Start::Python, |_| Start::Checkout),
+                pinned: None,
+                ask: Some(Ask::Program(command.to_owned(), asking(options, checkout))),
+            })
+        }
+        _ => None,
+    }
+}
+
+/// What a package runner's arguments say to install, when they run CPersona and nothing
+/// else; `from` is the option that gives it apart from the command to run.
+fn requirement<'a>(args: &[&'a str], from: &str) -> Option<&'a str> {
+    let at = first_word(args)?;
+    let word = args[at];
+    let alone = at + 1 == args.len() && is_the_package(word);
+    alone.then(|| option(&args[..at], &[from]).unwrap_or(word))
+}
+
+/// `uvx`. It is asked without the network, so for the CPersona it already has.
+fn tool(command: &str, before: &[&str], args: &[&str]) -> Option<Install> {
+    let requirement = requirement(args, "--from")?;
+    let options = &args[..args.len() - 1];
+    // `cpersona@latest` is a form of the command to run alone.
+    let from = requirement.split('@').next().unwrap_or(requirement);
+    let from = match option(options, &["--from"]) {
+        Some(_) => vec![],
+        None => vec!["--from", from],
+    };
+    let ask = [before, &["--offline"], options, &from, &["python"]].concat();
+    Some(Install {
+        starts: Start::Uvx,
+        pinned: pinned(requirement),
+        ask: Some(Ask::Program(command.to_owned(), asking(&ask, None))),
+    })
+}
+
+/// `uv run` in a project's folder. The project's Python is asked, not uv, which would
+/// make an environment where there is none.
+fn project(args: &[&str]) -> Option<Install> {
+    let at = first_word(args)?;
+    let (options, run) = args.split_at(at);
+    let checkout = match run {
+        ["cpersona"] => None,
+        [server] => Some(checkout_of(server)?),
+        [python, args @ ..] if is_python(python) => started_by_python(args)?.1,
+        _ => return None,
+    };
+    let folder = option(options, &["--directory", "--project"]);
+    Some(Install {
+        starts: Start::Uv,
+        pinned: None,
+        ask: folder.map(|folder| {
+            let python = Path::new(folder).join(".venv/bin/python");
+            Ask::Program(python.to_string_lossy().into(), asking(&[], checkout))
+        }),
+    })
+}
+
+fn is_python(command: &str) -> bool {
+    let name = file_name(command).to_lowercase();
+    name.starts_with("python") || ["py", "py.exe"].contains(&name.as_str())
+}
+
+/// The folder of the source checkout whose `server.py` this is. One named relative to a
+/// folder the settings do not tell is not known.
+fn checkout_of(server: &str) -> Option<&str> {
+    let folder = Path::new(server).parent().and_then(Path::to_str);
+    folder.filter(|_| is_checkout_server(server) && Path::new(server).is_absolute())
+}
+
+/// The options Python is given when it runs `-m cpersona` or a checkout's `server.py`
+/// alone, and that checkout's folder.
+fn started_by_python<'a>(args: &'a [&'a str]) -> Option<(&'a [&'a str], Option<&'a str>)> {
+    let (options, checkout) = match args {
+        [options @ .., "-m", "cpersona"] => (options, None),
+        [options @ .., server] => (options, Some(checkout_of(server)?)),
+        [] => return None,
+    };
+    // Another word is a program that is given the rest.
+    first_word(options).is_none().then_some((options, checkout))
+}
+
+/// Whether an entry holds every setting CPersona is started with, in a form that means
+/// the same wherever it is started.
+fn tells_its_settings(e: &Entry, home: &Path) -> bool {
+    let ours = |name: &str| name.starts_with("CPERSONA_") || name.starts_with("EMBEDDING_");
+    let mut paths = e
+        .env
+        .iter()
+        .filter(|(name, value)| ours(name) && names_a_path(name) && !value.is_empty());
+    !e.more.iter().any(|m| FROM_ELSEWHERE.contains(&m.as_str()))
+        && paths.all(|(_, value)| absolute(value, home).is_some())
+}
+
+/// The entries of a settings file with this text; None when it cannot be read as one.
+fn entries_in(file: &Path, text: &str) -> Option<Vec<Entry>> {
+    if is_toml(file) {
+        return entries_of_toml(text);
+    }
+    let all: Json = serde_json::from_str(text).ok()?;
+    Some(entries_of_json(all.get("mcpServers")))
+}
+
+fn is_toml(file: &Path) -> bool {
+    file.extension().is_some_and(|x| x == "toml")
+}
+
+/// Where the text of a server's command is in a settings file, and of its arguments.
+type Found = (Range<usize>, Option<Range<usize>>);
+
+fn found_in_toml(text: &str, name: &str) -> Option<Found> {
+    #[derive(Deserialize)]
+    struct File {
+        mcp_servers: HashMap<String, Server>,
+    }
+    #[derive(Deserialize)]
+    struct Server {
+        command: Option<Spanned<toml::Value>>,
+        args: Option<Spanned<toml::Value>>,
+    }
+    let mut file: File = toml::from_str(text).ok()?;
+    let server = file.mcp_servers.remove(name)?;
+    Some((server.command?.span(), server.args.map(|args| args.span())))
+}
+
+fn found_in_json(text: &str, name: &str) -> Option<Found> {
+    // Of a name given twice, JSON readers take the last, and so does this.
+    fn members(text: &str) -> Option<HashMap<String, &RawValue>> {
+        serde_json::from_str(text).ok()
+    }
+    let servers = members(text)?.get("mcpServers")?.get();
+    let server = members(members(servers)?.get(name)?.get())?;
+    // What is borrowed is a part of `text`.
+    let place = |value: &&RawValue| {
+        let start = value.get().as_ptr() as usize - text.as_ptr() as usize;
+        start..start + value.get().len()
+    };
+    Some((place(server.get("command")?), server.get("args").map(place)))
+}
+
+/// `text`, the settings file `file`, with its server `name` started by `launcher`: the
+/// text of the command and of the arguments is replaced, and every other byte stays.
+fn switched(file: &Path, text: &str, name: &str, launcher: &Path) -> Result<String, Reason> {
+    let launcher = launcher.to_str().ok_or(Reason::Failed)?;
+    let (found, launcher) = match is_toml(file) {
+        true => (
+            found_in_toml(text, name),
+            toml::Value::from(launcher).to_string(),
+        ),
+        false => (found_in_json(text, name), Json::from(launcher).to_string()),
+    };
+    let (command, args) = found.ok_or(Reason::Unreadable)?;
+    let mut parts = vec![(command, launcher)];
+    parts.extend(args.map(|args| (args, "[]".to_owned())));
+    // From the end, so that a part's place still holds when its turn comes.
+    parts.sort_by_key(|(place, _)| Reverse(place.start));
+    let mut out = text.to_owned();
+    for (place, new) in parts {
+        out.replace_range(place, &new);
+    }
+    Ok(out)
+}
+
+impl Connector<'_> {
+    /// The entry of another install in the app's own settings that can be switched, the
+    /// first where there are more; else why the first cannot.
+    pub(super) fn switchable<'e>(
+        &self,
+        app: &'e App,
+        all: &[App],
+    ) -> Result<(&'e Entry, Install), Reason> {
+        let entries = app.own_entries().ok_or(Reason::Unreadable)?;
+        let mut why = None;
+        for e in entries {
+            if classify(e, self.launcher()) == Some(Kind::Other) {
+                match self.may_switch(e, all) {
+                    Ok(install) => return Ok((e, install)),
+                    Err(reason) => _ = why.get_or_insert(reason),
+                }
+            }
+        }
+        // It is in the settings of a folder, or of an app whose servers this one takes.
+        let elsewhere = match app.status(self.launcher()).other {
+            true => Reason::FolderOnly,
+            false => Reason::OtherInstall,
+        };
+        Err(why.unwrap_or(elsewhere))
+    }
+
+    /// What the settings and the services tell of switching `e`, without running a
+    /// program.
+    fn may_switch(&self, e: &Entry, all: &[App]) -> Result<Install, Reason> {
+        let remote = e.var(REMOTE_URL).is_some_and(|url| !url.is_empty());
+        if e.command.is_none() || starts_relay(e) || remote {
+            return Err(Reason::Remote);
+        }
+        let home = &self.places.home;
+        let told = store_of(e, self.launcher()).zip(install(e));
+        let (store, found) = told.ok_or(Reason::NotTold)?;
+        // Every client's settings are compared below, so all have to tell theirs.
+        let mut clients = self.entries_of(store, all);
+        if !clients.all(|client| tells_its_settings(client, home)) {
+            return Err(Reason::NotTold);
+        }
+        let clients = self.entries_of(store, all);
+        let mut named = clients.filter_map(|client| install(client)?.pinned);
+        let mut serving = self.services_of(store).filter_map(Record::version);
+        if named.any(|v| newer(&v, self.version)) || serving.any(|v| newer(v, self.version)) {
+            Err(Reason::Newer)
+        } else if self.store_differs(all, store, &e.settings(home)) {
+            Err(Reason::StoreSettings)
+        } else if !self.set_up {
+            // Last, as for connecting: what the setup does not change is told before it.
+            Err(Reason::NotSetUp)
+        } else {
+            Ok(found)
+        }
+    }
+
+    /// [`Self::switchable`], where the app's row offers a switch at all.
+    fn offered<'e>(&self, app: &'e App, all: &[App]) -> Result<(&'e Entry, Install), Reason> {
+        match self.blocked(app, all) {
+            Some(Reason::OtherInstall) => self.switchable(app, all),
+            Some(reason) => Err(reason),
+            // No other install is there any more.
+            None => Err(Reason::Changed),
+        }
+    }
+
+    /// What switching the app's entry does. Changes nothing, and asks the other install
+    /// for its version, which can take seconds.
+    pub fn plan(&self, id: &str) -> Result<Plan, Failure> {
+        Ok(self.planned(id)?.0)
+    }
+
+    /// The plan, and the entry it is of as the settings hold it.
+    fn planned(&self, id: &str) -> Result<(Plan, Entry), Reason> {
+        let (entry, install) = {
+            let all = apps(self.places);
+            let (entry, install) = self.offered(named(&all, id)?, &all)?;
+            (entry.clone(), install)
+        };
+        let from = self
+            .version_of(&entry, install)
+            .ok_or(Reason::Unversioned)?;
+        if newer(&from, self.version) {
+            return Err(Reason::Newer);
+        }
+        // Checked again after the seconds it took to ask.
+        let all = apps(self.places);
+        let (now, install) = self.offered(named(&all, id)?, &all)?;
+        if *now != entry {
+            return Err(Reason::Changed);
+        }
+        let names = entry.env.iter().map(|(name, _)| name);
+        let names = names.filter(|name| *name != DB_PATH).chain(&entry.more);
+        let plan = Plan {
+            entry: entry.name.clone(),
+            starts: install.starts,
+            from,
+            to: self.version.to_owned(),
+            store: entry.var(DB_PATH).unwrap_or_default().to_owned(),
+            keeps: names.cloned().collect(),
+        };
+        Ok((plan, entry))
+    }
+
+    /// The version of CPersona an entry starts: the one it names, else what the install's
+    /// own Python says. That Python opens no store.
+    fn version_of(&self, e: &Entry, install: Install) -> Option<String> {
+        if install.pinned.is_some() {
+            return install.pinned;
+        }
+        let ask = install.ask?;
+        let path = match e.var("PATH") {
+            Some(path) => path.into(),
+            None => self.search_path(),
+        };
+        // A path that is not absolute is relative to where the AI app runs, which is not
+        // known.
+        let find = |program: &str| -> Option<PathBuf> {
+            if file_name(program) != program {
+                return Some(PathBuf::from(program)).filter(|p| p.is_absolute());
+            }
+            let mut on_path = std::env::split_paths(&path).map(|dir| dir.join(program));
+            on_path.find(|p| p.is_absolute() && can_run(p))
+        };
+        let (program, args) = match ask {
+            Ask::Program(program, args) => (find(&program)?, args),
+            Ask::Script(script) => {
+                let text = fs::read(find(&script)?).ok()?;
+                let first = text.split(|b| *b == b'\n').next()?;
+                let python = std::str::from_utf8(first).ok()?.strip_prefix("#!")?.trim();
+                // A script of the user's own can start with any program.
+                let known = is_python(python) && Path::new(python).is_absolute();
+                (known.then(|| python.into())?, asking(&[], None))
+            }
+        };
+        // What tells uv and Python where to look is given as the AI app gives it.
+        let own = e.env.iter();
+        let own = own.filter(|(n, _)| n.starts_with("UV_") || n.starts_with("PYTHON"));
+        let mut env = self.env_for_programs(&path);
+        env.extend(own.map(|(n, v)| (n.into(), v.into())));
+        let call = Call {
+            program,
+            args: args.into_iter().map(OsString::from).collect(),
+            env,
+            limit: Some(SHELL_LIMIT),
+        };
+        let out = self.sys.run(&call, &mut |_| {}, &mut || {}).ok()?;
+        let said = String::from_utf8(out.stdout).ok()?;
+        let said = said.trim();
+        (out.success && is_version(said)).then(|| said.to_owned())
+    }
+
+    /// Has the app's entry start CPersona+'s CPersona, as the user agreed to.
+    pub fn switch(&self, id: &str, agreed: &Plan) -> Result<Row, Failure> {
+        let (plan, entry) = self.planned(id)?;
+        if plan != *agreed {
+            return Err(Reason::Changed.into());
+        }
+        let launcher = self.launcher().ok_or(Reason::NotSetUp)?;
+        let all = apps(self.places);
+        self.start_ours(named(&all, id)?, &entry, launcher)?;
+        let wanted = Entry {
+            command: launcher.to_str().map(str::to_owned),
+            args: Vec::new(),
+            ..entry
+        };
+        self.settled(id, |app| {
+            app.own_entries().is_some_and(|all| all.contains(&wanted))
+        })
+    }
+
+    /// Has `entry` start the launcher, if the settings still hold it as it was checked.
+    pub(super) fn start_ours(
+        &self,
+        app: &App,
+        entry: &Entry,
+        launcher: &Path,
+    ) -> Result<(), Reason> {
+        self.rewrite(app, |text| {
+            let there = entries_in(&app.file, text).ok_or(Reason::Unreadable)?;
+            match there.contains(entry) {
+                true => switched(&app.file, text, &entry.name, launcher),
+                false => Err(Reason::Changed),
+            }
+        })
+    }
+
+    /// The app's settings file as it was before an entry of ours was switched, and as the
+    /// switch left it; None when no entry of ours is known to have been switched. The
+    /// copies tell: in the newest that does not hold the entry as ours, it is of another
+    /// install.
+    fn switched_from(&self, app: &App) -> Option<(String, String)> {
+        let launcher = self.launcher()?;
+        let is = |e: &Entry, kind| classify(e, Some(launcher)) == Some(kind);
+        let own = app.own_entries()?.iter();
+        let mut own = own.filter(|e| is(e, Kind::Ours));
+        own.find_map(|ours| {
+            let copies = self.copies_of(app).ok()?;
+            let texts = copies.iter().rev().filter_map(|(_, copy)| {
+                let text = fs::read_to_string(copy).ok()?;
+                let mut there = entries_in(&app.file, &text)?.into_iter();
+                Some((there.find(|e| e.name == ours.name), text))
+            });
+            let mut before =
+                texts.skip_while(|(then, _)| then.as_ref().is_some_and(|e| is(e, Kind::Ours)));
+            let (then, text) = before.next()?;
+            if !is(&then?, Kind::Other) {
+                return None;
+            }
+            let after = switched(&app.file, &text, &ours.name, launcher).ok()?;
+            Some((text, after))
+        })
+    }
+
+    /// Whether an entry of ours was switched, and can be put back.
+    pub(super) fn undoable(&self, app: &App) -> Option<Undo> {
+        let (_, after) = self.switched_from(app)?;
+        match fs::read_to_string(&app.file) {
+            Ok(now) if now == after => Some(Undo::Ready),
+            _ => Some(Undo::Changed),
+        }
+    }
+
+    /// Puts the app's settings file back as it was before its entry was switched, when
+    /// nothing in it changed since.
+    pub fn undo(&self, id: &str) -> Result<Row, Failure> {
+        let all = apps(self.places);
+        let app = named(&all, id)?;
+        if !self.confirmed {
+            return Err(Reason::Unsupported.into());
+        }
+        app.own_entries().ok_or(Reason::Unreadable)?;
+        let (before, after) = self.switched_from(app).ok_or(Reason::Changed)?;
+        let wanted = entries_in(&app.file, &before);
+        self.rewrite(app, |text| match text == after {
+            true => Ok(before),
+            false => Err(Reason::Changed),
+        })?;
+        self.settled(id, |app| app.own_entries() == wanted.as_deref())
+    }
+}
+
+/// What switching the app's entry of another install to CPersona+'s CPersona does.
+#[tauri::command]
+pub async fn plan_switch(app: tauri::AppHandle, id: String) -> Result<Plan, Failure> {
+    let failed = || Err(Reason::Failed.into());
+    tauri::async_runtime::spawn_blocking(move || {
+        on_this_computer(&app, |c| c.plan(&id)).unwrap_or_else(|_| failed())
+    })
+    .await
+    .unwrap_or_else(|_| failed())
+}
+
+/// Makes the switch the user agreed to, and answers with the app's row as the settings
+/// then read.
+#[tauri::command]
+pub async fn switch_app(app: tauri::AppHandle, id: String, plan: Plan) -> Result<Row, Failure> {
+    change(app, id, move |c, id| c.switch(id, &plan)).await
+}
+
+/// Undoes the switch of the app's entry, and answers with its row as the settings then
+/// read.
+#[tauri::command]
+pub async fn undo_switch(app: tauri::AppHandle, id: String) -> Result<Row, Failure> {
+    change(app, id, |c, id| c.undo(id)).await
+}

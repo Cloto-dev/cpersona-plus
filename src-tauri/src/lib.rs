@@ -105,6 +105,9 @@ pub fn run() {
             connections_status,
             connections::write::connect_app,
             connections::write::disconnect_app,
+            connections::write::switch::plan_switch,
+            connections::write::switch::switch_app,
+            connections::write::switch::undo_switch,
             processes::services,
             provision::provision_state,
             provision::provision_run

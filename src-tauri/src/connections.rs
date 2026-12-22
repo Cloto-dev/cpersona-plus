@@ -198,12 +198,16 @@ fn names_a_path(name: &str) -> bool {
 /// One MCP server entry. The values of its environment variables can be tokens, so it
 /// is neither printed nor sent anywhere: of an entry only its name, its store's path and
 /// its settings' names leave this process.
+#[derive(Clone, PartialEq)]
 struct Entry {
     name: String,
     command: Option<String>,
     args: Vec<String>,
     /// Its environment variables whose value is text.
     env: Vec<(String, String)>,
+    /// The names of what else it holds: its members other than those above (a time
+    /// limit, for one), and its environment variables whose value is not text.
+    more: Vec<String>,
 }
 
 impl Entry {
@@ -424,14 +428,20 @@ fn entries_of_json(servers: Option<&Json>) -> Vec<Entry> {
             let args = v.get("args").and_then(Json::as_array);
             let text = |v: &Json| v.as_str().map_or_else(|| v.to_string(), str::to_owned);
             let env = v.get("env").and_then(Json::as_object);
+            let env = || env.into_iter().flatten();
+            let members = v.as_object().into_iter().flatten().map(|(k, _)| k);
+            let members = members.filter(|k| !["type", "command", "args", "env"].contains(&&***k));
             Entry {
                 name: name.clone(),
                 command: v.get("command").and_then(Json::as_str).map(str::to_owned),
                 args: args.into_iter().flatten().map(text).collect(),
-                env: env
-                    .into_iter()
-                    .flatten()
+                env: env()
                     .filter_map(|(k, v)| Some((k.clone(), v.as_str()?.to_owned())))
+                    .collect(),
+                more: env()
+                    .filter_map(|(k, v)| (!v.is_string()).then_some(k))
+                    .chain(members)
+                    .cloned()
                     .collect(),
             }
         })

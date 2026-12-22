@@ -2,11 +2,15 @@
 //! app's command that takes only the arguments the real one was seen to take, and
 //! writes what it wrote.
 
+mod switch;
+
 use std::cell::{Cell, RefCell};
 
 use super::*;
 use crate::provision::Output;
 
+/// The CPersona version the launcher starts.
+const OURS: &str = "2.7.0b1";
 const ALL: [&str; 6] = ["code", "codex", "desktop", "cursor", "agy", "grok"];
 const WITH_COMMAND: [&str; 4] = ["code", "codex", "agy", "grok"];
 
@@ -32,6 +36,8 @@ struct Fake {
     shell_says: RefCell<String>,
     /// Servers another program writes to a settings file while the shell starts.
     while_shell_starts: RefCell<Option<(PathBuf, Json)>>,
+    /// The version of another install, as its Python says it.
+    their_version: RefCell<String>,
     calls: RefCell<Vec<Call>>,
 }
 
@@ -103,6 +109,10 @@ impl System for Fake {
                 with_servers(&file, |all| all.extend(theirs.as_object().unwrap().clone()));
             }
             return answer(true, &self.shell_says.borrow());
+        }
+        if words(call).contains(&"-c") {
+            let version = self.their_version.borrow();
+            return answer(!version.is_empty(), &format!("{version}\n"));
         }
         match self.behaves.get() {
             Behaves::Fails => return answer(false, ""),
@@ -206,6 +216,7 @@ impl Desk {
                 behaves: Cell::new(Behaves::Works),
                 shell_says: RefCell::new(String::new()),
                 while_shell_starts: RefCell::new(None),
+                their_version: RefCell::new(String::new()),
                 calls: RefCell::new(Vec::new()),
             },
             running: Vec::new(),
@@ -250,6 +261,7 @@ impl Desk {
             sys: &self.fake,
             places: &self.places,
             set_up: self.set_up,
+            version: OURS,
             confirmed: self.confirmed,
             store: &self.store,
             running: &self.running,
@@ -1381,7 +1393,8 @@ fn a_row_carries_no_path_and_no_setting() {
         serde_json::to_value(d.row("cursor")).unwrap(),
         serde_json::json!({
             "id": "cursor", "present": true, "ours": false, "other": true,
-            "unreadable": false, "blocked": "other_install", "through": null
+            "unreadable": false, "blocked": "other_install", "through": null,
+            "switch_blocked": null, "undo": null
         })
     );
     assert_eq!(
