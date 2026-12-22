@@ -126,6 +126,11 @@ mod tests {
         );
         let arch = "NAME='Arch Linux'\nID=arch\nBUILD_ID=rolling\n";
         assert_eq!(distribution(arch), ("Arch Linux".into(), None));
+        let debian = "PRETTY_NAME=\"Debian GNU/Linux 12 (bookworm)\"\nNAME=\"Debian GNU/Linux\"\nVERSION_ID=\"12\"\n";
+        assert_eq!(
+            distribution(debian),
+            ("Debian GNU/Linux".into(), Some("12".into()))
+        );
         assert_eq!(distribution(""), ("Linux".into(), None));
     }
 }

@@ -153,6 +153,41 @@ describe("the report", () => {
     expect(report({ setup, stores: idle })).toContain("CPersona 2.8.0");
   });
 
+  it("does not give the version set up for a running service's", () => {
+    const setup: Setup = { state: "ready", version: "2.7.0b1" };
+    for (const version of [null, "2.6.0+local.1"]) {
+      const running = store("/a.db", { running: true, version });
+      expect(
+        report({
+          app: "0.1.0",
+          setup,
+          stores: { home: HOME, stores: [store("/b.db"), running] },
+        }),
+      ).toBe(
+        [
+          "CPersona+ 0.1.0",
+          "初回セットアップ: 完了",
+          "サービス: 実行中(記録先1)、一時停止中(記録先2)",
+          "記録先: a.db、b.db",
+        ].join("\n"),
+      );
+    }
+  });
+
+  it("names a system by its own name, a slash only in GNU/Linux", () => {
+    const head = (system: string) =>
+      report({ computer: { system, version: "12", arch: "x86_64" } });
+    for (const system of ["Debian GNU/Linux", "Pop!_OS", "Red Hat Linux"])
+      expect(head(system)).toBe(`${system} 12 (x86_64)`);
+    for (const system of [
+      "home/hanako",
+      "Debian GNU/Linux/hanako",
+      "/home/hanako GNU/Linux",
+      "GNU/Linux of hanako",
+    ])
+      expect(head(system)).toBe("");
+  });
+
   it("names a damaged setup's reason only by the app's own words", () => {
     const damaged = (reason: string) =>
       line({ setup: { state: "damaged", reason } }, "初回セットアップ");
@@ -186,10 +221,12 @@ describe("the report", () => {
     expect(report({ stores: stores() })).toBe("記録先: なし");
   });
 
-  it("says no AI app is connected only when it could read them all", () => {
+  it("says no AI app is connected only when it knows that none is", () => {
     const apps = (...found: AppStatus[]) =>
       line({ apps: found }, "AIアプリとの接続");
-    expect(apps(app("code"), app("cursor", { other: true }))).toBe("なし");
+    expect(apps(app("code"), app("cursor"))).toBe("なし");
+    // Set up with a CPersona from another install.
+    expect(apps(app("code"), app("cursor", { other: true }))).toBe(undefined);
     expect(apps(app("code"), app("cursor", { unreadable: true }))).toBe(
       undefined,
     );

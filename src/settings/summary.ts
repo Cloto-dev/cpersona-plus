@@ -55,9 +55,10 @@ function version(text: string | null | undefined): string | null {
   return text && form.test(text) ? text : null;
 }
 
-/** `text` if it can be the name of a system or a kind of processor. */
+/** `text` if it can be the name of a system or a kind of processor. A slash is in the
+ *  names that end in "GNU/Linux", as Debian's does, and else in none. */
 function systemName(text: string): string | null {
-  return /^[A-Za-z][\w .+!-]{0,39}$/.test(text) ? text : null;
+  return /^[A-Za-z][\w .+!-]{0,39}( GNU\/Linux)?$/.test(text) ? text : null;
 }
 
 /**
@@ -98,7 +99,9 @@ function setupLine(setup: Setup): string | null {
   }
 }
 
-/** The connected AI apps; null when none was found and one could not be read. */
+/** The connected AI apps. With none, null unless each app could be read and none has a
+ *  CPersona from another install: such an app does use memory, and the screens do not
+ *  say so yet. */
 function appsLine(found: AppStatus[]): string | null {
   const connected = connsOf(found)
     .map((c, i) => {
@@ -108,22 +111,25 @@ function appsLine(found: AppStatus[]): string | null {
     })
     .filter((s) => s !== null);
   if (connected.length) return connected.join("、");
-  return found.some((a) => a.unreadable) ? null : "なし";
+  return found.some((a) => a.unreadable || a.other) ? null : "なし";
 }
 
 /** The summary's text, a line for each thing the app knows. */
 export function report({ app, computer, setup, stores, apps }: Facts): string {
   const listed = stores && ordered(stores.stores);
-  // The CPersona whose memories the screens show, else the one the app set up.
-  const cpersona =
-    version(listed?.find((s) => s.running)?.version) ??
-    version(
-      setup?.state === "ready"
+  // The CPersona whose memories the screens show, else the one the app set up. A
+  // running one whose version is not known can be from another install, so the version
+  // set up is not given for it.
+  const running = listed?.find((s) => s.running);
+  const cpersona = version(
+    running
+      ? running.version
+      : setup?.state === "ready"
         ? setup.version
         : setup?.state === "other_version"
           ? setup.installed
           : null,
-    );
+  );
   const system = computer && systemName(computer.system);
   const arch = computer && systemName(computer.arch);
   const head = [
