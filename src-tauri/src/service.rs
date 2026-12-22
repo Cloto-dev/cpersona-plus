@@ -479,7 +479,7 @@ pub mod standin {
 
     impl Standin {
         /// One recorded in `dir` for `store`, which answers `says` to all but the proof and
-        /// the request to stop.
+        /// the request to stop: as an error when it names one, as CPersona's errors do.
         pub fn new(dir: &Path, store: &str, says: &'static str, stops: Stops) -> Standin {
             fs::create_dir_all(dir).unwrap();
             let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
@@ -566,7 +566,12 @@ pub mod standin {
             let (status, said) = if proof {
                 (200, proof_answer(token, &body, port))
             } else if !line.starts_with("POST /api/v1/stop ") {
-                (200, says.to_owned())
+                let status = if says.contains(r#""error":"#) {
+                    429
+                } else {
+                    200
+                };
+                (status, says.to_owned())
             } else if stops {
                 (200, r#"{"stopping":true}"#.to_owned())
             } else {

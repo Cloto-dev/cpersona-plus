@@ -225,15 +225,19 @@ fn makes_vectors(state: &serde_json::Value) -> bool {
         || of("/vectors/backfill/state").and_then(|v| v.as_str()) == Some("running")
 }
 
-/// Pause the embedding server, unless a store's service is having vectors made with it.
-/// The services are asked only now: the question carries the token and counts as use.
+/// Pause the embedding server, unless a store's service is having vectors made with it, or
+/// runs and does not say whether it is: to say so it reads every vector, which it can refuse
+/// or be late with just when it has much to do. The services are asked only now: the question
+/// carries the token and counts as use.
 fn pause_embedding(home: &Path) -> Result<(), Stage> {
-    let services = service::records(&service::service_dir(home));
-    if services
-        .iter()
-        .any(|r| service::get(r, "state", &[]).is_ok_and(|state| makes_vectors(&state)))
-    {
-        return Err(Stage::Busy);
+    for service in service::records(&service::service_dir(home)) {
+        match service::get(&service, "state", &[]) {
+            Ok(state) if makes_vectors(&state) => return Err(Stage::Busy),
+            Ok(_) => {}
+            Err(_) if service::answers(&service) => return Err(Stage::Failed),
+            // A record whose service has ended.
+            Err(_) => {}
+        }
     }
     let dir = processes::embedding_dir(home);
     done_or_failed(service::stop(
@@ -537,10 +541,18 @@ mod tests {
     fn the_embedding_server_is_paused_unless_a_service_has_vectors_made() {
         const BUSY: &str = r#"{"vectors":{"repair_busy":false,"backfill":{"state":"running"}}}"#;
         const IDLE: &str = r#"{"memories":{"total":3}}"#;
-        for (name, says, paused) in [("busy", BUSY, Err(Stage::Busy)), ("idle", IDLE, Ok(()))] {
+        // One with too much to do to say what it does.
+        const LATE: &str = r#"{"error":"The store is being read; ask again."}"#;
+        for (name, says, paused) in [
+            ("busy", BUSY, Err(Stage::Busy)),
+            ("late", LATE, Err(FAILED)),
+            ("idle", IDLE, Ok(())),
+        ] {
             let home = Folder::new(&format!("embedding-{name}"));
             let dir = service::service_dir(&home.0);
             let tidy = Stops::After(Duration::ZERO);
+            // A service that ended and left its record says nothing, and makes none.
+            drop(Standin::new(&dir, "/gone.db", BUSY, Stops::Untidily));
             let other = Standin::new(&dir, "/a.db", IDLE, tidy);
             let service = Standin::new(&dir, "/b.db", says, tidy);
             let server = Standin::new(&processes::embedding_dir(&home.0), "", "{}", tidy);
