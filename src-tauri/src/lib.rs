@@ -76,9 +76,7 @@ pub fn run() {
         // First, so a second launch ends before it opens anything: the running app
         // opens its window instead.
         .plugin(tauri_plugin_single_instance::init(|app, args, _| {
-            if !general::at_login(args) {
-                tray::open_window(app);
-            }
+            tray::launched_again(app, general::at_login(args));
         }))
         // Starts the app at login while the user has that turned on.
         .plugin(
@@ -96,11 +94,7 @@ pub fn run() {
             general::start(app.handle());
             tray::start(app.handle());
             // The window is made hidden (tauri.conf.json), so none flashes up at login.
-            if general::at_login(std::env::args()) {
-                tray::stay_closed(app.handle());
-            } else {
-                tray::open_window(app.handle());
-            }
+            tray::begin(app.handle(), general::at_login(std::env::args()));
             Ok(())
         })
         .on_window_event(tray::on_window_event)

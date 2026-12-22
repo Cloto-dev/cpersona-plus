@@ -5,7 +5,7 @@
 //! One rule keeps the app within the user's reach: it runs without its window only while
 //! the desktop shows its icon. So without the icon, as the user can choose in the
 //! settings and as some Linux desktops leave no choice, closing the window ends the app
-//! (`hides`), and an app that starts at login opens its window (`keep_reachable`).
+//! (`hides`), and an app that starts at login opens its window (`begin`).
 //!
 //! A click on the icon opens the system's own menu: the service's state in words, a line
 //! that opens the window and one that quits. On Linux a right click opens it, and a left
@@ -158,7 +158,7 @@ impl Action {
 
 /// Whether the icon can open the window and quit the app.
 #[derive(Clone, Copy, Debug, PartialEq)]
-enum Icon {
+pub enum Icon {
     /// There is none: it is turned off in the settings, or could not be made.
     None,
     /// There is one, but the desktop shows no icons, or not yet.
@@ -167,13 +167,15 @@ enum Icon {
 }
 
 /// What the app does when asked, apart from who asks, so that a test can note it instead.
-trait Does {
+pub trait Does: Sized {
     fn open_window(&self);
     /// End the app's process.
     fn quit(&self);
     fn icon(&self) -> Icon;
-    /// Whether the app's window is closed.
-    fn closed(&self) -> bool;
+    /// What the app keeps about its icon and its window.
+    fn tray(&self) -> &Tray;
+    /// Do `work` beside what the app does now, which it would hold up.
+    fn aside(&self, work: fn(&Self));
     /// Let a moment pass for the desktop's panel to start.
     fn wait(&self);
 }
@@ -220,16 +222,35 @@ fn hides(label: &str, icon: impl FnOnce() -> Icon) -> bool {
     label == MAIN && icon() == Icon::Shown
 }
 
+/// What the app does with its window as it starts, once its icon is up. The window is
+/// made hidden, so a start by the user has to open it. One at login leaves it closed as
+/// long as the icon can open it.
+pub fn begin(app: &impl Does, at_login: bool) {
+    if at_login {
+        app.tray().set_closed(true);
+        app.aside(keep_reachable);
+    } else {
+        app.open_window();
+    }
+}
+
+/// The app was launched while it runs. A user who does that wants its window.
+pub fn launched_again(app: &impl Does, at_login: bool) {
+    if !at_login {
+        app.open_window();
+    }
+}
+
 /// Open the window if it is closed and the desktop shows no icon to open it from. An icon
 /// that is there but not seen is given a while first.
 fn keep_reachable(app: &impl Does) {
     for _ in 0..PANEL_WAITS {
-        if !app.closed() || app.icon() != Icon::Unseen {
+        if !app.tray().is_closed() || app.icon() != Icon::Unseen {
             break;
         }
         app.wait();
     }
-    if app.closed() && app.icon() != Icon::Shown {
+    if app.tray().is_closed() && app.icon() != Icon::Shown {
         app.open_window();
     }
 }
@@ -307,9 +328,13 @@ impl Tray {
         self.closed.store(closed, Ordering::Relaxed);
     }
 
+    fn is_closed(&self) -> bool {
+        self.closed.load(Ordering::Relaxed)
+    }
+
     /// Hide the app's window with `hide`, unless it was opened again since it was closed.
     fn if_closed(&self, hide: impl FnOnce()) {
-        if self.closed.load(Ordering::Relaxed) {
+        if self.is_closed() {
             hide();
         }
     }
@@ -366,13 +391,6 @@ pub fn show_icon(app: &AppHandle, on: bool) -> tauri::Result<()> {
 /// Whether the icon is up, shown by the desktop or not.
 pub fn has_icon(app: &AppHandle) -> bool {
     app.tray_by_id(TRAY).is_some()
-}
-
-/// Run without the window, as after a start at login, where the icon can open it.
-pub fn stay_closed(app: &AppHandle) {
-    app.state::<Tray>().set_closed(true);
-    let app = app.clone();
-    thread::spawn(move || keep_reachable(&app));
 }
 
 fn put_icon(app: &AppHandle) -> tauri::Result<()> {
@@ -498,8 +516,13 @@ impl Does for AppHandle {
         }
     }
 
-    fn closed(&self) -> bool {
-        self.state::<Tray>().closed.load(Ordering::Relaxed)
+    fn tray(&self) -> &Tray {
+        self.state::<Tray>().inner()
+    }
+
+    fn aside(&self, work: fn(&Self)) {
+        let app = self.clone();
+        thread::spawn(move || work(&app));
     }
 
     fn wait(&self) {
@@ -686,16 +709,18 @@ mod tests {
     /// on to the next of `icons`, the last of which stays.
     struct Noted {
         did: RefCell<Vec<&'static str>>,
-        closed: bool,
+        tray: Tray,
         icons: Vec<Icon>,
         waits: Cell<usize>,
     }
 
     impl Noted {
         fn new(closed: bool, icons: &[Icon]) -> Self {
+            let tray = Tray::default();
+            tray.set_closed(closed);
             Noted {
                 did: RefCell::default(),
-                closed,
+                tray,
                 icons: icons.to_vec(),
                 waits: Cell::new(0),
             }
@@ -710,6 +735,7 @@ mod tests {
 
     impl Does for Noted {
         fn open_window(&self) {
+            self.tray.set_closed(false);
             self.did.borrow_mut().push("open the window");
         }
         fn quit(&self) {
@@ -718,8 +744,11 @@ mod tests {
         fn icon(&self) -> Icon {
             self.icons[self.waits.get().min(self.icons.len() - 1)]
         }
-        fn closed(&self) -> bool {
-            self.closed
+        fn tray(&self) -> &Tray {
+            &self.tray
+        }
+        fn aside(&self, work: fn(&Self)) {
+            work(self);
         }
         fn wait(&self) {
             self.waits.set(self.waits.get() + 1);
@@ -775,6 +804,66 @@ mod tests {
         // An open window is left as it is.
         for icon in [Shown, Unseen, Icon::None] {
             assert_eq!(of(false, &[icon]), (false, 0));
+        }
+    }
+
+    /// The states an icon can go through while an app starts, and whether it is shown at
+    /// the end.
+    const STARTS: [(&[Icon], bool); 4] = [
+        (&[Icon::Shown], true),
+        (&[Icon::Unseen, Icon::Shown], true),
+        (&[Icon::Unseen], false),
+        (&[Icon::None], false),
+    ];
+
+    #[test]
+    fn a_start_by_the_user_opens_the_window_and_one_at_login_only_without_an_icon() {
+        for (icons, shown) in STARTS {
+            // As it is when the app starts: nothing was noted of its window yet.
+            let app = Noted::new(false, icons);
+            begin(&app, false);
+            assert_eq!(*app.did.borrow(), ["open the window"], "{icons:?}");
+            assert_eq!(app.waits.get(), 0, "{icons:?}");
+
+            let app = Noted::new(false, icons);
+            begin(&app, true);
+            assert_eq!(app.did.borrow().is_empty(), shown, "{icons:?}");
+            // Within reach either way: by the icon, or by the window.
+            assert_eq!(app.tray.is_closed(), shown, "{icons:?}");
+        }
+    }
+
+    #[test]
+    fn a_second_launch_opens_the_window_unless_it_is_the_login_entrys() {
+        for (icons, _) in STARTS {
+            let app = Noted::new(true, icons);
+            launched_again(&app, true);
+            assert!(app.did.borrow().is_empty());
+            launched_again(&app, false);
+            assert_eq!(*app.did.borrow(), ["open the window"]);
+        }
+    }
+
+    /// What starts the app cannot run in a test, and without one of these lines a launch
+    /// shows no window, or one at login leaves nothing to open it with.
+    #[test]
+    fn the_app_starts_by_these_rules() {
+        let source: String = include_str!("lib.rs")
+            .lines()
+            .filter(|line| !line.trim_start().starts_with("//"))
+            .flat_map(|line| line.split_whitespace())
+            .collect();
+        for call in [
+            // The icon is put up first, as what is shown depends on it.
+            "general::start(app.handle());\
+             tray::start(app.handle());\
+             tray::begin(app.handle(),general::at_login(std::env::args()));",
+            "tauri_plugin_single_instance::init(|app,args,_|{\
+             tray::launched_again(app,general::at_login(args));})",
+            "tauri_plugin_autostart::Builder::new().arg(general::AT_LOGIN).build()",
+            ".on_window_event(tray::on_window_event)",
+        ] {
+            assert_eq!(source.matches(call).count(), 1, "{call}");
         }
     }
 
