@@ -377,6 +377,10 @@ impl Fixture {
         self.setup(fake, wanted).state()
     }
 
+    fn finished(&self, fake: &Fake, wanted: &Wanted) -> bool {
+        self.setup(fake, wanted).finished()
+    }
+
     /// The release folders, by name.
     fn releases(&self) -> Vec<String> {
         self.layout.releases().into_iter().map(|r| r.name).collect()
@@ -674,6 +678,32 @@ fn a_damaged_release_is_replaced_by_a_new_one_not_repaired_in_place() {
     assert_eq!(f.started().as_deref(), Some("2.7.0b1-2"));
     assert!(!numpy.exists(), "the damaged release was not edited");
     assert_eq!(f.state(&fake, &w), ready("2.7.0b1"));
+}
+
+#[test]
+fn a_setup_is_finished_only_while_the_launcher_names_a_finished_release() {
+    let f = Fixture::new("finished", Os::Unix);
+    let fake = Fake::new("2.7.0b1");
+    let w = wanted("2.7.0b1", "a");
+    assert!(!f.finished(&fake, &w), "nothing is there");
+    f.run(&fake, &w).unwrap();
+    fake.calls.borrow_mut().clear();
+    assert!(f.finished(&fake, &w));
+    // Another version set up by another copy of the app is a finished setup too.
+    assert!(f.finished(&fake, &wanted("2.7.0b2", "b")));
+
+    let ready_file = f.release("2.7.0b1-1").join("ready.json");
+    let kept = fs::read(&ready_file).unwrap();
+    fs::remove_file(&ready_file).unwrap();
+    assert!(!f.finished(&fake, &w), "the release was not finished");
+    fs::write(&ready_file, kept).unwrap();
+
+    let launcher = f.layout.launcher();
+    fs::write(&launcher, b"#!/bin/sh\nexec something-else\n").unwrap();
+    assert!(!f.finished(&fake, &w), "the launcher starts something else");
+    fs::remove_file(&launcher).unwrap();
+    assert!(!f.finished(&fake, &w), "there is no launcher");
+    assert!(fake.calls.borrow().is_empty(), "no program is run to tell");
 }
 
 #[test]

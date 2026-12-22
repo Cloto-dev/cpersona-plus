@@ -310,6 +310,11 @@ impl Setup<'_> {
         }
     }
 
+    /// Whether the launcher starts a release that was finished, as its files tell.
+    pub fn finished(&self) -> bool {
+        matches!(self.active(), Active::Release { release, .. } if release.ready().is_some())
+    }
+
     /// The CPersona version the release's Python reports, after importing the
     /// server; the error output when it cannot.
     fn import(&self, release: &Release) -> Result<String, String> {
