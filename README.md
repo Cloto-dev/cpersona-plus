@@ -46,6 +46,18 @@ quits, continues from there the next time. The settings show whether the files a
 place and can check them whole again. When the installed CPersona does not have the
 command, they say so and offer nothing.
 
+## The tools AI apps are shown
+
+CPersona can show AI apps a short list of its tools instead of all of them, and the
+settings let you choose for a store. An AI app can call by name only what the list shows,
+so instructions you wrote for it that call another tool by name stop working with the short
+list. Before that change, and while the short list is in use, the app looks for such names
+in the instructions that Claude Code, Codex, Antigravity and Grok Build load in every
+project, and says in which app's file they are. It takes the names from CPersona itself.
+It reads those files on this computer only and keeps and sends nothing of them. It does not
+look at files they import, at further rules files, or at a project's own instructions, and
+says so.
+
 ## In the menu bar
 
 The app stays in the menu bar (the tray on Windows and Linux) when its window is

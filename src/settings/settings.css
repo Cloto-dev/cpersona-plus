@@ -86,12 +86,13 @@
 }
 
 /* Not in the prototype: what CPersona or the system said, and paths, are as long as they
-   are, and a value of the facts table can be a problem. */
+   are, and a value of the facts table or a line of a row can be a problem. */
 .said,
 .path {
   overflow-wrap: anywhere;
 }
-.kv .w {
+.kv .w,
+.srow .w {
   color: var(--warn);
 }
 .kv .d.path {
