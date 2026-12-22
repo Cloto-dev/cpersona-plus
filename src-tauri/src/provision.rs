@@ -1230,4 +1230,7 @@ pub async fn provision_run(
 }
 
 #[cfg(test)]
+pub(crate) use runner::tests::starts_programs;
+
+#[cfg(test)]
 mod tests;

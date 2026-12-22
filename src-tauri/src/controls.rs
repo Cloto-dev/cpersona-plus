@@ -583,6 +583,8 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn holding_and_starting_run_cpersonas_own_commands_and_fail_when_they_do() {
+        // The setup's tests take a lock that a program starting beside them would hold on to.
+        let _programs = crate::provision::starts_programs();
         for (code, verb, word) in [
             (0, Verb::Hold, "hold"),
             (0, Verb::Start, "start"),
