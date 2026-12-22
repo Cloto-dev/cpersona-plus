@@ -36,8 +36,9 @@
 //! Claude Code keeps the agent_id a user gave a plugin with that plugin, and drops it when
 //! the plugin goes, or its marketplace. The agent's memories are kept under that id, so
 //! whatever removes a plugin here first notes its id in a file of the app's own
-//! ([`Connector::agent_id_note`]), and every install brings it. The note goes once the
-//! settings hold the id again: from then on they alone tell it.
+//! ([`Connector::agent_id_note`]), and every install brings it. The note speaks only for a
+//! plugin that is gone: it goes once the settings hold the id again, and a plugin that is
+//! there without an id clears it, as the agent was used without one since.
 
 use std::sync::MutexGuard;
 
@@ -220,14 +221,20 @@ impl Connector<'_> {
         self.marketplace.with_file_name(name)
     }
 
-    /// Notes the agent_id the settings name, if they name one. To be done before anything
-    /// that removes a plugin.
+    /// Makes the note say what the plugin that is there has: its agent_id, or none. With no
+    /// plugin there, the note stays. To be done before anything that removes a plugin.
     fn note_agent_id(&self, app: &App, said: &Said) -> Result<(), Reason> {
+        if said.ours().is_none() && said.others().next().is_none() {
+            return Ok(());
+        }
+        let note = self.agent_id_note(app);
+        match fs::remove_file(&note) {
+            Err(e) if e.kind() != io::ErrorKind::NotFound => return Err(Reason::NoCopy),
+            _ => {}
+        }
         let Some(id) = said.agent_id() else {
             return Ok(());
         };
-        let note = self.agent_id_note(app);
-        let _ = fs::remove_file(&note);
         write_new(&note, id.as_bytes(), 0o600).map_err(|_| Reason::NoCopy)
     }
 

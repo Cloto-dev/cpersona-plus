@@ -119,7 +119,10 @@ not carry that command.
 - **An `agent_id` you gave the plugin in Claude Code is kept**, whichever marketplace it
   came from. Claude Code drops it together with the plugin, so the app notes it in
   `code-agent-id` in its data folder before it removes one, and gives it to the plugin it
-  installs next, also when you disconnected in between.
+  installs next, also when you disconnected in between. When another CPersona plugin is on
+  as you connect, Claude Code's settings count and not that note: with no `agent_id` in
+  them, the new plugin gets none. The app does not know of a plugin you used in between and
+  removed or turned off again, and then uses the noted `agent_id` all the same.
 
 ## The `cpersona` command in a terminal
 

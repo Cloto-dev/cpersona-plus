@@ -537,6 +537,70 @@ fn an_agent_id_the_user_took_away_or_changed_does_not_come_back() {
     }
 }
 
+/// A plugin that is there without an id was used without one, whatever was noted before.
+#[test]
+fn a_noted_agent_id_is_not_given_in_place_of_a_plugin_that_has_none() {
+    let without = |d: &Desk| {
+        assert!(d.root.join("code-agent-id").exists());
+        assert_eq!(
+            d.connect_all("code").unwrap().plugin,
+            Some(Plugin::Installed)
+        );
+        assert_eq!(d.plugins("code"), [OURS]);
+        assert_eq!(d.agent_id(OURS), None);
+    };
+
+    // The public plugin came after disconnecting.
+    let d = Desk::with_package("agent-id-public-since");
+    d.connect_all("code").unwrap();
+    d.set_agent_id(OURS, Some("old id"));
+    d.disconnect_all("code").unwrap();
+    d.public("code");
+    without(&d);
+
+    // Connecting stopped before the public plugin went, and the user took its id away.
+    let d = Desk::with_package("agent-id-cleared-since");
+    d.public("code");
+    d.set_agent_id(PUBLIC, Some("old id"));
+    *d.fake.refuses.borrow_mut() = vec!["plugin marketplace add"];
+    assert_eq!(d.connect_all("code"), Err(Reason::Plugin));
+    assert_eq!(d.agent_id(PUBLIC).as_deref(), Some("old id"));
+    d.fake.refuses.borrow_mut().clear();
+    d.set_agent_id(PUBLIC, None);
+    without(&d);
+
+    // Disconnecting stopped before the app's own went, and the user took its id away.
+    let d = Desk::with_package("agent-id-cleared-while-ours");
+    d.connect_all("code").unwrap();
+    d.set_agent_id(OURS, Some("old id"));
+    *d.fake.refuses.borrow_mut() = vec!["plugin uninstall", "plugin marketplace remove"];
+    assert_eq!(d.disconnect_all("code"), Err(Reason::Plugin));
+    d.fake.refuses.borrow_mut().clear();
+    assert!(d.root.join("code-agent-id").exists());
+    d.set_agent_id(OURS, None);
+    d.disconnect_all("code").unwrap();
+    assert!(!d.root.join("code-agent-id").exists());
+    d.connect_all("code").unwrap();
+    assert_eq!(d.agent_id(OURS), None);
+}
+
+/// One that is off reminds no agent, so its lack of an id says nothing.
+#[test]
+fn a_plugin_that_is_off_takes_no_noted_agent_id_away() {
+    let d = Desk::with_package("agent-id-public-off");
+    d.public("code");
+    let file = d.plugins_file("code");
+    let mut all = read(&file);
+    table(&mut all, "enabledPlugins").insert(PUBLIC.into(), false.into());
+    write(&file, &all);
+    d.connect_all("code").unwrap();
+    d.set_agent_id(OURS, Some("my agent"));
+    d.disconnect_all("code").unwrap();
+    d.connect_all("code").unwrap();
+    assert_eq!(d.agent_id(OURS).as_deref(), Some("my agent"));
+    assert_eq!(d.plugins("code"), [PUBLIC, OURS]);
+}
+
 #[test]
 fn a_plugin_whose_agent_id_cannot_be_kept_is_not_removed() {
     let d = Desk::with_package("agent-id-no-room");
@@ -552,6 +616,10 @@ fn a_plugin_whose_agent_id_cannot_be_kept_is_not_removed() {
     assert_eq!(d.disconnect_all("code"), Err(Reason::NoCopy));
     assert_eq!(d.agent_id(OURS).as_deref(), Some("my agent"));
     assert!(d.row("code").app.ours);
+    // Nor is one without an id, while an earlier one's cannot be cleared.
+    d.set_agent_id(OURS, None);
+    assert_eq!(d.disconnect_all("code"), Err(Reason::NoCopy));
+    assert_eq!(d.row("code").plugin, Some(Plugin::Installed));
 }
 
 #[test]
