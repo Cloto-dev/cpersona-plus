@@ -436,9 +436,24 @@ impl Release {
         self.dir.join("ready.json")
     }
 
-    /// What `ready.json` says, if the release was finished.
+    /// Whether the release was ever finished. `ready.json` is put in place only
+    /// after the start check, so one that is there proves it even when it cannot be
+    /// read (a power cut can leave it empty).
+    fn finished(&self) -> bool {
+        self.ready_file().exists()
+    }
+
+    /// What `ready.json` says, if the release was finished and it can be read.
     fn ready(&self) -> Option<Ready> {
         serde_json::from_slice(&fs::read(self.ready_file()).ok()?).ok()
+    }
+
+    /// The release's CPersona version: the one `ready.json` records, or the one in
+    /// the folder's name when that cannot be read.
+    fn version(&self) -> Option<String> {
+        self.ready()
+            .map(|ready| ready.cpersona)
+            .or_else(|| release_number(&self.name).map(|(version, _)| version.to_string()))
     }
 
     /// The launcher that starts this release.
@@ -1054,7 +1069,7 @@ pub enum State {
 pub enum Damage {
     /// The launcher is not one this app wrote for a release that exists.
     UnknownLauncher,
-    /// The release it starts was never finished.
+    /// The release it starts was never finished, or its record cannot be read.
     Incomplete,
     /// The release's Python cannot import CPersona's server.
     DoesNotStart,

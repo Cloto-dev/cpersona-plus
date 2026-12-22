@@ -186,8 +186,15 @@ pub struct Setup<'a> {
 /// The release the launcher starts, as far as its contents tell.
 enum Active {
     Missing,
-    Unknown,
-    Release { release: Release, current: bool },
+    /// It starts no release that is there. `named` is the one its mark line names,
+    /// when that release's folder is gone.
+    Unknown {
+        named: Option<Release>,
+    },
+    Release {
+        release: Release,
+        current: bool,
+    },
 }
 
 /// A home folder of its own for one check, removed when the check ends. It is
@@ -243,7 +250,7 @@ impl Setup<'_> {
         let bytes = match fs::read(&launcher) {
             Ok(bytes) => bytes,
             Err(e) if e.kind() == io::ErrorKind::NotFound => return Active::Missing,
-            Err(_) => return Active::Unknown,
+            Err(_) => return Active::Unknown { named: None },
         };
         match self.layout.os {
             Os::Unix => match marked_release(&bytes).map(|name| self.layout.release(name)) {
@@ -251,7 +258,7 @@ impl Setup<'_> {
                     let current = release.launcher().is_ok_and(|b| b == bytes);
                     Active::Release { release, current }
                 }
-                _ => Active::Unknown,
+                named => Active::Unknown { named },
             },
             // On Windows the launcher is a copy of a release's own launcher, which
             // holds the absolute path of that release's Python.
@@ -260,7 +267,7 @@ impl Setup<'_> {
                 .releases()
                 .into_iter()
                 .find(|r| r.launcher().is_ok_and(|b| b == bytes))
-                .map_or(Active::Unknown, |release| Active::Release {
+                .map_or(Active::Unknown { named: None }, |release| Active::Release {
                     release,
                     current: true,
                 }),
@@ -294,7 +301,7 @@ impl Setup<'_> {
     pub fn state(&self) -> State {
         let (release, current) = match self.active() {
             Active::Missing => return State::NotSetUp,
-            Active::Unknown => {
+            Active::Unknown { .. } => {
                 return State::Damaged {
                     reason: Damage::UnknownLauncher,
                 };
@@ -409,23 +416,23 @@ impl Setup<'_> {
     }
 
     /// The CPersona version a setup would move back from, if the installed one is
-    /// newer than this app's. It is the one the launcher starts; a release whose
-    /// `ready.json` cannot be read still has it in its folder's name. When the
-    /// launcher is gone (a virus scanner took it, for one) or is not one this app
-    /// wrote, AI apps may have been running any finished release, so each counts.
+    /// newer than this app's. It is the one the launcher starts. When the launcher
+    /// is gone (a virus scanner took it, for one) or starts no release that is
+    /// there, AI apps may have been running any finished release, so each counts,
+    /// and so does the one the launcher names although its folder is gone.
     fn newer_installed(&self, before: &Active) -> Option<String> {
-        let recorded = |release: &Release| release.ready().map(|ready| ready.cpersona);
-        let installed: Vec<String> = match before {
-            Active::Release { release, .. } => recorded(release)
-                .or_else(|| release_number(&release.name).map(|(version, _)| version.to_string()))
-                .into_iter()
-                .collect(),
-            Active::Missing | Active::Unknown => {
-                self.layout.releases().iter().filter_map(recorded).collect()
-            }
+        let finished = || {
+            let releases = self.layout.releases().into_iter();
+            releases.filter(Release::finished).collect::<Vec<_>>()
+        };
+        let installed = match before {
+            Active::Release { release, .. } => vec![release.clone()],
+            Active::Missing => finished(),
+            Active::Unknown { named } => finished().into_iter().chain(named.clone()).collect(),
         };
         installed
-            .into_iter()
+            .iter()
+            .filter_map(Release::version)
             .find(|version| newer(version, &self.wanted.cpersona))
     }
 
@@ -614,7 +621,7 @@ impl Setup<'_> {
         for release in self.layout.releases() {
             let started =
                 matches!(before, Active::Release { release: r, .. } if r.name == release.name);
-            if started || release.ready().is_some() || self.sys.in_use(&release.dir) {
+            if started || release.finished() || self.sys.in_use(&release.dir) {
                 continue;
             }
             self.discard(&release);
@@ -632,7 +639,7 @@ impl Setup<'_> {
         for release in self.layout.releases() {
             let kept = release.name == active.name
                 || left.is_some_and(|l| l.name == release.name)
-                || (left.is_none() && release.ready().is_some());
+                || (left.is_none() && release.finished());
             if kept || self.sys.in_use(&release.dir) {
                 continue;
             }

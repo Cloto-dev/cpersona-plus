@@ -958,7 +958,7 @@ fn an_older_app_does_not_move_cpersona_back_when_the_launcher_does_not_tell_its_
         reason: Damage::UnknownLauncher,
     };
     type Damages = fn(&Fixture);
-    let cases: [(&str, Os, State, Damages); 4] = [
+    let cases: [(&str, Os, State, Damages); 9] = [
         ("gone", Os::Unix, State::NotSetUp, |f| {
             fs::remove_file(f.layout.launcher()).unwrap();
         }),
@@ -966,8 +966,32 @@ fn an_older_app_does_not_move_cpersona_back_when_the_launcher_does_not_tell_its_
             fs::write(f.layout.launcher(), b"#!/bin/sh\nexec something-else\n").unwrap();
         }),
         // On Windows the launcher is told by the release's own copy of it.
-        ("no-copy", Os::Windows, unknown, |f| {
+        ("no-copy", Os::Windows, unknown.clone(), |f| {
             fs::remove_file(f.release("2.8.0-1").join(".venv/Scripts/cpersona.exe")).unwrap();
+        }),
+        // The launcher is whole, but the release it names is gone, alone or with
+        // every other one. (The lock file is made again by any setup.)
+        ("no-folder", Os::Unix, unknown.clone(), |f| {
+            fs::remove_dir_all(f.release("2.8.0-1")).unwrap();
+        }),
+        ("no-runtime", Os::Unix, unknown.clone(), |f| {
+            fs::remove_dir_all(f.layout.runtime()).unwrap();
+            fs::create_dir_all(f.layout.runtime()).unwrap();
+            fs::write(f.layout.lock_file(), b"").unwrap();
+        }),
+        // Neither the launcher nor the release's record can be read, as after a
+        // power cut that left both empty. That there is a record is enough.
+        ("gone-empty-record", Os::Unix, State::NotSetUp, |f| {
+            fs::remove_file(f.layout.launcher()).unwrap();
+            fs::write(f.release("2.8.0-1").join("ready.json"), b"").unwrap();
+        }),
+        ("both-empty", Os::Unix, unknown.clone(), |f| {
+            fs::write(f.layout.launcher(), b"").unwrap();
+            fs::write(f.release("2.8.0-1").join("ready.json"), b"").unwrap();
+        }),
+        ("no-copy-empty-record", Os::Windows, unknown, |f| {
+            fs::remove_file(f.release("2.8.0-1").join(".venv/Scripts/cpersona.exe")).unwrap();
+            fs::write(f.release("2.8.0-1").join("ready.json"), b"").unwrap();
         }),
         // The launcher names the release, but the release's record is cut short.
         (
@@ -984,6 +1008,8 @@ fn an_older_app_does_not_move_cpersona_back_when_the_launcher_does_not_tell_its_
         f.run(&Fake::new("2.7.0b1"), &old).unwrap();
         f.run(&Fake::new("2.8.0"), &new).unwrap();
         damages(&f);
+        let record = f.release("2.8.0-1").join("ready.json");
+        let recorded = record.is_file();
         let fake = Fake::new("2.7.0b1");
         assert_eq!(f.state(&fake, &old), state, "{name}");
         let app = f.root.join("app");
@@ -1007,12 +1033,41 @@ fn an_older_app_does_not_move_cpersona_back_when_the_launcher_does_not_tell_its_
             "{name}"
         );
         assert_eq!(f.started().as_deref(), Some("2.7.0b1-1"), "{name}");
-        assert!(f.release("2.8.0-1").join("ready.json").is_file(), "{name}");
+        assert_eq!(
+            record.is_file(),
+            recorded,
+            "{name}: it is kept if it was there"
+        );
         assert_eq!(f.run(&fake, &old), Ok(ready("2.7.0b1")), "{name}");
         fs::write(f.release("2.7.0b1-1").join("ready.json"), b"{").unwrap();
         assert_eq!(f.run(&fake, &old), Ok(ready("2.7.0b1")), "{name}");
         assert_eq!(f.started().as_deref(), Some("2.7.0b1-2"), "{name}");
     }
+}
+
+#[test]
+fn a_repair_that_fails_does_not_hide_the_newer_cpersona_from_an_older_app() {
+    let f = Fixture::new("repair-fails", Os::Unix);
+    let new = wanted("2.8.0", "b");
+    f.run(&Fake::new("2.7.0b1"), &wanted("2.7.0b1", "a"))
+        .unwrap();
+    let fake = Fake::new("2.8.0");
+    f.run(&fake, &new).unwrap();
+    fs::remove_file(f.layout.launcher()).unwrap();
+    fs::write(f.release("2.8.0-1").join("ready.json"), b"").unwrap();
+    // The newer app cannot use the release without its record, so it builds
+    // another, and the download fails.
+    *fake.sync_fails.borrow_mut() = Some("error: tcp connect error".into());
+    f.run(&fake, &new).unwrap_err();
+    // The first one is still what shows that AI apps ran 2.8.0.
+    let refused = f
+        .run(&Fake::new("2.7.0b1"), &wanted("2.7.0b1", "a"))
+        .unwrap_err();
+    assert_eq!(refused.reason, Reason::NewerInstalled, "{refused:?}");
+    assert!(!f.layout.launcher().exists());
+
+    *fake.sync_fails.borrow_mut() = None;
+    assert_eq!(f.run(&fake, &new), Ok(ready("2.8.0")));
 }
 
 #[test]
