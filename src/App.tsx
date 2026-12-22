@@ -98,7 +98,7 @@ export default function App() {
   );
 
   const main = () => {
-    if (view === "set") return <Settings section={section} />;
+    if (view === "set") return <Settings section={section} shown={shown} />;
     // The process screen draws its own side list and main pane.
     if (view === "proc") return null;
     if (view === "conn")

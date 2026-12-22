@@ -8,20 +8,18 @@ import type { AppStatus } from "../connections/apps";
 import { inApp } from "../platform";
 import type { Stores } from "../process/data";
 import { ISSUES_URL } from "./appInfo";
+import { type Asks, followFacts } from "./facts";
 import { type Computer, type Facts, report, type Setup } from "./summary";
 
-/** Each fact is asked for by itself: one that is slow or cannot be had holds up no
- *  other. None of them counts as use of a CPersona service. */
-const ASKS: (() => Promise<Facts>)[] = [
-  () => getVersion().then((app) => ({ app })),
-  () => invoke<Computer>("computer").then((computer) => ({ computer })),
-  () => invoke<Stores>("services").then((stores) => ({ stores })),
-  () => invoke<AppStatus[]>("connections_status").then((apps) => ({ apps })),
-  () =>
-    invoke<{ state: Setup }>("provision_state").then(({ state }) => ({
-      setup: state,
-    })),
-];
+/** None of these counts as use of a CPersona service. */
+const ASKS: Asks = {
+  app: getVersion,
+  computer: () => invoke<Computer>("computer"),
+  setup: () =>
+    invoke<{ state: Setup }>("provision_state").then(({ state }) => state),
+  stores: () => invoke<Stores>("services"),
+  apps: () => invoke<AppStatus[]>("connections_status"),
+};
 
 type Copied = "no" | "done" | "failed";
 
@@ -33,14 +31,9 @@ export function Report() {
 
   useEffect(() => {
     if (!inApp) return;
-    let live = true;
-    for (const ask of ASKS)
-      ask().then(
-        (fact) => live && setFacts((before) => ({ ...before, ...fact })),
-        () => {},
-      );
+    const end = followFacts(ASKS, setFacts, window);
     return () => {
-      live = false;
+      end();
       clearTimeout(timer.current);
     };
   }, []);
