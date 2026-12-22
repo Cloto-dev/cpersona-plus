@@ -22,18 +22,7 @@ h1,h2,p{margin:0}
 #tray{width:30px;height:22px;border:0;border-radius:5px;background:none;display:grid;place-items:center;animation:fi .5s ease-out}
 #tray[aria-expanded=true]{background:color-mix(in srgb,var(--text) 12%,transparent)}
 #tray.dim svg{opacity:.4}
-#pop{position:absolute;top:27px;right:-8px;width:312px;z-index:6;transform-origin:calc(100% - 22px) 0;animation:pin .16s cubic-bezier(.2,.7,.2,1)}
-@keyframes pin{from{opacity:0;transform:scale(.96)}}
-.card{background:var(--raised);border:1px solid var(--line);border-radius:12px;box-shadow:0 8px 24px var(--shadow);overflow:hidden}
-.pp{padding:16px 18px 12px}
-.pp .hd{display:flex;justify-content:space-between;align-items:center}
-.pp .st{display:flex;align-items:center;gap:8px;font-size:13px}
-.kv2{margin-top:10px;display:grid;grid-template-columns:112px minmax(0,1fr);row-gap:4px;font-size:13px}
 .k2{color:var(--muted)}
-.grp{border-top:1px solid var(--line-soft);padding:6px}
-.mitem{display:flex;flex-direction:column;align-items:flex-start;justify-content:center;width:100%;min-height:36px;padding:7px 12px;border:0;border-radius:7px;background:none;text-align:left}
-.mitem:hover:not(:disabled){background:var(--recessed)}
-.mitem .s2{font-size:12px;color:var(--faint)}
 .mitem .pb{margin-top:6px}
 .pnote{padding:2px 18px 14px;font-size:12px;color:var(--faint)}
 #win{position:absolute;left:24px;top:48px;width:1040px;height:680px;display:flex;flex-direction:column;background:var(--base);border:1px solid var(--line);border-radius:12px;overflow:hidden;box-shadow:0 18px 50px var(--shadow);z-index:2}
