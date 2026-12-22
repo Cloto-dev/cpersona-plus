@@ -72,7 +72,7 @@ export default function App() {
   const [loaded, setLoaded] = useState<Loaded>({ state: "loading" });
   // While the window is closed nothing runs behind it, and when it opens again the
   // screens read again, as at launch: it may have been closed for days.
-  const shown = !!useShown();
+  const shown = useShown();
   const found = useConnections(shown && view === "conn");
   const connectionCounts = filterCounts(found);
   // The agent the graph view's card sends to the profile screen.

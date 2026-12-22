@@ -64,12 +64,6 @@ impl Record {
         self.version.as_ref().and_then(|v| v.as_str())
     }
 
-    /// Whether `other` describes this same service: one port and one token. A service
-    /// that starts again on the same port gets a new token.
-    pub fn same_service(&self, other: &Record) -> bool {
-        self.port == other.port && self.token == other.token
-    }
-
     /// Whether the service answers proofs. A record without the mark comes from a
     /// version that does not, and the app does not send it the token.
     fn proves(&self) -> bool {

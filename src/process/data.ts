@@ -20,10 +20,6 @@ export interface Store {
 export interface Stores {
   home: string;
   stores: Store[];
-  /** The path of the store the memory screens read now; none when no service runs. */
-  reading: string | null;
-  /** How many memories that store holds, when that was asked for and could be read. */
-  memories: number | null;
 }
 
 /** A state of a service or a server, as the design prototype names them. */

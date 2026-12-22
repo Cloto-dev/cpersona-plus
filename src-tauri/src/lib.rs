@@ -95,8 +95,7 @@ pub fn run() {
             connections_status,
             processes::services,
             provision::provision_state,
-            provision::provision_run,
-            tray::tray_act
+            provision::provision_run
         ])
         .build(tauri::generate_context!())
         .expect("error while running tauri application")

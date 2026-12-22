@@ -25,23 +25,6 @@
           "x": 14,
           "y": 12
         }
-      },
-      {
-        "label": "tray",
-        "create": false,
-        "title": "CPersona+",
-        "width": 368,
-        "height": 330,
-        "visible": false,
-        "focus": false,
-        "resizable": false,
-        "decorations": false,
-        "transparent": true,
-        "shadow": false,
-        "alwaysOnTop": true,
-        "visibleOnAllWorkspaces": true,
-        "skipTaskbar": true,
-        "acceptFirstMouse": true
       }
     ],
     "security": {

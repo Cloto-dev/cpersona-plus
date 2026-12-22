@@ -5,18 +5,15 @@ import { getCurrentWindow } from "@tauri-apps/api/window";
 import { useEffect, useState } from "react";
 import { inApp } from "./platform";
 
-/** `above` and `below` tell the icon's panel where it hangs from the icon. */
-export type Shown = boolean | "above" | "below";
-
-export function useShown(): Shown {
+export function useShown(): boolean {
   // In a browser there is no one to close the page's window but the browser.
-  const [shown, setShown] = useState<Shown>(!inApp);
+  const [shown, setShown] = useState(!inApp);
   useEffect(() => {
     if (!inApp) return;
     const page = getCurrentWindow();
     let live = true;
     let told = false;
-    const listening = page.listen<Shown>("shown", (e) => {
+    const listening = page.listen<boolean>("shown", (e) => {
       told = true;
       if (live) setShown(e.payload);
     });
