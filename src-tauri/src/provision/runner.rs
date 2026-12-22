@@ -260,17 +260,20 @@ impl Setup<'_> {
                 }
                 named => Active::Unknown { named },
             },
-            // On Windows the launcher is a copy of a release's own launcher, which
-            // holds the absolute path of that release's Python.
-            Os::Windows => self
-                .layout
-                .releases()
-                .into_iter()
-                .find(|r| r.launcher().is_ok_and(|b| b == bytes))
-                .map_or(Active::Unknown { named: None }, |release| Active::Release {
-                    release,
-                    current: true,
-                }),
+            // On Windows the launcher is a copy of a release's own launcher. When no
+            // release has that one, the path of the Python it holds still names it.
+            Os::Windows => {
+                let mut releases = self.layout.releases().into_iter();
+                match releases.find(|r| r.launcher().is_ok_and(|b| b == bytes)) {
+                    Some(release) => Active::Release {
+                        release,
+                        current: true,
+                    },
+                    None => Active::Unknown {
+                        named: embedded_release(&bytes).map(|name| self.layout.release(name)),
+                    },
+                }
+            }
         }
     }
 

@@ -790,6 +790,45 @@ fn a_launcher_names_its_release_and_starts_its_python_on_cpersona() {
 }
 
 #[test]
+fn a_windows_launcher_names_the_release_whose_python_it_holds() {
+    // As uv 0.14.0 writes one: its own program, the Python's path as it is, and
+    // the script to run, whose first line holds the path again.
+    let launcher = |python: &str| -> Vec<u8> {
+        let mut out = b"MZ\x90\0\x03\xff\\\xfe/\0".to_vec();
+        out.extend_from_slice(python.as_bytes());
+        out.extend_from_slice(b"\0\0PK\x03\x04__main__.py#!");
+        out.extend_from_slice(python.as_bytes());
+        out.extend_from_slice(b"\nimport sys\n");
+        out
+    };
+    for (python, named) in [
+        (
+            r"C:\Users\a b\AppData\Local\app\runtime\2.8.0-12\.venv\Scripts\python.exe",
+            Some("2.8.0-12"),
+        ),
+        // Folders above it that look like a release.
+        (
+            r"D:\9.0.0-1\runtime\9.0.0-2\.venv\app\runtime\2.7.0b1-3\.venv\Scripts\python.exe",
+            Some("2.7.0b1-3"),
+        ),
+        (
+            r"C:\utilisateurs\Zoé\app/runtime/2.8.0-1/.venv/Scripts/python.exe",
+            Some("2.8.0-1"),
+        ),
+        // Pythons of no release.
+        (r"C:\work\cpersona\.venv\Scripts\python.exe", None),
+        (r"C:\work\Zoé-1\.venv\Scripts\python.exe", None),
+        (r"C:\app\runtime\2.8.0-1\.venv2\Scripts\python.exe", None),
+        (r"C:\app\runtime\2.8.0-1\python\python.exe", None),
+        (r"C:\Python313\python.exe", None),
+    ] {
+        assert_eq!(embedded_release(&launcher(python)), named, "{python}");
+    }
+    assert_eq!(embedded_release(b""), None);
+    assert_eq!(embedded_release(br"2.8.0-1\"), None);
+}
+
+#[test]
 fn release_names_are_numbered_per_version_and_never_reused_while_one_exists() {
     let root = std::env::temp_dir().join(format!("cpp-prov-names-{}", std::process::id()));
     let _ = fs::remove_dir_all(&root);

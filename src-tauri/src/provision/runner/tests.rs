@@ -175,10 +175,16 @@ impl Fake {
         fs::write(venv.join("bin/python"), &version)?;
         fs::create_dir_all(venv.join("Scripts"))?;
         fs::write(venv.join("Scripts/python.exe"), &version)?;
-        fs::write(
-            venv.join("Scripts/cpersona.exe"),
-            format!("launcher for {}", project.display()),
-        )?;
+        // uv's launcher is a program that holds its Python's path as it is.
+        let mut launcher = b"MZ\x90\0\xff".to_vec();
+        launcher.extend_from_slice(b"launcher for <");
+        launcher.extend_from_slice(
+            venv.join("Scripts/python.exe")
+                .as_os_str()
+                .as_encoded_bytes(),
+        );
+        launcher.extend_from_slice(b">\0\xfe");
+        fs::write(venv.join("Scripts/cpersona.exe"), launcher)?;
         ok("")
     }
 
@@ -263,13 +269,13 @@ impl System for Fake {
 
 /// The release folder a launcher starts, read from what it runs rather than from
 /// its mark line: on macOS and Linux the quoted Python after `exec`, on Windows the
-/// stand-in's own words.
+/// Python after the stand-in's own words.
 fn started_by(launcher: &[u8]) -> Option<PathBuf> {
     let text = String::from_utf8_lossy(launcher);
-    if let Some(dir) = text.strip_prefix("launcher for ") {
-        return Some(PathBuf::from(dir));
-    }
-    let python = text.split("exec '").nth(1)?.split("' -P").next()?;
+    let python = match text.split("launcher for <").nth(1) {
+        Some(rest) => rest.split('>').next()?,
+        None => text.split("exec '").nth(1)?.split("' -P").next()?,
+    };
     Some(
         Path::new(python)
             .parent()?
@@ -958,7 +964,7 @@ fn an_older_app_does_not_move_cpersona_back_when_the_launcher_does_not_tell_its_
         reason: Damage::UnknownLauncher,
     };
     type Damages = fn(&Fixture);
-    let cases: [(&str, Os, State, Damages); 9] = [
+    let cases: [(&str, Os, State, Damages); 11] = [
         ("gone", Os::Unix, State::NotSetUp, |f| {
             fs::remove_file(f.layout.launcher()).unwrap();
         }),
@@ -975,6 +981,14 @@ fn an_older_app_does_not_move_cpersona_back_when_the_launcher_does_not_tell_its_
             fs::remove_dir_all(f.release("2.8.0-1")).unwrap();
         }),
         ("no-runtime", Os::Unix, unknown.clone(), |f| {
+            fs::remove_dir_all(f.layout.runtime()).unwrap();
+            fs::create_dir_all(f.layout.runtime()).unwrap();
+            fs::write(f.layout.lock_file(), b"").unwrap();
+        }),
+        ("no-folder-windows", Os::Windows, unknown.clone(), |f| {
+            fs::remove_dir_all(f.release("2.8.0-1")).unwrap();
+        }),
+        ("no-runtime-windows", Os::Windows, unknown.clone(), |f| {
             fs::remove_dir_all(f.layout.runtime()).unwrap();
             fs::create_dir_all(f.layout.runtime()).unwrap();
             fs::write(f.layout.lock_file(), b"").unwrap();
@@ -1471,6 +1485,22 @@ fn live() {
     );
     assert_eq!(setup.run(false, &mut |_| {}), Ok(ready(&wanted.cpersona)));
     assert_eq!(setup.state(), ready(&wanted.cpersona));
+
+    // With every release gone, the launcher uv made (on Windows) or the script (on
+    // macOS and Linux) still tells an older app which CPersona it started.
+    fs::remove_dir_all(layout.runtime()).unwrap();
+    let older = Wanted {
+        cpersona: "1.0.0".into(),
+        ..wanted.clone()
+    };
+    let refused = Setup {
+        wanted: &older,
+        ..setup
+    }
+    .run(false, &mut |_| {})
+    .unwrap_err();
+    assert_eq!(refused.reason, Reason::NewerInstalled, "{refused:?}");
+    assert!(refused.detail.contains(&wanted.cpersona), "{refused:?}");
 
     // Nothing was written in the home folder outside the app's own folder.
     let mut top: Vec<String> = fs::read_dir(&home)

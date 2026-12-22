@@ -522,6 +522,21 @@ fn marked_release(launcher: &[u8]) -> Option<&str> {
         .filter(|name| release_number(name).is_some())
 }
 
+/// The release a launcher (Windows) holds the Python of. uv writes that path into
+/// it as plain UTF-8, `...\<release>\.venv\Scripts\python.exe`; the live test
+/// checks that on a real one, as another uv may write it another way. Only the
+/// folder that holds `.venv` is read, so it does not matter how the ones above it
+/// are spelled.
+fn embedded_release(launcher: &[u8]) -> Option<&str> {
+    let parts: Vec<&[u8]> = launcher.split(|b| b"\\/".contains(b)).collect();
+    parts
+        .windows(2)
+        .rev()
+        .filter(|pair| pair[1] == b".venv")
+        .filter_map(|pair| std::str::from_utf8(pair[0]).ok())
+        .find(|name| release_number(name).is_some())
+}
+
 /// One program to run, with everything it is given. The environment is complete:
 /// the program gets nothing else from this process.
 #[derive(Clone, Debug, PartialEq)]
