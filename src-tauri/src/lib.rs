@@ -1,6 +1,7 @@
 mod connections;
 mod processes;
 mod service;
+mod tray;
 
 use std::sync::Mutex;
 
@@ -69,15 +70,37 @@ async fn connections_status(app: tauri::AppHandle) -> Result<Vec<connections::Ap
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
+        // First, so a second launch ends before it opens anything: the running app
+        // opens its window instead.
+        .plugin(tauri_plugin_single_instance::init(|app, _, _| {
+            tray::open_window(app)
+        }))
         // Hands links that open a new window to the system's browser, within the
         // addresses the capability allows.
         .plugin(tauri_plugin_opener::init())
         .manage(Current::default())
+        .manage(tray::Tray::default())
+        .setup(|app| {
+            // Without its icon the app still works, and ends when its window closes.
+            if let Err(e) = tray::build(app.handle()) {
+                eprintln!("no icon in the menu bar or the tray: {e}");
+            }
+            Ok(())
+        })
+        .on_window_event(tray::on_window_event)
         .invoke_handler(tauri::generate_handler![
             api_get,
             connections_status,
-            processes::services
+            processes::services,
+            tray::tray_act
         ])
-        .run(tauri::generate_context!())
-        .expect("error while running tauri application");
+        .build(tauri::generate_context!())
+        .expect("error while running tauri application")
+        .run(|_app, _event| {
+            // The Dock icon was clicked, or the app launched again from the Finder.
+            #[cfg(target_os = "macos")]
+            if let tauri::RunEvent::Reopen { .. } = _event {
+                tray::open_window(_app);
+            }
+        });
 }

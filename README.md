@@ -15,6 +15,19 @@ itself. It will talk to CPersona's local service through the versioned HTTP API
 (`/api/v1`) and the `cpersona service` commands, and each release of the app
 will name the CPersona version it was tested against.
 
+## In the menu bar
+
+The app stays in the menu bar (the tray on Windows and Linux) when its window is
+closed. Its icon is faint while no CPersona service runs, and a click on it shows the
+state in words, the number of memories, and lines to open the window and to quit. On
+Linux it is a menu without the number of memories, and where the desktop shows no tray
+icons, closing the window ends the app. Launching the app again opens the window of the
+one that runs.
+
+Neither closing the window nor quitting the app stops CPersona's service: AI apps keep
+using memory without the app. The icon asks the service only whether it runs, which the
+service does not count as use, so it still stops by itself when no one uses it.
+
 ## Development
 
 The app is a [Tauri 2](https://tauri.app/) shell around screens written in

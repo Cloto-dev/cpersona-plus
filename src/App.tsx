@@ -38,6 +38,7 @@ import {
 import { ranker } from "./search/ranker";
 import { useSearch } from "./search/useSearch";
 import { Settings } from "./settings/Settings";
+import { useShown } from "./useShown";
 
 /** The store's overview, once asked for. */
 type Loaded =
@@ -73,7 +74,10 @@ export default function App() {
   const [section, setSection] = useState<SettingsSection>("general");
   const [connectionFilter, setConnectionFilter] = useState("all");
   const [loaded, setLoaded] = useState<Loaded>({ state: "loading" });
-  const found = useConnections(view === "conn");
+  // While the window is closed nothing runs behind it, and when it opens again the
+  // screens read again, as at launch: it may have been closed for days.
+  const shown = !!useShown();
+  const found = useConnections(shown && view === "conn");
   const connectionCounts = filterCounts(found);
   // The agent the graph view's card sends to the profile screen.
   const [profileFocus, setProfileFocus] = useState<string | null>(null);
@@ -86,13 +90,21 @@ export default function App() {
       (e) => setLoaded({ state: "failed", error: asApiError(e) }),
     );
   }, []);
-  useEffect(load, [load]);
+  useEffect(() => {
+    if (shown) load();
+    else setLoaded({ state: "loading" });
+  }, [shown, load]);
 
   const showMemory = useCallback((screen: MemoryScreen) => {
     setView("mem");
     setMemoryScreen(screen);
   }, []);
-  const search = useSearch(ranker, view, memoryScreen, showMemory);
+  const search = useSearch(
+    shown ? ranker : null,
+    view,
+    memoryScreen,
+    showMemory,
+  );
 
   const main = () => {
     if (view === "set") return <Settings section={section} />;
@@ -160,7 +172,7 @@ export default function App() {
           <span data-tauri-drag-region />
         </div>
       )}
-      <WindowBackground />
+      {shown && <WindowBackground />}
       <div id="wb">
         <div className="ap">
           <nav className="nv" aria-label="表示">
@@ -250,7 +262,7 @@ export default function App() {
               ))}
             </div>
           )}
-          {view === "proc" && <Processes />}
+          {shown && view === "proc" && <Processes />}
           {view === "set" && (
             <div className="sd">
               <div className="h">設定</div>
