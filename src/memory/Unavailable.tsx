@@ -1,12 +1,16 @@
-// The memory screens when the store cannot be read.
+// The memory screens when the store cannot be read, or not ranked for the search
+// applied, which can then be cleared.
 import type { ApiError } from "../api";
 
 export function Unavailable({
   error,
   onRetry,
+  onClear,
 }: {
   error: ApiError;
   onRetry: () => void;
+  /** Clears the search that failed. */
+  onClear?: () => void;
 }) {
   const unreachable = error.kind === "unreachable";
   return (
@@ -31,10 +35,15 @@ export function Unavailable({
           </div>
         </div>
       )}
-      <div>
+      <div style={{ display: "flex", gap: 8 }}>
         <button type="button" className="btn p" id="b-retry" onClick={onRetry}>
           もう一度読み込む
         </button>
+        {onClear && (
+          <button type="button" className="btn" id="b-sclear" onClick={onClear}>
+            検索を解除
+          </button>
+        )}
       </div>
     </main>
   );

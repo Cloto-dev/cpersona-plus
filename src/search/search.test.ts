@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import type { EpisodeRow, MemoryRow } from "../api";
 import {
   type Answer,
+  barText,
   countText,
   cycle,
   destOf,
@@ -9,6 +10,7 @@ import {
   GRAPH_HITS,
   graphHits,
   latest,
+  notes,
   opensList,
   picked,
   results,
@@ -87,6 +89,82 @@ describe("countText", () => {
   it("counts the results, none included", () => {
     expect(countText("list", 12)).toBe("記憶の一覧に12件");
     expect(countText("net", 0)).toBe("グラフビューに0件");
+  });
+});
+
+describe("barText", () => {
+  const failed: Answer = {
+    kind: "memories",
+    ranked: {
+      query: "login",
+      error: { kind: "http", status: 429, message: "busy" },
+    },
+  };
+
+  it("counts the results of the query applied", () => {
+    expect(barText("list", "login", memories("login", [1, 2]), 2)).toBe(
+      "記憶の一覧に2件",
+    );
+  });
+
+  it("says a search runs until the answer to the query applied comes", () => {
+    expect(barText("list", "login", null, null)).toBe("検索中");
+    expect(barText("list", "login", memories("log", [1, 2]), 2)).toBe("検索中");
+    expect(barText("eps", "signin", failed, null)).toBe("検索中");
+  });
+
+  it("says that the search failed", () => {
+    expect(barText("list", "login", failed, null)).toBe("検索できませんでした");
+  });
+
+  it("says where the results go without a query", () => {
+    expect(barText("eps", "", failed, null)).toBe("エピソードに表示");
+  });
+
+  it("gives no count until the graph view is drawn", () => {
+    expect(barText("net", "login", memories("login", [1]), null)).toBe(
+      "グラフビューに表示",
+    );
+  });
+});
+
+describe("notes", () => {
+  const WORDS =
+    "埋め込みモデルを使用せずに検索した結果が含まれます。表現が異なる内容は見つからないことがあります。";
+  const all = { searched: 3, readable: 3 };
+
+  it("says nothing of a ranking that lacks nothing, or ranked nothing", () => {
+    expect(notes({ rows: [], vector: "used", agents: all })).toEqual([]);
+    const none = { searched: 0, readable: 0 };
+    expect(notes({ rows: [], vector: null, agents: none })).toEqual([]);
+  });
+
+  it("says that the embedding model was not used, for all agents or some", () => {
+    for (const vector of ["off", "unavailable", "partial"])
+      expect(notes({ rows: [], vector, agents: all })).toEqual([WORDS]);
+  });
+
+  it("says how many agents were searched when some were left out", () => {
+    const agents = { searched: 2, readable: 5 };
+    expect(notes({ rows: [], vector: "used", agents })).toEqual([
+      "エージェント5件のうち2件を検索しました。",
+    ]);
+    expect(notes({ rows: [], vector: "off", agents })).toHaveLength(2);
+  });
+
+  it("goes with the results on every screen that shows them", () => {
+    const ranked = { query: "login", vector: "off" };
+    const m: Answer = {
+      kind: "memories",
+      ranked: { ...ranked, rows: [memory(1)] },
+    };
+    const e: Answer = {
+      kind: "episodes",
+      ranked: { ...ranked, rows: [episode(1)] },
+    };
+    expect(results("list", m, null).notes).toEqual([WORDS]);
+    expect(results("net", m, new Set([1])).notes).toEqual([WORDS]);
+    expect(results("eps", e, null).notes).toEqual([WORDS]);
   });
 });
 

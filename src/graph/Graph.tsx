@@ -89,7 +89,7 @@ export function Graph({
   const searched = useRef<MountedGraph | null>(null);
   useEffect(() => {
     if (!graph || failed) return;
-    if (lit) graph.search(lit.ids, lit.query);
+    if (lit) graph.search(lit.ids, lit.query, lit.notes);
     else if (searched.current === graph) graph.search([], "");
     searched.current = lit ? graph : null;
   }, [graph, lit, failed]);
@@ -104,7 +104,13 @@ export function Graph({
   if (loaded.state === "failed")
     return <Unavailable error={loaded.error} onRetry={load} />;
   if (rankError)
-    return <Unavailable error={rankError} onRetry={() => search?.retry()} />;
+    return (
+      <Unavailable
+        error={rankError}
+        onRetry={() => search?.retry()}
+        onClear={search?.clear}
+      />
+    );
   return (
     <main data-net="">
       <div
