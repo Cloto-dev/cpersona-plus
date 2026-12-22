@@ -38,7 +38,7 @@ export function connectionBoard(
 ) {
   const tickets = latest();
   const changes = new Map<AppId, Change>();
-  const failed = new Map<AppId, Reason>();
+  const failed = new Map<AppId, { why: Reason; dir: Way }>();
   let found: AppStatus[] | null = null;
 
   const show = () => {
@@ -46,13 +46,14 @@ export function connectionBoard(
     const list = found;
     const conns = connsOf(list).map((c, i): Conn => {
       const running = changes.get(APPS[i].id);
-      return running ? { state: "busy", dir: running.dir } : c;
+      return running ? { state: "busy", dir: running.dir, from: c.state } : c;
     });
     const notes = APPS.map(({ id }): Note => {
       const row = list.find((f) => f.id === id);
       return {
         blocked: row?.blocked ?? null,
-        failed: failed.get(id),
+        failed: failed.get(id)?.why,
+        asked: failed.get(id)?.dir,
         through: row?.through,
         plugin: row?.plugin,
       };
@@ -69,10 +70,10 @@ export function connectionBoard(
       .then((list) => {
         if (!tickets.isLatest(ticket)) return;
         found = list;
-        for (const [id, { end }] of changes) {
+        for (const [id, { dir, end }] of changes) {
           if (end === undefined) continue;
           changes.delete(id);
-          if (end) failed.set(id, end);
+          if (end) failed.set(id, { why: end, dir });
         }
         show();
       });

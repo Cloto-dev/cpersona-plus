@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { APPS, type AppId, type AppStatus, type Way } from "./apps";
+import { APPS, type AppId, type AppStatus, connected, type Way } from "./apps";
 import { connectionBoard, type Known } from "./board";
 
 /** Every app found, with an entry of ours in those named. */
@@ -66,6 +66,12 @@ function board() {
       );
     },
     known: () => last,
+    /** One row's note, and whether it counts as connected. */
+    at: (id: AppId) => {
+      if (last.state !== "ready") throw new Error(last.state);
+      const i = APPS.findIndex((a) => a.id === id);
+      return { ...last.notes[i], connected: connected(last.conns[i]) };
+    },
   };
 }
 
@@ -180,6 +186,27 @@ describe("connectionBoard", () => {
     b.read();
     await b.answer(3, rows());
     expect(b.row("codex")).toBe("off");
+  });
+
+  it("keeps which way a change that did not happen was to go", async () => {
+    const b = await ready("code");
+    b.set("code", "off");
+    b.set("codex", "on");
+    await b.end(0, { reason: "plugin" });
+    await b.end(1, { reason: "plugin" });
+    await b.answer(2, rows("code", "codex"));
+    expect([b.at("code").asked, b.at("codex").asked]).toEqual(["off", "on"]);
+    expect(b.at("cursor").asked).toBeUndefined();
+  });
+
+  it("leaves a row connected or not, as it is, while it changes", async () => {
+    const b = await ready("code");
+    b.set("code", "on");
+    b.set("codex", "off");
+    expect([b.at("code").connected, b.at("codex").connected]).toEqual([
+      true,
+      false,
+    ]);
   });
 
   it("runs one change of a row at a time", async () => {

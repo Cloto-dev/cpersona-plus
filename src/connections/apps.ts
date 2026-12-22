@@ -69,13 +69,17 @@ export interface AppStatus {
   plugin: Plugin | null;
 }
 
+/** What an app's settings hold: the app is missing, not connected, waits, is connected. */
+type Held = "miss" | "off" | "pending" | "on";
+
 /**
  * A row's state. While busy, `dir` says which way: connecting ("on") or
- * disconnecting ("off").
+ * disconnecting ("off"), and `from` what the settings hold until it is done; when that
+ * is not said, it is what `dir` leaves. A connected app can be connecting too, for its
+ * plugin, and one that is not can be disconnecting.
  */
 export type Conn =
-  | { state: "miss" | "off" | "pending" | "on" }
-  | { state: "busy"; dir: "on" | "off" };
+  { state: Held } | { state: "busy"; dir: "on" | "off"; from?: Held };
 
 /**
  * The state a row starts in, from what was found. An app whose hooks need the
@@ -84,7 +88,10 @@ export type Conn =
  * install of CPersona is not ours: that row reads as not connected, and says why
  * it cannot be (`Note`).
  */
-export function stateOf(app: AiApp, found: AppStatus | undefined): Conn {
+export function stateOf(
+  app: AiApp,
+  found: AppStatus | undefined,
+): { state: Held } {
   if (!found?.present) return { state: "miss" };
   if (!found.ours) return { state: "off" };
   const waits = app.pend && found.plugin === "unapproved";
@@ -92,7 +99,7 @@ export function stateOf(app: AiApp, found: AppStatus | undefined): Conn {
 }
 
 /** Each listed app's state, in the order of APPS. */
-export function connsOf(found: AppStatus[]): Conn[] {
+export function connsOf(found: AppStatus[]): { state: Held }[] {
   return APPS.map((app) =>
     stateOf(
       app,
@@ -101,13 +108,11 @@ export function connsOf(found: AppStatus[]): Conn[] {
   );
 }
 
-/** Connected: on, waiting for approval, or busy disconnecting. */
+/** Connected: on or waiting for approval, also while that is being changed. */
 export function connected(c: Conn): boolean {
-  return (
-    c.state === "on" ||
-    c.state === "pending" ||
-    (c.state === "busy" && c.dir === "off")
-  );
+  const held =
+    c.state === "busy" ? (c.from ?? (c.dir === "on" ? "off" : "on")) : c.state;
+  return held === "on" || held === "pending";
 }
 
 export type Filter = "all" | "on" | "off";
@@ -146,8 +151,9 @@ export interface RowView {
 /** What a row says beside its state. */
 export interface Note {
   blocked: Reason | null;
-  /** Why the last change of this row did not happen. */
+  /** Why the last change of this row did not happen, and which way it was to go. */
   failed?: Reason;
+  asked?: Way;
   through?: AppId | null;
   plugin?: Plugin | null;
 }
@@ -160,7 +166,10 @@ export function removable(conns: Conn[], notes: Note[]): AppId[] {
   );
 }
 
-function why(app: AiApp, reason: Reason, installed: boolean): string {
+const NOT_CHANGED =
+  "設定を変更できませんでした。再試行すると成功する場合があります。";
+
+function why(app: AiApp, reason: Reason, note: Note): string {
   switch (reason) {
     case "missing":
       return "このPCでは検出されませんでした。";
@@ -178,17 +187,42 @@ function why(app: AiApp, reason: Reason, installed: boolean): string {
       return `${app.name}の設定用コマンドが見つかりません。設定は変更されていません。`;
     case "no_copy":
       return "設定ファイルのバックアップを作成できませんでした。設定は変更されていません。";
-    // The plugin comes after the connection and goes before it, so with it there it was
-    // the removal that failed.
     case "plugin":
-      return installed
+      if (note.asked !== "off")
+        return "プラグインをインストールできませんでした。MCPの設定は追加済みです。";
+      // The plugin can be gone, and only its marketplace be left.
+      return hasPlugin(note)
         ? "プラグインを削除できませんでした。再試行すると成功する場合があります。"
-        : "プラグインをインストールできませんでした。MCPの設定は追加済みです。";
+        : NOT_CHANGED;
     case "busy":
     case "changed":
     case "failed":
-      return "設定を変更できませんでした。再試行すると成功する場合があります。";
+      return NOT_CHANGED;
   }
+}
+
+/** Whether CPersona+'s own plugin is there. */
+function hasPlugin({ plugin }: Note): boolean {
+  return plugin === "installed" || plugin === "unapproved";
+}
+
+/** What a row says of what is there, and of what connecting does. */
+function holds(connected: boolean, note: Note): string {
+  const { plugin } = note;
+  const lender = APPS.find((a) => a.id === note.through);
+  if (connected) {
+    if (plugin === "absent")
+      return "MCPの設定は1行追加済みです。プラグインはインストールされていません。";
+    if (plugin === "other")
+      return "別の配布元のCPersonaプラグインがインストールされています。切り替えると、そのプラグインは削除されます。";
+    return plugin ? PLUGIN_ON : LINE_ON;
+  }
+  if (lender)
+    return `未接続でも、${lender.name}の設定を読み込んでCPersonaを利用できる場合があります。`;
+  if (hasPlugin(note)) return "プラグインのみインストール済みです。";
+  if (plugin === "other")
+    return `${PLUGIN_OFF}別の配布元のCPersonaプラグインは削除されます。`;
+  return plugin ? PLUGIN_OFF : LINE_OFF;
 }
 
 /** What a row shows. `helpOpen`: the approval steps are shown. */
@@ -199,9 +233,8 @@ export function rowView(
   note: Note = { blocked: null },
 ): RowView {
   const { plugin } = note;
-  const installed = plugin === "installed" || plugin === "unapproved";
-  const on = plugin ? PLUGIN_ON : LINE_ON;
-  const off = plugin ? PLUGIN_OFF : LINE_OFF;
+  const text =
+    c.state === "pending" && app.pend ? app.pend : holds(connected(c), note);
   const connect = (more: Partial<Action>): Action => ({
     label: "接続",
     id: `b-cn-${app.id}`,
@@ -212,15 +245,20 @@ export function rowView(
     label: "解除",
     id: `b-dc-${app.id}`,
     does: "off",
-    ...(note.blocked && { disabled: true }),
+    // Any other reason is in the way of adding only.
+    ...(note.blocked === "unsupported" && { disabled: true }),
   };
-  const lender = APPS.find((a) => a.id === note.through);
   // What holds now says more than what went wrong before it.
   const reason = note.blocked ?? note.failed;
-  const said = (text: string) => ({
-    description: reason ? why(app, reason, installed) : text,
+  // Beside a reason, a row still says which plugin a press of its buttons would remove.
+  const removes =
+    c.state === "off" && note.blocked && hasPlugin(note)
+      ? "CPersona+のプラグインはインストール済みです。"
+      : "";
+  const said = {
+    description: reason ? why(app, reason, note) + removes : text,
     warn: reason ? !note.blocked || reason === "unreadable" : false,
-  });
+  };
   switch (c.state) {
     case "miss":
       return {
@@ -231,31 +269,23 @@ export function rowView(
       };
     case "off":
       return {
-        ...said(
-          lender
-            ? `未接続でも、${lender.name}の設定を読み込んでCPersonaを利用できる場合があります。`
-            : installed
-              ? "プラグインのみインストール済みです。"
-              : plugin === "other"
-                ? `${off}別の配布元のCPersonaプラグインは削除されます。`
-                : off,
-        ),
+        ...said,
         status: "未接続",
         actions: [
           connect(note.blocked ? { disabled: true } : { primary: true }),
-          ...(installed ? [disconnect] : []),
+          ...(hasPlugin(note) ? [disconnect] : []),
         ],
       };
     case "busy":
       return {
-        description: c.dir === "on" ? off : on,
+        description: text,
         warn: false,
         status: "処理中",
         actions: [],
       };
     case "pending":
       return {
-        ...said(app.pend ?? on),
+        ...said,
         warn: true,
         status: "承認待ち",
         actions: [
@@ -276,13 +306,7 @@ export function rowView(
             ? connect({ label: "切り替え", id: `b-pl-${app.id}` })
             : null;
       return {
-        ...said(
-          plugin === "absent"
-            ? "MCPの設定は1行追加済みです。プラグインはインストールされていません。"
-            : plugin === "other"
-              ? "別の配布元のCPersonaプラグインがインストールされています。切り替えると、そのプラグインは削除されます。"
-              : on,
-        ),
+        ...said,
         status: "接続済み",
         actions: [...(add && !note.blocked ? [add] : []), disconnect],
       };

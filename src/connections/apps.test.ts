@@ -105,16 +105,38 @@ describe("rowView", () => {
     expect(row("on", "installed")).toBe(
       "MCPの設定1行とプラグインをインストール済みです。 | 接続済み | 解除#b-dc-code",
     );
-    for (const [dir, text] of [
-      ["on", "MCPの設定1行とプラグインをインストールします。"],
-      ["off", "MCPの設定1行とプラグインをインストール済みです。"],
-    ] as const)
-      expect(
-        drawn("codex", { state: "busy", dir }, false, {
-          blocked: null,
-          plugin: "absent",
-        }),
-      ).toBe(`${text} | 処理中`);
+  });
+
+  it("says while busy what is there until it is done, whichever way it goes", () => {
+    const row = (
+      dir: "on" | "off",
+      from: "on" | "pending" | "off",
+      plugin: Plugin,
+    ) =>
+      drawn("codex", { state: "busy", dir, from }, false, {
+        blocked: null,
+        plugin,
+      }).replace(" | 処理中", "");
+    expect(row("on", "off", "absent")).toBe(
+      "MCPの設定1行とプラグインをインストールします。",
+    );
+    expect(row("off", "on", "installed")).toBe(
+      "MCPの設定1行とプラグインをインストール済みです。",
+    );
+    expect(row("off", "pending", "unapproved")).toBe(
+      "MCPの設定1行とプラグインをインストール済みです。",
+    );
+    // A connected app without the plugin, or with another one, has no plugin of ours.
+    for (const dir of ["on", "off"] as const) {
+      expect(row(dir, "on", "absent")).toBe(
+        "MCPの設定は1行追加済みです。プラグインはインストールされていません。",
+      );
+      expect(row(dir, "on", "other")).toMatch(/^別の配布元の.*削除されます。$/);
+    }
+    // Nor is there an entry where only the plugin is being removed.
+    expect(row("off", "off", "installed")).toBe(
+      "プラグインのみインストール済みです。",
+    );
   });
 
   it("says before the press that another marketplace's plugin will be removed", () => {
@@ -142,14 +164,15 @@ describe("rowView", () => {
     );
     const stays =
       "!プラグインを削除できませんでした。再試行すると成功する場合があります。";
-    expect(row("on", { plugin: "installed", failed: "plugin" })).toBe(
-      `${stays} | 接続済み | 解除#b-dc-codex`,
-    );
+    expect(
+      row("on", { plugin: "installed", failed: "plugin", asked: "off" }),
+    ).toBe(`${stays} | 接続済み | 解除#b-dc-codex`);
     expect(
       drawn("codex", { state: "pending" }, false, {
         blocked: null,
         plugin: "unapproved",
         failed: "plugin",
+        asked: "off",
       }),
     ).toBe(`${stays} | 承認待ち | 手順を表示#b-help | 解除#b-dc-codex`);
     // Nothing is offered where nothing may be changed.
@@ -159,6 +182,47 @@ describe("rowView", () => {
         plugin: "absent",
       }),
     ).toBe("このOSでは接続機能に未対応です。 | 接続済み | 解除#b-dc-code-");
+  });
+
+  it("tells a removal that stopped after the plugin was gone as no failed install", () => {
+    expect(
+      drawn("code", { state: "on" }, false, {
+        blocked: null,
+        plugin: "absent",
+        failed: "plugin",
+        asked: "off",
+      }),
+    ).toBe(
+      "!設定を変更できませんでした。再試行すると成功する場合があります。 | 接続済み | インストール#b-pl-code | 解除#b-dc-code",
+    );
+  });
+
+  it("offers to remove a plugin left alone whatever is in the way of connecting", () => {
+    const row = (blocked: Reason) =>
+      drawn("code", { state: "off" }, false, { blocked, plugin: "installed" });
+    const alone = "CPersona+のプラグインはインストール済みです。";
+    expect(row("other_install")).toBe(
+      `CPersona+以外で導入されたCPersonaが設定済みです。${alone} | 未接続 | 接続#b-cn-code- | 解除#b-dc-code`,
+    );
+    for (const blocked of [
+      "store_settings",
+      "not_set_up",
+      "unreadable",
+    ] as const)
+      expect(row(blocked)).toContain(
+        `${alone} | 未接続 | 接続#b-cn-code- | 解除#b-dc-code`,
+      );
+    // Nothing is changed on such a system.
+    expect(row("unsupported")).toMatch(/ \| 解除#b-dc-code-$/);
+    // Without the plugin there is nothing to remove.
+    expect(
+      drawn("code", { state: "off" }, false, {
+        blocked: "other_install",
+        plugin: "absent",
+      }),
+    ).toBe(
+      "CPersona+以外で導入されたCPersonaが設定済みです。 | 未接続 | 接続#b-cn-code-",
+    );
   });
 
   it("offers no connecting where it is blocked, and says why", () => {
@@ -274,6 +338,14 @@ describe("counts and the filter", () => {
     expect(counts(busy)).toEqual({ all: 6, on: 3, off: 3 });
     expect(connected({ state: "busy", dir: "off" })).toBe(true);
     expect(connected({ state: "busy", dir: "on" })).toBe(false);
+  });
+
+  it("counts a row whose plugin alone is being changed as what it is", () => {
+    expect(connected({ state: "busy", dir: "on", from: "on" })).toBe(true);
+    expect(connected({ state: "busy", dir: "off", from: "pending" })).toBe(
+      true,
+    );
+    expect(connected({ state: "busy", dir: "off", from: "off" })).toBe(false);
   });
 
   it("lists the connected rows under 接続済み and the rest, the missing app too, under 未接続", () => {
