@@ -79,8 +79,8 @@ pub enum Reason {
     Failed,
     /// The entry of the other install is for a server reached over a network.
     Remote,
-    /// The entry does not tell which store it opens, how CPersona is started, or all the
-    /// settings it is given.
+    /// The entry, or another one of its store, does not tell which store it opens, how
+    /// CPersona is started, or all the settings it is given.
     NotTold,
     /// A CPersona newer than CPersona+'s opens the store. It may have changed the store in
     /// a way the older one does not read.
@@ -230,16 +230,16 @@ impl Connector<'_> {
         running.filter(move |r| r.store().is_some_and(|store| same_file(store, path)))
     }
 
-    /// Every entry of the apps read here that has CPersona open the store at `path`.
+    /// Every entry of the apps read here that has a program open the store at `path`,
+    /// though it may not be known to be CPersona. One that is turned off is among them: it
+    /// can be turned on.
     fn entries_of<'e>(&self, path: &str, all: &'e [App]) -> impl Iterator<Item = &'e Entry> {
         let reads = all.iter().flat_map(|app| &app.reads);
         let entries = reads.flat_map(|read| match read {
             Read::Entries(entries) => entries.as_slice(),
             Read::Absent | Read::Unreadable => &[],
         });
-        entries.filter(move |e| {
-            store_of(e, self.launcher()).is_some_and(|store| same_file(store, path))
-        })
+        entries.filter(move |e| opens(e, path))
     }
 
     /// Adds CPersona+'s entry to the app's settings. Where one is there already,
@@ -714,6 +714,15 @@ fn private_folder(path: &Path) -> io::Result<()> {
         fs::set_permissions(path, fs::Permissions::from_mode(0o700))?;
     }
     Ok(())
+}
+
+/// Whether an entry has a program here open the store at `path`: it gives the program that
+/// path as CPersona's store, or has a shell do so. The relay to a server opens none.
+fn opens(e: &Entry, path: &str) -> bool {
+    let in_words = |arg: &String| arg.contains(DB_PATH) && arg.contains(path);
+    let told = e.var(DB_PATH).filter(|p| Path::new(p).is_absolute());
+    let named = told.is_some_and(|store| same_file(store, path));
+    e.command.is_some() && !starts_relay(e) && (named || e.args.iter().any(in_words))
 }
 
 /// The settings the last service of the store at `path` had, as CPersona noted them; None

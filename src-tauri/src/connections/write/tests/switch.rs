@@ -334,6 +334,7 @@ fn an_entry_that_is_not_this_computers_or_does_not_tell_all_is_not_switched() {
             (env(DB_PATH, "~/memory.db"), Reason::NotTold),
             (env("CPERSONA_ACL_FILE", "acl.json"), Reason::NotTold),
             (with("envFile", ".env".into()), Reason::NotTold),
+            (env("UV_ENV_FILE", ".env"), Reason::NotTold),
             (
                 with("env_vars", vec!["EMBEDDING_API_KEY"].into()),
                 Reason::NotTold,
@@ -352,6 +353,7 @@ fn an_entry_that_is_not_this_computers_or_does_not_tell_all_is_not_switched() {
             env("CPERSONA_ACL_FILE", ""),
             env("NOT_CPERSONAS_FILE", "relative.json"),
             with("startup_timeout_sec", 5.into()),
+            env("UV_ENV_FILE", ""),
         ] {
             let _ = fs::remove_file(d.file(id));
             d.settings(id, serde_json::json!({NAME: entry}));
@@ -425,8 +427,7 @@ fn the_clients_of_a_store_have_to_give_the_settings_the_entry_gives() {
         |value: &str| serde_json::json!({"EMBEDDING_MODE": "api", "EMBEDDING_API_KEY": value});
     let none = || serde_json::json!({});
     for id in ALL {
-        // Another app, which Grok Build takes no servers from.
-        let other = if id == "codex" { "desktop" } else { "codex" };
+        let other = beside(id);
         for (n, (mine, theirs, alike)) in [
             (none(), none(), true),
             (key(KEY), key(KEY), true),
@@ -451,6 +452,11 @@ fn the_clients_of_a_store_have_to_give_the_settings_the_entry_gives() {
                 serde_json::json!({"CPERSONA_ACL_FILE": "/etc/acl.json"}),
                 serde_json::json!({"CPERSONA_ACL_FILE": "/etc/acl2.json"}),
                 false,
+            ),
+            (
+                serde_json::json!({"CPERSONA_DOCS_DIR": "/etc/./x/../docs"}),
+                serde_json::json!({"CPERSONA_DOCS_DIR": "/etc//docs"}),
+                true,
             ),
         ]
         .into_iter()
@@ -505,6 +511,86 @@ fn the_clients_of_a_store_have_to_give_the_settings_the_entry_gives() {
     stays(&d, "codex", Reason::StoreSettings);
     in_folder(key(KEY));
     assert_eq!(d.row("codex").switch_blocked, None);
+}
+
+/// Another app than this one, which Grok Build takes no servers from.
+fn beside(id: &str) -> &'static str {
+    if id == "codex" { "desktop" } else { "codex" }
+}
+
+#[test]
+fn a_client_that_does_not_tell_all_keeps_the_others_of_its_store_from_a_switch() {
+    // `id` holds that client, in its own form of settings.
+    for id in ALL {
+        let d = desk(&format!("untold-{id}"));
+        let other = beside(id);
+        let mine = serde_json::json!({"memory": d.theirs(serde_json::json!({}))});
+        d.settings(other, mine.clone());
+        let started = |command: &str, args: &[&str], store: &str| {
+            serde_json::json!({
+                "command": command, "args": args, "env": {DB_PATH: store},
+            })
+        };
+        let gives = |name: &str, value: Json, store: &str| {
+            let mut entry = started("uvx", &["cpersona"], store);
+            entry["env"][name] = value;
+            entry
+        };
+        let untold = |store: &str| {
+            let key = "EMBEDDING_API_KEY=$(op read x) exec uvx cpersona";
+            let whole = format!("CPERSONA_DB_PATH='{store}' {key}");
+            let set = format!("CPERSONA_DB_PATH={store}");
+            let mut member = started("uvx", &["cpersona"], store);
+            member["envFile"] = "/x.env".into();
+            [
+                started("/bin/sh", &["-c", key], store),
+                started("/home/someone/start-memory", &[], store),
+                started("docker", &["run", "-e", DB_PATH, "memory"], store),
+                started("uvx", &["--env-file", "/x.env", "cpersona"], store),
+                started("uvx", &["a-wrapper", "cpersona"], store),
+                gives("EMBEDDING_DIMENSIONS", 384.into(), store),
+                gives("UV_ENV_FILE", "/x.env".into(), store),
+                member,
+                // The store is told to the shell alone.
+                serde_json::json!({"command": "/bin/sh", "args": ["-c", whole]}),
+                serde_json::json!({"command": "env", "args": [set, "uvx", "cpersona"]}),
+            ]
+        };
+        for (here, there) in untold(&d.store).into_iter().zip(untold("/another.db")) {
+            let _ = fs::remove_file(d.file(id));
+            // Under a name that does not say it is CPersona.
+            d.settings(id, serde_json::json!({"notes": here}));
+            stays(&d, other, Reason::NotTold);
+            d.settings(id, serde_json::json!({"notes": there}));
+            assert_eq!(d.row(other).switch_blocked, None, "{id}: {there}");
+        }
+        // What opens no store here, whatever path it is given.
+        let mut url = serde_json::json!({"url": "https://memory.example/mcp"});
+        url["env"] = serde_json::json!({DB_PATH: d.store});
+        let relay = started("python3", &["-m", "cpersona.proxy_stdio"], &d.store);
+        for entry in [url, relay] {
+            d.settings(id, serde_json::json!({"notes": entry}));
+            assert_eq!(d.row(other).switch_blocked, None, "{id}: {entry}");
+        }
+        // One no launcher of ours is known to start alike is compared under any name.
+        let _ = fs::remove_file(d.file(id));
+        let uv = ["--directory", "/src/cpersona", "run", "server.py"];
+        d.settings(
+            id,
+            serde_json::json!({"notes": started("uv", &uv, &d.store)}),
+        );
+        assert_eq!(d.row(other).switch_blocked, None, "{id}");
+        let mut keyed = started("uv", &uv, &d.store);
+        keyed["env"]["EMBEDDING_API_KEY"] = KEY.into();
+        d.settings(id, serde_json::json!({"notes": keyed}));
+        stays(&d, other, Reason::StoreSettings);
+        // A file that cannot be read, when it names a store.
+        let whole = d.written(id);
+        d.text(id, &format!("{whole}\n<<<<<<< mine"));
+        stays(&d, other, Reason::NotTold);
+        d.text(id, &format!("{}\n<<<<<<<", whole.replace(DB_PATH, "OTHER")));
+        assert_eq!(d.row(other).switch_blocked, None, "{id}");
+    }
 }
 
 /// The record of a service of the store: its version, and settings as CPersona 2.7.0b1's
@@ -585,7 +671,7 @@ fn a_store_a_newer_cpersona_opens_is_not_taken_over() {
             assert!(d.fake.calls.borrow().is_empty(), "{id}: it is told already");
         }
         // Another app starts a newer one on the same store.
-        let other = if id == "codex" { "desktop" } else { "codex" };
+        let other = beside(id);
         d.settings(other, pinned("cpersona@2.9.0"));
         stays(&d, id, Reason::Newer);
         fs::remove_file(d.file(other)).unwrap();
@@ -614,6 +700,9 @@ fn a_store_a_newer_cpersona_opens_is_not_taken_over() {
             assert_eq!(d.plan(id).map(|p| p.from), wanted, "{id}: {says}");
             assert_eq!(d.now(id), before, "{id}");
         }
+        // One that was stopped, or failed, after it said a version.
+        d.fake.behaves.set(Behaves::Fails);
+        assert_eq!(d.plan(id), Err(Reason::Unversioned), "{id}");
         assert!(d.kept().is_empty(), "{id}");
     }
 }
@@ -1021,6 +1110,31 @@ fn an_entry_that_changed_after_the_check_is_left() {
         assert_eq!(start(), Err(Reason::Unreadable), "{id}");
         d.text(id, &before);
         assert_eq!(start(), Ok(()), "{id}");
+    }
+}
+
+#[test]
+fn a_switch_worked_only_when_the_settings_say_so() {
+    for id in ALL {
+        let d = desk(&format!("settled-{id}"));
+        let before = d.written(id);
+        let all = apps(&d.places);
+        let own = named(&all, id).unwrap().own_entries().unwrap();
+        let entry = own.iter().find(|e| e.name == "memory").unwrap();
+        let ended = || {
+            d.with(|c| c.starts_ours(id, entry.clone(), Path::new(d.launcher())))
+                .map_err(|f| f.reason)
+        };
+        // Another program wrote the file as it was, after CPersona+ did.
+        assert_eq!(ended(), Err(Reason::Failed), "{id}");
+        let switched = after(&d, id, &before);
+        // Or lost a setting, or an argument is left.
+        d.text(id, &switched.replace("HTTPS_PROXY", "ALL_PROXY"));
+        assert_eq!(ended(), Err(Reason::Failed), "{id}");
+        d.text(id, &switched.replace("[]", r#"["cpersona"]"#));
+        assert_eq!(ended(), Err(Reason::Failed), "{id}");
+        d.text(id, &switched);
+        assert!(ended().unwrap().app.ours, "{id}");
     }
 }
 

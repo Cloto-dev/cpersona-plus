@@ -12,8 +12,9 @@
 //! | The entry, or its store | What comes of it |
 //! | --- | --- |
 //! | It is for a server reached over a network, or CPersona's relay to one | [`Reason::Remote`] |
-//! | It does not tell the store, how CPersona is started, or all the settings (ssh, docker, a script, a path relative to a folder, a file of settings), or another entry of the store does not tell its settings | [`Reason::NotTold`] |
-//! | Another entry of the store, or its service, is of a newer CPersona | [`Reason::Newer`] |
+//! | It does not tell the store, how CPersona is started, or all the settings (ssh, docker, a script, a path relative to a folder, a file of settings) | [`Reason::NotTold`] |
+//! | Another entry of the store does not tell the last two, or a settings file that names a store cannot be read | [`Reason::NotTold`] |
+//! | Another entry of the store names a newer version, or the store's service is newer | [`Reason::Newer`] |
 //! | Another entry of the store gives other settings, or its service has others: the one that runs, else the last that ran | [`Reason::StoreSettings`] |
 //! | CPersona+ is not set up yet | [`Reason::NotSetUp`] |
 //! | The version it starts is newer than CPersona+'s | [`Reason::Newer`] |
@@ -24,7 +25,10 @@
 //!
 //! CPersona refuses the clients of one store whose settings differ. As the entry keeps
 //! its settings and the others are left alone, they are alike after a switch exactly when
-//! they are before it, which is what is checked.
+//! they are before it, which is what is checked. A client counts by the store it is given,
+//! whatever starts it, so one that may have settings not told here is never taken for
+//! alike. One whose entry does not name the store, as when its script does, is seen only by
+//! the store's service and by what CPersona noted of the last one.
 //!
 //! The settings file itself is edited, also where the AI app has a command: such a
 //! command only writes a whole entry, so it would be given the values of the settings,
@@ -47,9 +51,9 @@ use crate::provision::{is_version, newer};
 /// The setting that names the server CPersona's relay reaches.
 const REMOTE_URL: &str = "CPERSONA_REMOTE_URL";
 
-/// An entry's members with which an AI app takes environment variables from elsewhere:
-/// Cursor from a file, Codex from its own environment.
-const FROM_ELSEWHERE: [&str; 2] = ["envFile", "env_vars"];
+/// What an entry holds when environment variables are taken from elsewhere: by Cursor from
+/// a file, by Codex from its own environment, and by uv from files.
+const FROM_ELSEWHERE: [&str; 3] = ["envFile", "env_vars", "UV_ENV_FILE"];
 
 /// Has a Python say the version of its CPersona, or of the checkout whose folder follows
 /// and nothing else. The folder Python is started in is not looked in. A package from
@@ -327,15 +331,24 @@ fn started_by_python<'a>(
 }
 
 /// Whether an entry holds every setting CPersona is started with, in a form that means
-/// the same wherever it is started.
+/// the same wherever it is started. What an AI app makes of a value that is not text is
+/// not known.
 fn tells_its_settings(e: &Entry, home: &Path) -> bool {
     let ours = |name: &str| name.starts_with("CPERSONA_") || name.starts_with("EMBEDDING_");
-    let mut paths = e
-        .env
-        .iter()
-        .filter(|(name, value)| ours(name) && names_a_path(name) && !value.is_empty());
-    !e.more.iter().any(|m| FROM_ELSEWHERE.contains(&m.as_str()))
-        && paths.all(|(_, value)| absolute(value, home).is_some())
+    let elsewhere = |name: &str| FROM_ELSEWHERE.contains(&name);
+    let mut set = e.env.iter().filter(|(_, value)| !value.is_empty());
+    !e.more.iter().any(|name| ours(name) || elsewhere(name))
+        && set.all(|(name, value)| match ours(name) && names_a_path(name) {
+            true => absolute(value, home).is_some(),
+            false => !elsewhere(name),
+        })
+}
+
+/// Whether `app`'s settings file names a store and cannot be read, so that an entry that
+/// is not known may open it.
+fn hides_a_store(app: &App) -> bool {
+    let text = || fs::read_to_string(&app.file);
+    app.own_entries().is_none() && !text().is_ok_and(|text| !text.contains(DB_PATH))
 }
 
 /// The entries of a settings file with this text; None when it cannot be read as one.
@@ -444,8 +457,11 @@ impl Connector<'_> {
         let told = store_of(e, self.launcher()).zip(install(e));
         let (store, found) = told.ok_or(Reason::NotTold)?;
         // Every client's settings are compared below, so all have to tell theirs.
-        let mut clients = self.entries_of(store, all);
-        if !clients.all(|client| tells_its_settings(client, home)) {
+        let tells = |client| {
+            let ours = classify(client, self.launcher()) == Some(Kind::Ours);
+            (ours || install(client).is_some()) && tells_its_settings(client, home)
+        };
+        if all.iter().any(hides_a_store) || !self.entries_of(store, all).all(tells) {
             return Err(Reason::NotTold);
         }
         let clients = self.entries_of(store, all);
@@ -568,6 +584,17 @@ impl Connector<'_> {
         let launcher = self.launcher().ok_or(Reason::NotSetUp)?;
         let all = apps(self.places);
         self.start_ours(named(&all, id)?, &entry, launcher)?;
+        self.starts_ours(id, entry, launcher)
+    }
+
+    /// The app's row, if its settings now hold `entry` with the launcher for what it
+    /// starts, and all else as it was.
+    pub(super) fn starts_ours(
+        &self,
+        id: &str,
+        entry: Entry,
+        launcher: &Path,
+    ) -> Result<Row, Failure> {
         let wanted = Entry {
             command: launcher.to_str().map(str::to_owned),
             args: Vec::new(),

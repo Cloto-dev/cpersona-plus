@@ -112,7 +112,8 @@ impl System for Fake {
         }
         if words(call).contains(&"-c") {
             let version = self.their_version.borrow();
-            return answer(!version.is_empty(), &format!("{version}\n"));
+            let works = self.behaves.get() != Behaves::Fails && !version.is_empty();
+            return answer(works, &format!("{version}\n"));
         }
         match self.behaves.get() {
             Behaves::Fails => return answer(false, ""),
