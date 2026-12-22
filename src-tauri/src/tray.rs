@@ -207,14 +207,14 @@ fn outside_mark(x: f64, y: f64) -> f64 {
 
 /// The icon's pixels (RGBA), its width and its height. For macOS (`template`) it is a
 /// black shape, which the menu bar recolours for light and dark, two pixels to a point:
-/// the bar's 22 points tall with the mark's square 16 points in it, as the design
-/// prototype draws it. Elsewhere the taskbar shows the pixels as they are, light or
+/// the bar's 22 points tall with a mark of 14 points in it, as tall as the round icons of
+/// the system beside it. Elsewhere the taskbar shows the pixels as they are, light or
 /// dark, so the mark is white with a dark edge and as large as the icon. `faint` is for
 /// when no service runs.
 fn mark(template: bool, faint: bool) -> (Vec<u8>, u32, u32) {
     // Pixels to one of the mark's units, and the width of the edge in those units.
     let (width, height, unit, edge) = if template {
-        (32, 44, 0.5, 0.0)
+        (32, 44, 0.7, 0.0)
     } else {
         (32, 32, 0.64, 4.0)
     };
@@ -657,13 +657,17 @@ mod tests {
         assert_eq!((mark.1, mark.2), (32, 44));
         assert!(mark.0.chunks(4).all(|p| p[..3] == [0, 0, 0]));
         // On the ring: its left, its top and its bottom.
-        for (x, y) in [(9, 22), (17, 14), (17, 29)] {
+        for (x, y) in [(6, 22), (17, 10), (17, 33)] {
             assert_eq!(pixel(&mark, x, y).0, 255, "{x},{y}");
         }
         // In its middle, in its gap and in the corners.
-        for (x, y) in [(17, 22), (25, 22), (0, 0), (31, 0), (0, 43), (31, 43)] {
+        for (x, y) in [(17, 22), (28, 22), (0, 0), (31, 0), (0, 43), (31, 43)] {
             assert_eq!(pixel(&mark, x, y).0, 0, "{x},{y}");
         }
+        // 28 pixels tall, 14 points, in the middle of the bar.
+        let drawn = |y: &u32| (0..32).any(|x| pixel(&mark, x, *y).0 > 127);
+        let rows: Vec<u32> = (0..44).filter(drawn).collect();
+        assert_eq!(rows, (8..36).collect::<Vec<u32>>());
     }
 
     #[test]
