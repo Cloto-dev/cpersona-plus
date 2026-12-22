@@ -8,14 +8,16 @@
 //! reading that is use of the service, so it is read only when the panel opens, and
 //! nothing tells when a menu does.
 //!
-//! The icon's state is looked at again every `LOOK_EVERY` with proofs alone, which are
-//! not use, so a resident app does not keep an idle service from stopping. Nothing here
-//! starts or stops a service: memory works the same with the window closed and with the
-//! app quit.
+//! The icon's state is looked at again every `LOOK_EVERY`. Whether a service runs is told
+//! by its proof, which is not use, so a resident app does not keep an idle service from
+//! stopping. While none runs, the AI apps' settings tell a pause from no store, and they
+//! are read far less often (`Settings`). Nothing here starts or stops a service: memory
+//! works the same with the window closed and with the app quit.
 
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::mpsc::{self, RecvTimeoutError, SyncSender};
 use std::sync::{Mutex, OnceLock};
-use std::thread::{self, Thread};
+use std::thread;
 use std::time::{Duration, Instant};
 
 use serde::Deserialize;
@@ -42,6 +44,8 @@ const PANEL: bool = cfg!(not(target_os = "linux"));
 
 /// How often the icon's state is looked at again.
 const LOOK_EVERY: Duration = Duration::from_secs(30);
+/// How often the AI apps' settings are read again while no service runs.
+const SETTINGS_EVERY: Duration = Duration::from_secs(600);
 /// A press on the icon takes the focus from an open panel, which hides it, just before
 /// the press itself arrives. A panel hidden no longer ago than this was open.
 const JUST_NOW: Duration = Duration::from_millis(250);
@@ -58,8 +62,8 @@ enum State {
     NoStore,
 }
 
-/// The state, from whether each recorded service runs. The AI apps' settings
-/// (`configured`: whether they name a store) are read only when none does.
+/// The state, from whether each recorded service runs. Whether the AI apps' settings name
+/// a store (`configured`) is asked only when none does.
 fn state(running: &[bool], configured: impl FnOnce() -> bool) -> State {
     if running.contains(&true) {
         State::Running
@@ -67,6 +71,48 @@ fn state(running: &[bool], configured: impl FnOnce() -> bool) -> State {
         State::Stopped
     } else {
         State::NoStore
+    }
+}
+
+/// Whether the AI apps' settings name a store, kept from one look to the next. Reading them
+/// opens a file in the folder of every project Claude Code knows, which can be on a disk
+/// that sleeps or on another computer, and a service stops by itself when no one uses it,
+/// so a resident app often finds none running.
+#[derive(Default)]
+struct Settings {
+    /// What they said, and from when on they are read again.
+    said: Option<(bool, Instant)>,
+}
+
+impl Settings {
+    /// The state at `now`. The settings are read (`read`) when a look finds that no service
+    /// runs any more, and from then on every `SETTINGS_EVERY`.
+    fn state(&mut self, running: &[bool], now: Instant, read: impl FnOnce() -> bool) -> State {
+        let state = state(running, || self.name_a_store(now, read));
+        if state == State::Running {
+            self.forget();
+        }
+        state
+    }
+
+    /// An answer unlike the one before is asked again at the next look, and kept once it
+    /// is the same twice: an app may have been in the middle of writing its settings.
+    fn name_a_store(&mut self, now: Instant, read: impl FnOnce() -> bool) -> bool {
+        if let Some((named, again)) = self.said
+            && now < again
+        {
+            return named;
+        }
+        let named = read();
+        let same = self.said.is_some_and(|(before, _)| before == named);
+        let again = if same { now + SETTINGS_EVERY } else { now };
+        self.said = Some((named, again));
+        named
+    }
+
+    /// Read them again at the next look that finds no service running.
+    fn forget(&mut self) {
+        self.said = None;
     }
 }
 
@@ -311,8 +357,8 @@ pub struct Tray {
     /// Whether the app's window was closed, and not opened since.
     closed: AtomicBool,
     panel: Mutex<Panel>,
-    /// The thread that looks at the state, woken to look at once.
-    looker: OnceLock<Thread>,
+    /// Wakes the thread that looks at the state, when the panel opens.
+    looker: OnceLock<SyncSender<()>>,
 }
 
 #[derive(Default)]
@@ -363,18 +409,26 @@ pub fn build(app: &AppHandle) -> tauri::Result<()> {
     }
     let tray = app.state::<Tray>();
     tray.made.store(true, Ordering::Relaxed);
+    // One wake is enough, however often the panel opens during a look.
+    let (wake, woken) = mpsc::sync_channel(1);
+    let _ = tray.looker.set(wake);
     let looking = app.clone();
-    let looker = thread::spawn(move || {
+    thread::spawn(move || {
         let mut drawn = None;
+        let mut settings = Settings::default();
         loop {
-            let now = look(&looking);
+            let now = look(&looking, &mut settings);
             if drawn != Some(now) && draw(&looking, now).is_ok() {
                 drawn = Some(now);
             }
-            thread::park_timeout(LOOK_EVERY);
+            match woken.recv_timeout(LOOK_EVERY) {
+                // The panel reads the settings as it opens; the icon is to say the same.
+                Ok(()) => settings.forget(),
+                Err(RecvTimeoutError::Timeout) => {}
+                Err(RecvTimeoutError::Disconnected) => return,
+            }
         }
     });
-    let _ = tray.looker.set(looker.thread().clone());
     Ok(())
 }
 
@@ -423,13 +477,14 @@ fn menu(app: &AppHandle, state: State) -> tauri::Result<Menu<tauri::Wry>> {
     Ok(menu)
 }
 
-/// The state now, from proofs alone.
-fn look(app: &AppHandle) -> State {
+/// The state now: whether a service runs, from proofs, and while none does what the AI
+/// apps' settings say.
+fn look(app: &AppHandle, settings: &mut Settings) -> State {
     let Ok(home) = app.path().home_dir() else {
         return State::NoStore;
     };
     let records = service::records(&service::service_dir(&home));
-    state(&processes::running(&records), || {
+    settings.state(&processes::running(&records), Instant::now(), || {
         !connections::configured_stores(&connections::Places::of_this_computer(home)).is_empty()
     })
 }
@@ -501,7 +556,7 @@ fn show_panel(app: &AppHandle, window: &WebviewWindow, icon: Rect) -> tauri::Res
     window.set_focus()?;
     // The panel reads the state as it opens; the icon follows without waiting its turn.
     if let Some(looker) = tray.looker.get() {
-        looker.unpark();
+        let _ = looker.try_send(());
     }
     Ok(())
 }
@@ -658,10 +713,69 @@ mod tests {
     fn with_none_running_the_settings_tell_a_pause_from_no_store() {
         for running in [&[] as &[bool], &[false, false]] {
             assert_eq!(state(running, || true), STOPPED);
-            // Asked each time, also after a pause: the last AI app may have been
-            // disconnected since.
+            // Also after a pause: the last AI app may have been disconnected since.
             assert_eq!(state(running, || false), NO_STORE);
         }
+    }
+
+    /// The looks of `minutes`, two in each, at which the settings are read, and the state
+    /// at the last. `running` and `named` tell what each look finds.
+    fn looks(
+        minutes: u32,
+        running: impl Fn(u32) -> bool,
+        named: impl Fn(u32) -> bool,
+    ) -> (Vec<u32>, State) {
+        let start = Instant::now();
+        let mut settings = Settings::default();
+        let mut reads = Vec::new();
+        let mut last = NO_STORE;
+        for look in 0..minutes * 2 {
+            last = settings.state(&[running(look)], start + LOOK_EVERY * look, || {
+                reads.push(look);
+                named(look)
+            });
+        }
+        (reads, last)
+    }
+
+    #[test]
+    fn while_none_runs_the_settings_are_read_twice_and_then_every_ten_minutes() {
+        for (named, state) in [(true, STOPPED), (false, NO_STORE)] {
+            assert_eq!(looks(25, |_| false, |_| named), (vec![0, 1, 21, 41], state));
+        }
+        // A last AI app that is disconnected is noticed at the next reading.
+        let (reads, state) = looks(25, |_| false, |look| look < 5);
+        assert_eq!((reads, state), (vec![0, 1, 21, 22, 42], NO_STORE));
+    }
+
+    #[test]
+    fn settings_read_while_an_app_writes_them_are_read_again_at_the_next_look() {
+        assert_eq!(
+            looks(5, |_| false, |look| look > 0),
+            (vec![0, 1, 2], STOPPED)
+        );
+    }
+
+    #[test]
+    fn the_settings_are_read_again_as_soon_as_a_service_has_stopped() {
+        // The service runs at one look only, soon after a reading.
+        assert_eq!(
+            looks(3, |look| look == 3, |look| look < 3),
+            (vec![0, 1, 4, 5], NO_STORE)
+        );
+        assert_eq!(looks(30, |_| true, |_| true), (vec![], RUNNING));
+    }
+
+    #[test]
+    fn the_settings_are_read_again_when_they_were_forgotten() {
+        let now = Instant::now();
+        let mut settings = Settings::default();
+        for _ in 0..2 {
+            assert_eq!(settings.state(&[], now, || true), STOPPED);
+        }
+        assert_eq!(settings.state(&[], now, || panic!("read again")), STOPPED);
+        settings.forget();
+        assert_eq!(settings.state(&[], now, || false), NO_STORE);
     }
 
     /// The word the process screen has for one of its service's states.
