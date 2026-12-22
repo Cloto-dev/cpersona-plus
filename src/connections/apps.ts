@@ -196,7 +196,7 @@ function why(app: AiApp, reason: Reason, note: Note): string {
         ? "プラグインを削除できませんでした。再試行すると成功する場合があります。"
         : NOT_CHANGED;
     case "plugin_settings":
-      return "設定ファイル(~/.claude/settings.json)を読み取れません。設定は変更されていません。";
+      return "設定ファイル(~/.claude/settings.json)を読み取れないため、変更しませんでした。";
     case "busy":
     case "changed":
     case "failed":
@@ -215,16 +215,17 @@ function holds(connected: boolean, note: Note): string {
   const lender = APPS.find((a) => a.id === note.through);
   if (connected) {
     if (plugin === "absent")
-      return "MCPの設定は1行追加済みです。プラグインはインストールされていません。";
+      return "MCPの設定1行は追加済みです。プラグインが未インストールです。";
     if (plugin === "other")
-      return "別の配布元のCPersonaプラグインがインストールされています。切り替えると、そのプラグインは削除されます。";
+      return "別の配布元のCPersonaプラグインがインストール済みです。「プラグイン切り替え」で削除し、CPersona+のプラグインをインストールします。";
     return plugin ? PLUGIN_ON : LINE_ON;
   }
   if (lender)
     return `未接続でも、${lender.name}の設定を読み込んでCPersonaを利用できる場合があります。`;
-  if (hasPlugin(note)) return "プラグインのみインストール済みです。";
+  if (hasPlugin(note))
+    return "MCPの設定はなく、CPersona+のプラグインのみインストール済みです。";
   if (plugin === "other")
-    return `${PLUGIN_OFF}別の配布元のCPersonaプラグインは削除されます。`;
+    return `${PLUGIN_OFF}別の配布元からインストールされたCPersonaのプラグインは削除されます。`;
   return plugin ? PLUGIN_OFF : LINE_OFF;
 }
 
@@ -306,7 +307,7 @@ export function rowView(
         plugin === "absent"
           ? connect({ label: "インストール", id: `b-pl-${app.id}` })
           : plugin === "other"
-            ? connect({ label: "切り替え", id: `b-pl-${app.id}` })
+            ? connect({ label: "プラグイン切り替え", id: `b-pl-${app.id}` })
             : null;
       return {
         ...said,

@@ -138,7 +138,7 @@ const OURS: Look = {
   added: true,
   place: null,
 };
-const FAILED = "設定を変更できませんでした。";
+const FAILED = "変更できませんでした。";
 
 beforeEach(() => {
   vi.mocked(invoke).mockReset();
@@ -183,7 +183,7 @@ it("looks when it is shown, and asks nothing in a browser", async () => {
   show();
   expect(calls.map((c) => c.said)).toEqual([["terminal_command"]]);
   await calls[0].answer(NOTHING);
-  expect(box().html).toContain("追加先は~/.local/binです。");
+  expect(box().html).toContain("「追加」を押すと~/.local/binに配置されます。");
   expect(box().ids).toEqual(["b-cmd-add"]);
 
   held.cells = [];

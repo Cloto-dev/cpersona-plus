@@ -112,7 +112,7 @@ describe("Connections", () => {
   it("reads the settings for the approval, and says when it is not there yet", async () => {
     const waiting = conns();
     waiting[1] = { state: "pending" };
-    const notYet = "フックはまだ承認されていません。";
+    const notYet = "Codexのフックは未承認です。";
     const looks: (() => void)[] = [];
     const look = () => new Promise<void>((done) => looks.push(done));
     const shown = () => screen(waiting, undefined, look);

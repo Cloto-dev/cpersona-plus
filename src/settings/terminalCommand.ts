@@ -47,11 +47,11 @@ const TOOLS = {
 function found({ finds, at, by }: Look): string {
   switch (finds) {
     case "ours":
-      return `ターミナルでは、CPersona+のcpersona(${at})が使用されます。`;
+      return `ターミナルではCPersona+のcpersona(${at})が使用されます。`;
     case "another":
-      return `ターミナルでは、別のcpersona(${at}${by ? `、${TOOLS[by].name}` : ""})が使用されます。`;
+      return `ターミナルでは別のcpersona(${at}${by ? `、${TOOLS[by].name}` : ""})が使用されます。`;
     case "nothing":
-      return "ターミナルでは、cpersonaコマンドは見つかりません。";
+      return "ターミナルでcpersonaコマンドが見つかりません。";
     case "unknown":
       return "ターミナルのPATHを確認できませんでした。";
   }
@@ -64,29 +64,31 @@ export function commandView(look: Look): CommandView {
   // The app's own is there, but it is not the one a terminal finds. Where that is not
   // known, nothing is said of it.
   if (look.added && (look.finds === "nothing" || look.finds === "another"))
-    sentences.push("CPersona+が追加したコマンドは使用されていません。");
+    sentences.push(
+      "CPersona+が追加したコマンドはターミナルで使用されていません。",
+    );
   if (look.finds === "unknown") {
     actions.push(LOOK);
   } else if (look.finds !== "ours") {
     if (!look.set_up) {
-      sentences.push("CPersona+の初回セットアップが完了していません。");
+      sentences.push("初回セットアップが完了していないため追加できません。");
       actions.push({ ...ADD, disabled: true });
     } else if (look.place) {
       sentences.push(
         look.finds === "another"
-          ? `追加すると、CPersona+のcpersonaが優先されます。追加先は${look.place}です。`
-          : `追加先は${look.place}です。`,
+          ? `「追加」を押すと、CPersona+のcpersonaが${look.place}に配置され、別のcpersonaより優先されます。`
+          : `「追加」を押すと${look.place}に配置されます。`,
       );
       actions.push(ADD);
     } else if (look.finds === "another") {
       sentences.push(
-        "CPersona+のcpersonaを使用するには、別のcpersonaを先に削除してください。",
+        "CPersona+のcpersonaを使うには、先に別のcpersonaを削除してください。",
       );
       if (look.by) code = TOOLS[look.by].uninstall;
       actions.push(LOOK);
     } else if (look.line) {
       sentences.push(
-        `PATHに書き込み可能なフォルダーがないため、自動では追加できません。次の行を${look.line.file}に追加してください。`,
+        `PATHに書き込み可能なフォルダーがないため追加できません。下の1行を${look.line.file}に追記してください。`,
       );
       code = look.line.text;
       actions.push(LOOK);

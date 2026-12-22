@@ -129,13 +129,15 @@ describe("rowView", () => {
     // A connected app without the plugin, or with another one, has no plugin of ours.
     for (const dir of ["on", "off"] as const) {
       expect(row(dir, "on", "absent")).toBe(
-        "MCPの設定は1行追加済みです。プラグインはインストールされていません。",
+        "MCPの設定1行は追加済みです。プラグインが未インストールです。",
       );
-      expect(row(dir, "on", "other")).toMatch(/^別の配布元の.*削除されます。$/);
+      expect(row(dir, "on", "other")).toMatch(
+        /^別の配布元のCPersonaプラグインがインストール済みです。/,
+      );
     }
     // Nor is there an entry where only the plugin is being removed.
     expect(row("off", "off", "installed")).toBe(
-      "プラグインのみインストール済みです。",
+      "MCPの設定はなく、CPersona+のプラグインのみインストール済みです。",
     );
   });
 
@@ -143,10 +145,10 @@ describe("rowView", () => {
     const row = (state: "on" | "off") =>
       drawn("code", { state }, false, { blocked: null, plugin: "other" });
     expect(row("off")).toBe(
-      "MCPの設定1行とプラグインをインストールします。別の配布元のCPersonaプラグインは削除されます。 | 未接続 | 接続#b-cn-code*",
+      "MCPの設定1行とプラグインをインストールします。別の配布元からインストールされたCPersonaのプラグインは削除されます。 | 未接続 | 接続#b-cn-code*",
     );
     expect(row("on")).toBe(
-      "別の配布元のCPersonaプラグインがインストールされています。切り替えると、そのプラグインは削除されます。 | 接続済み | 切り替え#b-pl-code | 解除#b-dc-code",
+      "別の配布元のCPersonaプラグインがインストール済みです。「プラグイン切り替え」で削除し、CPersona+のプラグインをインストールします。 | 接続済み | プラグイン切り替え#b-pl-code | 解除#b-dc-code",
     );
   });
 
@@ -154,13 +156,13 @@ describe("rowView", () => {
     const row = (state: "on" | "off", note: Omit<Note, "blocked">) =>
       drawn("codex", { state }, false, { blocked: null, ...note });
     expect(row("on", { plugin: "absent" })).toBe(
-      "MCPの設定は1行追加済みです。プラグインはインストールされていません。 | 接続済み | インストール#b-pl-codex | 解除#b-dc-codex",
+      "MCPの設定1行は追加済みです。プラグインが未インストールです。 | 接続済み | インストール#b-pl-codex | 解除#b-dc-codex",
     );
     expect(row("on", { plugin: "absent", failed: "plugin" })).toBe(
       "!プラグインをインストールできませんでした。MCPの設定は追加済みです。 | 接続済み | インストール#b-pl-codex | 解除#b-dc-codex",
     );
     expect(row("off", { plugin: "installed" })).toBe(
-      "プラグインのみインストール済みです。 | 未接続 | 接続#b-cn-codex* | 解除#b-dc-codex",
+      "MCPの設定はなく、CPersona+のプラグインのみインストール済みです。 | 未接続 | 接続#b-cn-codex* | 解除#b-dc-codex",
     );
     const stays =
       "!プラグインを削除できませんでした。再試行すると成功する場合があります。";
@@ -206,7 +208,7 @@ describe("rowView", () => {
         asked: "off",
       }),
     ).toBe(
-      "!設定ファイル(~/.claude/settings.json)を読み取れません。設定は変更されていません。 | 接続済み | 解除#b-dc-code",
+      "!設定ファイル(~/.claude/settings.json)を読み取れないため、変更しませんでした。 | 接続済み | 解除#b-dc-code",
     );
   });
 
@@ -247,10 +249,10 @@ describe("rowView", () => {
         asked: "on",
       });
     expect(row("on", "plugin")).toBe(
-      "!プラグインをインストールできませんでした。MCPの設定は追加済みです。別の配布元のCPersonaプラグインがインストールされています。切り替えると、そのプラグインは削除されます。 | 接続済み | 切り替え#b-pl-code | 解除#b-dc-code",
+      "!プラグインをインストールできませんでした。MCPの設定は追加済みです。別の配布元のCPersonaプラグインがインストール済みです。「プラグイン切り替え」で削除し、CPersona+のプラグインをインストールします。 | 接続済み | プラグイン切り替え#b-pl-code | 解除#b-dc-code",
     );
     expect(row("off", "failed")).toBe(
-      "!設定を変更できませんでした。再試行すると成功する場合があります。MCPの設定1行とプラグインをインストールします。別の配布元のCPersonaプラグインは削除されます。 | 未接続 | 接続#b-cn-code*",
+      "!設定を変更できませんでした。再試行すると成功する場合があります。MCPの設定1行とプラグインをインストールします。別の配布元からインストールされたCPersonaのプラグインは削除されます。 | 未接続 | 接続#b-cn-code*",
     );
   });
 

@@ -100,7 +100,7 @@ export function Connections({
                   </div>
                   {help === "looked" && (
                     <div className="d w" role="status">
-                      フックはまだ承認されていません。
+                      Codexのフックは未承認です。
                     </div>
                   )}
                 </div>

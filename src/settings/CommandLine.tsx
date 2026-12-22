@@ -71,13 +71,13 @@ export function CommandLine() {
     <div className="box" id="cmdline">
       <div className="srow">
         <div className="f1">
-          <div>ターミナルのcpersonaコマンド</div>
+          <div>cpersonaコマンド</div>
           <div className="d">
             {view ? view.sentences.join("") : "確認しています…"}
           </div>
           {failed && (
             <div className="d w" role="alert">
-              設定を変更できませんでした。
+              変更できませんでした。
             </div>
           )}
         </div>
