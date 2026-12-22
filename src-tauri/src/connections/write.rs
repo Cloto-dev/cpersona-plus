@@ -230,9 +230,9 @@ impl Connector<'_> {
         running.filter(move |r| r.store().is_some_and(|store| same_file(store, path)))
     }
 
-    /// Every entry of the apps read here that has a program open the store at `path`,
-    /// though it may not be known to be CPersona. One that is turned off is among them: it
-    /// can be turned on.
+    /// Every entry of the apps read here that gives a program the whole path of the store at
+    /// `path` to open, though it may not be known to be CPersona. One that is turned off is
+    /// among them: it can be turned on.
     fn entries_of<'e>(&self, path: &str, all: &'e [App]) -> impl Iterator<Item = &'e Entry> {
         let reads = all.iter().flat_map(|app| &app.reads);
         let entries = reads.flat_map(|read| match read {

@@ -116,14 +116,23 @@ A switch is not offered, and the row says why, when
 - the entry does not tell the store, all of its settings or how CPersona is started: one
   that goes through `ssh`, `docker` or a script, names a path relative to a folder, or takes
   settings from another file;
-- another entry that names the same store does not tell its settings, or a settings file that
-  names a store cannot be read: the clients of the store cannot be compared then;
+- another entry that gives the path of the same store does not tell its settings, or a
+  settings file in the table above names a store and cannot be read: the clients of the store
+  cannot be compared then;
 - another client of the store gives CPersona other settings than the entry does, by the same
   signs as for connecting, as CPersona would refuse one of the two;
 - a CPersona newer than the app's is known to open the store, as it may have changed the
   store in a way the older one does not read. When the entry does not name its version, the
   app asks that install's own Python once you press the button. `uvx` is asked without the
   network. When there is no answer, nothing is switched.
+
+**The app cannot compare every client of the store, and does not say so on the screen.** It
+compares the entries that give the store's whole path. It does not see a client that gives
+the path with a `~` or a variable such as `$HOME`, or leaves it to a script. Nor does it see
+one in a project's `.mcp.json` that cannot be read, or that is in a folder macOS guards, such
+as Desktop or Documents: the app does not read those, so that macOS does not ask you for
+access. The app knows of such a client only when CPersona's service ran for it. If you have
+one, give it the same settings as the entry you switch, or CPersona can refuse one of the two.
 
 Undoing a switch puts back the copy of the whole file, so it is offered only while nothing in
 the file has changed since. Claude Code keeps more than settings in its file and changes it

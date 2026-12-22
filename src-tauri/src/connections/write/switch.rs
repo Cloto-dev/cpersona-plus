@@ -14,22 +14,27 @@
 //! | It is for a server reached over a network, or CPersona's relay to one | [`Reason::Remote`] |
 //! | It says that it is turned off, so that the AI app would not start CPersona+'s either | [`Reason::TurnedOff`] |
 //! | It does not tell the store, how CPersona is started, or all the settings (ssh, docker, a script, a path relative to a folder, a file of settings) | [`Reason::NotTold`] |
-//! | Another entry of the store does not tell the last two, or a settings file that names a store cannot be read | [`Reason::NotTold`] |
+//! | Another entry of the store does not tell the last two, or an AI app's own settings file that names a store cannot be read | [`Reason::NotTold`] |
 //! | Another entry of the store names a newer version, or the store's service is newer | [`Reason::Newer`] |
 //! | Another entry of the store gives other settings, or its service has others: the one that runs, else the last that ran | [`Reason::StoreSettings`] |
 //! | CPersona+ is not set up yet | [`Reason::NotSetUp`] |
 //! | The version it starts is newer than CPersona+'s | [`Reason::Newer`] |
 //! | The version it starts cannot be told | [`Reason::Unversioned`] |
-//! | No other client uses the store, or all give the same settings | offered; the plan names the AI apps that stay on another install |
+//! | No other client is known to use the store, or all known give the same settings | offered; the plan names the AI apps that stay on another install |
 //! | Only a folder's own settings hold it | [`Reason::FolderOnly`] |
 //! | The settings file cannot be read | [`Reason::Unreadable`], as for connecting |
 //!
 //! CPersona refuses the clients of one store whose settings differ. As the entry keeps
 //! its settings and the others are left alone, they are alike after a switch exactly when
-//! they are before it, which is what is checked. A client counts by the store it is given,
-//! whatever starts it, so one that may have settings not told here is never taken for
-//! alike. One whose entry does not name the store, as when its script does, is seen only by
-//! the store's service and by what CPersona noted of the last one.
+//! they are before it, which is what is checked. It is checked of the entries read here
+//! that give the store's whole path. They count whatever starts them, so one of them that
+//! may have settings not told here is never taken for alike.
+//!
+//! Not every client is such an entry, and the user is not told of one that is not. It can
+//! give the path with a `~` or a variable, or leave it to a script. It can be in a project's
+//! `.mcp.json` that cannot be read, or that is not read because macOS would ask the user
+//! first. It is then known only by the store's service and by what CPersona noted of the
+//! last one, so not when it never ran a CPersona that has a service.
 //!
 //! The settings file itself is edited, also where the AI app has a command: such a
 //! command only writes a whole entry, so it would be given the values of the settings,
