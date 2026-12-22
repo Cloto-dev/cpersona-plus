@@ -172,8 +172,7 @@ fn word(state: State) -> &'static str {
     }
 }
 
-/// The icon's tooltip. The icon is drawn faint when no service runs; this says whether it
-/// is paused or kept stopped.
+/// The icon's tooltip: what the icon draws, in words.
 fn tooltip(state: Option<State>) -> String {
     match state {
         Some(state) => format!("CPersona+: {}", word(state)),
@@ -308,26 +307,51 @@ fn outside_mark(x: f64, y: f64) -> f64 {
     ring.max(gap)
 }
 
+/// As `outside_mark`, for the mark crossed out: a stroke from its upper left to its lower
+/// right, 5 wide and past the ring at both ends, with 3 left clear on each side of it.
+fn outside_crossed(x: f64, y: f64) -> f64 {
+    let (dx, dy) = (x - 34.92, y - 32.0);
+    let along = (dx + dy) * std::f64::consts::FRAC_1_SQRT_2;
+    let across = (dx - dy) * std::f64::consts::FRAC_1_SQRT_2;
+    let stroke = (along.abs() - 22.0).max(0.0).hypot(across) - 2.5;
+    outside_mark(x, y).max(3.0 - stroke).min(stroke)
+}
+
+/// How the mark is drawn.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Drawn {
+    /// In full, while a service runs.
+    Full,
+    /// Faint, while none does.
+    Faint,
+    /// Faint and crossed out, while none does and none starts until the user starts it.
+    Crossed,
+}
+
 /// The icon's pixels (RGBA), its width and its height. For macOS (`template`) it is a
 /// black shape, which the menu bar recolours for light and dark, two pixels to a point:
 /// the bar's 22 points tall with a mark of 14 points in it, as tall as the round icons of
 /// the system beside it. Elsewhere the taskbar shows the pixels as they are, light or
-/// dark, so the mark is white with a dark edge and as large as the icon. `faint` is for
-/// when no service runs.
-fn mark(template: bool, faint: bool) -> (Vec<u8>, u32, u32) {
+/// dark, so the mark is white with a dark edge and as large as the icon.
+fn mark(template: bool, drawn: Drawn) -> (Vec<u8>, u32, u32) {
     // Pixels to one of the mark's units, and the width of the edge in those units.
     let (width, height, unit, edge) = if template {
         (32, 44, 0.7, 0.0)
     } else {
         (32, 32, 0.64, 4.0)
     };
-    let strength = if faint { 0.4 } else { 1.0 };
+    let strength = if drawn == Drawn::Full { 1.0 } else { 0.4 };
+    let shape = if drawn == Drawn::Crossed {
+        outside_crossed
+    } else {
+        outside_mark
+    };
     let mut pixels = Vec::with_capacity((width * height * 4) as usize);
     for row in 0..height {
         for column in 0..width {
             let on_mark =
                 |pixel: u32, of: u32| (f64::from(pixel) + 0.5 - f64::from(of) / 2.0) / unit + 32.0;
-            let outside = outside_mark(on_mark(column, width), on_mark(row, height));
+            let outside = shape(on_mark(column, width), on_mark(row, height));
             let covered = |outside: f64| (0.5 - outside * unit).clamp(0.0, 1.0);
             let all = covered(outside - edge);
             let white = if template || all == 0.0 {
@@ -348,7 +372,12 @@ fn mark(template: bool, faint: bool) -> (Vec<u8>, u32, u32) {
 }
 
 fn icon(state: Option<State>) -> Image<'static> {
-    let (pixels, width, height) = mark(MACOS, state != Some(State::Running));
+    let drawn = match state {
+        Some(State::Running) => Drawn::Full,
+        Some(State::Held) => Drawn::Crossed,
+        Some(State::Starting | State::Paused) | None => Drawn::Faint,
+    };
+    let (pixels, width, height) = mark(MACOS, drawn);
     Image::new_owned(pixels, width, height)
 }
 
@@ -1016,7 +1045,7 @@ mod tests {
 
     #[test]
     fn the_menu_bars_mark_is_a_black_ring_open_to_the_right() {
-        let mark = mark(true, false);
+        let mark = mark(true, Drawn::Full);
         assert_eq!((mark.1, mark.2), (32, 44));
         assert!(mark.0.chunks(4).all(|p| p[..3] == [0, 0, 0]));
         // On the ring: its left, its top and its bottom.
@@ -1035,7 +1064,7 @@ mod tests {
 
     #[test]
     fn a_taskbars_mark_is_white_with_a_dark_edge() {
-        let mark = mark(false, false);
+        let mark = mark(false, Drawn::Full);
         assert_eq!((mark.1, mark.2), (32, 32));
         // Along the middle row from the left: clear, edge, ring, edge, and in the
         // ring's middle clear again.
@@ -1049,12 +1078,44 @@ mod tests {
     #[test]
     fn a_faint_mark_is_the_same_shape_at_two_fifths() {
         for template in [true, false] {
-            let (full, faint) = (mark(template, false).0, mark(template, true).0);
+            let (full, faint) = (
+                mark(template, Drawn::Full).0,
+                mark(template, Drawn::Faint).0,
+            );
             assert!(full.chunks(4).any(|p| p[3] == 255));
             for (a, b) in full.chunks(4).zip(faint.chunks(4)) {
                 assert_eq!(a[..3], b[..3]);
                 assert!((f64::from(a[3]) * 0.4 - f64::from(b[3])).abs() <= 1.0);
             }
+        }
+    }
+
+    #[test]
+    fn the_mark_of_a_store_kept_stopped_is_crossed_out_and_no_other_is() {
+        // In the ring's middle, on the ring where the stroke crosses it, and on the ring
+        // beside the stroke. A taskbar's mark has its dark edge where the other is clear.
+        for (template, at, faint, crossed) in [
+            (
+                true,
+                [(17, 21), (9, 13), (11, 11)],
+                [(0, 0), (102, 0), (102, 0)],
+                [(102, 0), (102, 0), (0, 0)],
+            ),
+            (
+                false,
+                [(17, 15), (10, 8), (12, 7)],
+                [(0, 26), (102, 255), (102, 255)],
+                [(102, 255), (102, 255), (102, 26)],
+            ),
+        ] {
+            for (drawn, pixels) in [(Drawn::Faint, faint), (Drawn::Crossed, crossed)] {
+                let mark = mark(template, drawn);
+                assert_eq!(at.map(|(x, y)| pixel(&mark, x, y)), pixels, "{drawn:?}");
+            }
+        }
+        let drawn = |state| icon(state).rgba().to_vec();
+        for state in [RUNNING, STARTING, PAUSED, NO_STORE] {
+            assert_ne!(drawn(HELD), drawn(state), "{state:?}");
         }
     }
 
