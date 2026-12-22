@@ -696,17 +696,20 @@ fn stores_in_use(places: &Places) -> Vec<Used> {
 /// The store a new entry names. The launcher opens `data/cpersona.db` in whatever folder
 /// an AI app starts it in when it is told none, so an entry always names one.
 ///
-/// It is a store in use, so that the AI apps share one memory: one they open (`used`),
-/// which is the one whose service runs (`running`, the one this app's screens show first),
-/// else the last used of them; or, when they open none, the one the screens show. An app's
-/// settings can still name a store that is long gone, so one whose file is not there comes
-/// after these, unless CPersona+'s own entry names it: that one is only waiting for its
-/// first use.
+/// It is a store in use where there is one, so that the AI apps share one memory. The
+/// first of these that there is:
 ///
-/// When none is in use, it is the last one CPersona noted, which a user who removed every
-/// connection had, but only if it is known to have been used with nothing but its path. A
-/// program not read here may still open it with settings of its own, and would be refused
-/// once an entry without them came first. Otherwise it is one of CPersona+'s own.
+/// 1. One the AI apps open (`used`): the one whose service runs, else the last used of
+///    them, else the first listed. Its file is there, or CPersona+'s own entry names it:
+///    that one is only waiting for its first use.
+/// 2. The first whose service runs (`running`), the one this app's screens show.
+/// 3. The first the AI apps' settings name though its file is not there. It can be long
+///    gone, so it comes after those that surely are in use.
+/// 4. The last used that CPersona noted (`noted`), which a user who removed every
+///    connection had, if its file is there and it is known to have been used with nothing
+///    but its path. A program not read here may still open one used with more, and would be
+///    refused once an entry without those settings came first.
+/// 5. One of CPersona+'s own (`own_store`).
 fn store_to_name(running: &[&str], used: &[Used], noted: &[Noted], home: &Path) -> String {
     let there = |path: &str| Path::new(path).is_absolute() && Path::new(path).is_file();
     let (open, not_there): (Vec<_>, Vec<_>) = used.iter().partition(|u| u.ours || there(&u.path));

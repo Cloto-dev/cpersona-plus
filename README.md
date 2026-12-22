@@ -42,11 +42,13 @@ The entry holds the launcher's absolute path and `CPERSONA_DB_PATH`, the store t
 nothing else: no plugin and no hooks. Every entry names a store, because without one
 CPersona opens a file in whatever folder the AI app starts it in.
 
-The store is one in use, so that the AI apps share one memory: one that an AI app's
-settings in the table below name, or, when they name none or only one whose file is gone,
-the one the app's screens show. When none is in use, it is the last one CPersona opened
-with no other setting than its path, which is how an app connected again finds its
-memory, and otherwise a new `~/.cpersona/memory.db`.
+The app chooses the store without asking. So that the AI apps share one memory, it takes
+one that is in use or was used before, and names one of its own in `~/.cpersona` only when
+it finds none to take. The comment on `store_to_name` in
+[`write.rs`](src-tauri/src/connections/write.rs) gives the exact order. The process
+screen lists the store once the app is connected. Look there when an AI app's settings
+name a store whose file is gone, on a drive that is not connected for instance: the new
+entry can name that same path.
 
 | AI app | How its settings are changed | The settings file |
 | --- | --- | --- |

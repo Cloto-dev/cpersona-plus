@@ -1193,10 +1193,14 @@ fn an_entry_names_the_store_the_ai_apps_share_or_the_one_the_screens_show() {
     // None of them runs: the last used, not the one that runs for another program.
     assert_eq!(pick(&[&c], &[&a, &b], &noted(&[&c, &b, &a])), b);
     assert_eq!(pick(&[&c], &[&a], &noted(&[&c])), a);
+    // CPersona noted none of them: the first listed.
+    assert_eq!(pick(&[&c], &[&b, &a], &noted(&[&c])), b);
     // One whose file is not there comes after those in use, and before any that is not.
     assert_eq!(pick(&[], &[&gone, &a], &noted(&[&c])), a);
     assert_eq!(pick(&[&c], &[&gone], &noted(&[&a])), c);
     assert_eq!(pick(&[], &[&gone], &noted(&[&c])), gone);
+    let lost = d.root.join("lost.db").to_str().unwrap().to_owned();
+    assert_eq!(pick(&[], &[&lost, &gone], &noted(&[&c])), lost);
     // CPersona+'s own entry names one that waits for its first use.
     assert_eq!(named(&[&c], &used(&[&gone], true), &noted(&[&c])), gone);
     // They use none: the one the screens show, whatever was used before.
