@@ -45,15 +45,24 @@ that had stopped waits for the user. The steps can be left at any time, and do n
 back by themselves after that; they are also only offered, by a button, where an AI app
 already has an entry for CPersona or a service runs.
 
-The store is not a choice yet: the step shows the one the app and its connections use,
-which is the running service's, else the one the AI apps' settings name, else the one
-CPersona used last, else a new file. Nor is a model set up yet. CPersona gives records
-vectors only once the store's settings name an embedding mode, all clients of a store
-have to share its settings, and the app gives a store only its path. The step says that
-a new store is searched by keyword, and downloads nothing. Once the app's settings name
-a mode (`settings` in
+The store is not a choice yet: the step shows the one the app's connections use. It is
+one the AI apps' settings name, the one whose service runs or else the last used of
+them; with none, the store of the service that runs; else the last one CPersona noted,
+if it was used with no settings besides its path; else a new file. Nor is a model set up
+yet. CPersona gives records vectors only once the store's settings name an embedding
+mode, all clients of a store have to share its settings, and the app gives a store only
+its path. So a store the app connects is searched by keyword, whether it is new or was
+there before, unless another install or a running service gives it other settings. The
+step says so, and downloads nothing. Once the app's settings name a mode (`settings` in
 [`src-tauri/src/provision/first_run.rs`](src-tauri/src/provision/first_run.rs)), the
 step shows what CPersona would download and asks before it does.
+
+The last part starts the store's service with `cpersona service start`, which prefers
+the settings its last service had to the ones it is given, and CPersona refuses an AI
+app whose settings differ from the running service's. So the setup starts one only when
+it is sure to run with nothing but the path, as the apps the setup connects do.
+Otherwise the start is left to the first AI app that uses the store, as it is with a
+CPersona that has no such command.
 
 ## In the menu bar
 
