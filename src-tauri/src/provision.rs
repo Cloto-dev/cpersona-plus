@@ -32,7 +32,8 @@
 //! A setup does not replace a newer CPersona than the one this app names (another
 //! copy of the app, newer, set it up) unless it is asked to move CPersona back:
 //! the newer version may already have changed the store in a way the older one
-//! does not read.
+//! does not read. When the launcher is gone or unknown, any finished release
+//! counts as the installed one.
 //!
 //! This file holds what can be decided without running anything: the wanted
 //! versions, the folder layout, each uv call as data, the launcher's contents and
@@ -890,8 +891,8 @@ pub enum Reason {
     Permission,
     /// Everything installed, but CPersona or its launcher does not start.
     DoesNotStart,
-    /// The launcher starts a newer CPersona than this app installs, and the setup
-    /// was not asked to move CPersona back.
+    /// A newer CPersona than this app installs is there, and the setup was not
+    /// asked to move CPersona back.
     NewerInstalled,
     Other,
 }

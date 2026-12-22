@@ -951,6 +951,86 @@ fn an_older_app_does_not_move_cpersona_back_unless_asked_to() {
 }
 
 #[test]
+fn an_older_app_does_not_move_cpersona_back_when_the_launcher_does_not_tell_its_version() {
+    let old = wanted("2.7.0b1", "a");
+    let new = wanted("2.8.0", "b");
+    let unknown = State::Damaged {
+        reason: Damage::UnknownLauncher,
+    };
+    type Damages = fn(&Fixture);
+    let cases: [(&str, Os, State, Damages); 4] = [
+        ("gone", Os::Unix, State::NotSetUp, |f| {
+            fs::remove_file(f.layout.launcher()).unwrap();
+        }),
+        ("not-ours", Os::Unix, unknown.clone(), |f| {
+            fs::write(f.layout.launcher(), b"#!/bin/sh\nexec something-else\n").unwrap();
+        }),
+        // On Windows the launcher is told by the release's own copy of it.
+        ("no-copy", Os::Windows, unknown, |f| {
+            fs::remove_file(f.release("2.8.0-1").join(".venv/Scripts/cpersona.exe")).unwrap();
+        }),
+        // The launcher names the release, but the release's record is cut short.
+        (
+            "no-record",
+            Os::Unix,
+            State::Damaged {
+                reason: Damage::Incomplete,
+            },
+            |f| fs::write(f.release("2.8.0-1").join("ready.json"), b"{").unwrap(),
+        ),
+    ];
+    for (name, os, state, damages) in cases {
+        let f = Fixture::new(&format!("move-back-{name}"), os);
+        f.run(&Fake::new("2.7.0b1"), &old).unwrap();
+        f.run(&Fake::new("2.8.0"), &new).unwrap();
+        damages(&f);
+        let fake = Fake::new("2.7.0b1");
+        assert_eq!(f.state(&fake, &old), state, "{name}");
+        let app = f.root.join("app");
+        let kept = snapshot(&app);
+        fake.calls.borrow_mut().clear();
+        let refused = f.run(&fake, &old).expect_err(name);
+        assert_eq!(
+            (refused.stage, refused.reason),
+            (Stage::Python, Reason::NewerInstalled),
+            "{name}"
+        );
+        assert!(refused.detail.contains("2.8.0"), "{}", refused.detail);
+        assert!(fake.calls.borrow().is_empty(), "{name}: nothing was run");
+        assert_eq!(snapshot(&app), kept, "{name}: nothing was changed");
+
+        // Asked to, it moves back; the launcher then tells its version again, so
+        // the newer release beside it holds nothing back.
+        assert_eq!(
+            f.setup(&fake, &old).run(true, &mut |_| {}),
+            Ok(ready("2.7.0b1")),
+            "{name}"
+        );
+        assert_eq!(f.started().as_deref(), Some("2.7.0b1-1"), "{name}");
+        assert!(f.release("2.8.0-1").join("ready.json").is_file(), "{name}");
+        assert_eq!(f.run(&fake, &old), Ok(ready("2.7.0b1")), "{name}");
+        fs::write(f.release("2.7.0b1-1").join("ready.json"), b"{").unwrap();
+        assert_eq!(f.run(&fake, &old), Ok(ready("2.7.0b1")), "{name}");
+        assert_eq!(f.started().as_deref(), Some("2.7.0b1-2"), "{name}");
+    }
+}
+
+#[test]
+fn a_newer_cpersona_that_was_never_finished_does_not_stop_an_older_app() {
+    let f = Fixture::new("newer-unfinished", Os::Unix);
+    let fake = Fake::new("2.8.0");
+    *fake.sync_fails.borrow_mut() = Some("error: tcp connect error".into());
+    f.run(&fake, &wanted("2.8.0", "b")).unwrap_err();
+    assert_eq!(f.releases(), ["2.8.0-1"]);
+    // No AI app was ever given it: there has been no launcher.
+    assert_eq!(
+        f.run(&Fake::new("2.7.0b1"), &wanted("2.7.0b1", "a")),
+        Ok(ready("2.7.0b1"))
+    );
+    assert_eq!(f.started().as_deref(), Some("2.7.0b1-1"));
+}
+
+#[test]
 fn tries_that_fail_one_after_another_leave_at_most_one_unfinished_release() {
     let f = Fixture::new("failed-tries", Os::Unix);
     f.run(&Fake::new("2.7.0b1"), &wanted("2.7.0b1", "a"))

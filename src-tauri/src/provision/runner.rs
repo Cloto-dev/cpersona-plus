@@ -339,8 +339,8 @@ impl Setup<'_> {
 
     /// Installs what the app names, or repairs or replaces what is there, and
     /// leaves the launcher starting it. Reports each stage's progress to `report`.
-    /// When the launcher starts a newer CPersona, it changes nothing unless
-    /// `move_back` is true.
+    /// When a newer CPersona is installed, it changes nothing unless `move_back`
+    /// is true.
     pub fn run(
         &self,
         move_back: bool,
@@ -380,17 +380,13 @@ impl Setup<'_> {
             }
         }
         let before = self.active();
-        if let Active::Release { release, .. } = &before
-            && let Some(ready) = release.ready()
-            && newer(&ready.cpersona, &self.wanted.cpersona)
-            && !move_back
-        {
+        if !move_back && let Some(installed) = self.newer_installed(&before) {
             return Err(Failure::new(
                 Stage::Python,
                 Reason::NewerInstalled,
                 format!(
-                    "the launcher starts CPersona {}, newer than this app's {}",
-                    ready.cpersona, self.wanted.cpersona
+                    "CPersona {installed} is installed, newer than this app's {}",
+                    self.wanted.cpersona
                 ),
             ));
         }
@@ -410,6 +406,27 @@ impl Setup<'_> {
             version: self.wanted.cpersona.clone(),
             launcher_current: true,
         })
+    }
+
+    /// The CPersona version a setup would move back from, if the installed one is
+    /// newer than this app's. It is the one the launcher starts; a release whose
+    /// `ready.json` cannot be read still has it in its folder's name. When the
+    /// launcher is gone (a virus scanner took it, for one) or is not one this app
+    /// wrote, AI apps may have been running any finished release, so each counts.
+    fn newer_installed(&self, before: &Active) -> Option<String> {
+        let recorded = |release: &Release| release.ready().map(|ready| ready.cpersona);
+        let installed: Vec<String> = match before {
+            Active::Release { release, .. } => recorded(release)
+                .or_else(|| release_number(&release.name).map(|(version, _)| version.to_string()))
+                .into_iter()
+                .collect(),
+            Active::Missing | Active::Unknown => {
+                self.layout.releases().iter().filter_map(recorded).collect()
+            }
+        };
+        installed
+            .into_iter()
+            .find(|version| newer(version, &self.wanted.cpersona))
     }
 
     /// A finished release made from the app's own files that still starts: the
