@@ -194,7 +194,7 @@ describe("an entry of another install", () => {
     expect(new Set(said).size).toBe(7);
     expect(said.every((s) => s.endsWith("。"))).toBe(true);
     expect(said[4]).toBe(
-      "同じ記録先が異なる設定でも使用されているため、切り替えるとCPersonaが一方の接続を拒否します。",
+      "同じ記録先が別の設定でも使用されているため切り替えられません。切り替えるとCPersonaが一方の接続を拒否します。",
     );
     // The entry is another app's, whose servers this one takes: that row says more.
     expect(why("other_install")).toBe("");
@@ -225,7 +225,7 @@ describe("an entry of another install", () => {
     const DONE = "CPersona+に付属するCPersonaに切り替え済みです。";
     // What it was switched from may be older than what has used the store since.
     expect(on("ready")).toBe(
-      `${DONE}元に戻すと、CPersonaのバージョンによっては記録先を正しく読み取れない場合があります。 | 接続済み | 元に戻す#b-un-cursor | 解除#b-dc-cursor`,
+      `${DONE}右の「元に戻す」で前のCPersonaに戻せます。前のバージョンによっては記録先を正しく読み取れない場合があります。 | 接続済み | 元に戻す#b-un-cursor | 解除#b-dc-cursor`,
     );
     expect(on("changed")).toBe(
       `${DONE}切り替え後に設定ファイルが変更されたため、元の設定には戻せません。 | 接続済み | 解除#b-dc-cursor`,
@@ -310,14 +310,14 @@ describe("planLines", () => {
   it("says what changes and what stays, by name", () => {
     expect(lines({})).toEqual([
       "設定名: memory",
-      "現在: uvxで起動するCPersona 2.6.7",
-      "切り替え後: CPersona+に付属するCPersona 2.7.0b1",
+      "現在のCPersona: 2.6.7（uvxで起動）",
+      "切り替え後のCPersona: 2.7.0b1（CPersona+付属）",
       "記録先: /Users/someone/memory.db",
-      "引き継ぐ設定: EMBEDDING_API_KEY、timeout",
+      "そのまま残る設定: EMBEDDING_API_KEY、timeout",
     ]);
-    expect(lines({ keeps: [] })[4]).toBe("引き継ぐ設定: なし");
+    expect(lines({ keeps: [] })[4]).toBe("そのまま残る設定: なし");
     expect(lines({ starts: "checkout" })[1]).toBe(
-      "現在: ソースコードから起動するCPersona 2.6.7",
+      "現在のCPersona: 2.6.7（ソースコードから起動）",
     );
   });
 });
@@ -327,9 +327,9 @@ describe("othersText", () => {
     expect(othersText(PLAN)).toBe(null);
     const said = othersText({ ...PLAN, others: ["grok", "code"] });
     expect(said).toMatch(
-      /^同じ記録先を使用する他の設定（Claude Code、Grok Build）は/,
+      /^同じ記録先を使用する別の設定（Claude Code、Grok Build）は/,
     );
-    expect(said).toMatch(/これらの設定も切り替えることを推奨します。$/);
+    expect(said).toMatch(/あわせて切り替えることを推奨します。$/);
   });
 });
 

@@ -192,12 +192,12 @@ function switchable(note: Note): boolean {
 }
 
 const STARTS: Record<Plan["starts"], string> = {
-  uvx: "uvxで起動するCPersona",
-  pipx: "pipxで起動するCPersona",
-  uv: "uvで起動するCPersona",
-  command: "cpersonaコマンドで起動するCPersona",
-  python: "Pythonで起動するCPersona",
-  checkout: "ソースコードから起動するCPersona",
+  uvx: "uvxで起動",
+  pipx: "pipxで起動",
+  uv: "uvで起動",
+  command: "cpersonaコマンドで起動",
+  python: "Pythonで起動",
+  checkout: "ソースコードから起動",
 };
 
 /** What a plan says, as labelled lines; `id` where the value is an identifier. */
@@ -206,12 +206,15 @@ export function planLines(
 ): { label: string; value: string; id?: boolean }[] {
   return [
     { label: "設定名", value: plan.entry, id: true },
-    { label: "現在", value: `${STARTS[plan.starts]} ${plan.from}` },
-    { label: "切り替え後", value: `CPersona+に付属するCPersona ${plan.to}` },
+    {
+      label: "現在のCPersona",
+      value: `${plan.from}（${STARTS[plan.starts]}）`,
+    },
+    { label: "切り替え後のCPersona", value: `${plan.to}（CPersona+付属）` },
     { label: "記録先", value: plan.store, id: true },
     plan.keeps.length
-      ? { label: "引き継ぐ設定", value: plan.keeps.join("、"), id: true }
-      : { label: "引き継ぐ設定", value: "なし" },
+      ? { label: "そのまま残る設定", value: plan.keeps.join("、"), id: true }
+      : { label: "そのまま残る設定", value: "なし" },
   ];
 }
 
@@ -219,7 +222,7 @@ export function planLines(
 export function othersText(plan: Plan): string | null {
   const names = APPS.filter((a) => plan.others.includes(a.id));
   return names.length
-    ? `同じ記録先を使用する他の設定（${names.map((a) => a.name).join("、")}）は、引き続き現在のCPersonaを起動します。CPersonaのバージョンが異なると記録先を正しく読み取れない場合があるため、これらの設定も切り替えることを推奨します。`
+    ? `同じ記録先を使用する別の設定（${names.map((a) => a.name).join("、")}）は、切り替え後も現在のCPersonaを起動します。CPersonaのバージョンが異なると記録先を正しく読み取れない場合があるため、あわせて切り替えることを推奨します。`
     : null;
 }
 
@@ -248,15 +251,15 @@ function why(app: AiApp, reason: Reason): string {
     case "remote":
       return "ネットワーク上のCPersonaに接続する設定のため、切り替えの対象外です。";
     case "not_told":
-      return "この設定、または同じ記録先を使用する他の設定で、記録先・起動方法・設定内容のいずれかを確認できないため、切り替えの対象外です。";
+      return "この設定や同じ記録先を使う別の設定に、記録先・起動方法・設定内容を確認できないものがあるため切り替えの対象外です。";
     case "newer":
-      return "CPersona+に付属するCPersonaより新しいバージョンが記録先を使用しているため、切り替えられません。";
+      return "CPersona+に付属するものより新しいCPersonaがこの記録先を使用しているため、切り替えられません。";
     case "unversioned":
-      return "設定済みのCPersonaのバージョンを確認できないため、切り替えられません。";
+      return "設定されているCPersonaのバージョンを確認できないため、切り替えられません。";
     case "folder_only":
       return "特定のフォルダーでのみ有効な設定のため、切り替えの対象外です。";
     case "turned_off":
-      return "無効に設定されているため、切り替えの対象外です。有効にしてから、もう一度確認してください。";
+      return "この設定は無効化されているため、切り替えの対象外です。有効にすると再度確認できます。";
     case "no_command":
       return `${app.name}の設定用コマンドが見つかりません。設定は変更されていません。`;
     case "no_copy":
@@ -273,7 +276,7 @@ function why(app: AiApp, reason: Reason): string {
 function whyNoSwitch(app: AiApp, reason: Note["switchBlocked"]): string {
   if (!reason || reason === "other_install") return "";
   return reason === "store_settings"
-    ? "同じ記録先が異なる設定でも使用されているため、切り替えるとCPersonaが一方の接続を拒否します。"
+    ? "同じ記録先が別の設定でも使用されているため切り替えられません。切り替えるとCPersonaが一方の接続を拒否します。"
     : why(app, reason);
 }
 
@@ -283,7 +286,7 @@ const SWITCHED = "CPersona+に付属するCPersonaに切り替え済みです。
  * be undone, and of an entry of another install that is still there. */
 function onText(app: AiApp, note: Note): string {
   const line = {
-    ready: `${SWITCHED}元に戻すと、CPersonaのバージョンによっては記録先を正しく読み取れない場合があります。`,
+    ready: `${SWITCHED}右の「元に戻す」で前のCPersonaに戻せます。前のバージョンによっては記録先を正しく読み取れない場合があります。`,
     changed: `${SWITCHED}切り替え後に設定ファイルが変更されたため、元の設定には戻せません。`,
   };
   const rest = `CPersona+以外で導入されたCPersonaの設定も残っています。${whyNoSwitch(app, note.switchBlocked)}`;

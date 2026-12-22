@@ -114,8 +114,8 @@ A switch is not offered, and the row says why, when
 - the entry reaches a server over a network, is turned off (`enabled = false` or
   `"disabled": true`), or is held only by a folder's own settings;
 - the entry does not tell the store, all of its settings or how CPersona is started: one
-  that goes through `ssh`, `docker` or a script, names a path relative to a folder, or takes
-  settings from another file;
+  that goes through `ssh`, `docker` or a script, names a path relative to a folder, gives a
+  setting as a variable (`${MY_KEY}`), or takes settings from another file;
 - another entry that gives the path of the same store does not tell its settings, or a
   settings file in the table above names a store and cannot be read: the clients of the store
   cannot be compared then;
@@ -126,7 +126,7 @@ A switch is not offered, and the row says why, when
   app asks that install's own Python once you press the button. `uvx` is asked without the
   network. When there is no answer, nothing is switched.
 
-**The app cannot compare every client of the store, and does not say so on the screen.** It
+**The app cannot compare every client of the store, and says so before you agree.** It
 compares the entries that give the store's whole path. It does not see a client that gives
 the path with a `~` or a variable such as `$HOME`, or leaves it to a script. Nor does it see
 one in a project's `.mcp.json` that cannot be read, or that is in a folder macOS guards, such

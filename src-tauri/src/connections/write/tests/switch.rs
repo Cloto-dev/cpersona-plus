@@ -337,6 +337,8 @@ fn an_entry_that_is_not_this_computers_or_does_not_tell_all_is_not_switched() {
             (env("CPERSONA_ACL_FILE", "acl.json"), Reason::NotTold),
             (with("envFile", ".env".into()), Reason::NotTold),
             (env("UV_ENV_FILE", ".env"), Reason::NotTold),
+            (env("EMBEDDING_API_KEY", "${MY_KEY}"), Reason::NotTold),
+            (env("EMBEDDING_API_KEY", "k-${env:MY_KEY}"), Reason::NotTold),
             (with("enabled", false.into()), Reason::TurnedOff),
             (with("disabled", true.into()), Reason::TurnedOff),
             (

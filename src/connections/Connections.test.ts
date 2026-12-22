@@ -144,8 +144,10 @@ describe("Connections", () => {
       ["cursor", "switch"],
     ]);
     // Who stays on another install is said before that, where there is one.
-    const OTHERS = "同じ記録先を使用する他の設定（";
+    const OTHERS = "同じ記録先を使用する別の設定（";
     expect(shown.says).not.toContain(OTHERS);
+    // And always that there can be one the app cannot see.
+    expect(shown.says).toContain("アプリが確認できない設定やプログラム");
     const others: AppId[] = ["codex"];
     expect(
       screen(conns(), noted({ plan: { ...plan, others } })).says,

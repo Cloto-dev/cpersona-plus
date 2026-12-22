@@ -30,11 +30,12 @@
 //! that give the store's whole path. They count whatever starts them, so one of them that
 //! may have settings not told here is never taken for alike.
 //!
-//! Not every client is such an entry, and the user is not told of one that is not. It can
-//! give the path with a `~` or a variable, or leave it to a script. It can be in a project's
-//! `.mcp.json` that cannot be read, or that is not read because macOS would ask the user
-//! first. It is then known only by the store's service and by what CPersona noted of the
-//! last one, so not when it never ran a CPersona that has a service.
+//! Not every client is such an entry. One can give the path with a `~` or a variable, or
+//! leave it to a script. It can be in a project's `.mcp.json` that cannot be read, or that is
+//! not read because macOS would ask the user first. It is then known only by the store's
+//! service and by what CPersona noted of the last one, so not when it never ran a CPersona
+//! that has a service. As the app cannot tell when there is one, the confirmation says at
+//! every switch that there can be.
 //!
 //! The settings file itself is edited, also where the AI app has a command: such a
 //! command only writes a whole entry, so it would be given the values of the settings,
@@ -340,16 +341,17 @@ fn started_by_python<'a>(
 }
 
 /// Whether an entry holds every setting CPersona is started with, in a form that means
-/// the same wherever it is started. What an AI app makes of a value that is not text is
-/// not known.
+/// the same wherever it is started. What an AI app makes of a value that is not text, or
+/// that has a variable in it (`${KEY}`), is not known: CPersona compares what comes of it.
 fn tells_its_settings(e: &Entry, home: &Path) -> bool {
     let ours = |name: &str| name.starts_with("CPERSONA_") || name.starts_with("EMBEDDING_");
     let elsewhere = |name: &str| FROM_ELSEWHERE.contains(&name);
     let mut set = e.env.iter().filter(|(_, value)| !value.is_empty());
     !e.more.iter().any(|name| ours(name) || elsewhere(name))
-        && set.all(|(name, value)| match ours(name) && names_a_path(name) {
-            true => absolute(value, home).is_some(),
-            false => !elsewhere(name),
+        && set.all(|(name, value)| match ours(name) {
+            true if value.contains("${") => false,
+            true if names_a_path(name) => absolute(value, home).is_some(),
+            _ => !elsewhere(name),
         })
 }
 
