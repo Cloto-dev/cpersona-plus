@@ -92,5 +92,9 @@ describe("commandView", () => {
     expect(box({ finds: "unknown", place: null })).toBe(
       "ターミナルのPATHを確認できませんでした。 | 再確認#look",
     );
+    // Nor that the app's own is not used, which it may well be.
+    expect(box({ finds: "unknown", place: null, added: true })).toBe(
+      "ターミナルのPATHを確認できませんでした。 | 再確認#look | 削除#remove",
+    );
   });
 });

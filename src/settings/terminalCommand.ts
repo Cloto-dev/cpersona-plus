@@ -61,8 +61,9 @@ export function commandView(look: Look): CommandView {
   const sentences = [found(look)];
   const actions: Action[] = [];
   let code: string | null = null;
-  // The app's own is there, but it is not the one a terminal finds.
-  if (look.added && look.finds !== "ours")
+  // The app's own is there, but it is not the one a terminal finds. Where that is not
+  // known, nothing is said of it.
+  if (look.added && (look.finds === "nothing" || look.finds === "another"))
     sentences.push("CPersona+が追加したコマンドは使用されていません。");
   if (look.finds === "unknown") {
     actions.push(LOOK);

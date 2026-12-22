@@ -206,8 +206,8 @@ mod unix {
 
     impl Drop for Desk {
         fn drop(&mut self) {
-            for shared in ["usr", "brew"] {
-                let _ = fs::set_permissions(self.dir(shared), fs::Permissions::from_mode(0o755));
+            for dir in ["usr", "brew", "home/.local/bin"] {
+                let _ = fs::set_permissions(self.dir(dir), fs::Permissions::from_mode(0o755));
             }
             let _ = fs::remove_dir_all(&self.root);
         }
@@ -366,6 +366,15 @@ mod unix {
         assert_eq!((look.finds, look.added), (Finds::Another, true));
         assert_eq!(look.place, None);
         assert!(!d.remove().unwrap().added);
+    }
+
+    #[test]
+    fn a_link_that_cannot_be_removed_is_told_as_still_there() {
+        let d = Desk::new("stays");
+        let added = d.add().unwrap();
+        d.lock("home/.local/bin");
+        assert_eq!(d.remove().unwrap_err(), added);
+        assert_eq!(d.look(), added);
     }
 
     #[test]
