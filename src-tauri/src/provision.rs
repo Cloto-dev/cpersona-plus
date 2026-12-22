@@ -23,9 +23,9 @@
 //!   that exists. The unfinished folders of earlier tries are deleted first.
 //! - The launcher is switched only to a release that has just passed the start
 //!   check, and the switch is the last step.
-//! - Everything else may be deleted. The active release and the one before it are
-//!   kept, as an AI app left open may still run the one before, and so is any
-//!   release a running program was started from.
+//! - Everything else may be deleted. The active release and the one the launcher
+//!   last left are kept, as an AI app left open may still run the one before, and
+//!   so is any release a running program was started from.
 //!
 //! A setup does not replace a newer CPersona than the one this app names (another
 //! copy of the app, newer, set it up) unless it is asked to move CPersona back:
@@ -414,8 +414,8 @@ pub struct Ready {
     pub cpersona: String,
     pub python: String,
     pub fingerprint: String,
-    /// Seconds since 1970; the latest finished release other than the active one
-    /// is the one kept as the one before.
+    /// Seconds since 1970, for a person looking into the folder. Which release is
+    /// kept as the one before does not depend on it.
     #[serde(default)]
     pub finished_at: u64,
 }

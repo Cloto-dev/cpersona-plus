@@ -393,7 +393,11 @@ impl Setup<'_> {
             None => self.build(report)?,
         };
         self.switch(&release, report)?;
-        self.clean(&release);
+        let left = match before {
+            Active::Release { release: left, .. } if left.name != release.name => Some(left),
+            _ => None,
+        };
+        self.clean(&release, left.as_ref());
         drop(lock);
         Ok(State::Ready {
             version: self.wanted.cpersona.clone(),
@@ -585,24 +589,19 @@ impl Setup<'_> {
         }
     }
 
-    /// Removes what is no longer needed: releases other than `active` and the
-    /// latest finished one before it, unless a running program was started from
-    /// one; the download cache; and what a stopped run left. Nothing here is
-    /// needed, so a failure is left for the next run.
-    fn clean(&self, active: &Release) {
-        let releases = self.layout.releases();
-        let previous = releases
-            .iter()
-            .filter(|r| r.name != active.name)
-            .filter_map(|r| r.ready().map(|ready| (ready.finished_at, r)))
-            .max_by(|(a, x), (b, y)| a.cmp(b).then_with(|| x.name.cmp(&y.name)))
-            .map(|(_, r)| r.name.clone());
+    /// Removes what is no longer needed: releases other than `active` and `left`
+    /// (the one the launcher was switched away from), unless a running program
+    /// was started from one; the download cache; and the old launchers. When the
+    /// launcher did not move off a release, `left` is None and every finished
+    /// release stays, as which one AI apps were given before cannot be told.
+    /// Nothing here is needed, so a failure is left for the next run.
+    fn clean(&self, active: &Release, left: Option<&Release>) {
         self.remove_trash();
-        for release in releases {
-            if release.name == active.name || Some(&release.name) == previous.as_ref() {
-                continue;
-            }
-            if self.sys.in_use(&release.dir) {
+        for release in self.layout.releases() {
+            let kept = release.name == active.name
+                || left.is_some_and(|l| l.name == release.name)
+                || (left.is_none() && release.ready().is_some());
+            if kept || self.sys.in_use(&release.dir) {
                 continue;
             }
             self.discard(&release);

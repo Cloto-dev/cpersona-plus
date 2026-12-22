@@ -973,6 +973,53 @@ fn an_unfinished_release_the_launcher_starts_is_not_swept_away() {
     );
 }
 
+/// Sets when `release` was finished, as its `ready.json` tells it.
+fn finished_at(release: &Path, at: u64) {
+    let file = release.join("ready.json");
+    let mut ready: Ready = serde_json::from_slice(&fs::read(&file).unwrap()).unwrap();
+    ready.finished_at = at;
+    fs::write(&file, serde_json::to_vec(&ready).unwrap()).unwrap();
+}
+
+#[test]
+fn the_release_kept_as_the_one_before_is_the_one_the_launcher_left() {
+    let f = Fixture::new("one-before", Os::Unix);
+    f.run(&Fake::new("2.9.0"), &wanted("2.9.0", "a")).unwrap();
+    // A later release that was finished but whose launcher did not start, so the
+    // launcher stayed where it was.
+    let fake = Fake::new("2.9.5");
+    fake.launcher_fails.set(true);
+    f.run(&fake, &wanted("2.9.5", "b")).unwrap_err();
+    assert_eq!(f.started().as_deref(), Some("2.9.0-1"));
+    finished_at(&f.release("2.9.0-1"), 1_000);
+    finished_at(&f.release("2.9.5-1"), 2_000);
+    // By name, 2.9.5-1 also sorts after both others.
+    f.run(&Fake::new("2.10.0"), &wanted("2.10.0", "c")).unwrap();
+    assert_eq!(f.started().as_deref(), Some("2.10.0-1"));
+    assert_eq!(f.releases(), ["2.10.0-1", "2.9.0-1"]);
+}
+
+#[test]
+fn a_run_that_leaves_the_launcher_where_it_was_removes_no_finished_release() {
+    let f = Fixture::new("no-move", Os::Unix);
+    f.run(&Fake::new("2.7.0b1"), &wanted("2.7.0b1", "a"))
+        .unwrap();
+    f.run(&Fake::new("2.7.0b2"), &wanted("2.7.0b2", "b"))
+        .unwrap();
+    let fake = Fake::new("2.7.0b3");
+    fake.launcher_fails.set(true);
+    f.run(&fake, &wanted("2.7.0b3", "c")).unwrap_err();
+    let all = ["2.7.0b1-1", "2.7.0b2-1", "2.7.0b3-1"];
+    assert_eq!(f.releases(), all);
+    // The app that set 2.7.0b2 up runs again: the launcher stays, so the one it
+    // left before (2.7.0b1-1) cannot be told from the others and all stay.
+    assert_eq!(
+        f.run(&Fake::new("2.7.0b2"), &wanted("2.7.0b2", "b")),
+        Ok(ready("2.7.0b2"))
+    );
+    assert_eq!(f.releases(), all);
+}
+
 #[cfg(unix)]
 #[test]
 fn the_launcher_starts_its_python_in_its_own_process_from_any_folder() {
