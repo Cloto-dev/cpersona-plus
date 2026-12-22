@@ -66,7 +66,10 @@ export function useSearch(
   const [open, setOpen] = useState(false);
   const [opened, setOpened] = useState(0);
   const [mounted, setMounted] = useState(false);
-  const [ranks, setRanks] = useState<boolean | null>(null);
+  const [learned, setLearned] = useState<{
+    service: object;
+    ranks: boolean | null;
+  } | null>(null);
   const [held, setHeld] = useState<Held>(NOTHING);
   const [sel, setSel] = useState(0);
   const [pick, setPick] = useState<(Pick & { n: number }) | null>(null);
@@ -75,23 +78,41 @@ export function useSearch(
   // The bar's callbacks run after a pause in typing, so they read the screen open then.
   const now = useRef({ view, screen, show, query, retry: () => {} });
 
-  // Whether the service that runs ranks searches. It is asked once the service has
-  // answered; one that does not may be replaced by one that does while the window is
-  // open, so it is looked at again as the memory screens change. One that does tells
-  // by its answers when it no longer does.
+  // Whether the running service ranks searches: undefined until it has said, null when
+  // it could not be told. What was learned holds only as long as the overview it was
+  // learned with: once the window has been closed, or the service could not be read,
+  // another service, or none, may be there.
+  const ranks =
+    service && learned?.service === service ? learned.ranks : undefined;
   const able = ranks === true;
+  const learn = useCallback(
+    (ranks: boolean | null) => {
+      if (!service) return;
+      setLearned({ service, ranks });
+      if (ranks) return;
+      // Nothing answers the query, so it does not stay applied unseen.
+      setQuery("");
+      setOpen(false);
+    },
+    [service],
+  );
+
+  // A service that does not rank may be replaced by one that does while the window is
+  // open, so it is asked again as a memory screen opens; the other views leave an idle
+  // service idle. One that does tells by its answers when it no longer does.
   const place = view === "mem" ? screen : null;
-  // biome-ignore lint/correctness/useExhaustiveDependencies: looks again when the memory screen changes.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: asks when the service or the memory screen changes, not when an answer comes.
   useEffect(() => {
     if (!ranker || !service || able) return;
+    if (ranks !== undefined && !place) return;
     let current = true;
     ranker.ranks().then((r) => {
-      if (current && r !== null) setRanks(r);
+      if (current) learn(r ?? ranks ?? null);
     });
     return () => {
       current = false;
     };
-  }, [ranker, service, place, able]);
+  }, [ranker, service, place]);
 
   const asks = useMemo(
     () =>
@@ -102,14 +123,10 @@ export function useSearch(
               setHeld(held);
               setSel(0);
             },
-            () => {
-              setRanks(false);
-              setQuery("");
-              setOpen(false);
-            },
+            () => learn(false),
           )
         : null,
-    [ranker, able],
+    [ranker, able, learn],
   );
   useEffect(() => () => asks?.want("", "memories"), [asks]);
 
@@ -118,8 +135,8 @@ export function useSearch(
   const needed =
     open || (view === "mem" && dest !== "list") || place === "list";
   useEffect(() => {
-    if (service && needed) asks?.want(query, kind);
-  }, [asks, service, needed, query, kind]);
+    if (needed) asks?.want(query, kind);
+  }, [asks, needed, query, kind]);
   const retry = useCallback(() => asks?.want(query, kind), [asks, query, kind]);
   now.current = { view, screen, show, query, retry };
 
@@ -197,12 +214,14 @@ export function useSearch(
     [litKey],
   );
 
-  /** The search as the list for `d` takes it, while it is open and a query applied. */
+  /** The search as the list for `d` takes it, while it is open and a query applied. A
+   * query applied before the window was closed is on its way while the service is asked. */
   const listed = <T,>(d: "list" | "eps"): ListSearch<T> | null =>
-    asks && query && dest === d
+    ranker && service && query && dest === d
       ? {
           query,
-          ranked: (answer as Answer | null)?.ranked as Ranked<T> | null,
+          ranked: ((answer as Answer | null)?.ranked ??
+            null) as Ranked<T> | null,
           hit: hitAt,
           clear,
           retry,
