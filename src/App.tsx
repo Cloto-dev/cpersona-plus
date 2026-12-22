@@ -1,10 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import {
-  type ApiError,
-  apiGet,
-  asApiError,
-  type Overview as OverviewData,
-} from "./api";
+import { apiGet, asApiError, type Overview as OverviewData } from "./api";
 import { mountFlutedGallery } from "./background/flutedGallery";
 import { Connections, filterCounts } from "./connections/Connections";
 import { useConnections } from "./connections/status";
@@ -22,6 +17,7 @@ import {
 import { Empty } from "./memory/Empty";
 import { Episodes } from "./memory/Episodes";
 import { List } from "./memory/List";
+import { type Loaded, overviewLoader } from "./memory/loading";
 import { Overview } from "./memory/Overview";
 import { Unavailable } from "./memory/Unavailable";
 import { overlaidTitleBar } from "./platform";
@@ -40,11 +36,11 @@ import { useSearch } from "./search/useSearch";
 import { Settings } from "./settings/Settings";
 import { useShown } from "./useShown";
 
-/** The store's overview, once asked for. */
-type Loaded =
-  | { state: "loading" }
-  | { state: "ready"; data: OverviewData }
-  | { state: "failed"; error: ApiError };
+const askOverview = () =>
+  apiGet<OverviewData>("overview").then(
+    (data): Loaded => ({ state: "ready", data }),
+    (e): Loaded => ({ state: "failed", error: asApiError(e) }),
+  );
 
 /** The side list's counts, by screen, from the overview. */
 function sideCount(id: MemoryScreen, loaded: Loaded): React.ReactNode {
@@ -83,17 +79,12 @@ export default function App() {
   const [profileFocus, setProfileFocus] = useState<string | null>(null);
   const takeProfileFocus = useCallback(() => setProfileFocus(null), []);
 
-  const load = useCallback(() => {
-    setLoaded({ state: "loading" });
-    apiGet<OverviewData>("overview").then(
-      (data) => setLoaded({ state: "ready", data }),
-      (e) => setLoaded({ state: "failed", error: asApiError(e) }),
-    );
-  }, []);
+  const [overview] = useState(() => overviewLoader(askOverview, setLoaded));
   useEffect(() => {
-    if (shown) load();
-    else setLoaded({ state: "loading" });
-  }, [shown, load]);
+    if (!shown) return;
+    overview.load();
+    return overview.drop;
+  }, [shown, overview]);
 
   const showMemory = useCallback((screen: MemoryScreen) => {
     setView("mem");
@@ -116,7 +107,7 @@ export default function App() {
       return <Placeholder title={screenTitle(view, memoryScreen, section)} />;
     if (loaded.state === "loading") return <main />;
     if (loaded.state === "failed")
-      return <Unavailable error={loaded.error} onRetry={load} />;
+      return <Unavailable error={loaded.error} onRetry={overview.load} />;
     if (memoryScreen === "overview")
       return loaded.data.counts.memories ? (
         <Overview data={loaded.data} />
