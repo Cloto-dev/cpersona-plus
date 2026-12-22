@@ -16,34 +16,40 @@ export interface AiApp {
   hook?: boolean;
 }
 
-// The prototype draws Grok Build only as an app it did not find, so it has no
-// texts of its own; once found it is offered the same one MCP line as Claude
-// Desktop and Cursor, with their texts.
+// Every app gets the one MCP line and nothing else, so each has the prototype's
+// texts for that. No plugin is installed, so no app has hooks to approve (`hook`)
+// and the approval steps do not show.
 const LINE_ON = "MCPの設定を1行追加済みです。";
 const LINE_OFF = "MCPの設定を1行追加します。";
-const PLUGIN_OFF = "MCPの設定1行とプラグインをインストールします。";
-const PLUGIN_ON = "MCPの設定1行とプラグインをインストール済みです。";
 
 export const APPS: AiApp[] = [
-  { id: "code", name: "Claude Code", on: PLUGIN_ON, off: PLUGIN_OFF },
+  { id: "code", name: "Claude Code", on: LINE_ON, off: LINE_OFF },
   {
     id: "codex",
     name: "Codex",
-    hook: true,
-    on: PLUGIN_ON,
+    on: LINE_ON,
     pend: "フックが承認待ちです。Codexで/hooksを開いて承認してください。",
-    off: PLUGIN_OFF,
+    off: LINE_OFF,
   },
   { id: "desktop", name: "Claude Desktop", on: LINE_ON, off: LINE_OFF },
   { id: "cursor", name: "Cursor", on: LINE_ON, off: LINE_OFF },
-  {
-    id: "agy",
-    name: "Antigravity",
-    on: "発言時および会話圧縮後に動作するフックはありません。",
-    off: PLUGIN_OFF,
-  },
+  { id: "agy", name: "Antigravity", on: LINE_ON, off: LINE_OFF },
   { id: "grok", name: "Grok Build", on: LINE_ON, off: LINE_OFF },
 ];
+
+/** Why connecting is not offered, or why a change did not happen, as the app says. */
+export type Reason =
+  | "missing"
+  | "unsupported"
+  | "unreadable"
+  | "other_install"
+  | "not_set_up"
+  | "store_settings"
+  | "busy"
+  | "no_command"
+  | "no_copy"
+  | "changed"
+  | "failed";
 
 /** What the app found for one AI app (the connections_status command). */
 export interface AppStatus {
@@ -52,6 +58,13 @@ export interface AppStatus {
   ours: boolean;
   other: boolean;
   unreadable: boolean;
+  /** Why the MCP line may not be added; null when it may, and when it is there. */
+  blocked: Reason | null;
+  /**
+   * The other app whose settings hold the MCP line and whose servers this app may
+   * load too, so that it can use CPersona without a line of its own.
+   */
+  through: AppId | null;
 }
 
 /**
@@ -66,8 +79,8 @@ export type Conn =
  * The state a row starts in, from what was found. An app whose hooks need the
  * user's approval is waiting for it until the approval has been read back, so
  * an entry of ours there is "pending", never "on". An entry from another
- * install of CPersona is not ours; until the screen can offer to switch it,
- * that row reads as not connected.
+ * install of CPersona is not ours: that row reads as not connected, and says why
+ * it cannot be (`Note`).
  */
 export function stateOf(app: AiApp, found: AppStatus | undefined): Conn {
   if (!found?.present) return { state: "miss" };
@@ -107,11 +120,14 @@ export function listed(c: Conn, filter: string): boolean {
   return filter === "all" || (filter === "on") === connected(c);
 }
 
+/** Connect ("on") or disconnect ("off"). */
+export type Way = "on" | "off";
+
 export interface Action {
   label: string;
   id: string;
-  /** What the button does: connect, disconnect, or show the approval steps. */
-  does: "cn" | "dc" | "help";
+  /** What the button does: change the row that way, or show the approval steps. */
+  does: Way | "help";
   primary?: boolean;
   disabled?: boolean;
 }
@@ -124,19 +140,73 @@ export interface RowView {
   actions: Action[];
 }
 
+/** What a row says beside its state. */
+export interface Note {
+  blocked: Reason | null;
+  /** Why the last change of this row did not happen. */
+  failed?: Reason;
+  through?: AppId | null;
+}
+
+/** The rows すべての接続を解除 disconnects: each connected one that may be changed. */
+export function removable(conns: Conn[], notes: Note[]): AppId[] {
+  return APPS.map(({ id }) => id).filter(
+    (_, i) =>
+      conns[i].state !== "busy" && connected(conns[i]) && !notes[i].blocked,
+  );
+}
+
+function why(app: AiApp, reason: Reason): string {
+  switch (reason) {
+    case "missing":
+      return "このPCでは検出されませんでした。";
+    case "unsupported":
+      return "このOSでの接続にはまだ対応していません。";
+    case "unreadable":
+      return "設定ファイルを読み取れないため、接続できません。";
+    case "other_install":
+      return "別の方法でインストールされたCPersonaが設定されているため、接続できません。";
+    case "not_set_up":
+      return "CPersonaのセットアップが完了していないため、接続できません。";
+    case "store_settings":
+      return "ほかのAIアプリが同じ記録先を異なる設定で使用しているため、接続できません。";
+    case "no_command":
+      return `${app.name}のコマンドが見つからないため、設定を変更できませんでした。`;
+    case "no_copy":
+      return "設定のバックアップを作成できないため、設定を変更しませんでした。";
+    case "busy":
+    case "changed":
+    case "failed":
+      return "設定を変更できませんでした。もう一度お試しください。";
+  }
+}
+
 /** What a row shows. `helpOpen`: the approval steps are shown. */
-export function rowView(app: AiApp, c: Conn, helpOpen: boolean): RowView {
+export function rowView(
+  app: AiApp,
+  c: Conn,
+  helpOpen: boolean,
+  note: Note = { blocked: null },
+): RowView {
   const connect = (more: Partial<Action>): Action => ({
     label: "接続",
     id: `b-cn-${app.id}`,
-    does: "cn",
+    does: "on",
     ...more,
   });
   const disconnect: Action = {
     label: "解除",
     id: `b-dc-${app.id}`,
-    does: "dc",
+    does: "off",
+    ...(note.blocked && { disabled: true }),
   };
+  const lender = APPS.find((a) => a.id === note.through);
+  // What holds now says more than what went wrong before it.
+  const reason = note.blocked ?? note.failed;
+  const said = (text: string) => ({
+    description: reason ? why(app, reason) : text,
+    warn: reason ? !note.blocked || reason === "unreadable" : false,
+  });
   switch (c.state) {
     case "miss":
       return {
@@ -147,10 +217,15 @@ export function rowView(app: AiApp, c: Conn, helpOpen: boolean): RowView {
       };
     case "off":
       return {
-        description: app.off,
-        warn: false,
+        ...said(
+          lender
+            ? `${lender.name}の設定からCPersonaを読み込む場合があります。`
+            : app.off,
+        ),
         status: "未接続",
-        actions: [connect({ primary: true })],
+        actions: [
+          connect(note.blocked ? { disabled: true } : { primary: true }),
+        ],
       };
     case "busy":
       return {
@@ -175,8 +250,7 @@ export function rowView(app: AiApp, c: Conn, helpOpen: boolean): RowView {
       };
     case "on":
       return {
-        description: app.on,
-        warn: false,
+        ...said(app.on),
         status: "接続済み",
         actions: [disconnect],
       };
