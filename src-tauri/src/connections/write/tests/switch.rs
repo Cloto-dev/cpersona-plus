@@ -632,6 +632,10 @@ fn the_install_is_asked_as_the_ai_app_starts_it() {
     let own = d.root.join("proj/.venv/bin/python");
     let (own, proj) = (own.to_str().unwrap(), d.root.join("proj"));
     let (proj, uv) = (proj.to_str().unwrap(), "/opt/uv");
+    let venv = &*format!("{checkout}/.venv/bin/python");
+    let src = d.root.join("src");
+    let own_from_src = src.join("../proj/.venv/bin/python");
+    let (src, own_from_src) = (src.to_str().unwrap(), own_from_src.to_str().unwrap());
     let pip = pip.to_str().unwrap();
     let bin = |tool: &str| d.root.join("bin").join(tool).to_str().unwrap().to_owned();
     let (uvx, python) = (&*bin("uvx"), &*bin("python3"));
@@ -647,7 +651,7 @@ fn the_install_is_asked_as_the_ai_app_starts_it() {
         &'a [&'a str],
         &'a [&'a str],
     );
-    let cases: [Case; 13] = [
+    let cases: [Case; 20] = [
         ("uvx", &["cpersona"], Start::Uvx, uvx, &from, &[]),
         ("uvx", &["cpersona@latest"], Start::Uvx, uvx, &from, &[]),
         (
@@ -731,13 +735,89 @@ fn the_install_is_asked_as_the_ai_app_starts_it() {
             &[],
             &[checkout],
         ),
+        // The options of uv itself, before what it is to do.
+        (
+            uv,
+            &["--directory", checkout, "run", "server.py"],
+            Start::Uv,
+            venv,
+            &[],
+            &[checkout],
+        ),
+        (
+            uv,
+            &["run", "--directory", checkout, "python", "./server.py"],
+            Start::Uv,
+            venv,
+            &[],
+            &[checkout],
+        ),
+        (
+            uv,
+            &["-q", "--project", proj, "run", "cpersona"],
+            Start::Uv,
+            own,
+            &[],
+            &[],
+        ),
+        // The project's folder is relative to the one uv changes to.
+        (
+            uv,
+            &[
+                "--directory",
+                src,
+                "run",
+                "--project",
+                "../proj",
+                "cpersona/server.py",
+            ],
+            Start::Uv,
+            own_from_src,
+            &[],
+            &[checkout],
+        ),
+        (
+            uv,
+            &["--offline", "tool", "run", "cpersona"],
+            Start::Uvx,
+            uv,
+            &[
+                "--offline",
+                "tool",
+                "run",
+                "--offline",
+                "--from",
+                "cpersona",
+                "python",
+            ],
+            &[],
+        ),
+        // uvx takes that option once.
+        (
+            "uvx",
+            &["--offline", "cpersona"],
+            Start::Uvx,
+            uvx,
+            &from,
+            &[],
+        ),
+        (
+            "uvx",
+            &["-q", "--offline", "--from", "cpersona", "cpersona"],
+            Start::Uvx,
+            uvx,
+            &["--offline", "-q", "--from", "cpersona", "python"],
+            &[],
+        ),
     ];
     for (command, args, starts, program, before, after) in cases {
         let entry = serde_json::json!({"command": command, "args": args, "env": {
             DB_PATH: d.store, "EMBEDDING_API_KEY": KEY, "TOKEN": "fixture-token-value",
             "UV_CACHE_DIR": "/cache", "PYTHONPATH": "/lib",
         }});
-        d.settings("cursor", serde_json::json!({"memory": entry}));
+        // A `server.py` alone does not say whose it is, so the entry's name has to.
+        with_servers(&d.file("cursor"), |all| all.clear());
+        d.settings("cursor", serde_json::json!({NAME: entry}));
         d.fake.calls.borrow_mut().clear();
         let plan = d.plan("cursor").unwrap();
         assert_eq!(
@@ -776,7 +856,7 @@ fn the_install_is_asked_as_the_ai_app_starts_it() {
     // An entry that sets PATH has its program looked for there.
     let mut entry = d.theirs(serde_json::json!({}));
     entry["env"]["PATH"] = d.root.join("theirs").to_str().unwrap().into();
-    d.settings("cursor", serde_json::json!({"memory": entry}));
+    d.settings("cursor", serde_json::json!({NAME: entry}));
     d.fake.calls.borrow_mut().clear();
     d.plan("cursor").unwrap();
     assert_eq!(d.fake.calls.borrow()[0].program, d.root.join("theirs/uvx"));
@@ -839,6 +919,15 @@ fn command_lines_that_say_more_than_to_start_cpersona_are_not_taken_over() {
         ("uvx", vec!["--unknown", "value", "cpersona"]),
         ("cpersona", vec!["service", "list"]),
         ("uv", vec!["tool", "cpersona"]),
+        // A folder that is not told, or is not changed to.
+        ("uv", vec!["run", "server.py"]),
+        (
+            "uv",
+            vec!["--directory", "src/cpersona", "run", "server.py"],
+        ),
+        ("uv", vec!["--project", "/src/cpersona", "run", "server.py"]),
+        ("uv", vec!["--directory", "/src/other", "run", "server.py"]),
+        ("uv", vec!["--directory", "/src/cpersona", "sync", "run"]),
         ("uv", vec!["run", "--env-file=.env", "cpersona"]),
         ("uv", vec!["run", "wrapper.py", "cpersona"]),
         ("uv", vec!["run", "python", "wrapper.py", "-m", "cpersona"]),

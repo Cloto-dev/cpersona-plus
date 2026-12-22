@@ -208,8 +208,16 @@ fn install_of(command: &str, args: &[&str]) -> Option<Install> {
             ask: Some(Ask::Script(command.to_owned())),
         }),
         ("uvx", rest) => tool(command, &[], rest),
-        ("uv", ["tool", "run", rest @ ..]) => tool(command, &["tool", "run"], rest),
-        ("uv", ["run", rest @ ..]) => project(rest),
+        ("uv", args) => {
+            let (before, words) = args.split_at(first_word(args)?);
+            match words {
+                ["tool", "run", rest @ ..] => {
+                    tool(command, &[before, &["tool", "run"]].concat(), rest)
+                }
+                ["run", rest @ ..] => project(before, rest),
+                _ => None,
+            }
+        }
         ("pipx", ["run", rest @ ..]) => {
             let requirement = requirement(rest, "--spec")?;
             Some(Install {
@@ -219,11 +227,12 @@ fn install_of(command: &str, args: &[&str]) -> Option<Install> {
             })
         }
         (_, args) if is_python(command) => {
-            let (options, checkout) = started_by_python(args)?;
+            let (options, checkout) = started_by_python(args, None)?;
+            let args = asking(options, checkout.as_deref());
             Some(Install {
                 starts: checkout.map_or(Start::Python, |_| Start::Checkout),
                 pinned: None,
-                ask: Some(Ask::Program(command.to_owned(), asking(options, checkout))),
+                ask: Some(Ask::Program(command.to_owned(), args)),
             })
         }
         _ => None,
@@ -241,6 +250,7 @@ fn requirement<'a>(args: &[&'a str], from: &str) -> Option<&'a str> {
 
 /// `uvx`. It is asked without the network, so for the CPersona it already has.
 fn tool(command: &str, before: &[&str], args: &[&str]) -> Option<Install> {
+    const OFFLINE: &str = "--offline";
     let requirement = requirement(args, "--from")?;
     let options = &args[..args.len() - 1];
     // `cpersona@latest` is a form of the command to run alone.
@@ -249,7 +259,9 @@ fn tool(command: &str, before: &[&str], args: &[&str]) -> Option<Install> {
         Some(_) => vec![],
         None => vec!["--from", from],
     };
-    let ask = [before, &["--offline"], options, &from, &["python"]].concat();
+    // uvx refuses that option when it is given twice.
+    let options: Vec<&str> = options.iter().copied().filter(|o| *o != OFFLINE).collect();
+    let ask = [before, &[OFFLINE], &options, &from, &["python"]].concat();
     Some(Install {
         starts: Start::Uvx,
         pinned: pinned(requirement),
@@ -257,24 +269,30 @@ fn tool(command: &str, before: &[&str], args: &[&str]) -> Option<Install> {
     })
 }
 
-/// `uv run` in a project's folder. The project's Python is asked, not uv, which would
-/// make an environment where there is none.
-fn project(args: &[&str]) -> Option<Install> {
-    let at = first_word(args)?;
-    let (options, run) = args.split_at(at);
+/// `uv run` in a project's folder, with uv's options `before` that word and its arguments
+/// after it. The project's Python is asked, not uv, which would make an environment where
+/// there is none.
+fn project(before: &[&str], args: &[&str]) -> Option<Install> {
+    let (options, run) = args.split_at(first_word(args)?);
+    let options = [before, options].concat();
+    // uv changes to this folder first, so the other one and a script are relative to it.
+    let from = option(&options, &["--directory"]);
     let checkout = match run {
         ["cpersona"] => None,
-        [server] => Some(checkout_of(server)?),
-        [python, args @ ..] if is_python(python) => started_by_python(args)?.1,
+        [server] => Some(checkout_of(server, from)?),
+        [python, args @ ..] if is_python(python) => started_by_python(args, from)?.1,
         _ => return None,
     };
-    let folder = option(options, &["--directory", "--project"]);
+    let folder = match option(&options, &["--project"]) {
+        Some(project) => Some(Path::new(from.unwrap_or_default()).join(project)),
+        None => from.map(PathBuf::from),
+    };
     Some(Install {
         starts: Start::Uv,
         pinned: None,
         ask: folder.map(|folder| {
-            let python = Path::new(folder).join(".venv/bin/python");
-            Ask::Program(python.to_string_lossy().into(), asking(&[], checkout))
+            let python = folder.join(".venv/bin/python").to_string_lossy().into();
+            Ask::Program(python, asking(&[], checkout.as_deref()))
         }),
     })
 }
@@ -284,19 +302,24 @@ fn is_python(command: &str) -> bool {
     name.starts_with("python") || ["py", "py.exe"].contains(&name.as_str())
 }
 
-/// The folder of the source checkout whose `server.py` this is. One named relative to a
-/// folder the settings do not tell is not known.
-fn checkout_of(server: &str) -> Option<&str> {
-    let folder = Path::new(server).parent().and_then(Path::to_str);
-    folder.filter(|_| is_checkout_server(server) && Path::new(server).is_absolute())
+/// The folder of the source checkout whose `server.py` this is, when it is run in the
+/// folder `from`. One named relative to a folder the settings do not tell is not known.
+fn checkout_of(server: &str, from: Option<&str>) -> Option<String> {
+    let whole = Path::new(from.unwrap_or_default()).join(server);
+    let whole = absolute(whole.to_str()?, Path::new(""))?;
+    let folder = Path::new(&whole).parent()?.to_str()?;
+    is_checkout_server(&whole).then(|| folder.to_owned())
 }
 
 /// The options Python is given when it runs `-m cpersona` or a checkout's `server.py`
-/// alone, and that checkout's folder.
-fn started_by_python<'a>(args: &'a [&'a str]) -> Option<(&'a [&'a str], Option<&'a str>)> {
+/// alone, in the folder `from`, and that checkout's folder.
+fn started_by_python<'a>(
+    args: &'a [&'a str],
+    from: Option<&str>,
+) -> Option<(&'a [&'a str], Option<String>)> {
     let (options, checkout) = match args {
         [options @ .., "-m", "cpersona"] => (options, None),
-        [options @ .., server] => (options, Some(checkout_of(server)?)),
+        [options @ .., server] => (options, Some(checkout_of(server, from)?)),
         [] => return None,
     };
     // Another word is a program that is given the rest.
