@@ -6,7 +6,7 @@ use std::collections::VecDeque;
 use std::fs::{self, File};
 use std::io::{self, BufRead, BufReader, Read};
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
+use std::process::{Child, Command, Stdio};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::mpsc::{self, RecvTimeoutError};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
@@ -46,12 +46,25 @@ const TICK: Duration = Duration::from_millis(250);
 /// The lines of a program's error output kept for a failure's detail.
 const TAIL: usize = 12;
 
+/// Where a program is kept while it runs, so another thread can stop it ([`stop`]).
+pub(crate) type Slot = Mutex<Option<Child>>;
+
+/// Stops the program in `slot`, if one runs. Only what this process started is ever
+/// in one.
+pub(crate) fn stop(slot: &Slot) {
+    if let Some(child) = slot.lock().unwrap().as_mut() {
+        let _ = child.kill();
+    }
+}
+
 /// The computer itself.
 pub struct Host;
 
-impl System for Host {
-    fn run(
+impl Host {
+    /// Runs `call` as [`System::run`] does, keeping its program in `slot` meanwhile.
+    pub(crate) fn run_in(
         &self,
+        slot: &Slot,
         call: &Call,
         line: &mut dyn FnMut(&str),
         tick: &mut dyn FnMut(),
@@ -80,6 +93,7 @@ impl System for Host {
             bytes
         });
         let (send, lines) = mpsc::channel::<String>();
+        *slot.lock().unwrap() = Some(child);
         let err = std::thread::spawn(move || {
             let mut reader = BufReader::new(stderr);
             let mut buf = Vec::new();
@@ -113,7 +127,7 @@ impl System for Host {
             }
             if call.limit.is_some_and(|limit| started.elapsed() > limit) {
                 // Only a check has a limit, and this is the process it started.
-                let _ = child.kill();
+                stop(slot);
                 stopped = true;
                 tail.push_back(format!(
                     "stopped after {} seconds",
@@ -122,6 +136,11 @@ impl System for Host {
                 break;
             }
         }
+        let mut child = slot
+            .lock()
+            .unwrap()
+            .take()
+            .expect("the program is kept until it is waited for");
         let status = child.wait()?;
         // A program of its own that a stopped check left running could hold the
         // pipes open; their readers are then left to end on their own.
@@ -136,6 +155,17 @@ impl System for Host {
             stdout,
             stderr: Vec::from(tail).join("\n"),
         })
+    }
+}
+
+impl System for Host {
+    fn run(
+        &self,
+        call: &Call,
+        line: &mut dyn FnMut(&str),
+        tick: &mut dyn FnMut(),
+    ) -> io::Result<Output> {
+        self.run_in(&Slot::default(), call, line, tick)
     }
 
     fn in_use(&self, dir: &Path) -> bool {
@@ -275,6 +305,14 @@ impl Setup<'_> {
                     },
                 }
             }
+        }
+    }
+
+    /// The Python of the release the launcher starts, if that release was finished.
+    pub fn python(&self) -> Option<PathBuf> {
+        match self.active() {
+            Active::Release { release, .. } if release.finished() => Some(release.python()),
+            _ => None,
         }
     }
 
@@ -709,4 +747,4 @@ fn finished(stage: Stage, out: io::Result<Output>) -> Result<(), Failure> {
 }
 
 #[cfg(test)]
-mod tests;
+pub(super) mod tests;

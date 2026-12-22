@@ -300,7 +300,7 @@ fn venv_python(release: &Path) -> Option<String> {
 /// and a test that runs the next setup at once would find it busy.
 static PROGRAMS: std::sync::RwLock<()> = std::sync::RwLock::new(());
 
-fn starts_programs() -> std::sync::RwLockWriteGuard<'static, ()> {
+pub(crate) fn starts_programs() -> std::sync::RwLockWriteGuard<'static, ()> {
     PROGRAMS.write().unwrap_or_else(|e| e.into_inner())
 }
 
@@ -466,6 +466,23 @@ fn a_first_setup_installs_checks_and_points_the_launcher_at_the_new_release() {
     assert_eq!(f.run(&fake, &w), Ok(ready("2.7.0b1")));
     assert_eq!(fake.uv_calls(), 0);
     assert_eq!(f.releases(), ["2.7.0b1-1"]);
+}
+
+#[test]
+fn the_installed_python_is_the_one_a_finished_setup_left_the_launcher_starting() {
+    let f = Fixture::new("python", Os::Unix);
+    let fake = Fake::new("2.7.0b1");
+    let w = wanted("2.7.0b1", "a");
+    let python = |f: &Fixture| f.setup(&fake, &w).python();
+    assert_eq!(python(&f), None);
+    f.run(&fake, &w).unwrap();
+    let release = f.release("2.7.0b1-1");
+    assert_eq!(python(&f), Some(release.join(".venv/bin/python")));
+    fs::remove_file(release.join("ready.json")).unwrap();
+    assert_eq!(python(&f), None, "the release was never finished");
+    fs::write(release.join("ready.json"), b"{}").unwrap();
+    fs::remove_file(f.layout.launcher()).unwrap();
+    assert_eq!(python(&f), None, "AI apps start nothing");
 }
 
 #[test]

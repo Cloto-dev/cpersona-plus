@@ -1,4 +1,5 @@
 mod connections;
+mod embedding;
 mod processes;
 mod provision;
 mod service;
@@ -80,6 +81,7 @@ pub fn run() {
         // addresses the capability allows.
         .plugin(tauri_plugin_opener::init())
         .manage(Current::default())
+        .manage(embedding::Model::default())
         .manage(provision::Running::default())
         .manage(tray::Tray::default())
         .setup(|app| {
@@ -93,6 +95,8 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             api_get,
             connections_status,
+            embedding::embedding_status,
+            embedding::embedding_install,
             processes::services,
             provision::provision_state,
             provision::provision_run
@@ -100,6 +104,10 @@ pub fn run() {
         .build(tauri::generate_context!())
         .expect("error while running tauri application")
         .run(|_app, _event| {
+            // A download of the embedding model ends with the app.
+            if let tauri::RunEvent::Exit = _event {
+                embedding::stop(_app);
+            }
             // The Dock icon was clicked, or the app launched again from the Finder.
             #[cfg(target_os = "macos")]
             if let tauri::RunEvent::Reopen { .. } = _event {

@@ -662,6 +662,18 @@ fn uv_runs_in_an_environment_of_the_apps_own_with_the_users_proxy() {
 }
 
 #[test]
+fn a_command_of_cpersona_gets_the_users_home_and_proxy_and_no_other_settings() {
+    let env = command_env(&inherited());
+    let mut names: Vec<_> = env.iter().map(|(k, _)| k.to_str().unwrap()).collect();
+    names.sort_unstable();
+    assert_eq!(
+        names,
+        ["HOME", "HTTPS_PROXY", "PATH", "PYTHONUTF8", "SSL_CERT_FILE"]
+    );
+    assert_eq!(value(&env, "HOME").as_deref(), Some("/home/someone"));
+}
+
+#[test]
 fn each_uv_call_installs_exactly_what_the_lock_names_into_the_release() {
     let (layout, release, wanted) = fixture();
     let uv = Path::new("/app/cpersona-plus-uv");
