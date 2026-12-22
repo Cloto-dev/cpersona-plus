@@ -8,10 +8,10 @@ import { invoke } from "@tauri-apps/api/core";
 import { useEffect, useRef, useState } from "react";
 import { inApp } from "../platform";
 import {
-  type Act,
   type Control,
   chosen,
   failure,
+  leftHeld,
   ordered,
   type ProcessState,
   pressed,
@@ -22,8 +22,6 @@ import {
   serviceState,
   shortPath,
   type Verb,
-  type Verbs,
-  WORD,
 } from "./data";
 import { looks } from "./looks";
 import "./process.css";
@@ -46,10 +44,8 @@ export function Processes() {
   const [shown, setShown] = useState<Shown>(
     inApp ? { state: "loading" } : { state: "none" },
   );
+  // The store on screen, picked in the list or shown there first.
   const [picked, setPicked] = useState<string | null>(null);
-
-  // Neither until CPersona has answered which it has, and with none set up.
-  const [verbs, setVerbs] = useState<Verbs>({ hold: false, start: false });
   const [pressedFor, setPressedFor] = useState<Record<string, Verb>>({});
   const looking = useRef<ReturnType<typeof looks> | null>(null);
 
@@ -59,17 +55,19 @@ export function Processes() {
     const look = () =>
       invoke<Stores>("services")
         .then(
-          (data): Shown => ({ state: "ready", data }),
+          (data): Shown => ({
+            state: "ready",
+            data: { ...data, stores: ordered(data.stores) },
+          }),
           (): Shown => ({ state: "none" }),
         )
         .then((next) => {
-          if (live) setShown(next);
+          if (!live) return;
+          setShown(next);
+          if (next.state === "ready")
+            setPicked((path) => chosen(next.data.stores, path)?.path ?? path);
         });
     looking.current = looks(look, REFRESH_MS);
-    invoke<Verbs>("service_verbs").then(
-      (has) => live && setVerbs(has),
-      () => {},
-    );
     return () => {
       live = false;
       looking.current?.stop();
@@ -88,16 +86,15 @@ export function Processes() {
     setPressedFor(({ [target]: _, ...others }) => others);
   };
 
-  const stores =
-    shown.state === "ready"
-      ? ordered(shown.data.stores).map((s) => pressed(s, pressedFor[s.path]))
-      : [];
-  const home = shown.state === "ready" ? shown.data.home : "";
+  const data = shown.state === "ready" ? shown.data : null;
+  const stores = (data?.stores ?? []).map((s) =>
+    pressed(s, pressedFor[s.path]),
+  );
+  const home = data?.home ?? "";
+  const verbs = data?.verbs ?? { hold: false, start: false };
   const current = chosen(stores, picked);
   const embedding =
-    shown.state === "ready"
-      ? pressed(shown.data.embedding, pressedFor[EMBEDDING])
-      : null;
+    data?.embedding && pressed(data.embedding, pressedFor[EMBEDDING]);
 
   return (
     <>
@@ -135,16 +132,17 @@ export function Processes() {
               <span className="mono2" style={{ fontSize: 13 }}>
                 {shortPath(current.path, home)}
               </span>
-              {" のCPersonaサービスと埋め込みサーバーを管理します。"}
+              {embedding
+                ? " のCPersonaサービスと埋め込みサーバーを管理します。"
+                : " のCPersonaサービスを管理します。"}
             </p>
           </div>
           <div className="box">
             <Row
               name="CPersonaサービス"
               description={serviceDescription(current)}
-              act={current.act}
+              problems={[failure(current.act), leftHeld(current, verbs)]}
               state={serviceState(current)}
-              words={SWORD}
               actions={[
                 ...serviceControls(current, verbs).map((c) =>
                   controlButton(
@@ -164,9 +162,8 @@ export function Processes() {
                 <Row
                   name="埋め込みサーバー"
                   description={serviceDescription(embedding)}
-                  act={embedding.act}
-                  state={embedding.running ? "running" : "stopped"}
-                  words={WORD}
+                  problems={[failure(embedding.act)]}
+                  state={serviceState(embedding)}
                   actions={[
                     // Not the prototype's restart: the app only stops it, and the
                     // next client that needs embeddings starts it again.
@@ -209,33 +206,31 @@ export function Processes() {
   );
 }
 
-// A row of a box. The mark and the word are the service's or the server's: the two name
-// their states differently (`words`). An act that failed is said in a line of its own.
+// A row of a box. Each problem, where there is one, is said in a line of its own.
 function Row(props: {
   name: string;
   description: string | null;
-  act: Act | null;
+  problems: (string | null)[];
   state: ProcessState;
-  words: Record<ProcessState, string>;
   actions: React.ReactNode[];
 }) {
-  const failed = failure(props.act);
   return (
     <div className="row pr">
       <div className="f1">
         <div className="t">{props.name}</div>
         {props.description && <div className="d">{props.description}</div>}
-        {failed && (
-          <div className="d w" role="alert">
-            {failed}
-          </div>
+        {props.problems.map(
+          (problem) =>
+            problem && (
+              <div className="d w" role="alert" key={problem}>
+                {problem}
+              </div>
+            ),
         )}
       </div>
       <div className="ps">
-        <span
-          className={`mk ${props.state}${props.words === SWORD ? " svc" : ""}`}
-        />
-        <span>{props.words[props.state]}</span>
+        <span className={`mk ${props.state} svc`} />
+        <span>{SWORD[props.state]}</span>
       </div>
       <div className="acts w236">{props.actions}</div>
     </div>

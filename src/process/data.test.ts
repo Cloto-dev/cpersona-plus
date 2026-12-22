@@ -4,6 +4,7 @@ import {
   type Control,
   chosen,
   failure,
+  leftHeld,
   ordered,
   pressed,
   type Store,
@@ -37,10 +38,17 @@ describe("the service's state", () => {
   });
 
   it("reads 一時停止中 when it does not: state stopped, whose mark is the bars", () => {
-    // The general words would name the held stop instead.
     const s = store("/a.db");
     expect(serviceState(s)).toBe("stopped");
     expect(SWORD[serviceState(s)]).toBe("一時停止中");
+  });
+
+  it("reads 一時停止中 for an embedding server that does not run, however it stopped", () => {
+    for (const a of [null, act("pause", "doing"), act("pause", "failed")]) {
+      const stopped = { running: false, version: null, act: a };
+      expect(SWORD[serviceState(stopped)]).toBe("一時停止中");
+      expect(SWORD[serviceState({ ...stopped, running: true })]).toBe("実行中");
+    }
   });
 
   it("reads 停止中 for a store kept stopped: state paused, whose mark is the ring", () => {
@@ -137,6 +145,49 @@ describe("the service's buttons", () => {
   });
 });
 
+describe("a service that runs although its store is kept stopped", () => {
+  const both = { hold: true, start: true };
+  const neither = { hold: false, start: false };
+  const left = store("/a.db", { running: true, held: true });
+  const labels = (s: Store, verbs: typeof both) =>
+    serviceControls(s, verbs).map((c) => [c.label, c.verb, c.disabled]);
+
+  it("says that some AI apps are refused, and can be started, which lifts the hold", () => {
+    expect(leftHeld(left, both)).toBe(
+      "停止が解除されていないため、記憶を使用できないAIアプリがあります。「起動」を押すと解除されます。",
+    );
+    expect(labels(left, both)).toEqual([
+      ["起動", "start", false],
+      ["停止", "hold", false],
+    ]);
+  });
+
+  it("names no button and keeps the pause where CPersona cannot start it", () => {
+    expect(leftHeld(left, neither)).toBe(
+      "停止が解除されていないため、記憶を使用できないAIアプリがあります。",
+    );
+    expect(labels(left, neither)).toEqual([
+      ["一時停止", "pause", false],
+      ["停止", "hold", true],
+    ]);
+  });
+
+  it("is not told while the app holds or starts it, nor of any other store", () => {
+    for (const verb of ["hold", "start"] as const) {
+      const s = { ...left, act: act(verb, "doing") };
+      expect(leftHeld(s, both)).toBeNull();
+      expect(labels(s, both)).toEqual([
+        ["一時停止", "pause", true],
+        ["停止", "hold", true],
+      ]);
+      // One that failed leaves it as it was.
+      expect(leftHeld({ ...s, act: act(verb, "failed") }, both)).not.toBeNull();
+    }
+    expect(leftHeld(store("/a.db", { running: true }), both)).toBeNull();
+    expect(leftHeld(store("/a.db", { held: true }), both)).toBeNull();
+  });
+});
+
 describe("what the app does to a service", () => {
   it("is what was pressed, over what the last look said", () => {
     const s = store("/a.db", { act: act("hold", "failed") });
@@ -149,7 +200,7 @@ describe("what the app does to a service", () => {
     expect(failure(act("hold", "failed"))).toBe("停止できませんでした。");
     expect(failure(act("start", "failed"))).toBe("起動できませんでした。");
     expect(failure(act("pause", "busy"))).toBe(
-      "ベクトルの埋め込み中は一時停止できません。",
+      "ベクトルの埋め込み中のため、一時停止できませんでした。",
     );
     expect(failure(act("pause", "doing"))).toBeNull();
     expect(failure(null)).toBeNull();
@@ -197,6 +248,23 @@ describe("chosen", () => {
 
   it("keeps the store picked while it is listed", () => {
     expect(chosen(list, "/b.db")?.path).toBe("/b.db");
+  });
+
+  it("keeps the store on screen as the list's order changes around it", () => {
+    const run = (at: number) => ({ running: true, started_at: at });
+    // Nobody picked one: the first look puts a.db first, the last started. Then it is
+    // stopped, and then it is paused while another was used since.
+    let path: string | null = null;
+    for (const [a, b] of [
+      [run(20), run(10)],
+      [{ held: true }, run(10)],
+      [{ last_used: "2026-12-01" }, { last_used: "2026-12-20" }],
+    ]) {
+      const listed = ordered([store("/b.db", b), store("/a.db", a)]);
+      if (path) expect(listed[0].path).toBe("/b.db");
+      path = chosen(listed, path)?.path ?? null;
+      expect(path).toBe("/a.db");
+    }
   });
 
   it("falls back to the first when the picked store is gone, and to none", () => {
