@@ -112,7 +112,9 @@ impl System for Host {
                 ticked = Instant::now();
             }
             if call.limit.is_some_and(|limit| started.elapsed() > limit) {
-                // Only a check has a limit, and this is the process it started.
+                // A check and a `cpersona service` command have a limit, uv has none, and
+                // this is the process one of them started. A hold or a start that ends
+                // here has failed, whatever it did before.
                 let _ = child.kill();
                 stopped = true;
                 tail.push_back(format!(

@@ -97,7 +97,6 @@ pub fn run() {
             api_get,
             connections_status,
             processes::services,
-            controls::service_verbs,
             controls::service_act,
             controls::embedding_pause,
             provision::provision_state,

@@ -423,24 +423,17 @@ pub fn build(app: &AppHandle) -> tauri::Result<()> {
 fn keep_drawn(app: &AppHandle) {
     let mut drawn = None;
     let mut settings = Settings::default();
-    let mut verbs = Verbs::default();
     loop {
-        let now = look(app, &mut settings, verbs);
+        let now = look(app, &mut settings);
         if drawn.as_ref() != Some(&now) && draw(app, &now).is_ok() {
             drawn = Some(now);
-        }
-        // Asking CPersona what it can do takes a while the first time, so the state is
-        // drawn before.
-        let has = controls::verbs(app);
-        if has != verbs {
-            verbs = has;
-            continue;
         }
         thread::park_timeout(LOOK_EVERY);
     }
 }
 
-/// Look at the state again now: the app has begun or ended something it does to a service.
+/// Look at the state again now: the app has begun or ended something it does to a service,
+/// or has learnt what it can do.
 pub fn look_again(app: &AppHandle) {
     if let Some(looks) = &*app.state::<Tray>().looks.lock().unwrap() {
         looks.unpark();
@@ -503,7 +496,7 @@ fn menu(app: &AppHandle, shown: &Shown) -> tauri::Result<Menu<tauri::Wry>> {
 
 /// The state now: whether a service runs, from proofs, and while none does what the AI
 /// apps' settings say.
-fn look(app: &AppHandle, settings: &mut Settings, verbs: Verbs) -> Shown {
+fn look(app: &AppHandle, settings: &mut Settings) -> Shown {
     let Ok(home) = app.path().home_dir() else {
         return Shown::default();
     };
@@ -512,7 +505,7 @@ fn look(app: &AppHandle, settings: &mut Settings, verbs: Verbs) -> Shown {
             connections::configured_stores(&connections::Places::of_this_computer(home.clone()))
         })
     });
-    shown(&stores, verbs, &home)
+    shown(&stores, controls::verbs(app), &home)
 }
 
 /// Show `shown` on the icon.

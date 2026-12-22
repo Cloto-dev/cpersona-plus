@@ -33,7 +33,7 @@ use serde::Serialize;
 use tauri::Manager;
 
 use crate::connections;
-use crate::controls::{Act, Acts, EMBEDDING, Stage, Verb};
+use crate::controls::{self, Act, Acts, EMBEDDING, Stage, Verb, Verbs};
 use crate::service::{self, Record};
 
 /// The state of a store's service, by the words the process screen and the menu bar menu
@@ -94,12 +94,14 @@ impl Store {
         }
     }
 
-    /// Whether the service is now in the state `verb` asks for.
+    /// Whether the service is now in the state `verb` asks for. One that runs while its
+    /// store is held was not started: AI apps of a CPersona that knows the hold are refused
+    /// it until a start lifts the hold.
     fn reached(&self, verb: Verb) -> bool {
         match verb {
             Verb::Pause => !self.running,
             Verb::Hold => self.held && !self.running,
-            Verb::Start => self.running,
+            Verb::Start => self.running && !self.held,
         }
     }
 }
@@ -114,12 +116,14 @@ pub struct Embedding {
 }
 
 /// What the process screen is given: the stores, the home folder their paths are
-/// shortened against, and the embedding server.
+/// shortened against, the embedding server if there is one, and what the CPersona the app
+/// set up can do to a store's service.
 #[derive(Debug, Serialize)]
 pub struct Stores {
     pub home: String,
     pub stores: Vec<Store>,
-    pub embedding: Embedding,
+    pub embedding: Option<Embedding>,
+    pub verbs: Verbs,
 }
 
 /// The folder the embedding server records itself in, for every store of the user.
@@ -350,17 +354,21 @@ pub fn look(home: &Path, acts: &Acts, configured: impl FnOnce(bool) -> Vec<Strin
 }
 
 /// The embedding server as it is now, told like a service by its record and its proof,
-/// which it does not count as use either.
-fn embedding(home: &Path, acts: &Acts) -> Embedding {
-    let runs = service::records(&embedding_dir(home))
-        .into_iter()
-        .find(service::answers);
-    Embedding {
+/// which it does not count as use either. None until one has run for this user, which leaves
+/// the file it held then (`service.alive`): one that never ran is not paused, as nothing here
+/// is known to start it.
+fn embedding(home: &Path, acts: &Acts) -> Option<Embedding> {
+    let dir = embedding_dir(home);
+    let runs = service::records(&dir).into_iter().find(service::answers);
+    if runs.is_none() && !dir.join("service.alive").exists() {
+        return None;
+    }
+    Some(Embedding {
         running: runs.is_some(),
         // The one thing it is asked is to pause.
         act: acts.of(EMBEDDING, |_| runs.is_none()),
         version: runs.and_then(|r| r.version().map(str::to_string)),
-    }
+    })
 }
 
 /// The stores whose service runs, those the AI apps' settings name and those kept
@@ -382,6 +390,7 @@ pub async fn services(app: tauri::AppHandle) -> Result<Stores, String> {
             home: home.to_string_lossy().into_owned(),
             stores,
             embedding: embedding.map_err(|_| "the embedding server could not be asked")?,
+            verbs: controls::verbs(&app),
         })
     })
     .await
@@ -391,6 +400,7 @@ pub async fn services(app: tauri::AppHandle) -> Result<Stores, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::service::standin::{Standin, Stops};
 
     /// A temporary folder of fixture files, removed when the test ends.
     struct Fixture(PathBuf);
@@ -722,11 +732,8 @@ mod tests {
         let shown = serde_json::to_string(&Stores {
             home: "/home/someone".into(),
             stores: f.gather(&[40013], &[&a]),
-            embedding: Embedding {
-                running: false,
-                version: None,
-                act: None,
-            },
+            embedding: None,
+            verbs: Verbs::default(),
         })
         .unwrap();
         for secret in [
@@ -738,6 +745,39 @@ mod tests {
             assert!(!shown.contains(secret), "{secret} in {shown}");
         }
         assert!(shown.contains("\"running\":true"), "{shown}");
+    }
+
+    #[test]
+    fn the_embedding_server_is_told_by_its_proof_once_one_has_run() {
+        let f = Fixture::new("embedding");
+        let acts = Acts::default();
+        assert_eq!(embedding(&f.0, &acts), None);
+        let dir = embedding_dir(&f.0);
+        // The model alone is no server.
+        fs::create_dir_all(dir.join("models")).unwrap();
+        assert_eq!(embedding(&f.0, &acts), None);
+
+        let shown = |running| {
+            Some(Embedding {
+                running,
+                version: None,
+                act: None,
+            })
+        };
+        let server = Standin::new(&dir, "", "{}", Stops::Untidily);
+        assert_eq!(embedding(&f.0, &acts), shown(true));
+        assert!(server.asked().is_empty(), "asked no more than the proof");
+        fs::write(dir.join("service.alive"), "").unwrap();
+        assert_eq!(embedding(&f.0, &acts), shown(true));
+        // Ended, its record left behind or not.
+        drop(server);
+        assert_eq!(embedding(&f.0, &acts), shown(false));
+        for record in fs::read_dir(&dir).unwrap().flatten() {
+            if record.path().extension().is_some_and(|x| x == "json") {
+                fs::remove_file(record.path()).unwrap();
+            }
+        }
+        assert_eq!(embedding(&f.0, &acts), shown(false));
     }
 
     #[test]
@@ -890,7 +930,7 @@ mod tests {
     fn what_is_asked_of_a_service_is_reached_when_it_is_in_that_state() {
         for (running, held, reached) in [
             (true, false, [false, false, true]),
-            (true, true, [false, false, true]),
+            (true, true, [false, false, false]),
             (false, true, [true, true, false]),
             (false, false, [true, false, false]),
         ] {

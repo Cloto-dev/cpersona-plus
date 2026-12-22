@@ -15,12 +15,11 @@
 //! it is looked at. An act that did not do what it was asked is said to have failed, until
 //! the service is in that state after all or another act begins.
 
-use std::collections::HashMap;
 use std::fs;
-use std::io;
 use std::path::Path;
 use std::sync::Mutex;
-use std::time::{Duration, SystemTime};
+use std::thread;
+use std::time::{Duration, Instant, SystemTime};
 
 use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Manager};
@@ -35,6 +34,9 @@ use crate::{processes, service, tray};
 const COMMAND_LIMIT: Duration = Duration::from_secs(15 * 60);
 /// How long the command may take to say what it can be asked.
 const USAGE_LIMIT: Duration = Duration::from_secs(60);
+/// How long until a CPersona that did not say is asked again. Longer than one asking may
+/// take, so that one has ended before the next begins.
+const ASK_AGAIN: Duration = Duration::from_secs(120);
 
 /// The embedding server's name among the services acts are kept for; a store's is its path.
 pub const EMBEDDING: &str = "";
@@ -77,10 +79,18 @@ pub struct Act {
     pub stage: Stage,
 }
 
-/// The acts, by the service each is for. One that did what it was asked leaves an entry
-/// with nothing in it, which keeps its store listed.
+/// The acts, each beside the service it is for. One that did what it was asked leaves the
+/// service with nothing beside it, which keeps its store listed.
 #[derive(Default)]
-pub struct Acts(Mutex<HashMap<String, Option<Act>>>);
+pub struct Acts(Mutex<Vec<(String, Option<Act>)>>);
+
+/// Where the act for `target` is among `acts`. The window and the menu can name one store in
+/// two spellings: the window has the AI apps' settings', which the menu does not read while a
+/// service runs.
+fn place(acts: &[(String, Option<Act>)], target: &str) -> Option<usize> {
+    acts.iter()
+        .position(|(of, _)| processes::same_file(of, target))
+}
 
 impl Acts {
     /// Run `act`, unless another runs for `target`. `told` is called as it begins and once
@@ -92,20 +102,25 @@ impl Acts {
         told: impl Fn(),
         act: impl FnOnce() -> Result<(), Stage>,
     ) {
-        let doing = Some(Act {
-            verb,
-            stage: Stage::Doing,
-        });
-        {
+        let at = {
             let mut acts = self.0.lock().unwrap();
-            if matches!(acts.get(target), Some(Some(a)) if a.stage == Stage::Doing) {
+            let at = place(&acts, target).unwrap_or_else(|| {
+                acts.push((target.to_owned(), None));
+                acts.len() - 1
+            });
+            if acts[at].1.is_some_and(|a| a.stage == Stage::Doing) {
                 return;
             }
-            acts.insert(target.to_owned(), doing);
-        }
+            acts[at].1 = Some(Act {
+                verb,
+                stage: Stage::Doing,
+            });
+            at
+        };
         told();
         let failed = act().err().map(|stage| Act { verb, stage });
-        self.0.lock().unwrap().insert(target.to_owned(), failed);
+        // Nothing is ever taken out, so this is still its place.
+        self.0.lock().unwrap()[at].1 = failed;
         told();
     }
 
@@ -113,7 +128,8 @@ impl Acts {
     /// is in the state it asked for (`reached`): by the user's next try, or by itself.
     pub fn of(&self, target: &str, reached: impl Fn(Verb) -> bool) -> Option<Act> {
         let mut acts = self.0.lock().unwrap();
-        let act = acts.get_mut(target)?;
+        let at = place(&acts, target)?;
+        let act = &mut acts[at].1;
         if act.is_some_and(|a| a.stage != Stage::Doing && reached(a.verb)) {
             *act = None;
         }
@@ -122,14 +138,16 @@ impl Acts {
 
     /// The stores the user stopped or started from this app since it began.
     pub fn stores(&self) -> Vec<String> {
-        let mut stores: Vec<String> = self.0.lock().unwrap().keys().cloned().collect();
+        let acts = self.0.lock().unwrap();
+        let mut stores: Vec<String> = acts.iter().map(|(of, _)| of.clone()).collect();
         stores.retain(|s| s != EMBEDDING);
         stores.sort();
         stores
     }
 }
 
-/// Which of the two commands the installed CPersona has. Neither while none is set up.
+/// Which of the two commands the installed CPersona has. Neither while none is set up, and
+/// until it has said.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Serialize)]
 pub struct Verbs {
     pub hold: bool,
@@ -138,64 +156,90 @@ pub struct Verbs {
 
 impl Verbs {
     /// Read from the line `cpersona service` answers a word it does not know with, which
-    /// names the ones it does.
-    fn named_in(answer: &str) -> Verbs {
+    /// names the ones it does. None without that line: it did not get to answer.
+    fn named_in(answer: &str) -> Option<Verbs> {
         let usage = answer
             .lines()
-            .find_map(|line| Some(line.split_once("cpersona service ")?.1))
-            .unwrap_or_default();
+            .find_map(|line| Some(line.split_once("usage: cpersona service ")?.1))?;
         let names = |verb: Verb| {
             usage
                 .split(|c: char| !c.is_ascii_alphabetic())
                 .any(|word| word == verb.word())
         };
-        Verbs {
+        Some(Verbs {
             hold: names(Verb::Hold),
             start: names(Verb::Start),
-        }
+        })
     }
 }
 
-/// What the launcher was found to have, and which launcher that was: a setup that changes
-/// CPersona writes it anew.
+/// Which launcher one is: a setup that changes CPersona writes it anew.
+type Launcher = (SystemTime, u64);
+
+/// The launcher last asked for its verbs, and what it said.
 #[derive(Default)]
-pub struct Asked(Mutex<Option<((SystemTime, u64), Verbs)>>);
+pub struct Asked(Mutex<Option<Asking>>);
+
+struct Asking {
+    of: Launcher,
+    at: Instant,
+    said: Option<Verbs>,
+}
 
 impl Asked {
-    /// The verbs of `launcher`, asked with `ask` the first time it is seen.
-    fn verbs(&self, launcher: &Path, ask: impl FnOnce() -> io::Result<Output>) -> Verbs {
-        let Ok(seen) = fs::metadata(launcher).and_then(|m| Ok((m.modified()?, m.len()))) else {
-            return Verbs::default();
+    /// The verbs of `launcher` as far as it has said; and which one it is, when it is to be
+    /// asked now: the first time it is seen, and every `ASK_AGAIN` until it has said, as a
+    /// computer that is still starting up can be too busy to run it.
+    fn known(&self, launcher: &Path, now: Instant) -> (Verbs, Option<Launcher>) {
+        let Ok(of) = fs::metadata(launcher).and_then(|m| Ok((m.modified()?, m.len()))) else {
+            return (Verbs::default(), None);
         };
-        let mut said = self.0.lock().unwrap();
-        if let Some((of, verbs)) = *said
-            && of == seen
+        let mut last = self.0.lock().unwrap();
+        if let Some(asking) = last.as_ref().filter(|asking| asking.of == of)
+            && (asking.said.is_some() || now < asking.at + ASK_AGAIN)
         {
-            return verbs;
+            return (asking.said.unwrap_or_default(), None);
         }
-        let Ok(out) = ask() else {
-            return Verbs::default();
-        };
-        let verbs = Verbs::named_in(&format!(
-            "{}\n{}",
-            out.stderr,
-            String::from_utf8_lossy(&out.stdout)
-        ));
-        *said = Some((seen, verbs));
-        verbs
+        *last = Some(Asking {
+            of,
+            at: now,
+            said: None,
+        });
+        (Verbs::default(), Some(of))
+    }
+
+    /// Take the answer of the launcher `of`, unless another has taken its place.
+    fn hear(&self, of: Launcher, answer: &Output) {
+        let mut last = self.0.lock().unwrap();
+        if let Some(asking) = last.as_mut().filter(|asking| asking.of == of) {
+            asking.said = Verbs::named_in(&format!(
+                "{}\n{}",
+                answer.stderr,
+                String::from_utf8_lossy(&answer.stdout)
+            ));
+        }
     }
 }
 
-/// Which commands the CPersona this app set up has. Takes up to a second the first time.
+/// Which commands the CPersona this app set up has, as far as it has said. It is asked
+/// beside, as that takes up to a second, or a minute when it cannot answer; the look that
+/// follows finds what it said.
 pub fn verbs(app: &AppHandle) -> Verbs {
-    provision::launcher(app).map_or_else(
-        |_| Verbs::default(),
-        |launcher| {
-            app.state::<Asked>().verbs(&launcher, || {
-                provision::run_cpersona(&launcher, &["service", "--help"], USAGE_LIMIT)
-            })
-        },
-    )
+    let Ok(launcher) = provision::launcher(app) else {
+        return Verbs::default();
+    };
+    let (verbs, ask) = app.state::<Asked>().known(&launcher, Instant::now());
+    if let Some(of) = ask {
+        let app = app.clone();
+        thread::spawn(move || {
+            let words = ["service", "--help"];
+            if let Ok(answer) = provision::run_cpersona(&launcher, &words, USAGE_LIMIT) {
+                app.state::<Asked>().hear(of, &answer);
+                tray::look_again(&app);
+            }
+        });
+    }
+    verbs
 }
 
 fn done_or_failed(done: bool) -> Result<(), Stage> {
@@ -262,14 +306,6 @@ pub fn act(app: &AppHandle, verb: Verb, target: &str) {
             }
         }
     });
-}
-
-/// Which commands the CPersona this app set up has.
-#[tauri::command]
-pub async fn service_verbs(app: AppHandle) -> Result<Verbs, String> {
-    tauri::async_runtime::spawn_blocking(move || verbs(&app))
-        .await
-        .map_err(|e| e.to_string())
 }
 
 /// Pause, hold or start the service of `store`, a listed store's path.
@@ -409,7 +445,7 @@ mod tests {
     fn the_commands_are_read_from_the_line_that_names_them() {
         let both = "usage: cpersona service [list | stop [STORE | KEY] | hold [STORE | KEY] | start [STORE | KEY]]";
         let neither = "usage: cpersona service [list | stop [KEY]]";
-        let verbs = |hold, start| Verbs { hold, start };
+        let verbs = |hold, start| Some(Verbs { hold, start });
         assert_eq!(Verbs::named_in(both), verbs(true, true));
         assert_eq!(
             Verbs::named_in(&format!("a warning first\n{both}\n")),
@@ -417,11 +453,9 @@ mod tests {
         );
         assert_eq!(Verbs::named_in(neither), verbs(false, false));
         // A program that does not start can say anything.
-        assert_eq!(
-            Verbs::named_in("could not start\nplease hold on\n"),
-            verbs(false, false)
-        );
-        assert_eq!(Verbs::named_in(""), verbs(false, false));
+        assert_eq!(Verbs::named_in("could not start\nplease hold on\n"), None);
+        assert_eq!(Verbs::named_in("stopped after 60 seconds"), None);
+        assert_eq!(Verbs::named_in(""), None);
     }
 
     /// A folder of a test's own, removed when it ends.
@@ -444,29 +478,89 @@ mod tests {
     }
 
     #[test]
-    fn a_launcher_is_asked_once_and_again_when_a_setup_wrote_another() {
+    fn a_launcher_is_asked_until_it_has_said_and_again_when_a_setup_wrote_another() {
         let folder = Folder::new("asked");
         let launcher = folder.0.join("cpersona");
         let asked = Asked::default();
-        let answers = |usage: &str| {
-            Ok(Output {
-                stderr: format!("usage: cpersona service [{usage}]"),
-                ..Output::default()
-            })
+        let start = Instant::now();
+        let usage = |words: &str| Output {
+            stderr: format!("usage: cpersona service [{words}]"),
+            ..Output::default()
         };
-        let unasked = || panic!("asked");
-        assert_eq!(asked.verbs(&launcher, unasked), Verbs::default());
+        let neither = Verbs::default();
+        assert_eq!(asked.known(&launcher, start), (neither, None));
+
         fs::write(&launcher, "one").unwrap();
-        // One that cannot be run now is asked again.
-        let cannot = || Err(io::Error::other("no"));
-        assert_eq!(asked.verbs(&launcher, cannot), Verbs::default());
-        let old = asked.verbs(&launcher, || answers("list | stop"));
-        assert_eq!(old, Verbs::default());
-        assert_eq!(asked.verbs(&launcher, unasked), old);
+        let (verbs, one) = asked.known(&launcher, start);
+        assert_eq!(verbs, neither);
+        let one = one.expect("asked when it is first seen");
+        // Not again while it is being asked.
+        assert_eq!(asked.known(&launcher, start + USAGE_LIMIT), (neither, None));
+        // One that was ended before it said, as on a busy computer, is asked again, later.
+        asked.hear(
+            one,
+            &Output {
+                stderr: "stopped after 60 seconds".into(),
+                ..Output::default()
+            },
+        );
+        assert_eq!(asked.known(&launcher, start + USAGE_LIMIT), (neither, None));
+        let later = start + ASK_AGAIN;
+        assert_eq!(asked.known(&launcher, later), (neither, Some(one)));
+        // That it has neither command is an answer too.
+        asked.hear(one, &usage("list | stop"));
+        let much_later = later + ASK_AGAIN * 100;
+        assert_eq!(asked.known(&launcher, much_later), (neither, None));
+
         fs::write(&launcher, "another").unwrap();
-        let new = asked.verbs(&launcher, || answers("list | stop | hold | start"));
-        assert_eq!((new.hold, new.start), (true, true));
-        assert_eq!(asked.verbs(&launcher, unasked), new);
+        let (verbs, another) = asked.known(&launcher, much_later);
+        assert_eq!(verbs, neither);
+        let another = another.expect("asked, as a setup wrote it");
+        // An answer of the one before comes too late to be this one's.
+        asked.hear(one, &usage("list | stop | hold"));
+        assert_eq!(asked.known(&launcher, much_later), (neither, None));
+        asked.hear(another, &usage("list | stop | hold | start"));
+        let both = Verbs {
+            hold: true,
+            start: true,
+        };
+        assert_eq!(asked.known(&launcher, much_later + ASK_AGAIN), (both, None));
+    }
+
+    #[test]
+    fn a_launcher_is_not_asked_beside_itself() {
+        assert!(ASK_AGAIN > USAGE_LIMIT);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn one_store_in_two_spellings_has_one_act() {
+        let folder = Folder::new("spelled");
+        let (store, link) = (folder.0.join("m.db"), folder.0.join("link.db"));
+        fs::write(&store, "").unwrap();
+        std::os::unix::fs::symlink(&store, &link).unwrap();
+        let (store, link) = (store.to_string_lossy(), link.to_string_lossy());
+        let acts = Acts::default();
+        acts.run(
+            &store,
+            Verb::Hold,
+            || {},
+            || {
+                assert_eq!(unreached(&acts, &link), act(Verb::Hold, DOING));
+                acts.run(
+                    &link,
+                    Verb::Pause,
+                    || panic!("told of an act that did not run"),
+                    || panic!("a second act ran beside the first"),
+                );
+                Err(FAILED)
+            },
+        );
+        assert_eq!(unreached(&acts, &link), act(Verb::Hold, FAILED));
+        assert_eq!(acts.stores(), [store.as_ref()]);
+        // The next try replaces the failure, whichever spelling it comes in.
+        acts.run(&link, Verb::Hold, || {}, || Ok(()));
+        assert_eq!(unreached(&acts, &store), None);
     }
 
     /// Where a test's commands and services meet: a stand-in for the launcher that notes
