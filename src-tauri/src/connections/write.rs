@@ -58,8 +58,8 @@ pub enum Reason {
     OtherInstall,
     /// CPersona+ has not finished setting CPersona up.
     NotSetUp,
-    /// The same store is already opened with settings the entry would not carry, by
-    /// another AI app's entry or by the service that runs for it. CPersona refuses the
+    /// The same store is opened with settings the entry would not carry, by another AI
+    /// app's entry or by the service that runs for it, or ran last. CPersona refuses the
     /// clients of a store whose settings differ, so connecting would leave one of the two
     /// without its memory.
     StoreSettings,
@@ -114,6 +114,8 @@ pub struct Connector<'a> {
     pub store: &'a str,
     /// The services that run now.
     pub running: &'a [Record],
+    /// The stores CPersona noted, the last used first.
+    pub noted: &'a [Noted],
     /// Where copies of settings files are kept.
     pub copies: &'a Path,
     /// The user's login shell.
@@ -182,8 +184,8 @@ impl Connector<'_> {
     }
 
     /// Whether the store is opened with settings besides its path. The entries of the
-    /// apps read here tell, and so does the service that runs for the store, which an app
-    /// not read here, or a person, can have started.
+    /// apps read here tell, and so does the store's service, which an app not read here,
+    /// or a person, can have started: the one that runs, else the last that ran.
     fn store_is_configured(&self, all: &[App]) -> bool {
         let is_the_store = |path: Option<&str>| path.is_some_and(|p| same_file(p, self.store));
         let by_entry = |read: &Read| match read {
@@ -192,11 +194,12 @@ impl Connector<'_> {
                 .any(|e| e.configures && is_the_store(store_of(e, self.launcher()))),
             Read::Absent | Read::Unreadable => false,
         };
-        all.iter().flat_map(|app| &app.reads).any(by_entry)
-            || self
-                .running
-                .iter()
-                .any(|r| r.configures_store() && is_the_store(r.store()))
+        let mut services = self.running.iter().filter(|r| is_the_store(r.store()));
+        let by_service = match services.next() {
+            Some(first) => first.configures_store() || services.any(Record::configures_store),
+            None => noted_settings(self.noted, self.store) == Some(true),
+        };
+        by_service || all.iter().flat_map(|app| &app.reads).any(by_entry)
     }
 
     /// Adds CPersona+'s entry to the app's settings. Where one is there already,
@@ -658,30 +661,80 @@ fn private_folder(path: &Path) -> io::Result<()> {
     Ok(())
 }
 
+/// Whether the last service of the store at `path` had settings of the store besides its
+/// path, as CPersona noted them; None when it noted none.
+fn noted_settings(noted: &[Noted], path: &str) -> Option<bool> {
+    let mut rows = noted.iter().filter(|n| same_file(&n.path, path));
+    rows.find_map(|n| n.configured)
+}
+
+/// A store an AI app opens whatever folder it runs in.
+struct Used {
+    /// As the app's settings spell it.
+    path: String,
+    /// CPersona+'s own entry names it.
+    ours: bool,
+}
+
+/// The stores the AI apps' own settings name, in the order the screen lists the apps. One
+/// that only a folder's settings name is left out: it is for the work in that folder, and
+/// can be left from a trial.
+fn stores_in_use(places: &Places) -> Vec<Used> {
+    let launcher = places.launcher.as_deref();
+    let mut stores = Vec::new();
+    for app in apps(places) {
+        for e in app.own_entries().into_iter().flatten() {
+            stores.extend(store_of(e, launcher).map(|path| Used {
+                path: path.to_owned(),
+                ours: classify(e, launcher) == Some(Kind::Ours),
+            }));
+        }
+    }
+    stores
+}
+
 /// The store a new entry names. The launcher opens `data/cpersona.db` in whatever folder
 /// an AI app starts it in when it is told none, so an entry always names one.
 ///
-/// It is a store the AI apps already use (`configured`), so that they share one memory:
-/// the one whose service runs (`running`, the one this app's screens show first), else the
-/// last used of them. Only when they use none is it another: the one the screens show; then
-/// the last used that CPersona noted, which is the one its own commands open and the one a
-/// user who removed every connection had; then a new one in CPersona's folder.
-fn store_to_name(running: &[&str], configured: &[String], noted: &[Noted], home: &Path) -> String {
-    let noted = noted.iter().map(|n| n.path.as_str());
-    let there = |path: &&str| Path::new(path).is_absolute() && Path::new(path).is_file();
-    let mut used = running.iter().copied().chain(noted.clone());
-    used.find_map(|path| configured.iter().find(|c| same_file(c, path)))
-        .or(configured.first())
-        .map(String::as_str)
+/// It is a store in use, so that the AI apps share one memory: one they open (`used`),
+/// which is the one whose service runs (`running`, the one this app's screens show first),
+/// else the last used of them; or, when they open none, the one the screens show. An app's settings can still name a store that is long gone, so one whose
+/// file is not there comes after these, unless CPersona+'s own entry names it: that one is
+/// only waiting for its first use.
+///
+/// When none is in use, it is the last one CPersona noted, which a user who removed every
+/// connection had, but only if it is known to have been used with nothing but its path. A
+/// program not read here may still open it with settings of its own, and would be refused
+/// once an entry without them came first. Otherwise it is one of CPersona+'s own.
+fn store_to_name(running: &[&str], used: &[Used], noted: &[Noted], home: &Path) -> String {
+    let there = |path: &str| Path::new(path).is_absolute() && Path::new(path).is_file();
+    let (open, not_there): (Vec<_>, Vec<_>) = used.iter().partition(|u| u.ours || there(&u.path));
+    let last_used = || noted.iter().map(|n| n.path.as_str());
+    running
+        .iter()
+        .copied()
+        .chain(last_used())
+        .find_map(|path| open.iter().find(|u| same_file(&u.path, path)))
+        .or(open.first())
+        .map(|u| u.path.as_str())
         .or(running.first().copied())
-        .or_else(|| noted.clone().find(there))
-        .map_or_else(
-            || {
-                let new = home.join(".cpersona").join("memory.db");
-                new.to_string_lossy().into_owned()
-            },
-            str::to_owned,
-        )
+        .or(not_there.first().map(|u| u.path.as_str()))
+        .or_else(|| {
+            last_used().find(|path| there(path) && noted_settings(noted, path) == Some(false))
+        })
+        .map_or_else(|| own_store(noted, home), str::to_owned)
+}
+
+/// CPersona+'s own store, in CPersona's folder: `memory.db`, or the next name when that
+/// one is noted with settings an entry does not carry.
+fn own_store(noted: &[Noted], home: &Path) -> String {
+    let folder = home.join(".cpersona");
+    let names = (2..).map(|n| format!("memory-{n}.db"));
+    std::iter::once("memory.db".to_owned())
+        .chain(names)
+        .map(|name| folder.join(name).to_string_lossy().into_owned())
+        .find(|path| noted_settings(noted, path) != Some(true))
+        .expect("the names do not end")
 }
 
 /// The AI apps whose settings are being changed.
@@ -729,10 +782,11 @@ fn on_this_computer<T>(
     let mut places = Places::of_this_computer(home.clone());
     places.launcher = Some(launcher);
     let running = crate::running_services(app);
+    let noted = processes::noted(&processes::stores_path(&home));
     let store = store_to_name(
         &running.iter().filter_map(Record::store).collect::<Vec<_>>(),
-        &configured_stores(&places),
-        &processes::noted(&processes::stores_path(&home)),
+        &stores_in_use(&places),
+        &noted,
         &home,
     );
     let env: Vec<_> = std::env::vars_os().collect();
@@ -746,6 +800,7 @@ fn on_this_computer<T>(
         confirmed: cfg!(target_os = "macos"),
         store: &store,
         running: &running,
+        noted: &noted,
         copies: &data.join("settings-copies"),
         shell: Some(&shell),
         env: &env,

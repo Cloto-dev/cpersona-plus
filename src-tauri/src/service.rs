@@ -72,8 +72,7 @@ impl Record {
     /// which each of its clients has to give alike. A record that lists none says
     /// nothing of them.
     pub fn configures_store(&self) -> bool {
-        let settings = self.settings.as_ref().and_then(|v| v.as_object());
-        settings.is_some_and(|s| s.keys().any(|name| name != "CPERSONA_DB_PATH"))
+        more_than_path(self.settings.as_ref()).unwrap_or(false)
     }
 
     /// Whether the service answers proofs. A record without the mark comes from a
@@ -81,6 +80,13 @@ impl Record {
     fn proves(&self) -> bool {
         matches!(&self.proof, Some(serde_json::Value::Number(n)) if n.as_i64().is_some_and(|v| v >= PROOF_VERSION))
     }
+}
+
+/// Whether `settings`, the settings of a store by name, hold any besides its path; None
+/// when they are not given. Only the names are looked at: a value can be an API key.
+pub fn more_than_path(settings: Option<&serde_json::Value>) -> Option<bool> {
+    let settings = settings?.as_object()?;
+    Some(settings.keys().any(|name| name != "CPERSONA_DB_PATH"))
 }
 
 /// Why a request got no answer to pass on.

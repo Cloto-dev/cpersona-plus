@@ -180,6 +180,7 @@ struct Desk {
     places: Places,
     store: String,
     running: Vec<Record>,
+    noted: Vec<Noted>,
     set_up: bool,
     confirmed: bool,
     env: Vec<(OsString, OsString)>,
@@ -208,6 +209,7 @@ impl Desk {
                 calls: RefCell::new(Vec::new()),
             },
             running: Vec::new(),
+            noted: Vec::new(),
             set_up: true,
             confirmed: true,
             env: Vec::new(),
@@ -251,6 +253,7 @@ impl Desk {
             confirmed: self.confirmed,
             store: &self.store,
             running: &self.running,
+            noted: &self.noted,
             copies: &self.copies(),
             shell: Some(Path::new("/some/shell")),
             env: &self.env,
@@ -322,6 +325,13 @@ impl Desk {
 
     fn launcher(&self) -> &str {
         self.places.launcher.as_ref().unwrap().to_str().unwrap()
+    }
+
+    /// The store a new entry names, from what this home holds and what runs.
+    fn store_to_name(&self) -> String {
+        let running: Vec<&str> = self.running.iter().filter_map(Record::store).collect();
+        let used = stores_in_use(&self.places);
+        store_to_name(&running, &used, &self.noted, &self.places.home)
     }
 
     /// An entry that starts the launcher.
@@ -1145,24 +1155,37 @@ fn a_file_without_servers_gets_them_last_and_an_empty_file_becomes_one() {
     assert_eq!(names, ["new", "used"]);
 }
 
+/// A store as CPersona notes it.
+fn note(path: &str, configured: Option<bool>) -> Noted {
+    Noted {
+        path: path.to_owned(),
+        last_used: None,
+        configured,
+    }
+}
+
 #[test]
 fn an_entry_names_the_store_the_ai_apps_share_or_the_one_the_screens_show() {
     let d = Desk::new("store");
     let store = |name: &str| d.write(name, "").to_str().unwrap().to_owned();
     let (a, b, c) = (store("a.db"), store("b.db"), store("c.db"));
     let gone = d.root.join("gone.db").to_str().unwrap().to_owned();
-    let noted = |paths: &[&String]| -> Vec<Noted> {
-        let note = |p: &&String| Noted {
-            path: (*p).clone(),
-            last_used: None,
+    let noted =
+        |paths: &[&String]| -> Vec<Noted> { paths.iter().map(|p| note(p, Some(false))).collect() };
+    let used = |paths: &[&String], ours: bool| -> Vec<Used> {
+        let used = |p: &&String| Used {
+            path: p.to_string(),
+            ours,
         };
-        paths.iter().map(note).collect()
+        paths.iter().map(used).collect()
     };
     let home = Path::new("/home/someone");
-    let pick = |running: &[&String], configured: &[&String], noted: &[Noted]| {
+    let named = |running: &[&String], used: &[Used], noted: &[Noted]| {
         let running: Vec<&str> = running.iter().map(|s| s.as_str()).collect();
-        let configured: Vec<String> = configured.iter().map(|s| s.to_string()).collect();
-        store_to_name(&running, &configured, noted, home)
+        store_to_name(&running, used, noted, home)
+    };
+    let pick = |running: &[&String], configured: &[&String], noted: &[Noted]| {
+        named(running, &used(configured, false), noted)
     };
     // Of the stores AI apps use, the one whose service runs, though another was used
     // later and the screens show one that no app uses.
@@ -1170,8 +1193,12 @@ fn an_entry_names_the_store_the_ai_apps_share_or_the_one_the_screens_show() {
     // None of them runs: the last used, not the one that runs for another program.
     assert_eq!(pick(&[&c], &[&a, &b], &noted(&[&c, &b, &a])), b);
     assert_eq!(pick(&[&c], &[&a], &noted(&[&c])), a);
-    // One that was never opened yet is still the one they use.
-    assert_eq!(pick(&[], &[&gone, &a], &noted(&[&c])), gone);
+    // One whose file is not there comes after those in use, and before any that is not.
+    assert_eq!(pick(&[], &[&gone, &a], &noted(&[&c])), a);
+    assert_eq!(pick(&[&c], &[&gone], &noted(&[&a])), c);
+    assert_eq!(pick(&[], &[&gone], &noted(&[&c])), gone);
+    // CPersona+'s own entry names one that waits for its first use.
+    assert_eq!(named(&[&c], &used(&[&gone], true), &noted(&[&c])), gone);
     // They use none: the one the screens show, whatever was used before.
     assert_eq!(pick(&[&c, &b], &[], &noted(&[&a])), c);
     // None runs either: the last CPersona opened that is still there.
@@ -1181,6 +1208,110 @@ fn an_entry_names_the_store_the_ai_apps_share_or_the_one_the_screens_show() {
     // Nothing is known: a new one.
     let new = home.join(".cpersona").join("memory.db");
     assert_eq!(pick(&[], &[], &noted(&[&gone])), new.to_str().unwrap());
+}
+
+#[test]
+fn a_store_a_program_not_read_here_configures_is_left_to_it_when_its_service_ended() {
+    let mut d = Desk::new("noted-configured");
+    let theirs = d.write("theirs.db", "").to_str().unwrap().to_owned();
+    let old = d.write("old.db", "").to_str().unwrap().to_owned();
+    let own = |name: &str| {
+        let path = d.places.home.join(".cpersona").join(name);
+        path.to_str().unwrap().to_owned()
+    };
+    let (first, second, third) = (own("memory.db"), own("memory-2.db"), own("memory-3.db"));
+
+    // While its service runs the screens show that store, and the rows say why not.
+    d.running = vec![service(&theirs, &[DB_PATH, "EMBEDDING_MODE"])];
+    d.noted = vec![note(&theirs, Some(true))];
+    d.store = d.store_to_name();
+    assert_eq!(d.store, theirs);
+    refused(&d, "cursor", Reason::StoreSettings);
+
+    // Once it ended, an entry names another store, and no row is blocked for good.
+    d.running.clear();
+    d.store = d.store_to_name();
+    assert_eq!(d.store, first);
+    for id in ALL {
+        assert!(d.connect(id).unwrap().app.ours, "{id}");
+        assert_eq!(d.servers(id)[NAME]["env"][DB_PATH], first.as_str(), "{id}");
+        assert_eq!(d.store_to_name(), first, "the next app shares it");
+    }
+    for id in ALL {
+        d.disconnect(id).unwrap();
+    }
+
+    // One used before it with its path alone is taken, and one is not when CPersona noted
+    // no settings of it: what opens it is not known.
+    d.noted.push(note(&old, None));
+    assert_eq!(d.store_to_name(), first);
+    d.noted[1].configured = Some(false);
+    assert_eq!(d.store_to_name(), old);
+    d.noted.pop();
+
+    // CPersona+'s own name is no exception, and one that says nothing is still its own.
+    d.noted.push(note(&first, None));
+    assert_eq!(d.store_to_name(), first);
+    d.noted[1].configured = Some(false);
+    assert_eq!(d.store_to_name(), first);
+    d.noted[1].configured = Some(true);
+    assert_eq!(d.store_to_name(), second);
+    d.noted.push(note(&second, Some(true)));
+    assert_eq!(d.store_to_name(), third);
+}
+
+#[test]
+fn a_store_an_app_uses_is_blocked_by_the_settings_its_last_service_had() {
+    // Claude Code's entry gives the path alone, and another program opened the store last.
+    let mut d = Desk::new("noted-used");
+    d.store = d.write("a.db", "").to_str().unwrap().to_owned();
+    let env = serde_json::json!({DB_PATH: d.store});
+    d.settings("code", serde_json::json!({"memory": uvx(env)}));
+    d.noted = vec![note("/another.db", Some(false)), note(&d.store, Some(true))];
+    assert_eq!(d.store_to_name(), d.store);
+    refused(&d, "cursor", Reason::StoreSettings);
+    // A service that runs tells more than the last one did.
+    d.running = vec![service(&d.store, &[DB_PATH])];
+    assert_eq!(d.row("cursor").blocked, None);
+    d.running.push(service(&d.store, &["EMBEDDING_MODE"]));
+    assert_eq!(d.row("cursor").blocked, Some(Reason::StoreSettings));
+    // So does Claude Code when it uses the store: its service is then the last.
+    d.running.clear();
+    d.noted[1].configured = Some(false);
+    assert_eq!(d.row("cursor").blocked, None);
+    d.noted[1].configured = None;
+    assert_eq!(d.row("cursor").blocked, None);
+    // One file can be noted twice, and the first note that tells counts.
+    d.noted.push(note(&d.store, Some(true)));
+    assert_eq!(d.row("cursor").blocked, Some(Reason::StoreSettings));
+}
+
+#[test]
+fn a_store_only_one_folders_settings_name_is_not_the_one_the_apps_share() {
+    let mut d = Desk::new("folder-store");
+    let shown = d.write("memory.db", "").to_str().unwrap().to_owned();
+    let tried = d.write("tried.db", "").to_str().unwrap().to_owned();
+    let entry = |path: &str| uvx(serde_json::json!({DB_PATH: path}));
+    let folder = d.root.join("work");
+    let text = serde_json::json!({
+        "projects": {folder.to_str().unwrap(): {"mcpServers": {NAME: entry(&tried)}}}
+    });
+    d.write("home/.claude.json", &text.to_string());
+    d.write(
+        "work/.mcp.json",
+        &serde_json::json!({"mcpServers": {NAME: entry(&tried)}}).to_string(),
+    );
+    d.running = vec![service(&shown, &[DB_PATH])];
+    assert_eq!(d.store_to_name(), shown);
+    // Named by the user's own settings, the same store is shared.
+    d.settings("codex", serde_json::json!({NAME: entry(&tried)}));
+    assert_eq!(d.store_to_name(), tried);
+    // Once its file is gone, only CPersona+'s own entry still stands for it.
+    fs::remove_file(&tried).unwrap();
+    assert_eq!(d.store_to_name(), shown);
+    let ours = serde_json::json!({"command": d.launcher(), "env": {DB_PATH: tried}});
+    d.settings("cursor", serde_json::json!({NAME: ours}));
+    assert_eq!(d.store_to_name(), tried);
 }
 
 #[cfg(unix)]
@@ -1193,8 +1324,11 @@ fn an_entry_spells_the_store_as_the_other_apps_settings_do() {
     let link = link.to_str().unwrap().to_owned();
     let running = [real.to_str().unwrap()];
     let home = Path::new("/home/someone");
-    let named = store_to_name(&running, std::slice::from_ref(&link), &[], home);
-    assert_eq!(named, link);
+    let used = [Used {
+        path: link.clone(),
+        ours: false,
+    }];
+    assert_eq!(store_to_name(&running, &used, &[], home), link);
 }
 
 #[test]

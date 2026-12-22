@@ -40,9 +40,13 @@ the store in a way the older one does not read.
 Connecting an AI app adds one MCP server entry, `cpersona`, to that app's own settings.
 The entry holds the launcher's absolute path and `CPERSONA_DB_PATH`, the store to open, and
 nothing else: no plugin and no hooks. Every entry names a store, because without one
-CPersona opens a file in whatever folder the AI app starts it in. The store is one that
-the AI apps on the computer already use, so that they share one memory; when they use
-none, it is the one the app's screens show, or a new `~/.cpersona/memory.db`.
+CPersona opens a file in whatever folder the AI app starts it in.
+
+The store is one in use, so that the AI apps share one memory: one that an AI app's
+settings in the table below name, or, when they name none or only one whose file is gone,
+the one the app's screens show. When none is in use, it is the last one CPersona opened
+with no other setting than its path, which is how an app connected again finds its
+memory, and otherwise a new `~/.cpersona/memory.db`.
 
 | AI app | How its settings are changed | The settings file |
 | --- | --- | --- |
@@ -63,11 +67,13 @@ screen shows what they hold.
 
 Disconnecting removes only entries that start this app's launcher, from the settings file
 in the table. An app that already starts a CPersona installed another way is not connected
-beside it: its row says so. Neither is one whose store is open with settings the entry does
-not carry (`EMBEDDING_MODE`, for one), as CPersona refuses the clients of a store whose
-settings differ. The app knows of those from the settings files above and from CPersona's
-running services, so it cannot tell when they are in another program's settings and its
-service does not run.
+beside it: its row says so. Neither is one whose store is opened with settings the entry
+does not carry (`EMBEDDING_MODE`, for one), as CPersona refuses the clients of a store
+whose settings differ. The app knows of those from the settings files above, from
+CPersona's running services and from what CPersona noted of the last one of each store; it
+looks only at the settings' names. When only a program that is not in the table opened a
+store with such settings and its service has ended, the store is left to that program: an
+entry then names another one, and the memories in the two are not shared.
 
 Before every change the settings file is copied to `settings-copies` in the app's data
 folder, which only you can open. **A copy holds everything the file held, so it can hold
