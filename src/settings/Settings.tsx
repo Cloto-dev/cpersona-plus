@@ -3,6 +3,7 @@
 import { SETTINGS_SECTIONS, type SettingsSection } from "../screens";
 import { About } from "./About";
 import { EmbeddingModel } from "./EmbeddingModel";
+import { ToolList } from "./ToolList";
 import "./settings.css";
 
 export function Settings({ section }: { section: SettingsSection }) {
@@ -10,6 +11,7 @@ export function Settings({ section }: { section: SettingsSection }) {
   return (
     <main>
       <h1>{title}</h1>
+      {section === "general" && <ToolList />}
       {section === "model" && <EmbeddingModel />}
       {section === "about" && <About />}
     </main>
