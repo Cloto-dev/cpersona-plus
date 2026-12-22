@@ -35,6 +35,17 @@ A setup does not replace a newer CPersona, set up by a newer copy of the app,
 unless it is asked to move CPersona back: the newer version may have changed
 the store in a way the older one does not read.
 
+## The embedding model
+
+CPersona searches memories by meaning with an embedding model of about 0.6 GB. Neither
+CPersona nor the app downloads it until you agree to it in the app, which names the host
+and the size first. The app runs CPersona's own command for this, `cpersona embedding`:
+the command knows the files, where they come from and their hashes, and keeps them in one
+folder for the user, whatever the store. A download that stops, as it does when the app
+quits, continues from there the next time. The settings show whether the files are in
+place and can check them whole again. When the installed CPersona does not have the
+command, they say so and offer nothing.
+
 ## In the menu bar
 
 The app stays in the menu bar (the tray on Windows and Linux) when its window is

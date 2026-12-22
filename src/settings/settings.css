@@ -84,3 +84,16 @@
   letter-spacing: 0.04em;
   line-height: 1.2;
 }
+
+/* Not in the prototype: what CPersona or the system said, and paths, are as long as they
+   are, and a value of the facts table can be a problem. */
+.said,
+.path {
+  overflow-wrap: anywhere;
+}
+.kv .w {
+  color: var(--warn);
+}
+.kv .d.path {
+  display: block;
+}
