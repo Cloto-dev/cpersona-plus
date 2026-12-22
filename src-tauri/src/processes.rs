@@ -770,6 +770,13 @@ mod tests {
         assert!(server.asked().is_empty(), "asked no more than the proof");
         fs::write(dir.join("service.alive"), "").unwrap();
         assert_eq!(embedding(&f.0, &acts), shown(true));
+        // One that could not be paused says so while it runs, and no more once it has ended.
+        acts.run(EMBEDDING, Verb::Pause, || {}, || Err(Stage::Failed));
+        let failed = Some(Act {
+            verb: Verb::Pause,
+            stage: Stage::Failed,
+        });
+        assert_eq!(embedding(&f.0, &acts).unwrap().act, failed);
         // Ended, its record left behind or not.
         drop(server);
         assert_eq!(embedding(&f.0, &acts), shown(false));

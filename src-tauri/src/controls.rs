@@ -95,7 +95,7 @@ fn place(acts: &[(String, Option<Act>)], target: &str) -> Option<usize> {
 impl Acts {
     /// Run `act`, unless another runs for `target`. `told` is called as it begins and once
     /// it has ended.
-    fn run(
+    pub fn run(
         &self,
         target: &str,
         verb: Verb,
@@ -622,6 +622,48 @@ mod tests {
         assert!(service::answers(&services[2].record));
         // One that runs no more is as the pause wants it.
         assert_eq!(pause(&home.0, "/a.db"), Ok(()));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_store_is_paused_in_whichever_spelling_it_is_listed() {
+        let home = Folder::new("pause-spelled");
+        let (store, link) = (home.0.join("m.db"), home.0.join("link.db"));
+        fs::write(&store, "").unwrap();
+        std::os::unix::fs::symlink(&store, &link).unwrap();
+        // The service records the file, and an AI app's settings name the link.
+        let service = Standin::new(
+            &service::service_dir(&home.0),
+            &store.to_string_lossy(),
+            "{}",
+            Stops::After(Duration::ZERO),
+        );
+        assert_eq!(pause(&home.0, &link.to_string_lossy()), Ok(()));
+        assert_eq!(service.asked(), ["POST /api/v1/stop HTTP/1.1"]);
+        assert!(!service::answers(&service.record));
+    }
+
+    #[test]
+    fn a_store_no_settings_name_stays_listed_with_what_came_of_the_last_act() {
+        let home = Folder::new("look");
+        let dir = service::service_dir(&home.0);
+        let acts = Acts::default();
+        let now = || {
+            let stores = processes::look(&home.0, &acts, |_| Vec::new());
+            stores
+                .into_iter()
+                .map(|s| (s.path.clone(), s.state(), s.act))
+                .collect::<Vec<_>>()
+        };
+        let shown = |state, act| [("/a.db".to_owned(), state, act)];
+        assert_eq!(now(), []);
+        acts.run("/a.db", Verb::Start, || {}, || Err(FAILED));
+        assert_eq!(now(), shown(State::Paused, act(Verb::Start, FAILED)));
+        // An AI app started it since.
+        let _service = Standin::new(&dir, "/a.db", "{}", Stops::After(Duration::ZERO));
+        assert_eq!(now(), shown(State::Running, None));
+        acts.run("/a.db", Verb::Pause, || {}, || pause(&home.0, "/a.db"));
+        assert_eq!(now(), shown(State::Paused, None));
     }
 
     #[test]
