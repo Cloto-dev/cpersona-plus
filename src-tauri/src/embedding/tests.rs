@@ -39,6 +39,15 @@ fn a_stopped_download_says_why() {
             "The embedding model is not in place: huggingface.co answered HTTP 503 for tokenizer.json of Xenova/bge-m3 at 4de132583038",
             Reason::Network,
         ),
+        // A refusal that comes again however good the connection is.
+        (
+            "The embedding model is not in place: huggingface.co answered HTTP 404 for tokenizer.json of Xenova/bge-m3 at 4de132583038",
+            Reason::Other,
+        ),
+        (
+            "The embedding model is not in place: huggingface.co answered HTTP 403 for tokenizer.json of Xenova/bge-m3 at 4de132583038",
+            Reason::Other,
+        ),
         (
             "The embedding model is not in place: model.onnx stopped at 12 MiB of 542 MiB; run install again to continue",
             Reason::Network,
@@ -64,6 +73,17 @@ fn a_stopped_download_says_why() {
     assert!(!failure.detail.contains("secret"), "{}", failure.detail);
 }
 
+/// What the command answers of a model in `dir`, naming the `files` it finds wrong.
+fn said(state: &str, dir: &Path, files: &[&str]) -> serde_json::Value {
+    let mut said = serde_json::json!({"state": state, "model": "m", "dir": dir, "more": [1]});
+    match state {
+        "incomplete" => said["missing"] = files.into(),
+        "damaged" => said["damaged"] = files.into(),
+        _ => assert!(files.is_empty()),
+    }
+    said
+}
+
 /// A folder of its own for one test, removed when it ends.
 struct Folder(PathBuf);
 
@@ -86,17 +106,24 @@ impl Drop for Folder {
     }
 }
 
+/// What the command found, as it says it.
+fn found(state: &str, dir: &Path, files: &[&str]) -> Found {
+    serde_json::from_value(said(state, dir, files)).unwrap()
+}
+
 #[test]
 fn a_file_being_fetched_counts_in_its_own_stead() {
     let f = Folder::new("held");
-    assert_eq!(held(&f.0.join("not there")), 0);
+    let absent = found("absent", &f.0, &[]);
+    let nowhere = Meter::new(&absent, &f.0.join("not there"), None);
+    assert_eq!(nowhere.held(), 0);
     f.write("done", &[0; 100]);
     f.write("again", &[0; 1000]);
     f.write("again.part", &[0; 10]);
     f.write("first.part", &[0; 1]);
-    assert_eq!(held(&f.0), 111);
+    assert_eq!(absent.received(), 111);
 
-    let of = |total| Progress::of_download(&f.0, total);
+    let of = |total| Meter::new(&absent, &f.0, total).progress();
     let download = |received, total| Progress {
         received,
         total,
@@ -114,12 +141,47 @@ fn a_file_being_fetched_counts_in_its_own_stead() {
 }
 
 #[test]
+fn a_file_that_is_replaced_counts_only_once_the_new_one_is_in_place() {
+    let f = Folder::new("replaced");
+    let long_ago = UNIX_EPOCH + Duration::from_secs(1);
+    for (state, files, kept) in [
+        ("incomplete", &["old", "never"][..], 100),
+        ("damaged", &["old"], 100),
+        // Which of these stay is not known, so none counts.
+        ("outdated", &[], 0),
+    ] {
+        for (name, len) in [("good", 100), ("old", 1000)] {
+            f.write(name, &vec![0; len]);
+            let file = std::fs::File::options()
+                .write(true)
+                .open(f.0.join(name))
+                .unwrap();
+            file.set_modified(long_ago).unwrap();
+        }
+        let found = found(state, &f.0, files);
+        assert_eq!(found.received(), kept, "{state}");
+        let meter = Meter::new(&found, &f.0, Some(kept + 1000));
+        let now = || {
+            let now = meter.progress();
+            (now.received, now.stage)
+        };
+        assert_eq!(now(), (kept, Stage::Download), "{state}");
+        f.write("old.part", &[0; 10]);
+        assert_eq!(now(), (kept + 10, Stage::Download), "{state}");
+        // The new one is as long as the old one was.
+        f.write("old.part", &[0; 1000]);
+        std::fs::rename(f.0.join("old.part"), f.0.join("old")).unwrap();
+        assert_eq!(now(), (kept + 1000, Stage::Verify), "{state}");
+    }
+}
+
+#[test]
 fn a_screen_is_answered_in_one_flat_object() {
     let answer = Answer {
         found: Found {
-            state: State::NotSetUp,
-            model: None,
-            dir: None,
+            missing: vec!["not shown".into()],
+            damaged: vec!["not shown".into()],
+            ..Found::none(State::NotSetUp)
         },
         received: 5,
         offer: None,
@@ -171,15 +233,23 @@ mod with_programs {
     use std::sync::{RwLockWriteGuard, atomic::AtomicBool, atomic::Ordering};
     use std::time::Instant;
 
-    /// Answers each question from the file named for it, says 1 MiB before it asks, runs
-    /// `fetch` once agreed to, and notes each question it was asked.
+    /// Notes each question it was asked, and answers it from the file named for it, once
+    /// that is there (for ten seconds at most). Says 1 MiB before it asks, and runs `fetch`
+    /// once agreed to.
     const PYTHON: &str = r#"#!/bin/sh
 [ "$1 $2" = "-P -c" ] || exit 9
 shift 3
 echo "$*" >> "$HOME/asked"
+answer() {
+  n=0
+  until [ -e "$HOME/$1" ]; do
+    n=$((n + 1)); [ $n -lt 200 ] || exit 1; sleep 0.05
+  done
+  cat "$HOME/$1"
+}
 case "$*" in
-"embedding status --json") cat "$HOME/quick" ;;
-"embedding status --verify --json") cat "$HOME/whole" ;;
+"embedding status --json") answer quick ;;
+"embedding status --verify --json") answer whole ;;
 "embedding install")
   echo "This fetches the model m, 1 MiB, from https://models.example/a/b at revision 1, into there."
   echo "Nothing was fetched." >&2
@@ -222,13 +292,19 @@ esac
         }
 
         fn says(&self, question: &str, state: &str) {
-            let dir = self.home.0.join("model");
-            self.home.write(
-                question,
-                serde_json::json!({"state": state, "model": "m", "dir": dir, "more": [1]})
-                    .to_string()
-                    .as_bytes(),
-            );
+            self.says_of(question, state, &[]);
+        }
+
+        /// The same, naming the files it finds wrong. The answer is there all at once.
+        fn says_of(&self, question: &str, state: &str, files: &[&str]) {
+            let said = said(state, &self.home.0.join("model"), files);
+            self.home.write("answer", said.to_string().as_bytes());
+            std::fs::rename(self.home.0.join("answer"), self.home.0.join(question)).unwrap();
+        }
+
+        /// A file of `len` bytes in the model's folder.
+        fn holds(&self, name: &str, len: usize) {
+            self.home.write(&format!("model/{name}"), &vec![0; len]);
         }
 
         /// What the command does once agreed to, as shell lines run in the model's folder.
@@ -248,6 +324,51 @@ esac
                 told.push(p.clone());
             });
             (done, told)
+        }
+
+        /// Fetches two files of half the size each, `a` in two parts, and is ready then. Each
+        /// amount stays until it was reported, for ten seconds at most.
+        fn fetches_a_and_b(&self) {
+            self.fetches(&format!(
+                "add() {{ head -c $1 /dev/zero >> $2; }}
+                 seen() {{
+                   n=0
+                   until [ -e \"$HOME/seen-$1\" ]; do
+                     n=$((n + 1)); [ $n -lt 200 ] || exit 1; sleep 0.05
+                   done
+                 }}
+                 seen 0
+                 add 262144 a.part; seen 262144; add 262144 a.part; mv a.part a
+                 add 100 b.part; seen 524388; add 524188 b.part; seen 1048576; mv b.part b
+                 printf '%s' '{}' > \"$HOME/quick\"",
+                said("ready", &self.home.0.join("model"), &[])
+            ));
+        }
+
+        /// Runs a download that does not end by itself, and stops it once `look` has seen
+        /// the answer that tells of `received` bytes.
+        fn during(&self, received: u64, look: impl FnOnce(Answer)) {
+            let stopped = AtomicBool::new(false);
+            let started = Instant::now();
+            std::thread::scope(|scope| {
+                let running = scope.spawn(|| {
+                    let done = self.install().0;
+                    assert!(stopped.load(Ordering::SeqCst), "ended by itself: {done:?}");
+                    done
+                });
+                let answer = loop {
+                    assert!(started.elapsed() < Duration::from_secs(20), "never ran");
+                    match self.model.in_progress() {
+                        Some(answer) if answer.received == received => break answer,
+                        _ => std::thread::sleep(Duration::from_millis(20)),
+                    }
+                };
+                look(answer);
+                stopped.store(true, Ordering::SeqCst);
+                provision::stop(&self.model.program);
+                assert!(running.join().unwrap().is_err());
+            });
+            assert!(started.elapsed() < Duration::from_secs(25));
         }
 
         /// The questions asked since the last time, in order.
@@ -324,6 +445,7 @@ esac
         let answer = i.status(false);
         assert_eq!(answer.found.state, State::Damaged);
         assert_eq!(answer.verified_at, None);
+        assert_eq!(i.asked(), [QUICK, SAY]);
 
         // A download that stops does not mend it, and says why it stopped.
         i.fetches("echo '[Errno 28] No space left on device' >&2; exit 1");
@@ -344,22 +466,7 @@ esac
     #[test]
     fn a_download_reports_real_bytes_and_ends_verified() {
         let i = Installed::new("fetch", "absent");
-        // Two files of half the size, the first in two parts. Each amount stays until it
-        // was reported, for ten seconds at most.
-        i.fetches(&format!(
-            "add() {{ head -c $1 /dev/zero >> $2; }}
-             seen() {{
-               n=0
-               until [ -e \"$HOME/seen-$1\" ]; do
-                 n=$((n + 1)); [ $n -lt 200 ] || exit 1; sleep 0.05
-               done
-             }}
-             seen 0
-             add 262144 a.part; seen 262144; add 262144 a.part; mv a.part a
-             add 100 b.part; seen 524388; add 524188 b.part; seen 1048576; mv b.part b
-             printf '%s' '{}' > \"$HOME/quick\"",
-            serde_json::json!({"state": "ready", "model": "m", "dir": i.home.0.join("model")})
-        ));
+        i.fetches_a_and_b();
         let (done, told) = i.install();
         assert_eq!(i.asked(), [QUICK, SAY, FETCH, QUICK]);
         let answer = done.unwrap();
@@ -371,6 +478,84 @@ esac
         for p in &told {
             assert_eq!(p.total, Some(1 << 20));
             assert_eq!(p.stage == Stage::Verify, p.received == 1 << 20, "{p:?}");
+        }
+    }
+
+    #[test]
+    fn a_download_over_the_files_of_another_version_counts_only_what_is_new() {
+        let i = Installed::new("renew", "outdated");
+        i.holds("a", 1 << 19);
+        i.holds("b", 1 << 19);
+        i.fetches_a_and_b();
+        let (done, told) = i.install();
+        assert_eq!((told[0].received, told[0].stage), (0, Stage::Download));
+        assert_eq!(done.unwrap().found.state, State::Ready);
+        assert!(told.is_sorted_by_key(|p| p.received), "{told:?}");
+        for p in &told {
+            assert_eq!(p.stage == Stage::Verify, p.received == 1 << 20, "{p:?}");
+        }
+    }
+
+    #[test]
+    fn a_damaged_model_is_damaged_while_it_is_fetched_again() {
+        let i = Installed::new("mend", "ready");
+        i.holds("a", 100);
+        i.holds("b", 100);
+        i.says_of("whole", "damaged", &["b"]);
+        let found = i.status(true).found;
+        assert_eq!(found.state, State::Damaged);
+        i.fetches("head -c 7 /dev/zero > b.part; exec sleep 30");
+        i.during(107, |answer| {
+            assert_eq!(answer.found, found);
+            assert_eq!(answer.offer.unwrap().total, Some(1 << 20));
+        });
+        assert_eq!(i.status(false).found, found);
+
+        // Once the app was started again, only the sizes are known to match, and what was
+        // fetched of the new file is no part of the model.
+        let later = Model::default().status(Some(&i.cpersona), false).unwrap();
+        assert_eq!(later.found.state, State::Ready);
+        assert_eq!((later.verified_at, later.received), (None, 200));
+    }
+
+    #[test]
+    fn a_run_that_is_about_to_begin_is_waited_for() {
+        for (verify, stage) in [(false, Stage::Download), (true, Stage::Verify)] {
+            let i = Installed::new("gap", if verify { "ready" } else { "absent" });
+            i.fetches("answer go");
+            if verify {
+                // Damage found before is what holds until this check has ended.
+                i.says("whole", "damaged");
+                i.status(true);
+                std::fs::remove_file(i.home.0.join("whole")).unwrap();
+                i.asked();
+            }
+            let quick = i.home.0.join("quick");
+            let kept = i.home.0.join("kept");
+            std::fs::rename(&quick, &kept).unwrap();
+            let asked = || std::fs::read_to_string(i.home.0.join("asked")).unwrap_or_default();
+            std::thread::scope(|scope| {
+                let run = scope.spawn(|| match verify {
+                    true => i.model.status(Some(&i.cpersona), true),
+                    false => i.install().0,
+                });
+                // The run has asked the command for the state, and has no answer yet.
+                let started = Instant::now();
+                while asked().is_empty() {
+                    assert!(started.elapsed() < Duration::from_secs(10), "never asked");
+                    std::thread::sleep(Duration::from_millis(10));
+                }
+                let answer = scope.spawn(|| i.status(false));
+                std::thread::sleep(Duration::from_millis(300));
+                std::fs::rename(&kept, &quick).unwrap();
+                let answer = answer.join().unwrap();
+                assert_eq!(answer.running.map(|p| p.stage), Some(stage));
+                assert_eq!(answer.found.state == State::Damaged, verify);
+                assert!(answer.offer.is_some());
+                i.says("whole", "ready");
+                i.home.write("go", b"");
+                run.join().unwrap().unwrap();
+            });
         }
     }
 
@@ -390,21 +575,7 @@ esac
     fn there_is_one_run_at_a_time_and_it_can_be_stopped() {
         let i = Installed::new("one", "absent");
         i.fetches("head -c 1000 /dev/zero > a.part; exec sleep 30");
-        let stopped = AtomicBool::new(false);
-        let started = Instant::now();
-        std::thread::scope(|scope| {
-            let running = scope.spawn(|| {
-                let done = i.install().0;
-                assert!(stopped.load(Ordering::SeqCst), "ended by itself: {done:?}");
-                done
-            });
-            let answer = loop {
-                assert!(started.elapsed() < Duration::from_secs(20), "never ran");
-                match i.model.in_progress() {
-                    Some(answer) if answer.received == 1000 => break answer,
-                    _ => std::thread::sleep(Duration::from_millis(20)),
-                }
-            };
+        i.during(1000, |answer| {
             assert_eq!(i.asked(), [QUICK, SAY, FETCH]);
             assert_eq!(answer.running.as_ref().unwrap().stage, Stage::Download);
             assert_eq!(i.status(false), answer);
@@ -412,12 +583,7 @@ esac
             assert_eq!(i.install().0.unwrap_err().reason, Reason::Busy);
             // None of the three asked the command anything.
             assert_eq!(i.asked(), [""; 0]);
-
-            stopped.store(true, Ordering::SeqCst);
-            provision::stop(&i.model.program);
-            assert!(running.join().unwrap().is_err());
         });
-        assert!(started.elapsed() < Duration::from_secs(25));
         // What was fetched stays, and another download can begin.
         assert_eq!(i.status(false).received, 1000);
         i.fetches("true");
@@ -497,10 +663,13 @@ esac
             .status()
             .unwrap();
         assert!(made.success());
-        assert_eq!(status(false).found.state, State::Ready);
+        let answer = status(false);
+        assert_eq!(answer.found.state, State::Ready);
+        assert!(answer.received.abs_diff(offer.total.unwrap()) < 1 << 20);
         let answer = status(true);
         assert_eq!(answer.found.state, State::Damaged);
-        assert!(answer.received.abs_diff(offer.total.unwrap()) < 1 << 20);
+        assert_eq!(answer.found.damaged.len(), 3);
+        assert!(answer.received < 1 << 20, "every file is fetched again");
         assert_eq!(status(false).found.state, State::Damaged);
     }
 }
