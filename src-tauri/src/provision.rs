@@ -163,7 +163,7 @@ fn canonical(value: &toml::Value) -> Result<String, String> {
         }
         toml::Value::Table(table) => {
             let mut entries: Vec<_> = table.iter().collect();
-            entries.sort_by(|(a, _), (b, _)| a.cmp(b));
+            entries.sort_by_key(|(key, _)| *key);
             let parts: String = entries
                 .into_iter()
                 .map(|(key, value)| Ok(text('k', key) + &canonical(value)?))
