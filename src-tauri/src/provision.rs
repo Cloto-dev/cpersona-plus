@@ -39,6 +39,7 @@
 //! versions, the folder layout, each uv call as data, the launcher's contents and
 //! the reading of uv's output. [`runner`] runs them.
 
+pub mod first_run;
 mod runner;
 
 use std::ffi::{OsStr, OsString};
@@ -1105,6 +1106,9 @@ pub struct Running(Mutex<Option<Progress>>);
 pub struct StateAnswer {
     pub state: State,
     pub running: Option<Progress>,
+    /// The versions a setup installs, for a screen to name them before it runs.
+    pub cpersona: String,
+    pub python: String,
 }
 
 /// Where this app keeps CPersona, and where its uv is: next to its executable.
@@ -1137,7 +1141,12 @@ pub async fn provision_state(app: tauri::AppHandle) -> Result<StateAnswer, Strin
         };
         let state = setup.state();
         let running = app.state::<Running>().0.lock().unwrap().clone();
-        Ok(StateAnswer { state, running })
+        Ok(StateAnswer {
+            state,
+            running,
+            cpersona: wanted.cpersona,
+            python: wanted.python,
+        })
     })
     .await
     .map_err(|e| e.to_string())?

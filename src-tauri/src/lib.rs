@@ -18,6 +18,19 @@ fn find(app: &tauri::AppHandle) -> Option<Record> {
     service::first_running(&service::records(&service::service_dir(&home))).map(|(r, _)| r)
 }
 
+/// The store the screens read from now: that of the service found last while it runs,
+/// else of the one a search would find. Told by the proof alone, as asking which store
+/// it is must not count as use.
+fn running_store(app: &tauri::AppHandle) -> Option<String> {
+    let known = app.state::<Current>().0.lock().unwrap().clone();
+    let home = app.path().home_dir().ok()?;
+    known
+        .into_iter()
+        .chain(service::records(&service::service_dir(&home)))
+        .find(service::answers)
+        .and_then(|record| record.store().map(str::to_owned))
+}
+
 /// GET `/api/v1/<route>` from the running service. The service found last is asked
 /// first; when it cannot be reached, the services are looked for again once.
 #[tauri::command]
@@ -95,7 +108,9 @@ pub fn run() {
             connections_status,
             processes::services,
             provision::provision_state,
-            provision::provision_run
+            provision::provision_run,
+            provision::first_run::setup_store,
+            provision::first_run::setup_service
         ])
         .build(tauri::generate_context!())
         .expect("error while running tauri application")

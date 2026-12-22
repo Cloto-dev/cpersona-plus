@@ -99,7 +99,7 @@ pub fn noted(file: &Path) -> Vec<Noted> {
 
 /// Whether two paths name one file: spelled alike, or the same file reached another
 /// way (a link, another case where the system ignores case), as CPersona matches them.
-fn same_file(a: &str, b: &str) -> bool {
+pub fn same_file(a: &str, b: &str) -> bool {
     if a == b {
         return true;
     }
