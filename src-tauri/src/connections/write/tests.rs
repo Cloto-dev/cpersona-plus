@@ -1175,12 +1175,13 @@ fn a_file_without_servers_gets_them_last_and_an_empty_file_becomes_one() {
     assert_eq!(names, ["new", "used"]);
 }
 
-/// A store as CPersona notes it.
+/// A store as CPersona notes it, its last service `configured` besides its path or not.
 fn note(path: &str, configured: Option<bool>) -> Noted {
+    let more = |more: bool| more.then(|| ("EMBEDDING_MODE".to_owned(), "http".to_owned()));
     Noted {
         path: path.to_owned(),
         last_used: None,
-        configured,
+        settings: configured.map(|c| more(c).into_iter().collect()),
     }
 }
 
@@ -1269,16 +1270,16 @@ fn a_store_a_program_not_read_here_configures_is_left_to_it_when_its_service_end
     // no settings of it: what opens it is not known.
     d.noted.push(note(&old, None));
     assert_eq!(d.store_to_name(), first);
-    d.noted[1].configured = Some(false);
+    d.noted[1].settings = note("", Some(false)).settings;
     assert_eq!(d.store_to_name(), old);
     d.noted.pop();
 
     // CPersona+'s own name is no exception, and one that says nothing is still its own.
     d.noted.push(note(&first, None));
     assert_eq!(d.store_to_name(), first);
-    d.noted[1].configured = Some(false);
+    d.noted[1].settings = note("", Some(false)).settings;
     assert_eq!(d.store_to_name(), first);
-    d.noted[1].configured = Some(true);
+    d.noted[1].settings = note("", Some(true)).settings;
     assert_eq!(d.store_to_name(), second);
     d.noted.push(note(&second, Some(true)));
     assert_eq!(d.store_to_name(), third);
@@ -1301,9 +1302,9 @@ fn a_store_an_app_uses_is_blocked_by_the_settings_its_last_service_had() {
     assert_eq!(d.row("cursor").blocked, Some(Reason::StoreSettings));
     // So does Claude Code when it uses the store: its service is then the last.
     d.running.clear();
-    d.noted[1].configured = Some(false);
+    d.noted[1].settings = note("", Some(false)).settings;
     assert_eq!(d.row("cursor").blocked, None);
-    d.noted[1].configured = None;
+    d.noted[1].settings = note("", None).settings;
     assert_eq!(d.row("cursor").blocked, None);
     // One file can be noted twice, and the first note that tells counts.
     d.noted.push(note(&d.store, Some(true)));

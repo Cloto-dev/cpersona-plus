@@ -31,7 +31,7 @@ use tauri::Manager;
 use super::*;
 use crate::processes::{self, Noted, same_file};
 use crate::provision::{self, Call, Env, Host, System};
-use crate::service::Record;
+use crate::service::{Record, Settings};
 
 /// The name of the entry CPersona+ adds.
 const NAME: &str = "cpersona";
@@ -58,9 +58,9 @@ pub enum Reason {
     OtherInstall,
     /// CPersona+ has not finished setting CPersona up.
     NotSetUp,
-    /// The same store is opened with settings the entry would not carry, by another AI
-    /// app's entry or by the service that runs for it, or ran last. CPersona refuses the
-    /// clients of a store whose settings differ, so connecting would leave one of the two
+    /// The same store is opened with other settings than the entry would give, by
+    /// another AI app's entry or by the service that runs for it, or ran last. CPersona
+    /// refuses the clients of a store whose settings differ, so one of the two would be left
     /// without its memory.
     StoreSettings,
     /// Another change of this app's settings is under way.
@@ -174,7 +174,7 @@ impl Connector<'_> {
             Some(Reason::Unreadable)
         } else if status.other || self.lenders(app, all).any(|lender| lender.other) {
             Some(Reason::OtherInstall)
-        } else if self.store_is_configured(all) {
+        } else if self.store_differs(all, self.store, &Settings::default()) {
             Some(Reason::StoreSettings)
         } else if !self.set_up {
             // Last: the setup offers every app that only the setup itself is in the way of.
@@ -184,23 +184,35 @@ impl Connector<'_> {
         }
     }
 
-    /// Whether the store is opened with settings besides its path. The entries of the
-    /// apps read here tell, and so does the store's service, which an app not read here,
+    /// Whether the store at `path` is opened with other settings than `mine`. The entries of
+    /// the apps read here tell, and so does the store's service, which an app not read here,
     /// or a person, can have started: the one that runs, else the last that ran.
-    fn store_is_configured(&self, all: &[App]) -> bool {
-        let is_the_store = |path: Option<&str>| path.is_some_and(|p| same_file(p, self.store));
-        let by_entry = |read: &Read| match read {
-            Read::Entries(entries) => entries
-                .iter()
-                .any(|e| e.configures && is_the_store(store_of(e, self.launcher()))),
-            Read::Absent | Read::Unreadable => false,
+    fn store_differs(&self, all: &[App], path: &str, mine: &Settings) -> bool {
+        let mut services = self.services_of(path).peekable();
+        let by_service = match services.peek() {
+            Some(_) => services.any(|r| r.differs(mine)),
+            None => noted_settings(self.noted, path).is_some_and(|last| last != mine),
         };
-        let mut services = self.running.iter().filter(|r| is_the_store(r.store()));
-        let by_service = match services.next() {
-            Some(first) => first.configures_store() || services.any(Record::configures_store),
-            None => noted_settings(self.noted, self.store) == Some(true),
-        };
-        by_service || all.iter().flat_map(|app| &app.reads).any(by_entry)
+        let mut entries = self.entries_of(path, all);
+        by_service || entries.any(|e| e.settings(&self.places.home) != *mine)
+    }
+
+    /// The services that run for the store at `path`.
+    fn services_of(&self, path: &str) -> impl Iterator<Item = &Record> {
+        let running = self.running.iter();
+        running.filter(move |r| r.store().is_some_and(|store| same_file(store, path)))
+    }
+
+    /// Every entry of the apps read here that has CPersona open the store at `path`.
+    fn entries_of<'e>(&self, path: &str, all: &'e [App]) -> impl Iterator<Item = &'e Entry> {
+        let reads = all.iter().flat_map(|app| &app.reads);
+        let entries = reads.flat_map(|read| match read {
+            Read::Entries(entries) => entries.as_slice(),
+            Read::Absent | Read::Unreadable => &[],
+        });
+        entries.filter(move |e| {
+            store_of(e, self.launcher()).is_some_and(|store| same_file(store, path))
+        })
     }
 
     /// Adds CPersona+'s entry to the app's settings. Where one is there already,
@@ -228,7 +240,7 @@ impl Connector<'_> {
             let mut entries = app.own_entries().into_iter().flatten();
             entries.any(|e| {
                 classify(e, Some(launcher)) == Some(Kind::Ours)
-                    && e.db_path.as_deref() == Some(self.store)
+                    && e.var(DB_PATH) == Some(self.store)
             })
         })
     }
@@ -392,6 +404,18 @@ impl Connector<'_> {
         std::env::join_paths(dirs).unwrap_or_else(|_| SYSTEM.into())
     }
 
+    /// The copies kept of the app's settings file, each with its number, the oldest first.
+    fn copies_of(&self, app: &App) -> io::Result<Vec<(u64, PathBuf)>> {
+        let number = |path: &Path| -> Option<u64> {
+            let name = path.file_stem()?.to_str()?;
+            name.strip_prefix(app.id)?.strip_prefix('-')?.parse().ok()
+        };
+        let there = fs::read_dir(self.copies)?.flatten().map(|e| e.path());
+        let mut kept: Vec<_> = there.filter_map(|p| Some((number(&p)?, p))).collect();
+        kept.sort();
+        Ok(kept)
+    }
+
     /// Keeps a copy of the app's settings file, for a person to look into: it is never
     /// put back by itself. Returns what was copied; None when there is no file.
     fn keep_copy(&self, app: &App) -> Result<Option<Vec<u8>>, Reason> {
@@ -400,16 +424,8 @@ impl Connector<'_> {
             Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(None),
             Err(_) => return Err(Reason::Unreadable),
         };
-        let mine = format!("{}-", app.id);
-        let number = |path: &Path| -> Option<u64> {
-            let name = path.file_stem()?.to_str()?;
-            name.strip_prefix(&mine)?.parse().ok()
-        };
         private_folder(self.copies).map_err(|_| Reason::NoCopy)?;
-        let there = fs::read_dir(self.copies).map_err(|_| Reason::NoCopy)?;
-        let there = there.flatten().map(|e| e.path());
-        let mut kept: Vec<_> = there.filter_map(|p| Some((number(&p)?, p))).collect();
-        kept.sort();
+        let kept = self.copies_of(app).map_err(|_| Reason::NoCopy)?;
         // The number is the time, for a person to find a copy by, but always past the
         // last one's: the clock can be set back, and two copies can come in one tick.
         let now = SystemTime::now()
@@ -417,7 +433,7 @@ impl Connector<'_> {
             .map_or(0, |d| d.as_millis() as u64);
         let next = kept.last().map_or(now, |(last, _)| now.max(last + 1));
         let kind = app.file.extension().and_then(OsStr::to_str).unwrap_or("");
-        let copy = self.copies.join(format!("{mine}{next:013}.{kind}"));
+        let copy = self.copies.join(format!("{}-{next:013}.{kind}", app.id));
         write_new(&copy, &bytes, 0o600).map_err(|_| Reason::NoCopy)?;
         for (_, old) in kept.iter().rev().skip(COPIES - 1) {
             let _ = fs::remove_file(old);
@@ -662,11 +678,11 @@ fn private_folder(path: &Path) -> io::Result<()> {
     Ok(())
 }
 
-/// Whether the last service of the store at `path` had settings of the store besides its
-/// path, as CPersona noted them; None when it noted none.
-fn noted_settings(noted: &[Noted], path: &str) -> Option<bool> {
+/// The settings the last service of the store at `path` had, as CPersona noted them; None
+/// when it noted none.
+fn noted_settings<'a>(noted: &'a [Noted], path: &str) -> Option<&'a Settings> {
     let mut rows = noted.iter().filter(|n| same_file(&n.path, path));
-    rows.find_map(|n| n.configured)
+    rows.find_map(|n| n.settings.as_ref())
 }
 
 /// A store an AI app opens whatever folder it runs in.
@@ -725,7 +741,8 @@ fn store_to_name(running: &[&str], used: &[Used], noted: &[Noted], home: &Path) 
         .or(running.first().copied())
         .or(not_there.first().map(|u| u.path.as_str()))
         .or_else(|| {
-            last_used().find(|path| there(path) && noted_settings(noted, path) == Some(false))
+            let alone = |path: &str| noted_settings(noted, path).is_some_and(Settings::is_empty);
+            last_used().find(|path| there(path) && alone(path))
         })
         .map_or_else(|| own_store(noted, home), str::to_owned)
 }
@@ -738,7 +755,7 @@ fn own_store(noted: &[Noted], home: &Path) -> String {
     std::iter::once("memory.db".to_owned())
         .chain(names)
         .map(|name| folder.join(name).to_string_lossy().into_owned())
-        .find(|path| noted_settings(noted, path) != Some(true))
+        .find(|path| noted_settings(noted, path).is_none_or(Settings::is_empty))
         .expect("the names do not end")
 }
 

@@ -14,6 +14,8 @@ use std::path::{Path, PathBuf};
 use serde::Serialize;
 use serde_json::Value as Json;
 
+use crate::service::Settings;
+
 /// One AI app, as the connections screen needs to know it.
 #[derive(Serialize, Debug, Clone, Copy, PartialEq, Eq)]
 pub struct AppStatus {
@@ -186,42 +188,59 @@ fn configures_store(name: &str, value: &str) -> bool {
         && (!value.is_empty() || EMPTY_IS_A_VALUE.contains(&name))
 }
 
-/// One MCP server entry, reduced to what tells which program it starts and
-/// which store it opens. Of its environment only CPersona's store path is kept, and
-/// whether it holds more settings of the store: other values can be tokens.
+/// The settings whose value is a path: CPersona compares them as the absolute file they
+/// name, with `~` expanded, unlike the store's own path.
+fn names_a_path(name: &str) -> bool {
+    let mut ends = ["_PATH", "_FILE", "_DIR"].iter();
+    name != DB_PATH && ends.any(|end| name.ends_with(end))
+}
+
+/// One MCP server entry. The values of its environment variables can be tokens, so it
+/// is neither printed nor sent anywhere: of an entry only its name, its store's path and
+/// its settings' names leave this process.
 struct Entry {
     name: String,
     command: Option<String>,
     args: Vec<String>,
-    /// CPERSONA_DB_PATH, when it is text.
-    db_path: Option<String>,
-    /// It gives settings of the store besides its path.
-    configures: bool,
+    /// Its environment variables whose value is text.
+    env: Vec<(String, String)>,
 }
 
 impl Entry {
-    /// `env` is the entry's environment variables whose value is text.
-    fn new<'a>(
-        name: &str,
-        command: Option<&str>,
-        args: Vec<String>,
-        env: impl Iterator<Item = (&'a str, &'a str)>,
-    ) -> Entry {
-        let mut entry = Entry {
-            name: name.to_owned(),
-            command: command.map(str::to_owned),
-            args,
-            db_path: None,
-            configures: false,
-        };
-        for (name, value) in env {
-            if name == DB_PATH {
-                entry.db_path = Some(value.to_owned());
-            }
-            entry.configures |= configures_store(name, value);
-        }
-        entry
+    fn var(&self, name: &str) -> Option<&str> {
+        let mut env = self.env.iter();
+        env.find(|(n, _)| n == name).map(|(_, v)| v.as_str())
     }
+
+    /// The settings of the store besides its path it gives CPersona, with `home` for `~`,
+    /// spelled as CPersona compares them.
+    fn settings(&self, home: &Path) -> Settings {
+        let env = self.env.iter();
+        env.filter(|(name, value)| configures_store(name, value))
+            .map(|(name, value)| {
+                let whole = names_a_path(name).then(|| absolute(value, home)).flatten();
+                (name.clone(), whole.unwrap_or_else(|| value.clone()))
+            })
+            .collect()
+    }
+}
+
+/// The absolute path `value` names, with no `..` or doubled separator; None when it is
+/// relative to a folder the settings do not tell.
+fn absolute(value: &str, home: &Path) -> Option<String> {
+    let path = match value.strip_prefix('~') {
+        Some("") => home.to_path_buf(),
+        Some(rest) => home.join(rest.strip_prefix('/')?),
+        None => PathBuf::from(value),
+    };
+    let mut whole = PathBuf::new();
+    for part in path.is_absolute().then(|| path.components())? {
+        match part {
+            std::path::Component::ParentDir => _ = whole.pop(),
+            part => whole.push(part),
+        }
+    }
+    Some(whole.to_string_lossy().into_owned())
 }
 
 /// A settings file as read.
@@ -392,9 +411,7 @@ fn store_of<'e>(e: &'e Entry, launcher: Option<&Path>) -> Option<&'e str> {
     if !(kind == Kind::Ours || runs_here(command)) || starts_relay(e) {
         return None;
     }
-    e.db_path
-        .as_deref()
-        .filter(|path| Path::new(path).is_absolute())
+    e.var(DB_PATH).filter(|path| Path::new(path).is_absolute())
 }
 
 fn entries_of_json(servers: Option<&Json>) -> Vec<Entry> {
@@ -404,24 +421,19 @@ fn entries_of_json(servers: Option<&Json>) -> Vec<Entry> {
     servers
         .iter()
         .map(|(name, v)| {
-            let env = v.get("env");
-            Entry::new(
-                name,
-                v.get("command").and_then(Json::as_str),
-                v.get("args")
-                    .and_then(Json::as_array)
-                    .map(|a| {
-                        a.iter()
-                            .filter_map(Json::as_str)
-                            .map(str::to_owned)
-                            .collect()
-                    })
-                    .unwrap_or_default(),
-                env.and_then(Json::as_object)
+            let args = v.get("args").and_then(Json::as_array);
+            let text = |v: &Json| v.as_str().map_or_else(|| v.to_string(), str::to_owned);
+            let env = v.get("env").and_then(Json::as_object);
+            Entry {
+                name: name.clone(),
+                command: v.get("command").and_then(Json::as_str).map(str::to_owned),
+                args: args.into_iter().flatten().map(text).collect(),
+                env: env
                     .into_iter()
                     .flatten()
-                    .filter_map(|(k, v)| Some((k.as_str(), v.as_str()?))),
-            )
+                    .filter_map(|(k, v)| Some((k.clone(), v.as_str()?.to_owned())))
+                    .collect(),
+            }
         })
         .collect()
 }
@@ -466,42 +478,21 @@ fn project_servers(path: &Path) -> Read {
 
 /// The `[mcp_servers.*]` tables of a TOML settings file (Codex, Grok Build).
 fn toml_servers(path: &Path) -> Read {
-    let t = match text(path) {
-        Ok(None) => return Read::Absent,
-        Err(()) => return Read::Unreadable,
-        Ok(Some(t)) => t,
-    };
-    let Ok(table) = t.parse::<toml::Table>() else {
-        return Read::Unreadable;
-    };
-    let Some(toml::Value::Table(servers)) = table.get("mcp_servers") else {
-        return Read::Entries(Vec::new());
-    };
-    Read::Entries(
-        servers
-            .iter()
-            .map(|(name, v)| {
-                let env = v.get("env");
-                Entry::new(
-                    name,
-                    v.get("command").and_then(toml::Value::as_str),
-                    v.get("args")
-                        .and_then(toml::Value::as_array)
-                        .map(|a| {
-                            a.iter()
-                                .filter_map(toml::Value::as_str)
-                                .map(str::to_owned)
-                                .collect()
-                        })
-                        .unwrap_or_default(),
-                    env.and_then(toml::Value::as_table)
-                        .into_iter()
-                        .flatten()
-                        .filter_map(|(k, v)| Some((k.as_str(), v.as_str()?))),
-                )
-            })
-            .collect(),
-    )
+    match text(path) {
+        Ok(None) => Read::Absent,
+        Err(()) => Read::Unreadable,
+        Ok(Some(t)) => match entries_of_toml(&t) {
+            Some(entries) => Read::Entries(entries),
+            None => Read::Unreadable,
+        },
+    }
+}
+
+/// None when `text` is not TOML.
+fn entries_of_toml(text: &str) -> Option<Vec<Entry>> {
+    let table = text.parse::<toml::Table>().ok()?;
+    let servers = table.get("mcp_servers").map(serde_json::to_value);
+    Some(entries_of_json(servers.transpose().ok()?.as_ref()))
 }
 
 /// Claude Code keeps entries in three scopes: user (the top-level
