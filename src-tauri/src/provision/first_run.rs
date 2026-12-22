@@ -254,8 +254,12 @@ mod tests {
             Home(dir)
         }
 
+        /// `name` in the home folder, spelled as the system does.
         fn path(&self, name: &str) -> String {
-            self.0.join(name).to_string_lossy().into_owned()
+            let path = name
+                .split('/')
+                .fold(self.0.clone(), |at, part| at.join(part));
+            path.to_string_lossy().into_owned()
         }
 
         /// A store's file, which is there.
