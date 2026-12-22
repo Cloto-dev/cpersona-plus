@@ -8,6 +8,7 @@ import {
   counts,
   listed,
   type Note,
+  othersText,
   type Plan,
   planLines,
   type Reason,
@@ -187,9 +188,10 @@ describe("an entry of another install", () => {
         "folder_only",
         "store_settings",
         "not_set_up",
+        "turned_off",
       ] as const
     ).map(why);
-    expect(new Set(said).size).toBe(6);
+    expect(new Set(said).size).toBe(7);
     expect(said.every((s) => s.endsWith("。"))).toBe(true);
     expect(said[4]).toBe(
       "同じ記録先が異なる設定でも使用されているため、切り替えるとCPersonaが一方の接続を拒否します。",
@@ -221,8 +223,9 @@ describe("an entry of another install", () => {
     const on = (undo: Note["undo"], more: Partial<Note> = {}) =>
       drawn("cursor", { state: "on" }, false, { blocked: null, undo, ...more });
     const DONE = "CPersona+に付属するCPersonaに切り替え済みです。";
+    // What it was switched from may be older than what has used the store since.
     expect(on("ready")).toBe(
-      `${DONE} | 接続済み | 元に戻す#b-un-cursor | 解除#b-dc-cursor`,
+      `${DONE}元に戻すと、CPersonaのバージョンによっては記録先を正しく読み取れない場合があります。 | 接続済み | 元に戻す#b-un-cursor | 解除#b-dc-cursor`,
     );
     expect(on("changed")).toBe(
       `${DONE}切り替え後に設定ファイルが変更されたため、元の設定には戻せません。 | 接続済み | 解除#b-dc-cursor`,
@@ -231,6 +234,38 @@ describe("an entry of another install", () => {
       "このOSでは接続機能に未対応です。 | 接続済み | 解除#b-dc-cursor-",
     );
     expect(on(null)).toMatch(/^MCPの設定を1行追加済みです。/);
+  });
+
+  it("is still offered, or said to be there, beside the MCP line", () => {
+    const beside = (more: Partial<Note>) =>
+      drawn("cursor", { state: "on" }, false, {
+        blocked: null,
+        other: true,
+        switchBlocked: null,
+        ...more,
+      });
+    const LINE = "MCPの設定を1行追加済みです。";
+    const REST = "CPersona+以外で導入されたCPersonaの設定も残っています。";
+    expect(beside({})).toBe(
+      `${LINE}${REST} | 接続済み | 切り替え#b-sw-cursor* | 解除#b-dc-cursor`,
+    );
+    expect(beside({ undo: "ready" })).toMatch(
+      /切り替え済みです。.+も残っています。 \| 接続済み \| 切り替え#b-sw-cursor\* \| 元に戻す#b-un-cursor \| 解除#b-dc-cursor$/,
+    );
+    // Why it cannot be, with nothing to press for it.
+    expect(beside({ switchBlocked: "folder_only" })).toBe(
+      `${LINE}${REST}特定のフォルダーでのみ有効な設定のため、切り替えの対象外です。 | 接続済み | 解除#b-dc-cursor`,
+    );
+    expect(beside({ blocked: "unsupported" })).not.toContain("b-sw-cursor");
+    // Nothing of another install is there.
+    expect(beside({ other: false })).toBe(
+      `${LINE} | 接続済み | 解除#b-dc-cursor`,
+    );
+    expect(beside({ plan: "asking" })).toMatch(/ \| 確認中$/);
+    expect(beside({ plan: PLAN })).toMatch(/ \| 接続済み$/);
+    expect(beside({ failed: "unversioned" })).toMatch(
+      /^!.+バージョンを確認できない.+ \| 切り替え#b-sw-cursor\* \| 解除#b-dc-cursor$/,
+    );
   });
 
   it("while it is switched or put back, shows the text of the state it leaves", () => {
@@ -242,6 +277,19 @@ describe("an entry of another install", () => {
     );
     expect(connected({ state: "busy", dir: "switch" })).toBe(false);
     expect(connected({ state: "busy", dir: "undo" })).toBe(true);
+    // One beside the MCP line: the row stays connected.
+    const beside: Conn = { state: "busy", dir: "switch", on: true };
+    expect(connected(beside)).toBe(true);
+    expect(drawn("cursor", beside)).toBe(
+      "MCPの設定を1行追加済みです。 | 処理中",
+    );
+    for (const dir of ["switch", "off"] as const)
+      expect(
+        drawn("cursor", { state: "busy", dir, on: true }, false, {
+          blocked: null,
+          undo: "ready",
+        }),
+      ).toBe("CPersona+に付属するCPersonaに切り替え済みです。 | 処理中");
   });
 });
 
@@ -252,6 +300,7 @@ const PLAN: Plan = {
   to: "2.7.0b1",
   store: "/Users/someone/memory.db",
   keeps: ["EMBEDDING_API_KEY", "timeout"],
+  others: [],
 };
 
 describe("planLines", () => {
@@ -270,6 +319,17 @@ describe("planLines", () => {
     expect(lines({ starts: "checkout" })[1]).toBe(
       "現在: ソースコードから起動するCPersona 2.6.7",
     );
+  });
+});
+
+describe("othersText", () => {
+  it("names the AI apps that stay on another install, and says to switch them", () => {
+    expect(othersText(PLAN)).toBe(null);
+    const said = othersText({ ...PLAN, others: ["grok", "code"] });
+    expect(said).toMatch(
+      /^同じ記録先を使用する他の設定（Claude Code、Grok Build）は/,
+    );
+    expect(said).toMatch(/これらの設定も切り替えることを推奨します。$/);
   });
 });
 

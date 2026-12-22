@@ -26,6 +26,10 @@
   width: auto;
   justify-content: flex-start;
 }
+/* Three buttons are wider than their column. */
+[data-k^="cr-"] .acts {
+  flex-wrap: wrap;
+}
 .foot2 {
   display: flex;
   align-items: center;

@@ -22,6 +22,8 @@ export type Known =
 
 interface Change {
   dir: Way;
+  /** The row was connected when it began. */
+  on: boolean;
   /** Why it did not happen; null when it did. Not there while it runs. */
   end?: Reason | null;
 }
@@ -50,7 +52,7 @@ export function connectionBoard(
     const list = found;
     const conns = connsOf(list).map((c, i): Conn => {
       const running = changes.get(APPS[i].id);
-      return running ? { state: "busy", dir: running.dir } : c;
+      return running ? { state: "busy", dir: running.dir, on: running.on } : c;
     });
     const notes = APPS.map(({ id }): Note => {
       const row = list.find((f) => f.id === id);
@@ -58,6 +60,7 @@ export function connectionBoard(
         blocked: row?.blocked ?? null,
         failed: failed.get(id),
         through: row?.through,
+        other: row?.other,
         switchBlocked: row?.switch_blocked,
         undo: row?.undo,
         plan: plans.has(id) ? (plans.get(id)?.plan ?? "asking") : undefined,
@@ -124,7 +127,8 @@ export function connectionBoard(
     set: (id: AppId, dir: Way) => {
       const agreed = plans.get(id)?.plan ?? undefined;
       if (changes.has(id) || (dir === "switch" && !agreed)) return;
-      const running: Change = { dir };
+      const on = !!found?.find((f) => f.id === id)?.ours;
+      const running: Change = { dir, on };
       changes.set(id, running);
       plans.delete(id);
       failed.delete(id);

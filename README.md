@@ -95,7 +95,11 @@ An AI app can already start a CPersona from `uvx`, `pipx`, `pip` or a source che
 row then offers to have that entry start the app's own CPersona. It first shows what will
 change: the entry's name, the CPersona version before and after, the store, and the names of
 the settings the entry keeps. Nothing is written until you agree, and restarting the AI app
-makes it take effect.
+makes it take effect. An AI app with several such entries is offered one after the other.
+
+Only that AI app is switched. Others that use the same store go on starting the CPersona they
+have, and the app names them before you agree: switch them too, because two versions of
+CPersona may not read the store in the same way.
 
 A switch replaces the command and the arguments of that one entry. Its name, its store, its
 settings and every other byte of the file stay as they are. The other CPersona stays
@@ -107,21 +111,26 @@ entry.
 
 A switch is not offered, and the row says why, when
 
-- the entry reaches a server over a network, or only a folder's own settings hold it;
+- the entry reaches a server over a network, is turned off (`enabled = false` or
+  `"disabled": true`), or is held only by a folder's own settings;
 - the entry does not tell the store, all of its settings or how CPersona is started: one
   that goes through `ssh`, `docker` or a script, names a path relative to a folder, or takes
   settings from another file;
+- another entry that names the same store does not tell its settings, or a settings file that
+  names a store cannot be read: the clients of the store cannot be compared then;
 - another client of the store gives CPersona other settings than the entry does, by the same
   signs as for connecting, as CPersona would refuse one of the two;
-- a CPersona newer than the app's opens the store, as it may have changed the store in a way
-  the older one does not read. When the entry does not name its version, the app asks that
-  install's own Python once you press the button. `uvx` is asked without the network. When
-  there is no answer, nothing is switched.
+- a CPersona newer than the app's is known to open the store, as it may have changed the
+  store in a way the older one does not read. When the entry does not name its version, the
+  app asks that install's own Python once you press the button. `uvx` is asked without the
+  network. When there is no answer, nothing is switched.
 
 Undoing a switch puts back the copy of the whole file, so it is offered only while nothing in
 the file has changed since. Claude Code keeps more than settings in its file and changes it
 often, so there the switch can usually not be undone this way; the copy stays for you to look
-into. Disconnecting removes a switched entry like one the app added, with its settings.
+into. **Undoing brings back the CPersona you had, and an older one may misread a store that a
+newer one has used.** Disconnecting removes a switched entry like one the app added, with its
+settings.
 
 ## In the menu bar
 

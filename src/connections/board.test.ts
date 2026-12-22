@@ -219,6 +219,7 @@ describe("connectionBoard", () => {
     to: "2.7.0b1",
     store: "/s.db",
     keeps: [],
+    others: [],
   };
   const refusal = (reason: string) => Object.assign(new Error(), { reason });
 
@@ -236,6 +237,32 @@ describe("connectionBoard", () => {
     expect(notes.map((n) => n.undo)).toEqual(["ready", ...Array(5).fill(null)]);
     expect(notes[1].switchBlocked).toBe(null);
     expect(notes[2].switchBlocked).toBe("remote");
+    expect(notes.map((n) => n.other)).toEqual(Array(6).fill(false));
+    found[0].other = true;
+    b.read();
+    await b.answer(1, found);
+    const now = b.known();
+    expect(now.state === "ready" && now.notes[0].other).toBe(true);
+  });
+
+  it("keeps a row connected while one more entry of it is switched", async () => {
+    const b = await ready("code");
+    const busy = (i: number) => {
+      const known = b.known();
+      return known.state === "ready" && known.conns[i];
+    };
+    for (const [ask, id] of (["code", "cursor"] as const).entries()) {
+      b.ask(id);
+      await b.told(ask, PLAN);
+      b.set(id, "switch");
+    }
+    expect(busy(0)).toEqual({ state: "busy", dir: "switch", on: true });
+    expect(busy(3)).toEqual({ state: "busy", dir: "switch", on: false });
+    // Whatever a read finds before the change ended.
+    b.read();
+    await b.answer(1, rows("cursor"));
+    expect(busy(0)).toEqual({ state: "busy", dir: "switch", on: true });
+    expect(busy(3)).toEqual({ state: "busy", dir: "switch", on: false });
   });
 
   it("switches a row only as the plan it showed says", async () => {

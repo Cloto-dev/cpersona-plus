@@ -37,6 +37,14 @@ function buttons(node: ReactNode): Button[] {
   return buttons(node.props.children);
 }
 
+/** What a part of the screen says. */
+function words(node: ReactNode): string {
+  if (Array.isArray(node)) return node.map(words).join("");
+  if (isValidElement<{ children?: ReactNode }>(node))
+    return words(node.props.children);
+  return typeof node === "string" ? node : "";
+}
+
 /** The screen's buttons in these states, and what pressing them asked for. */
 function screen(conns: Conn[], notes: Note[] = APPS.map(() => FREE)) {
   const asked: [AppId, Way | "ask" | "cancel"][] = [];
@@ -48,13 +56,19 @@ function screen(conns: Conn[], notes: Note[] = APPS.map(() => FREE)) {
     ask: (id) => asked.push([id, "ask"]),
     cancel: (id) => asked.push([id, "cancel"]),
   };
-  const all = buttons(Connections({ found, filter: "all" }));
+  const drawn = Connections({ found, filter: "all" });
+  const all = buttons(drawn);
   const button = (id: string) => {
     const b = all.find((b) => b.props.id === id);
     if (!b) throw new Error(`no button ${id}`);
     return b.props;
   };
-  return { asked, button, ids: all.map((b) => b.props.id) };
+  return {
+    asked,
+    button,
+    ids: all.map((b) => b.props.id),
+    says: words(drawn),
+  };
 }
 
 const FREE: Note = { blocked: null };
@@ -103,6 +117,7 @@ describe("Connections", () => {
       to: "2.7.0b1",
       store: "/s.db",
       keeps: [],
+      others: [],
     };
     const noted = (more: Partial<Note>) =>
       APPS.map(
@@ -128,6 +143,20 @@ describe("Connections", () => {
       ["cursor", "cancel"],
       ["cursor", "switch"],
     ]);
+    // Who stays on another install is said before that, where there is one.
+    const OTHERS = "同じ記録先を使用する他の設定（";
+    expect(shown.says).not.toContain(OTHERS);
+    const others: AppId[] = ["codex"];
+    expect(
+      screen(conns(), noted({ plan: { ...plan, others } })).says,
+    ).toContain(`${OTHERS}Codex）`);
+    // So it is beside the MCP line.
+    const beside = screen(
+      conns("cursor"),
+      noted({ blocked: null, other: true, plan }),
+    );
+    beside.button("b-swok-cursor").onClick?.();
+    expect(beside.asked).toEqual([["cursor", "switch"]]);
     // While it is made, there is nothing left to agree to.
     const busy = conns();
     busy[3] = { state: "busy", dir: "switch" };

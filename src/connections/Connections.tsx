@@ -7,6 +7,7 @@ import {
   counts,
   type Filter,
   listed,
+  othersText,
   planLines,
   removable,
   rowView,
@@ -60,6 +61,9 @@ export function Connections({
         {rows.length ? (
           rows.map(({ app, c, note }) => {
             const v = rowView(app, c, help, note);
+            const plan =
+              c.state !== "busy" && note.plan !== "asking" ? note.plan : null;
+            const others = plan && othersText(plan);
             const press = (does: Action["does"]) => {
               if (does === "help") setHelp((h) => !h);
               else if (does === "plan") found.ask(app.id);
@@ -106,7 +110,7 @@ export function Connections({
                   </div>
                 </div>
               ),
-              c.state === "off" && note.plan && note.plan !== "asking" && (
+              plan && (
                 <div
                   className="help arrive"
                   data-k={`cr-sw-${app.id}`}
@@ -114,7 +118,7 @@ export function Connections({
                   ref={intoView}
                 >
                   <div className="kv3">
-                    {planLines(note.plan).map(({ label, value, id }) => (
+                    {planLines(plan).map(({ label, value, id }) => (
                       <Fragment key={label}>
                         <span className="k2">{label}</span>
                         <span className={id ? "mono2" : undefined}>
@@ -127,6 +131,7 @@ export function Connections({
                     設定ファイルのバックアップを作成し、この設定の起動方法のみを書き換えます。記録先は変更されません。設定済みのCPersonaと保存済みの記憶は削除されません。
                     {app.name}を再起動すると、切り替えが有効になります。
                   </p>
+                  {others && <p>{others}</p>}
                   <div className="acts">
                     <button
                       type="button"
