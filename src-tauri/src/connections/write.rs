@@ -174,10 +174,11 @@ impl Connector<'_> {
             Some(Reason::Unreadable)
         } else if status.other || self.lenders(app, all).any(|lender| lender.other) {
             Some(Reason::OtherInstall)
-        } else if !self.set_up {
-            Some(Reason::NotSetUp)
         } else if self.store_is_configured(all) {
             Some(Reason::StoreSettings)
+        } else if !self.set_up {
+            // Last: the setup offers every app that only the setup itself is in the way of.
+            Some(Reason::NotSetUp)
         } else {
             None
         }

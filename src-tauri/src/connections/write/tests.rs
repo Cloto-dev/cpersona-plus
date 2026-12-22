@@ -595,6 +595,26 @@ fn connecting_waits_for_the_setup_but_disconnecting_does_not() {
     }
 }
 
+/// The setup offers an app that only the setup itself is in the way of, so what will
+/// still be in the way after it has to be told before it.
+#[test]
+fn what_blocks_connecting_after_the_setup_is_told_before_it() {
+    for set_up in [false, true] {
+        let mut d = Desk::new(&format!("setup-hides-{set_up}"));
+        d.set_up = set_up;
+        let env = serde_json::json!({DB_PATH: d.store, "EMBEDDING_MODE": "http"});
+        d.settings("code", serde_json::json!({"memory": uvx(env)}));
+        for id in ALL.into_iter().filter(|id| !["code", "grok"].contains(id)) {
+            refused(&d, id, Reason::StoreSettings);
+        }
+        // Another store's settings are in nobody's way.
+        let env = serde_json::json!({DB_PATH: "/another.db", "EMBEDDING_MODE": "http"});
+        d.settings("code", serde_json::json!({"memory": uvx(env)}));
+        let blocked = d.row("codex").blocked;
+        assert_eq!(blocked, (!set_up).then_some(Reason::NotSetUp));
+    }
+}
+
 #[test]
 fn an_app_that_is_not_here_or_whose_places_were_not_confirmed_is_left_alone() {
     let d = Desk::new("missing");
