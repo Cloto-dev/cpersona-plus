@@ -4,5 +4,5 @@ import { defineConfig } from "vitest/config";
 process.env.TZ = "Asia/Tokyo";
 
 export default defineConfig({
-  test: { include: ["src/**/*.test.ts"] },
+  test: { include: ["src/**/*.test.ts", "scripts/**/*.test.mjs"] },
 });
