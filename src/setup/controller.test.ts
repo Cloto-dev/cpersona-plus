@@ -1,0 +1,665 @@
+import { describe, expect, it } from "vitest";
+import type {
+  AppRow,
+  Commands,
+  ModelAnswer,
+  ModelProgress,
+  RuntimeAnswer,
+  RuntimeProgress,
+} from "./commands";
+import { controller } from "./controller";
+import { due, finished, type Kept, kept, type Plan } from "./machine";
+
+const PLAN: Plan = { apps: ["code"], agreed: true };
+/** What is remembered of a run that was at work. */
+const working = (plan: Plan): Kept => ({ plan, stop: null, left: false });
+const versions = { cpersona: "2.7.0b1", python: "3.13.18" };
+const runtime = (
+  state: "ready" | "not_set_up" | "damaged",
+  running: RuntimeProgress | null = null,
+): RuntimeAnswer => ({ state: { state }, running, ...versions });
+const otherVersion = (installed: string, newer: boolean): RuntimeAnswer => ({
+  ...runtime("ready"),
+  state: { state: "other_version", installed, newer },
+});
+const row = (id: AppRow["id"], more: Partial<AppRow> = {}): AppRow => ({
+  id,
+  present: true,
+  ours: false,
+  other: false,
+  unreadable: false,
+  ...more,
+});
+const missing = (command: string) => () =>
+  Promise.reject(`Command ${command} not found`);
+
+/** A computer the setup runs on: what is there changes as the commands do their work,
+ *  and `calls` notes the ones that change something. */
+function computer(over: Partial<Commands> = {}) {
+  const calls: string[] = [];
+  const there = {
+    runtime: runtime("not_set_up"),
+    model: {
+      state: "absent",
+      dir: "/m",
+      offer: { host: "h", total: 1 },
+    } as ModelAnswer,
+    apps: [row("code"), row("codex")],
+  };
+  let onRuntime: (p: RuntimeProgress) => void = () => {};
+  let onModel: (p: ModelProgress) => void = () => {};
+  const commands: Commands = {
+    runtimeState: async () => there.runtime,
+    runtimeInstall: async () => {
+      calls.push("runtime");
+      there.runtime = runtime("ready");
+    },
+    modelStatus: async () =>
+      there.runtime.state.state === "ready"
+        ? there.model
+        : { state: "not_set_up" },
+    modelInstall: async () => {
+      calls.push("model");
+      there.model = { state: "ready", dir: "/m" };
+    },
+    apps: async () => there.apps,
+    connect: async (id) => {
+      calls.push(`connect ${id}`);
+      const now = row(id, { ours: true });
+      there.apps = there.apps.map((a) => (a.id === id ? now : a));
+      return now;
+    },
+    store: async () => ({
+      home: "/h",
+      path: "/h/s.db",
+      exists: false,
+      last_used: null,
+      embeds: true,
+    }),
+    startService: async () => {
+      calls.push("service");
+      return "running";
+    },
+    stores: async () => ({ home: "/h", stores: [] }),
+    onRuntime: (tell) => {
+      onRuntime = tell;
+    },
+    onModel: (tell) => {
+      onModel = tell;
+    },
+    ...over,
+  };
+  let kept: Kept | null = null;
+  const keep = {
+    read: () => kept,
+    write: (k: Kept | null) => {
+      kept = k;
+    },
+  };
+  return {
+    calls,
+    there,
+    commands,
+    keep,
+    /** Starts the app's page: with a run for `plan` cut off at its start, else with
+     *  what was remembered last. */
+    start: (plan?: Plan) => {
+      if (plan) kept = working(plan);
+      return controller(commands, keep, async () => {});
+    },
+    remembered: () => kept,
+    say: {
+      runtime: (p: RuntimeProgress) => onRuntime(p),
+      model: (p: ModelProgress) => onModel(p),
+    },
+  };
+}
+
+/** Lets everything that can happen happen. */
+const settle = async () => {
+  for (let i = 0; i < 60; i++) await Promise.resolve();
+};
+const ALL = ["runtime", "model", "connect code", "service"];
+const said = (s: ReturnType<typeof controller>) =>
+  Object.fromEntries(
+    Object.entries(s.get().run?.rows ?? {}).map(([id, r]) => [id, r.at]),
+  );
+
+describe("the whole run", () => {
+  it("installs, and asks before the model is fetched where it could not before", async () => {
+    const pc = computer();
+    const setup = pc.start();
+    setup.shown();
+    await settle();
+    expect(setup.get()).toMatchObject({ open: true, step: 1, versions });
+    setup.send({ type: "next", agreed: false });
+    setup.send({ type: "next", agreed: false });
+    await settle();
+    setup.send({ type: "pick", app: "codex", on: false });
+    expect(pc.calls).toEqual([]);
+    setup.send({ type: "next", agreed: false });
+    await settle();
+    // CPersona is there now to say what the model is, and nothing goes on unasked.
+    expect(pc.calls).toEqual(["runtime"]);
+    expect(setup.get().run?.offer?.offer).toEqual({ host: "h", total: 1 });
+    expect(pc.remembered()).toEqual(working({ ...PLAN, agreed: false }));
+    setup.send({ type: "agree" });
+    expect(pc.remembered()).toEqual(working(PLAN));
+    await settle();
+    expect(pc.calls).toEqual(ALL);
+    const run = setup.get().run;
+    expect(run && finished(run)).toBe(true);
+    expect(pc.remembered()).toBe(null);
+  });
+
+  it("goes on from where it was after a restart, without a window", async () => {
+    const pc = computer();
+    pc.there.runtime = runtime("ready");
+    pc.there.apps = [row("code", { ours: true }), row("codex")];
+    const setup = pc.start({ apps: ["code", "codex"], agreed: true });
+    await settle();
+    // What is there is left alone.
+    expect(pc.calls).toEqual(["model", "connect codex", "service"]);
+    const run = setup.get().run;
+    expect(run && finished(run)).toBe(true);
+  });
+
+  it("does a job once, however often the window opens in the middle of it", async () => {
+    let end = () => {};
+    const pc = computer({
+      modelInstall: () => {
+        pc.calls.push("model");
+        return new Promise((r) => {
+          end = () => {
+            pc.there.model = { state: "ready" };
+            r(null);
+          };
+        });
+      },
+    });
+    const setup = pc.start(PLAN);
+    await settle();
+    pc.say.model({ received: 6e6, total: 9e6, stage: "download" });
+    setup.send({ type: "leave" });
+    setup.shown();
+    setup.shown();
+    await settle();
+    expect(pc.calls).toEqual(["runtime", "model"]);
+    expect(setup.get().open).toBe(true);
+    expect(setup.get().run?.rows.model).toMatchObject({
+      amount: { done: 6e6, total: 9e6 },
+    });
+    end();
+    await settle();
+    expect(pc.calls).toEqual(ALL);
+  });
+});
+
+describe("a run that had stopped", () => {
+  it("does nothing by itself when the app starts again, and goes on from there", async () => {
+    const pc = computer();
+    const { startService } = pc.commands;
+    pc.commands.startService = () => Promise.reject("it said why");
+    pc.start(PLAN);
+    await settle();
+    expect(pc.calls).toEqual(["runtime", "model", "connect code"]);
+    // The user removes the connection, and the app is started again.
+    pc.there.apps = [row("code"), row("codex")];
+    pc.commands.startService = startService;
+    pc.calls.length = 0;
+    const setup = pc.start();
+    setup.shown();
+    await settle();
+    expect(pc.calls).toEqual([]);
+    expect(setup.get()).toMatchObject({
+      open: true,
+      versions,
+      run: { rows: { service: { at: "failed" } } },
+    });
+    setup.send({ type: "retry" });
+    await settle();
+    expect(pc.calls).toEqual(["service"]);
+    expect(pc.remembered()).toBe(null);
+  });
+
+  it("makes no connection again that was removed since, also without a restart", async () => {
+    const pc = computer();
+    const { connect } = pc.commands;
+    pc.commands.connect = (id) =>
+      id === "codex" ? Promise.reject({ reason: "no_command" }) : connect(id);
+    const setup = pc.start({ apps: ["code", "codex"], agreed: true });
+    await settle();
+    expect(pc.remembered()).toMatchObject({
+      plan: { apps: ["codex"] },
+      stop: { row: "apps", problem: { reason: "no_command", app: "codex" } },
+    });
+    pc.there.apps = [row("code"), row("codex")];
+    pc.commands.connect = connect;
+    setup.send({ type: "retry" });
+    await settle();
+    expect(pc.calls).toEqual([
+      "runtime",
+      "model",
+      "connect code",
+      "connect codex",
+      "service",
+    ]);
+  });
+});
+
+describe("a CPersona of another version", () => {
+  const run = async (installed: RuntimeAnswer) => {
+    const pc = computer();
+    pc.there.runtime = installed;
+    pc.commands.modelStatus = async () => ({ state: "ready" });
+    const setup = pc.start(PLAN);
+    await settle();
+    return { calls: pc.calls, versions: setup.get().versions };
+  };
+
+  it("is replaced by a run when it is older", async () => {
+    const { calls, versions: named } = await run(otherVersion("2.6.0", false));
+    expect(calls).toEqual(["runtime", "connect code", "service"]);
+    expect(named?.cpersona).toBe(versions.cpersona);
+  });
+
+  it("is kept and named when it is newer", async () => {
+    const { calls, versions: named } = await run(otherVersion("2.8.0", true));
+    expect(calls).toEqual(["connect code", "service"]);
+    expect(named?.cpersona).toBe("2.8.0");
+  });
+});
+
+describe("work this app's process does already", () => {
+  it("is waited for, with how far it is, and not begun twice", async () => {
+    const pc = computer();
+    const far: RuntimeProgress = {
+      stage: "packages",
+      done: 3,
+      total: 9,
+      unit: "packages",
+    };
+    const looks = [
+      runtime("not_set_up", far),
+      runtime("not_set_up", { ...far, done: 8 }),
+    ];
+    const seen: unknown[] = [];
+    pc.commands.runtimeState = async () => looks.shift() ?? runtime("ready");
+    const models: ModelAnswer[] = [
+      {
+        state: "absent",
+        running: { received: 5, total: 9, stage: "download" },
+      },
+      { state: "ready" },
+    ];
+    pc.commands.modelStatus = async () => models.shift() ?? { state: "ready" };
+    const setup = pc.start(PLAN);
+    setup.on(() => {
+      const rows = setup.get().run?.rows;
+      for (const r of [rows?.cpersona, rows?.model])
+        if (r?.at === "run" && r.amount) seen.push(r.amount.done);
+    });
+    await settle();
+    expect(new Set(seen)).toEqual(new Set([3, 8, 5]));
+    expect(pc.calls).toEqual(["connect code", "service"]);
+  });
+
+  it("is waited for too when it began between the look and the call", async () => {
+    const looks = [
+      runtime("not_set_up"),
+      runtime("not_set_up", {
+        stage: "python",
+        done: null,
+        total: null,
+        unit: null,
+      }),
+    ];
+    const pc = computer({
+      runtimeInstall: () =>
+        Promise.reject({ stage: "python", reason: "busy", detail: "" }),
+    });
+    pc.commands.runtimeState = async () => looks.shift() ?? runtime("ready");
+    pc.commands.modelStatus = async () => ({ state: "ready" });
+    const setup = pc.start(PLAN);
+    await settle();
+    expect(said(setup)).toMatchObject({ python: "done", service: "done" });
+  });
+
+  it("is a failure when another copy of the app does it", async () => {
+    const pc = computer({
+      runtimeInstall: () =>
+        Promise.reject({ stage: "python", reason: "busy", detail: "" }),
+    });
+    const setup = pc.start(PLAN);
+    await settle();
+    expect(setup.get().run?.rows.python).toMatchObject({
+      at: "failed",
+      problem: { reason: "busy" },
+    });
+  });
+});
+
+describe("a job that fails", () => {
+  /** Fails the first time it is called, and then does as `then` does. */
+  const once = <A extends unknown[], T>(
+    error: unknown,
+    then: (...args: A) => Promise<T>,
+  ) => {
+    let first = true;
+    return (...args: A) => {
+      if (!first) return then(...args);
+      first = false;
+      return Promise.reject(error);
+    };
+  };
+
+  it.each([
+    ["python", "python"],
+    ["packages", "cpersona"],
+    ["launcher", "cpersona"],
+  ])("in the %s stage says so at %s, and the rest waits", async (stage, id) => {
+    const pc = computer();
+    pc.commands.runtimeInstall = once(
+      { stage, reason: "network", detail: "why" },
+      pc.commands.runtimeInstall,
+    );
+    const setup = pc.start(PLAN);
+    await settle();
+    expect(setup.get().run?.rows[id as "python"]).toEqual({
+      at: "failed",
+      problem: { reason: "network", detail: "why" },
+    });
+    expect(pc.calls).toEqual([]);
+    expect(pc.remembered()?.stop).toMatchObject({ row: id });
+    setup.send({ type: "retry" });
+    await settle();
+    expect(pc.calls).toEqual(ALL);
+  });
+
+  it("in the download begins it again and nothing before it", async () => {
+    const pc = computer();
+    pc.commands.modelInstall = once(
+      { reason: "network", detail: "why" },
+      pc.commands.modelInstall,
+    );
+    const setup = pc.start(PLAN);
+    await settle();
+    expect(said(setup)).toMatchObject({ model: "failed", check: "wait" });
+    expect(pc.calls).toEqual(["runtime"]);
+    setup.send({ type: "retry" });
+    await settle();
+    expect(pc.calls).toEqual(ALL);
+  });
+
+  it("in the check fetches the files again although their sizes look right", async () => {
+    const pc = computer();
+    let whole = false;
+    pc.commands.modelInstall = async () => {
+      pc.calls.push("model");
+      whole = pc.calls.filter((c) => c === "model").length > 1;
+    };
+    pc.commands.modelStatus = async (verify) =>
+      verify && !whole
+        ? { state: "damaged" }
+        : { state: pc.calls.includes("model") ? "ready" : "absent" };
+    const setup = pc.start(PLAN);
+    await settle();
+    expect(setup.get().run?.rows.check).toMatchObject({
+      at: "failed",
+      problem: { reason: "hash_mismatch" },
+    });
+    expect(pc.calls).toEqual(["runtime", "model"]);
+    setup.send({ type: "retry" });
+    await settle();
+    expect(pc.calls).toEqual([
+      "runtime",
+      "model",
+      "model",
+      "connect code",
+      "service",
+    ]);
+  });
+
+  it("in a check that could not be made makes the check again, and fetches nothing", async () => {
+    const pc = computer();
+    const { modelStatus } = pc.commands;
+    pc.there.runtime = runtime("ready");
+    pc.there.model = { state: "ready", dir: "/m" };
+    let could = false;
+    pc.commands.modelStatus = (verify) =>
+      verify && !could
+        ? Promise.reject({ reason: "other", detail: "it did not start" })
+        : modelStatus(verify);
+    // The model was there already, so no agreement to fetch it was asked for.
+    const setup = pc.start({ ...PLAN, agreed: false });
+    await settle();
+    expect(setup.get().run?.rows.check).toMatchObject({ at: "failed" });
+    could = true;
+    setup.send({ type: "retry" });
+    await settle();
+    expect(setup.get().run?.offer).toBe(null);
+    expect(pc.calls).toEqual(["connect code", "service"]);
+  });
+
+  it("in a check that finds a file missing goes back to the download", async () => {
+    const pc = computer();
+    let missing = true;
+    pc.commands.modelStatus = async (verify) =>
+      verify && missing ? { state: "incomplete" } : pc.there.model;
+    const setup = pc.start(PLAN);
+    await settle();
+    expect(setup.get().run?.rows.check).toEqual({
+      at: "failed",
+      problem: { reason: "incomplete", detail: "incomplete" },
+    });
+    missing = false;
+    setup.send({ type: "retry" });
+    await settle();
+    expect(pc.calls.filter((c) => c === "model").length).toBe(2);
+  });
+
+  it("at one AI app names it, and leaves those connected alone", async () => {
+    const pc = computer();
+    const connect = pc.commands.connect;
+    let changed = false;
+    pc.commands.connect = async (id) => {
+      if (id === "codex" && !changed) {
+        changed = true;
+        // The command came back, but the settings do not hold the entry.
+        return row(id);
+      }
+      return connect(id);
+    };
+    const setup = pc.start({ apps: ["code", "codex"], agreed: true });
+    await settle();
+    expect(setup.get().run?.rows.apps).toMatchObject({
+      at: "failed",
+      problem: { reason: "failed", app: "codex" },
+    });
+    expect(pc.calls).not.toContain("service");
+    setup.send({ type: "retry" });
+    await settle();
+    expect(pc.calls).toEqual([
+      "runtime",
+      "model",
+      "connect code",
+      "connect codex",
+      "service",
+    ]);
+  });
+
+  it("at the service starts only it again", async () => {
+    const pc = computer();
+    pc.commands.startService = once("it said why", pc.commands.startService);
+    const setup = pc.start(PLAN);
+    await settle();
+    expect(setup.get().run?.rows.service).toEqual({
+      at: "failed",
+      problem: { reason: "other", detail: "it said why" },
+    });
+    setup.send({ type: "retry" });
+    await settle();
+    expect(pc.calls).toEqual(ALL);
+  });
+});
+
+describe("what this build or the installed CPersona cannot do", () => {
+  it("is marked so, and the rest is done", async () => {
+    const pc = computer({
+      modelStatus: missing("embedding_status"),
+      connect: missing("connect_app"),
+      startService: async () => "starts_on_use",
+    });
+    const setup = pc.start(PLAN);
+    await settle();
+    expect(said(setup)).toEqual({
+      python: "done",
+      cpersona: "done",
+      model: "absent",
+      check: "absent",
+      apps: "absent",
+      service: "absent",
+    });
+    expect(pc.calls).toEqual(["runtime"]);
+    expect(pc.remembered()).toBe(null);
+  });
+
+  it("tells a service no AI app would start from one that starts at its next use", async () => {
+    for (const why of ["starts_on_use", "no_app"] as const) {
+      const setup = computer({ startService: async () => why }).start(PLAN);
+      await settle();
+      expect(setup.get().run?.rows.service).toEqual({ at: "absent", why });
+    }
+  });
+
+  it("fetches no model for a store whose records get no vectors", async () => {
+    const pc = computer();
+    const { store } = pc.commands;
+    pc.commands.store = async () => ({ ...(await store()), embeds: false });
+    const setup = pc.start(PLAN);
+    await settle();
+    expect(said(setup)).toMatchObject({ model: "absent", check: "absent" });
+    expect(pc.calls).toEqual(["runtime", "connect code", "service"]);
+  });
+
+  it("covers a CPersona without the command for the model", async () => {
+    const pc = computer({
+      modelStatus: async () => ({ state: "unavailable" }),
+    });
+    const setup = pc.start(PLAN);
+    await settle();
+    expect(said(setup)).toMatchObject({ model: "absent", check: "absent" });
+    expect(pc.calls).toEqual(["runtime", "connect code", "service"]);
+  });
+
+  it("is told at the model's step when the build has no such command", async () => {
+    const pc = computer({ modelStatus: missing("embedding_status") });
+    const setup = pc.start();
+    setup.shown();
+    await settle();
+    setup.send({ type: "next", agreed: false });
+    await settle();
+    expect(setup.get().model).toBe("missing");
+  });
+});
+
+describe("the store", () => {
+  it("is asked for again each time its step shows", async () => {
+    const pc = computer();
+    const { store } = pc.commands;
+    pc.commands.store = () => Promise.reject("no");
+    const setup = pc.start();
+    setup.shown();
+    await settle();
+    expect(setup.get().store).toBe("failed");
+    pc.commands.store = store;
+    setup.send({ type: "next", agreed: false });
+    setup.send({ type: "back" });
+    await settle();
+    expect(setup.get().store).toMatchObject({ path: "/h/s.db" });
+    pc.commands.store = async () => ({ ...(await store()), path: "/h/t.db" });
+    setup.send({ type: "leave" });
+    setup.send({ type: "enter" });
+    await settle();
+    expect(setup.get().store).toMatchObject({ path: "/h/t.db" });
+  });
+});
+
+describe("whether the setup is needed", () => {
+  const look = async (over: Partial<Commands>) => {
+    const setup = computer(over).start();
+    setup.shown();
+    await settle();
+    return setup.get();
+  };
+
+  it("leaves the app's screens when the look fails", async () => {
+    const s = await look({ runtimeState: () => Promise.reject("no") });
+    expect([s.open, s.needed]).toEqual([false, false]);
+  });
+
+  it("does not take someone away from memory that works another way", async () => {
+    const store = {
+      path: "/s.db",
+      version: null,
+      running: true,
+      started_at: 1,
+      last_used: null,
+    };
+    for (const over of [
+      { stores: async () => ({ home: "/h", stores: [store] }) },
+      // A remote server, or an install whose settings name no store.
+      { apps: async () => [row("codex"), row("cursor", { other: true })] },
+      { apps: async () => [row("code", { ours: true })] },
+      // What cannot be known is not taken for nothing.
+      { apps: async () => [row("code", { unreadable: true })] },
+      { apps: () => Promise.reject("no") },
+      { stores: () => Promise.reject("no") },
+    ] satisfies Partial<Commands>[]) {
+      const s = await look(over);
+      expect([s.open, s.needed], String(over.apps)).toEqual([false, true]);
+    }
+  });
+
+  it("does not come back at every opening of the window once it was left", async () => {
+    const pc = computer();
+    let setup = pc.start();
+    setup.shown();
+    await settle();
+    expect(setup.get().open).toBe(true);
+    setup.send({ type: "leave" });
+    for (const restart of [false, false, true, false]) {
+      if (restart) setup = pc.start();
+      setup.shown();
+      await settle();
+      expect(setup.get()).toMatchObject({ open: false, needed: true });
+    }
+    setup.send({ type: "enter" });
+    expect(setup.get().open).toBe(true);
+  });
+
+  it("asks a CPersona that works no more", async () => {
+    let asked = 0;
+    const setup = computer({
+      runtimeState: async () => {
+        asked++;
+        return otherVersion("2.6.0", false);
+      },
+    }).start();
+    for (let i = 0; i < 3; i++) {
+      setup.shown();
+      await settle();
+    }
+    expect(asked).toBe(1);
+    expect([setup.get().open, setup.get().needed]).toEqual([false, false]);
+  });
+
+  it("starts nothing by looking", async () => {
+    const pc = computer();
+    const setup = pc.start();
+    setup.shown();
+    await settle();
+    expect(pc.calls).toEqual([]);
+    expect([due(setup.get().run), kept(setup.get())]).toEqual([null, null]);
+  });
+});
