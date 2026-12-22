@@ -44,22 +44,25 @@ is the service's own stop request. Keeping a service stopped and starting it are
 `cpersona service hold` and `cpersona service start`, run with the CPersona the app set
 up; both are disabled while that version does not have the commands, and a service starts
 with the settings noted for its store, never the app's. An AI app that uses an older
-CPersona, one that does not know the hold, still starts a stopped service, and the screen
-then shows that it runs.
+CPersona, one that does not know the hold, still starts a stopped service, while the AI
+apps that use a newer one are still refused it. The screen then says so, and starting the
+service from it lifts the hold.
 
-The local embedding server, one for all of the user's stores, has a row of its own. The
-app can pause it, and the next client that needs embeddings starts it. It is not paused
-while a service reports that it is having vectors made.
+The local embedding server, one for all of the user's stores, has a row of its own once
+one has run. The app can pause it, but does not start it: the next client that needs
+embeddings is meant to, which CPersona 2.7.0b1 does not do yet. It is not paused while a
+service is having vectors made, or runs and does not say whether it is.
 
 ## In the menu bar
 
-The app stays in the menu bar (the tray on Windows and Linux) when its window is
-closed. Its icon is faint while no CPersona service runs. A click on it opens a menu with
-the service's state in words and lines to open the window and to quit, and, where the
-CPersona the app set up can do it, one that stops the service or starts it again. On
-Linux the menu opens with a right click, and a left click opens the window where the
-desktop hands the click to the app. Where a Linux desktop shows no tray icons, closing the window ends the
-app. Launching the app again opens the window of the one that runs.
+The app stays in the menu bar (the tray on Windows and Linux) when its window is closed.
+Its icon is faint while no CPersona service runs, and crossed out too while the store it
+stands for is kept stopped. A click on it opens a menu with the service's state in words
+and lines to open the window and to quit, and, where the CPersona the app set up can do
+it, one that stops the service or starts it again. On Linux the menu opens with a right
+click, and a left click opens the window where the desktop hands the click to the app.
+Where a Linux desktop shows no tray icons, closing the window ends the app. Launching the
+app again opens the window of the one that runs.
 
 Neither closing the window nor quitting the app stops CPersona's service: AI apps keep
 using memory without the app. The icon asks the service only whether it runs, which the
