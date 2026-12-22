@@ -1,0 +1,712 @@
+//! Running a setup: the lock, the stages, the start check, the switch of the
+//! launcher and the clean-up, and the state check. Programs are run through
+//! [`System`], so tests put a stand-in for uv and Python in its place.
+
+use std::collections::VecDeque;
+use std::fs::{self, File};
+use std::io::{self, BufRead, BufReader, Read};
+use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::mpsc::{self, RecvTimeoutError};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+
+use super::*;
+
+/// How a program ended.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Output {
+    pub success: bool,
+    pub stdout: Vec<u8>,
+    /// The last lines it wrote to its error output.
+    pub stderr: String,
+}
+
+/// What a setup asks of the computer.
+pub trait System {
+    /// Runs `call` to its end. `line` gets each line of its error output as it
+    /// comes, and `tick` is called about every quarter of a second meanwhile.
+    fn run(
+        &self,
+        call: &Call,
+        line: &mut dyn FnMut(&str),
+        tick: &mut dyn FnMut(),
+    ) -> io::Result<Output>;
+
+    /// Whether a running program was started from inside `dir`. When this cannot
+    /// be told, the answer is yes, so a release in use is never deleted.
+    fn in_use(&self, dir: &Path) -> bool;
+
+    /// Called before each step that changes a file. Tests stop the setup here, to
+    /// check that it can be run again after stopping at any point.
+    fn step(&self, _at: &str) {}
+}
+
+const TICK: Duration = Duration::from_millis(250);
+/// The lines of a program's error output kept for a failure's detail.
+const TAIL: usize = 12;
+
+/// The computer itself.
+pub struct Host;
+
+impl System for Host {
+    fn run(
+        &self,
+        call: &Call,
+        line: &mut dyn FnMut(&str),
+        tick: &mut dyn FnMut(),
+    ) -> io::Result<Output> {
+        let mut command = Command::new(&call.program);
+        command
+            .args(&call.args)
+            .env_clear()
+            .envs(call.env.iter().map(|(k, v)| (k, v)))
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped());
+        #[cfg(windows)]
+        {
+            use std::os::windows::process::CommandExt;
+            // No console window for a program started by a window app.
+            const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+            command.creation_flags(CREATE_NO_WINDOW);
+        }
+        let mut child = command.spawn()?;
+        let mut stdout = child.stdout.take().expect("stdout is piped");
+        let stderr = child.stderr.take().expect("stderr is piped");
+        let out = std::thread::spawn(move || {
+            let mut bytes = Vec::new();
+            let _ = stdout.read_to_end(&mut bytes);
+            bytes
+        });
+        let (send, lines) = mpsc::channel::<String>();
+        let err = std::thread::spawn(move || {
+            let mut reader = BufReader::new(stderr);
+            let mut buf = Vec::new();
+            while reader.read_until(b'\n', &mut buf).is_ok_and(|n| n > 0) {
+                let text = String::from_utf8_lossy(&buf).trim_end().to_string();
+                buf.clear();
+                if send.send(text).is_err() {
+                    break;
+                }
+            }
+        });
+        let started = Instant::now();
+        let mut ticked = Instant::now();
+        let mut tail = VecDeque::new();
+        let mut stopped = false;
+        loop {
+            match lines.recv_timeout(TICK) {
+                Ok(text) => {
+                    line(&text);
+                    tail.push_back(text);
+                    if tail.len() > TAIL {
+                        tail.pop_front();
+                    }
+                }
+                Err(RecvTimeoutError::Timeout) => {}
+                Err(RecvTimeoutError::Disconnected) => break,
+            }
+            if ticked.elapsed() >= TICK {
+                tick();
+                ticked = Instant::now();
+            }
+            if call.limit.is_some_and(|limit| started.elapsed() > limit) {
+                // Only a check has a limit, and this is the process it started.
+                let _ = child.kill();
+                stopped = true;
+                tail.push_back(format!(
+                    "stopped after {} seconds",
+                    started.elapsed().as_secs()
+                ));
+                break;
+            }
+        }
+        let status = child.wait()?;
+        // A program of its own that a stopped check left running could hold the
+        // pipes open; their readers are then left to end on their own.
+        let stdout = if stopped {
+            Vec::new()
+        } else {
+            let _ = err.join();
+            out.join().unwrap_or_default()
+        };
+        Ok(Output {
+            success: status.success(),
+            stdout,
+            stderr: Vec::from(tail).join("\n"),
+        })
+    }
+
+    fn in_use(&self, dir: &Path) -> bool {
+        #[cfg(unix)]
+        {
+            // Every running program's command line; CPersona's relay and service
+            // are started by the absolute path of the release's Python.
+            let listed = ["/bin/ps", "ps"].iter().find_map(|ps| {
+                Command::new(ps)
+                    .args(["-A", "-ww", "-o", "args="])
+                    .stdin(Stdio::null())
+                    .stderr(Stdio::null())
+                    .output()
+                    .ok()
+                    .filter(|o| o.status.success())
+            });
+            let Some(listed) = listed else {
+                return true;
+            };
+            let mut needle = dir.as_os_str().as_encoded_bytes().to_vec();
+            needle.push(b'/');
+            listed
+                .stdout
+                .split(|&b| b == b'\n')
+                .any(|line| line.windows(needle.len()).any(|w| w == needle))
+        }
+        #[cfg(not(unix))]
+        {
+            // Windows refuses to rename a folder while a program runs from it,
+            // and a release is renamed before it is deleted.
+            let _ = dir;
+            false
+        }
+    }
+}
+
+/// One setup, against one layout.
+pub struct Setup<'a> {
+    pub sys: &'a dyn System,
+    pub layout: &'a Layout,
+    pub wanted: &'a Wanted,
+    /// The bundled uv.
+    pub uv: &'a Path,
+    /// This app's environment.
+    pub env: &'a Env,
+}
+
+/// The release the launcher starts, as far as its contents tell.
+enum Active {
+    Missing,
+    /// It starts no release this app can tell is there. `named` is the one it
+    /// names: on its mark line, or on Windows in the path of the Python it holds.
+    /// That release's folder may be gone, or on Windows hold another launcher.
+    Unknown {
+        named: Option<Release>,
+    },
+    Release {
+        release: Release,
+        current: bool,
+    },
+}
+
+/// A home folder of its own for one check, removed when the check ends. It is
+/// made in the app's own folder, not in the system's temporary folder: on Linux
+/// that is `/tmp`, shared by every user, where another user could make a folder
+/// of the same name first and so choose what the check finds.
+struct CheckHome(PathBuf);
+
+impl CheckHome {
+    fn new(layout: &Layout) -> io::Result<CheckHome> {
+        static N: AtomicU64 = AtomicU64::new(0);
+        let checks = layout.checks();
+        let dir = checks.join(format!(
+            "{}-{}",
+            std::process::id(),
+            N.fetch_add(1, Ordering::Relaxed)
+        ));
+        fs::create_dir_all(&checks)?;
+        // Only this user writes here, so a folder of this name is one that an
+        // earlier process with the same number left when it was stopped.
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir(&dir)?;
+        Ok(CheckHome(dir))
+    }
+}
+
+impl Drop for CheckHome {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.0);
+    }
+}
+
+fn now() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0)
+}
+
+/// Writes `bytes` to `path` through a temporary file in the same folder, so the
+/// file is either the old one or the whole new one.
+fn write_whole(path: &Path, bytes: &[u8]) -> io::Result<()> {
+    let mut temp = path.as_os_str().to_os_string();
+    temp.push(".tmp");
+    let temp = PathBuf::from(temp);
+    fs::write(&temp, bytes)?;
+    fs::rename(&temp, path)
+}
+
+impl Setup<'_> {
+    fn active(&self) -> Active {
+        let launcher = self.layout.launcher();
+        let bytes = match fs::read(&launcher) {
+            Ok(bytes) => bytes,
+            Err(e) if e.kind() == io::ErrorKind::NotFound => return Active::Missing,
+            Err(_) => return Active::Unknown { named: None },
+        };
+        match self.layout.os {
+            Os::Unix => match marked_release(&bytes).map(|name| self.layout.release(name)) {
+                Some(release) if release.dir.is_dir() => {
+                    let current = release.launcher().is_ok_and(|b| b == bytes);
+                    Active::Release { release, current }
+                }
+                named => Active::Unknown { named },
+            },
+            // On Windows the launcher is a copy of a release's own launcher. When no
+            // release has that one, the path of the Python it holds still names it.
+            Os::Windows => {
+                let mut releases = self.layout.releases().into_iter();
+                match releases.find(|r| r.launcher().is_ok_and(|b| b == bytes)) {
+                    Some(release) => Active::Release {
+                        release,
+                        current: true,
+                    },
+                    None => Active::Unknown {
+                        named: embedded_release(&bytes).map(|name| self.layout.release(name)),
+                    },
+                }
+            }
+        }
+    }
+
+    /// The CPersona version the release's Python reports, after importing the
+    /// server; the error output when it cannot.
+    fn import(&self, release: &Release) -> Result<String, String> {
+        let home = CheckHome::new(self.layout).map_err(|e| format!("the check's home: {e}"))?;
+        let call = import_check(release, self.env, &home.0);
+        match self.sys.run(&call, &mut |_| {}, &mut || {}) {
+            Ok(out) if out.success => Ok(String::from_utf8_lossy(&out.stdout).trim().to_string()),
+            Ok(out) => Err(out.stderr),
+            Err(e) => Err(e.to_string()),
+        }
+    }
+
+    /// Whether `launcher` starts CPersona as an AI app would start it.
+    fn launches(&self, launcher: &Path) -> Result<(), String> {
+        let home = CheckHome::new(self.layout).map_err(|e| format!("the check's home: {e}"))?;
+        let call = launcher_check(launcher, self.env, &home.0);
+        match self.sys.run(&call, &mut |_| {}, &mut || {}) {
+            Ok(out) if out.success => Ok(()),
+            Ok(out) => Err(out.stderr),
+            Err(e) => Err(e.to_string()),
+        }
+    }
+
+    /// Whether CPersona is set up, by starting what the launcher starts.
+    pub fn state(&self) -> State {
+        let (release, current) = match self.active() {
+            Active::Missing => return State::NotSetUp,
+            Active::Unknown { .. } => {
+                return State::Damaged {
+                    reason: Damage::UnknownLauncher,
+                };
+            }
+            Active::Release { release, current } => (release, current),
+        };
+        let Some(ready) = release.ready() else {
+            return State::Damaged {
+                reason: Damage::Incomplete,
+            };
+        };
+        match self.import(&release) {
+            Err(_) => {
+                return State::Damaged {
+                    reason: Damage::DoesNotStart,
+                };
+            }
+            Ok(version) if version != ready.cpersona => {
+                return State::Damaged {
+                    reason: Damage::Changed,
+                };
+            }
+            Ok(_) => {}
+        }
+        if self.launches(&self.layout.launcher()).is_err() {
+            return State::Damaged {
+                reason: Damage::LauncherFails,
+            };
+        }
+        if ready.fingerprint != self.wanted.fingerprint {
+            return State::OtherVersion {
+                newer: newer(&ready.cpersona, &self.wanted.cpersona),
+                installed: ready.cpersona,
+                wanted: self.wanted.cpersona.clone(),
+            };
+        }
+        State::Ready {
+            version: ready.cpersona,
+            launcher_current: current,
+        }
+    }
+
+    /// Installs what the app names, or repairs or replaces what is there, and
+    /// leaves the launcher starting it. Reports each stage's progress to `report`.
+    /// When a newer CPersona is installed, it changes nothing unless `move_back`
+    /// is true.
+    pub fn run(
+        &self,
+        move_back: bool,
+        report: &mut dyn FnMut(&Progress),
+    ) -> Result<State, Failure> {
+        if !self.uv.is_file() {
+            return Err(Failure::new(
+                Stage::Python,
+                Reason::InstallerMissing,
+                format!("this build carries no uv at {}", self.uv.display()),
+            ));
+        }
+        let runtime = self.layout.runtime();
+        fs::create_dir_all(&runtime)
+            .map_err(|e| Failure::io(Stage::Python, "the app's data folder", &e))?;
+        let lock = File::options()
+            .create(true)
+            .truncate(false)
+            .write(true)
+            .open(self.layout.lock_file())
+            .map_err(|e| Failure::io(Stage::Python, "the setup lock", &e))?;
+        // Held until `lock` is dropped, however this returns; the system lets go of
+        // it when the process ends, however it ends. A program another thread starts
+        // just then holds a copy until it is running, so a setup started at that
+        // same moment can be told another one runs; trying again works.
+        match lock.try_lock() {
+            Ok(()) => {}
+            Err(fs::TryLockError::WouldBlock) => {
+                return Err(Failure::new(
+                    Stage::Python,
+                    Reason::Busy,
+                    "another setup is running",
+                ));
+            }
+            Err(fs::TryLockError::Error(e)) => {
+                return Err(Failure::io(Stage::Python, "the setup lock", &e));
+            }
+        }
+        let before = self.active();
+        if !move_back && let Some(installed) = self.newer_installed(&before) {
+            return Err(Failure::new(
+                Stage::Python,
+                Reason::NewerInstalled,
+                format!(
+                    "CPersona {installed} is installed, newer than this app's {}",
+                    self.wanted.cpersona
+                ),
+            ));
+        }
+        self.sweep(&before);
+        let release = match self.reusable(&before) {
+            Some(release) => release,
+            None => self.build(report)?,
+        };
+        self.switch(&release, report)?;
+        let left = match before {
+            Active::Release { release: left, .. } if left.name != release.name => Some(left),
+            _ => None,
+        };
+        self.clean(&release, left.as_ref());
+        drop(lock);
+        Ok(State::Ready {
+            version: self.wanted.cpersona.clone(),
+            launcher_current: true,
+        })
+    }
+
+    /// The CPersona version a setup would move back from, if the installed one is
+    /// newer than this app's. It is the one the launcher starts. When the launcher
+    /// is gone (a virus scanner took it, for one) or starts no release that is
+    /// there, AI apps may have been running any finished release, so each counts,
+    /// and so does the one the launcher names although its folder is gone.
+    fn newer_installed(&self, before: &Active) -> Option<String> {
+        let finished = || {
+            let releases = self.layout.releases().into_iter();
+            releases.filter(Release::finished).collect::<Vec<_>>()
+        };
+        let installed = match before {
+            Active::Release { release, .. } => vec![release.clone()],
+            Active::Missing => finished(),
+            Active::Unknown { named } => finished().into_iter().chain(named.clone()).collect(),
+        };
+        installed
+            .iter()
+            .filter_map(Release::version)
+            .find(|version| newer(version, &self.wanted.cpersona))
+    }
+
+    /// A finished release made from the app's own files that still starts: the
+    /// active one first, then the newest. Using it needs no download.
+    fn reusable(&self, before: &Active) -> Option<Release> {
+        let mut candidates = self.layout.releases();
+        candidates.reverse();
+        if let Active::Release { release, .. } = before {
+            candidates.retain(|r| r != release);
+            candidates.insert(0, release.clone());
+        }
+        candidates.into_iter().find(|r| {
+            r.ready().is_some_and(|ready| {
+                ready.fingerprint == self.wanted.fingerprint
+                    && self.import(r).is_ok_and(|v| v == ready.cpersona)
+            })
+        })
+    }
+
+    /// Builds a new release folder and checks it. The folders of other releases
+    /// are not touched.
+    fn build(&self, report: &mut dyn FnMut(&Progress)) -> Result<Release, Failure> {
+        let release = self.layout.next_release(&self.wanted.cpersona);
+        self.sys.step("release folder");
+        fs::create_dir_all(&release.dir)
+            .and_then(|()| fs::write(release.dir.join("pyproject.toml"), PYPROJECT))
+            .and_then(|()| fs::write(release.dir.join("uv.lock"), LOCK))
+            .map_err(|e| Failure::io(Stage::Python, "the release folder", &e))?;
+
+        self.sys.step("python");
+        if let Err(failure) = self.install_python(&release, report) {
+            // uv reuses an archive in its cache without checking it again, so one
+            // that arrived damaged would fail every later try too.
+            let _ = fs::remove_dir_all(self.layout.python_cache());
+            return Err(failure);
+        }
+        self.sys.step("packages");
+        self.install_packages(&release, report)?;
+
+        report(&Progress::unknown(Stage::Launcher));
+        let version = self
+            .import(&release)
+            .map_err(|detail| Failure::new(Stage::Launcher, Reason::DoesNotStart, detail))?;
+        if version != self.wanted.cpersona {
+            return Err(Failure::new(
+                Stage::Launcher,
+                Reason::DoesNotStart,
+                format!(
+                    "the release reports CPersona {version}, not {}",
+                    self.wanted.cpersona
+                ),
+            ));
+        }
+        let ready = Ready {
+            cpersona: version,
+            python: self.wanted.python.clone(),
+            fingerprint: self.wanted.fingerprint.clone(),
+            finished_at: now(),
+        };
+        self.sys.step("ready");
+        let json = serde_json::to_vec_pretty(&ready).expect("ready.json serializes");
+        write_whole(&release.ready_file(), &json)
+            .map_err(|e| Failure::io(Stage::Launcher, "ready.json", &e))?;
+        Ok(release)
+    }
+
+    fn install_python(
+        &self,
+        release: &Release,
+        report: &mut dyn FnMut(&Progress),
+    ) -> Result<(), Failure> {
+        report(&Progress::unknown(Stage::Python));
+        let cache = self.layout.python_cache();
+        let call = python_install(self.uv, self.env, self.layout, release, self.wanted);
+        // The two callbacks share the meter and the report.
+        let shared = std::cell::RefCell::new((PythonMeter::default(), report));
+        let out = self.sys.run(
+            &call,
+            &mut |line| {
+                let (meter, report) = &mut *shared.borrow_mut();
+                if let Some(p) = meter.line(line, bytes_under(&cache)) {
+                    report(&p);
+                }
+            },
+            &mut || {
+                let (meter, report) = &mut *shared.borrow_mut();
+                if let Some(p) = meter.tick(bytes_under(&cache)) {
+                    report(&p);
+                }
+            },
+        );
+        finished(Stage::Python, out)
+    }
+
+    fn install_packages(
+        &self,
+        release: &Release,
+        report: &mut dyn FnMut(&Progress),
+    ) -> Result<(), Failure> {
+        let dry = sync(self.uv, self.env, self.layout, release, self.wanted, true);
+        let names = match self.sys.run(&dry, &mut |_| {}, &mut || {}) {
+            Ok(out) if out.success => planned(&out.stdout),
+            _ => None,
+        };
+        let mut meter = Meter {
+            total: names.as_ref().map(|n| n.len() as u64),
+            done: 0,
+        };
+        let cache = self.layout.package_cache();
+        let mut measure = || Progress {
+            stage: Stage::Packages,
+            done: meter.measure(names.as_deref().map_or(0, |n| fetched(&cache, n))),
+            total: meter.total,
+            unit: meter.total.map(|_| Unit::Packages),
+        };
+        let mut last = measure();
+        report(&last);
+        let call = sync(self.uv, self.env, self.layout, release, self.wanted, false);
+        let mut tick = || {
+            let p = measure();
+            if p != last {
+                report(&p);
+                last = p;
+            }
+        };
+        let out = self.sys.run(&call, &mut |_| {}, &mut tick);
+        // What came in between the last tick and uv's end.
+        tick();
+        finished(Stage::Packages, out)
+    }
+
+    /// Points the launcher at `release`, after checking the new launcher from its
+    /// final folder. On macOS and Linux the switch is one rename. On Windows a
+    /// running `.exe` cannot be replaced, only moved, so the old one is moved
+    /// aside first; between the two renames there is no launcher, and when the
+    /// second fails the old one is moved back.
+    fn switch(&self, release: &Release, report: &mut dyn FnMut(&Progress)) -> Result<(), Failure> {
+        report(&Progress::unknown(Stage::Launcher));
+        let failed = |what: &str, e: io::Error| Failure::io(Stage::Launcher, what, &e);
+        let bytes = release
+            .launcher()
+            .map_err(|e| failed("the release's launcher", e))?;
+        let launcher = self.layout.launcher();
+        if fs::read(&launcher).is_ok_and(|b| b == bytes) {
+            return self
+                .launches(&launcher)
+                .map_err(|detail| Failure::new(Stage::Launcher, Reason::DoesNotStart, detail));
+        }
+        let staged = self.layout.staged_launcher();
+        self.sys.step("stage launcher");
+        fs::create_dir_all(self.layout.bin()).map_err(|e| failed("the launcher's folder", e))?;
+        fs::write(&staged, &bytes).map_err(|e| failed("the new launcher", e))?;
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            fs::set_permissions(&staged, fs::Permissions::from_mode(0o755))
+                .map_err(|e| failed("the new launcher", e))?;
+        }
+        if let Err(detail) = self.launches(&staged) {
+            let _ = fs::remove_file(&staged);
+            return Err(Failure::new(Stage::Launcher, Reason::DoesNotStart, detail));
+        }
+        self.sys.step("switch");
+        if self.layout.os == Os::Windows && launcher.exists() {
+            let aside = self
+                .layout
+                .bin()
+                .join(format!("cpersona.old-{}.exe", now()));
+            fs::rename(&launcher, &aside).map_err(|e| failed("the old launcher", e))?;
+            self.sys.step("moved aside");
+            return fs::rename(&staged, &launcher).map_err(|e| {
+                // The old launcher goes back, so AI apps keep starting what they
+                // did. Should that fail too, there is no launcher until the next
+                // setup writes one.
+                let _ = fs::rename(&aside, &launcher);
+                failed("the launcher", e)
+            });
+        }
+        fs::rename(&staged, &launcher).map_err(|e| failed("the launcher", e))
+    }
+
+    /// Removes what tries that stopped or failed left, before a setup builds
+    /// anything: deletions cut short, and releases never finished, so failing
+    /// again and again does not fill the disk. The release the launcher starts
+    /// and any a running program was started from stay.
+    fn sweep(&self, before: &Active) {
+        self.remove_trash();
+        for release in self.layout.releases() {
+            let started =
+                matches!(before, Active::Release { release: r, .. } if r.name == release.name);
+            if started || release.finished() || self.sys.in_use(&release.dir) {
+                continue;
+            }
+            self.discard(&release);
+        }
+    }
+
+    /// Removes what is no longer needed: releases other than `active` and `left`
+    /// (the one the launcher was switched away from), unless a running program
+    /// was started from one; the download cache; and the old launchers. When the
+    /// launcher did not move off a release, `left` is None and every finished
+    /// release stays, as which one AI apps were given before cannot be told.
+    /// Nothing here is needed, so a failure is left for the next run.
+    fn clean(&self, active: &Release, left: Option<&Release>) {
+        self.remove_trash();
+        for release in self.layout.releases() {
+            let kept = release.name == active.name
+                || left.is_some_and(|l| l.name == release.name)
+                || (left.is_none() && release.finished());
+            if kept || self.sys.in_use(&release.dir) {
+                continue;
+            }
+            self.discard(&release);
+        }
+        self.sys.step("clean");
+        let _ = fs::remove_dir_all(self.layout.cache());
+        if let Ok(entries) = fs::read_dir(self.layout.bin()) {
+            for entry in entries.flatten() {
+                if entry
+                    .file_name()
+                    .to_string_lossy()
+                    .starts_with("cpersona.old-")
+                {
+                    let _ = fs::remove_file(entry.path());
+                }
+            }
+        }
+    }
+
+    /// Deletes a release folder. It is renamed first, so a deletion that stops
+    /// part way never leaves a release name on half a release.
+    fn discard(&self, release: &Release) {
+        let trash = self
+            .layout
+            .runtime()
+            .join(format!(".trash-{}", release.name));
+        self.sys.step("clean");
+        if fs::rename(&release.dir, &trash).is_ok() {
+            let _ = fs::remove_dir_all(&trash);
+        }
+    }
+
+    /// Finishes the deletions an earlier run began.
+    fn remove_trash(&self) {
+        let Ok(entries) = fs::read_dir(self.layout.runtime()) else {
+            return;
+        };
+        for entry in entries.flatten() {
+            if entry.file_name().to_string_lossy().starts_with(".trash-") {
+                self.sys.step("clean");
+                let _ = fs::remove_dir_all(entry.path());
+            }
+        }
+    }
+}
+
+/// The failure a uv run ended in, if it did not succeed.
+fn finished(stage: Stage, out: io::Result<Output>) -> Result<(), Failure> {
+    match out {
+        Ok(out) if out.success => Ok(()),
+        Ok(out) => Err(Failure::new(stage, reason_of(&out.stderr), out.stderr)),
+        Err(e) if e.kind() == io::ErrorKind::NotFound => Err(Failure::new(
+            stage,
+            Reason::InstallerMissing,
+            format!("uv could not be started: {e}"),
+        )),
+        Err(e) => Err(Failure::io(stage, "uv could not be started", &e)),
+    }
+}
+
+#[cfg(test)]
+mod tests;

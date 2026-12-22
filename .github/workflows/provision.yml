@@ -1,0 +1,54 @@
+name: Setup
+
+# Installs Python and CPersona for real with the bundled uv, on Windows and Linux.
+# The main CI builds on Linux only, so without this the Windows side of the setup
+# would not even be compiled. It downloads Python and every package, so it runs
+# only when the setup changes, or when started by hand.
+on:
+  pull_request:
+    paths:
+      - "src-tauri/src/provision.rs"
+      - "src-tauri/src/provision/**"
+      - "src-tauri/runtime/**"
+      - "src-tauri/tauri.bundle.conf.json"
+      - "scripts/fetch-uv.mjs"
+      - ".github/workflows/provision.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: provision-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  install:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      # The Linux system libraries Tauri builds against.
+      - if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libappindicator3-dev librsvg2-dev patchelf
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri
+      # tauri::generate_context! embeds the built screens.
+      - run: npm ci
+      - run: npm run build
+      - run: node scripts/fetch-uv.mjs
+      - working-directory: src-tauri
+        run: cargo test --locked provision
+      - working-directory: src-tauri
+        run: cargo test --locked provision::runner::tests::live -- --ignored --nocapture

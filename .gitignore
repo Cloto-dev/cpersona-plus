@@ -12,3 +12,6 @@ src-tauri/gen/
 
 # Local notes for coding agents
 CLAUDE.md
+
+# The uv binary the app bundles, fetched by scripts/fetch-uv.mjs
+src-tauri/binaries/

@@ -7,7 +7,8 @@
   "scripts": {
     "dev": "vite",
     "build": "tsc && vite build",
-    "lint": "biome check src",
+    "bundle": "node scripts/fetch-uv.mjs && tauri build --config src-tauri/tauri.bundle.conf.json",
+    "lint": "biome check src scripts",
     "preview": "vite preview",
     "tauri": "tauri",
     "test": "vitest run"
