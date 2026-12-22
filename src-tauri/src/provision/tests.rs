@@ -752,6 +752,50 @@ fn the_checks_run_with_a_home_of_their_own_and_the_launcher_check_keeps_pythons_
 }
 
 #[test]
+fn a_command_on_the_users_services_carries_no_store_settings_of_this_process() {
+    let (layout, _, _) = fixture();
+    let mut env = inherited();
+    env.extend(os(&[
+        ("CPERSONA_TRANSPORT", "streamable-http"),
+        (
+            "CPERSONA_DASHBOARD_STORES_PATH",
+            "/home/someone/stores.json",
+        ),
+    ]));
+    let limit = std::time::Duration::from_secs(7);
+    let call = cpersona_call(
+        &layout.launcher(),
+        &env,
+        &["service", "hold", "/a b.db"],
+        limit,
+    );
+    assert_eq!(call.program, layout.launcher());
+    assert_eq!(strings(&call.args), ["service", "hold", "/a b.db"]);
+    assert_eq!(call.limit, Some(limit));
+    for gone in [
+        "CPERSONA_DB_PATH",
+        "CPERSONA_TRANSPORT",
+        "EMBEDDING_API_KEY",
+        "LD_LIBRARY_PATH",
+        "PYTHONHOME",
+    ] {
+        assert_eq!(value(&call.env, gone), None, "{gone}");
+    }
+    // The app looks for services and stores where these say, so the command does too.
+    for (kept, said) in [
+        ("CPERSONA_SERVICE_DIR", "/home/someone/.cpersona/services"),
+        (
+            "CPERSONA_DASHBOARD_STORES_PATH",
+            "/home/someone/stores.json",
+        ),
+        ("HOME", "/home/someone"),
+        ("HTTPS_PROXY", "http://proxy:8080"),
+    ] {
+        assert_eq!(value(&call.env, kept).as_deref(), Some(said), "{kept}");
+    }
+}
+
+#[test]
 fn windows_paths_use_the_environments_scripts_folder() {
     let layout = Layout::new(PathBuf::from("/data/app"), Os::Windows);
     let release = layout.release("2.7.0b1-1");

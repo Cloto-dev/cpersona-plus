@@ -50,7 +50,8 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use tauri::{Emitter, Manager};
 
-use runner::{Host, Setup};
+pub use runner::Output;
+use runner::{Host, Setup, System};
 
 /// The CPersona version and Python this app installs, and the lock that pins the
 /// rest. Both are compiled in, so a checkout needs no resource path to find them.
@@ -734,6 +735,43 @@ fn launcher_check(launcher: &Path, inherited: &Env, home: &Path) -> Call {
     }
 }
 
+/// The two folder settings the app itself follows to find the services and the stores.
+const FOLDER_SETTINGS: [&str; 2] = ["CPERSONA_SERVICE_DIR", "CPERSONA_DASHBOARD_STORES_PATH"];
+
+/// `launcher` with `words`, for a command that acts on the user's services. A service it
+/// starts goes on without the app, so what describes this app's process is left out: the
+/// settings of a store (CPersona notes each store's own), and what a package of this app
+/// or a developer's shell set for other programs.
+fn cpersona_call(
+    launcher: &Path,
+    inherited: &Env,
+    words: &[&str],
+    limit: std::time::Duration,
+) -> Call {
+    let kept = inherited
+        .iter()
+        .filter(|(n, _)| !dropped(n) || FOLDER_SETTINGS.contains(&upper(n).as_str()))
+        .cloned()
+        .collect();
+    Call {
+        program: launcher.to_path_buf(),
+        args: words.iter().map(OsString::from).collect(),
+        env: kept,
+        limit: Some(limit),
+    }
+}
+
+/// Run the CPersona this app set up, through its `launcher`, to its end.
+pub fn run_cpersona(
+    launcher: &Path,
+    words: &[&str],
+    limit: std::time::Duration,
+) -> std::io::Result<Output> {
+    let env: Vec<_> = std::env::vars_os().collect();
+    let call = cpersona_call(launcher, &env, words, limit);
+    Host.run(&call, &mut |_| {}, &mut || {})
+}
+
 /// The stages a setup reports.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
@@ -1119,6 +1157,11 @@ fn this_app(app: &tauri::AppHandle) -> Result<(Layout, PathBuf), String> {
         .map(|dir| dir.join(Os::HERE.exe(SIDECAR)))
         .ok_or("the app's folder could not be found")?;
     Ok((Layout::new(root, Os::HERE), uv))
+}
+
+/// The launcher of the CPersona this app sets up, whether or not it is there yet.
+pub fn launcher(app: &tauri::AppHandle) -> Result<PathBuf, String> {
+    Ok(this_app(app)?.0.launcher())
 }
 
 /// Whether CPersona is set up. Runs the start check, so it takes about a second.
