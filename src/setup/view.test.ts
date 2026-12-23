@@ -12,6 +12,7 @@ import {
 } from "./machine";
 import {
   appNote,
+  goesOnWith,
   lastUsed,
   modelStep,
   noModel,
@@ -393,6 +394,15 @@ describe("the step for the model", () => {
     expect(modelStep(knows({ keeping: "/new.db", model })).state).toBe(
       "asking",
     );
+    expect(modelStep(knows({ keeping: "/s.db", model })).state).toBe("offer");
+    // With a CPersona that cannot use the model, none of them has it: nothing turns round.
+    const words = { ...store, search: "words" as const };
+    const without = knows({ store: words, keeping: "/new.db", model });
+    expect(modelStep(without)).toEqual({ state: "absent" });
+    expect(noModel(goesOnWith(without))).toBe(SAID.others);
+    const can = { ...words, search: "others" as const, embeds: true };
+    const turning = knows({ store: can, keeping: "/new.db", model });
+    expect(modelStep(turning).state).toBe("asking");
   });
 
   it("says how the store that is used is searched, a new one or one that is there", () => {

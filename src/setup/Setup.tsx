@@ -20,6 +20,7 @@ import {
 } from "./machine";
 import {
   appNote,
+  goesOnWith,
   lastUsed,
   type ModelStep,
   modelStep,
@@ -49,7 +50,7 @@ export function Setup({ state, send }: { state: State; send: Send }) {
         <div id="sc" className="in" key={state.step}>
           {state.step === 1 && <StoreStep state={state} send={send} />}
           {state.step === 2 && (
-            <EmbeddingStep model={model} store={state.store} />
+            <EmbeddingStep model={model} store={goesOnWith(state)} />
           )}
           {state.step === 3 && <AppsStep state={state} send={send} />}
           {state.step === 4 && state.run && (
@@ -412,9 +413,11 @@ export function Buttons(props: { state: State; model: ModelStep; send: Send }) {
         : step === 3 && picked(state).length
           ? "接続して次へ"
           : "次へ";
+  // Not while a choice of store is being kept, which takes a moment: a button that is
+  // disabled loses the keyboard's focus. A press then does nothing.
   const waits =
     (step === 1 && state.store === "asking") ||
-    (step === 2 && model.state === "asking") ||
+    (step === 2 && model.state === "asking" && !state.keeping) ||
     (step === 3 && state.apps === "asking") ||
     (step === 4 && !done);
   return (
@@ -447,6 +450,7 @@ export function Buttons(props: { state: State; model: ModelStep; send: Send }) {
         className="btn p lg"
         id="next"
         disabled={waits}
+        aria-disabled={step === 2 && state.keeping ? true : undefined}
         onClick={({ detail }) => {
           // The second press of a double click would take the step that has just come,
           // which nobody has read.

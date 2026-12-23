@@ -524,7 +524,7 @@ function next(state: Setup, agreed: boolean): Setup {
       };
     }
     case 2:
-      return { ...go(state, 3), agreed };
+      return state.keeping ? state : { ...go(state, 3), agreed };
     case 3: {
       const replaces = replaced(state);
       return {

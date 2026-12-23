@@ -314,8 +314,25 @@ export type ModelStep =
    *  is asked, and the user before a download, once it is installed. */
   | { state: "later" };
 
-export function modelStep({ store, keeping, model }: Setup): ModelStep {
-  if (store === "asking" || keeping) return { state: "asking" };
+/** The store the setup goes on with, as far as it is known: nothing is of another one while
+ *  the choice of it is being kept. */
+export const goesOnWith = ({ store, keeping }: Setup): Setup["store"] =>
+  typeof store !== "string" && keeping && keeping !== store.path
+    ? "asking"
+    : store;
+
+export function modelStep(state: Setup): ModelStep {
+  const { model } = state;
+  // Where neither the app's settings nor others have the model used, no choice of a store
+  // changes that, and nothing else is said while one is being kept.
+  if (
+    typeof state.store !== "string" &&
+    !state.store.embeds &&
+    state.store.search !== "vectors"
+  )
+    return { state: "absent" };
+  const store = goesOnWith(state);
+  if (store === "asking") return { state: "asking" };
   if (store !== "failed" && store.search !== "vectors")
     return { state: "absent" };
   if (model === "asking") return { state: "asking" };

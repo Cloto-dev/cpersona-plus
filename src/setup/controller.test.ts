@@ -713,6 +713,8 @@ describe("the choice of the store", () => {
     await settle();
     expect(pc.calls).toEqual([]);
     setup.send(next);
+    // A press before it is kept goes no further.
+    setup.send(next);
     expect(setup.get()).toMatchObject({ step: 2, keeping: "/h/new.db" });
     await settle();
     expect(setup.get()).toMatchObject({

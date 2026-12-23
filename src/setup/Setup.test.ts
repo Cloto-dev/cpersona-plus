@@ -43,6 +43,29 @@ describe("the setup's button to go on", () => {
   });
 });
 
+describe("the setup's button to go on while the choice of a store is kept", () => {
+  it("is not disabled, which would take the focus from it", () => {
+    const drawn = (keeping: string | null, step: 1 | 2 = 2) => {
+      const state = {
+        ...initial(null),
+        step,
+        store: "failed" as const,
+        keeping,
+      };
+      const model = { state: "asking" as const };
+      const html = renderToStaticMarkup(
+        createElement(Buttons, { state, model, send: () => {} }),
+      );
+      return html.match(/<button[^>]*id="next"[^>]*>/)?.[0];
+    };
+    expect(drawn("/new.db")).toContain('aria-disabled="true"');
+    expect(drawn("/new.db")).not.toContain('disabled=""');
+    expect(drawn(null)).toContain('disabled=""');
+    // Back at the first step, it goes on again.
+    expect(drawn("/new.db", 1)).not.toContain("disabled");
+  });
+});
+
 describe("the setup's button to the app's screens", () => {
   it("puts the setup off before a run, and leaves the run to go on after", () => {
     let state = reduce(initial(null), {
