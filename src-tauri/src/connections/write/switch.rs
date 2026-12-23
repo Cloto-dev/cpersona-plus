@@ -53,7 +53,8 @@ use std::ops::Range;
 use toml::Spanned;
 
 use super::*;
-use crate::provision::{is_version, newer};
+use crate::provision::is_version;
+use crate::provision::terminal::leads_to_launcher;
 
 /// The setting that names the server CPersona's relay reaches.
 const REMOTE_URL: &str = "CPERSONA_REMOTE_URL";
@@ -115,7 +116,8 @@ pub struct Plan {
 pub enum Undo {
     Ready,
     /// The settings file was changed after the switch. The copy is of the whole file, so
-    /// putting it back would undo that change too.
+    /// putting it back would undo that change too. Or CPersona+'s plugin was added since, or
+    /// the settings that would tell cannot be read.
     Changed,
 }
 
@@ -207,6 +209,11 @@ fn asking(options: &[&str], checkout: Option<&str>) -> Vec<String> {
 fn install(e: &Entry) -> Option<Install> {
     let args: Vec<&str> = e.args.iter().map(String::as_str).collect();
     install_of(e.command.as_deref()?, &args)
+}
+
+/// The version of CPersona an entry names itself.
+pub(super) fn pinned_by(e: &Entry) -> Option<String> {
+    install(e)?.pinned
 }
 
 fn install_of(command: &str, args: &[&str]) -> Option<Install> {
@@ -485,13 +492,10 @@ impl Connector<'_> {
             let ours = classify(client, self.launcher()) == Some(Kind::Ours);
             (ours || install(client).is_some()) && tells_its_settings(client, home)
         };
-        if all.iter().any(hides_a_store) || !self.entries_of(store, all).all(tells) {
+        if all.iter().any(hides_a_store) || !entries_of(store, all).all(tells) {
             return Err(Reason::NotTold);
         }
-        let clients = self.entries_of(store, all);
-        let mut named = clients.filter_map(|client| install(client)?.pinned);
-        let mut serving = self.services_of(store).filter_map(Record::version);
-        if named.any(|v| newer(&v, self.version)) || serving.any(|v| newer(v, self.version)) {
+        if self.newer_opens(all, store) {
             Err(Reason::Newer)
         } else if self.store_differs(all, store, &e.settings(home)) {
             Err(Reason::StoreSettings)
@@ -517,10 +521,7 @@ impl Connector<'_> {
             let ours = classify(other, self.launcher()) == Some(Kind::Ours);
             !std::ptr::eq(other, e) && !other.off && !ours
         };
-        let one = |app: &&App| {
-            self.entries_of(store, std::slice::from_ref(*app))
-                .any(stays)
-        };
+        let one = |app: &&App| entries_of(store, std::slice::from_ref(*app)).any(stays);
         all.iter()
             .filter(one)
             .map(|app| app.id.to_owned())
@@ -567,8 +568,9 @@ impl Connector<'_> {
         Ok((plan, entry))
     }
 
-    /// The version of CPersona an entry starts: the one it names, else what the install's
-    /// own Python says. That Python opens no store.
+    /// The version of CPersona an entry starts: the one it names, or CPersona+'s own where
+    /// its command is a link to the launcher, else what the install's own Python says. That
+    /// Python opens no store.
     fn version_of(&self, e: &Entry, install: Install) -> Option<String> {
         if install.pinned.is_some() {
             return install.pinned;
@@ -590,7 +592,12 @@ impl Connector<'_> {
         let (program, args) = match ask {
             Ask::Program(program, args) => (find(&program)?, args),
             Ask::Script(script) => {
-                let text = fs::read(find(&script)?).ok()?;
+                let script = find(&script)?;
+                // Its version is known, and a shell starts it, not a Python.
+                if leads_to_launcher(&script, self.launcher()?) {
+                    return Some(self.version.to_owned());
+                }
+                let text = fs::read(script).ok()?;
                 let first = text.split(|b| *b == b'\n').next()?;
                 let python = std::str::from_utf8(first).ok()?.strip_prefix("#!")?.trim();
                 // A script of the user's own can start with any program.
@@ -669,7 +676,9 @@ impl Connector<'_> {
     /// The app's settings file as it was before an entry of ours was switched, and as the
     /// switch left it; None when no entry of ours is known to have been switched. The
     /// copies tell: in the newest that does not hold the entry as ours, it is of another
-    /// install. Of several, it is the switch that left the file as it is now, if one did.
+    /// install, and switching that one gives the entry that is there now. One that differs
+    /// was added since, as after the settings file was deleted. Of several, it is the switch
+    /// that left the file as it is now, if one did.
     fn switched_from(&self, app: &App) -> Option<(String, String)> {
         let launcher = self.launcher()?;
         let is = |e: &Entry, kind| classify(e, Some(launcher)) == Some(kind);
@@ -689,7 +698,8 @@ impl Connector<'_> {
                 return None;
             }
             let after = switched(&app.file, &text, &ours.name, launcher).ok()?;
-            Some((text, after))
+            let left = entries_in(&app.file, &after)?;
+            left.contains(ours).then_some((text, after))
         };
         let mut switches: Vec<_> = own.filter_map(switch).collect();
         let now = fs::read_to_string(&app.file).ok();
@@ -699,11 +709,11 @@ impl Connector<'_> {
     }
 
     /// Whether an entry of ours was switched, and can be put back. It cannot once our plugin
-    /// is there: its hooks would go on without the entry they belong to.
+    /// is there, or may be: its hooks would go on without the entry they belong to.
     pub(super) fn undoable(&self, app: &App) -> Option<Undo> {
         let (_, after) = self.switched_from(app)?;
         match fs::read_to_string(&app.file) {
-            Ok(now) if now == after && !self.has_our_plugin(app) => Some(Undo::Ready),
+            Ok(now) if now == after && !self.may_have_our_plugin(app) => Some(Undo::Ready),
             _ => Some(Undo::Changed),
         }
     }
@@ -717,7 +727,7 @@ impl Connector<'_> {
             return Err(Reason::Unsupported.into());
         }
         app.own_entries().ok_or(Reason::Unreadable)?;
-        if self.has_our_plugin(app) {
+        if self.may_have_our_plugin(app) {
             return Err(Reason::Changed.into());
         }
         let (before, after) = self.switched_from(app).ok_or(Reason::Changed)?;

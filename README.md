@@ -56,8 +56,10 @@ if it was used with no settings besides its path; else a new file. Nor is a mode
 yet. CPersona gives records vectors only once the store's settings name an embedding
 mode, all clients of a store have to share its settings, and the app gives a store only
 its path. So a store the app connects is searched by keyword, whether it is new or was
-there before, unless another install or a running service gives it other settings. The
-step says so, and downloads nothing. Once the app's settings name a mode (`settings` in
+there before, unless another install, an entry
+[switched from one](#switching-from-another-install) or a running service gives it other
+settings. The step says so, and downloads nothing. Once the app's settings name a mode
+(`settings` in
 [`src-tauri/src/provision/first_run.rs`](src-tauri/src/provision/first_run.rs)), the
 step shows what CPersona would download and asks before it does.
 
@@ -66,7 +68,9 @@ the settings its last service had to the ones it is given, and CPersona refuses 
 app whose settings differ from the running service's. So the setup starts one only when
 it is sure to run with nothing but the path, as the apps the setup connects do.
 Otherwise the start is left to the first AI app that uses the store, as it is with a
-CPersona that has no such command.
+CPersona that has no such command. A store you
+[keep stopped](#stopping-and-starting-the-service) is not started: starting it would lift
+the hold.
 
 ## Stopping and starting the service
 
@@ -143,12 +147,13 @@ app gives up when another program changed the file meanwhile, and never writes a
 cannot read as JSON, comments in it included. After every change the settings are read
 again, and the screen shows what they hold.
 
-Disconnecting removes only entries that start this app's launcher, from the settings file
-in the table. An app that already starts a CPersona installed another way is not connected
-beside it: its row says so, and offers to
+Disconnecting removes only entries that start this app's launcher, by its path or by that of
+a link to it, from the settings file in the table. An app that already starts a CPersona
+installed another way is not connected beside it: its row says so, and offers to
 [switch that entry](#switching-from-another-install) instead. Neither is one whose store
 is opened with settings the entry does not carry (`EMBEDDING_MODE`, for one), as CPersona
-refuses the clients of a store whose settings differ. The app knows of those from the
+refuses the clients of a store whose settings differ; nor one whose store a CPersona newer
+than the app's is known to open, as for a switch. The app knows of those from the
 settings files above, from CPersona's running services and from what CPersona noted of the
 last one of each store; it compares the settings inside the app and never shows their
 values. When only a program that is not in the table opened a store with such settings and
@@ -251,8 +256,9 @@ the file has changed since. Claude Code keeps more than settings in its file and
 often, so there the switch can usually not be undone this way; the copy stays for you to look
 into. **Undoing brings back the CPersona you had, and an older one may misread a store that a
 newer one has used.** It is not offered either once the app's plugin was added to that AI
-app, whose hooks would stay behind. Disconnecting removes a switched entry like one the app added, with its
-settings.
+app, whose hooks would stay behind, nor while Claude Code's settings of its plugins cannot be
+read, as they may hold it. Disconnecting removes a switched entry like one the app added,
+with its settings.
 
 ## The `cpersona` command in a terminal
 

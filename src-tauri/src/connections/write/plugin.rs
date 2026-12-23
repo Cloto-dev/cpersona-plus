@@ -156,7 +156,7 @@ fn words(list: &[&str]) -> Vec<OsString> {
 }
 
 /// The marketplace's folder is one, and more than one row can be changed at a time.
-fn marketplace_turn() -> MutexGuard<'static, ()> {
+pub(super) fn marketplace_turn() -> MutexGuard<'static, ()> {
     static TURN: Mutex<()> = Mutex::new(());
     TURN.lock().unwrap_or_else(|e| e.into_inner())
 }
@@ -184,9 +184,11 @@ impl Connector<'_> {
         })
     }
 
-    /// Whether the app's settings hold CPersona+'s own plugin, turned on or not.
-    pub(super) fn has_our_plugin(&self, app: &App) -> bool {
-        self.said(app).is_some_and(|said| said.ours().is_some())
+    /// Whether the app's settings hold CPersona+'s own plugin, turned on or not, or may:
+    /// those of an app that takes a plugin do when they cannot be read.
+    pub(super) fn may_have_our_plugin(&self, app: &App) -> bool {
+        let ours = |said: Said| said.ours().is_some();
+        app.plugins.is_some() && self.said(app).is_none_or(ours)
     }
 
     /// Whether the settings name this marketplace's folder. Codex writes a folder with
@@ -247,13 +249,18 @@ impl Connector<'_> {
         text(&self.agent_id_note(app)).map_err(|()| Reason::Failed)
     }
 
+    fn takes_plugin(&self, id: &str) -> Result<bool, Reason> {
+        Ok(named(&apps(self.places), id)?.plugins.is_some())
+    }
+
     /// Adds CPersona+'s entry and then, to an app that takes one, the plugin. What is there
     /// already stays as it is. `shown` is the plugin the screen showed there.
     pub fn connect(&self, id: &str, shown: Option<Plugin>) -> Result<Row, Failure> {
         let command = self.command(id);
         let row = self.connect_entry(id, &command)?;
-        let takes_one = named(&apps(self.places), id)?.plugins.is_some();
-        if !takes_one || matches!(row.plugin, Some(Plugin::Installed | Plugin::Unapproved)) {
+        if !self.takes_plugin(id)?
+            || matches!(row.plugin, Some(Plugin::Installed | Plugin::Unapproved))
+        {
             return Ok(row);
         }
         if !self.set_up {
@@ -273,7 +280,8 @@ impl Connector<'_> {
     /// Removes the plugin and then the entry, both only where they are CPersona+'s.
     pub fn disconnect(&self, id: &str) -> Result<Row, Failure> {
         let command = self.command(id);
-        if self.confirmed {
+        // The other apps do not wait: a command about a plugin can take minutes.
+        if self.confirmed && self.takes_plugin(id)? {
             let _turn = marketplace_turn();
             self.remove_plugin(id, &command)?;
         }

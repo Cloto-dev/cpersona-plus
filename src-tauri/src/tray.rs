@@ -16,7 +16,8 @@
 //! `LOOK_EVERY`, and when the app has done something to a service. Whether a service runs
 //! is told by its proof, which is not use, so a resident app does not keep an idle service
 //! from stopping. While none runs, the AI apps' settings tell a pause from no store, and
-//! they are read far less often (`Settings`). The app does nothing to a service unless
+//! they are read far less often (`Settings`), but at once when the app has changed them
+//! (`settings_changed`). The app does nothing to a service unless
 //! asked: memory works the same with the window closed and with the app quit.
 
 use std::path::Path;
@@ -451,6 +452,8 @@ pub struct Tray {
     drawn: Mutex<Option<Shown>>,
     /// The thread that looks at the state.
     looking: OnceLock<Thread>,
+    /// The app has changed an AI app's settings since that thread read them.
+    changed: AtomicBool,
 }
 
 impl Tray {
@@ -461,6 +464,14 @@ impl Tray {
 
     fn is_closed(&self) -> bool {
         self.closed.load(Ordering::Relaxed)
+    }
+
+    /// Has `settings` read again at the next look if the app has changed them since. Asked
+    /// before they are read, so that a change made meanwhile has them read once more.
+    fn note_change(&self, settings: &mut Settings) {
+        if self.changed.swap(false, Ordering::Relaxed) {
+            settings.forget();
+        }
     }
 
     /// Hide the app's window with `hide`, unless it was opened again since it was closed.
@@ -486,8 +497,9 @@ pub fn start(app: &AppHandle) {
         let mut settings = Settings::default();
         loop {
             if looked.tray_by_id(TRAY).is_some() {
-                let now = look(&looked, &mut settings);
                 let tray = looked.state::<Tray>();
+                tray.note_change(&mut settings);
+                let now = look(&looked, &mut settings);
                 let mut drawn = tray.drawn.lock().unwrap();
                 if drawn.as_ref() != Some(&now) && draw(&looked, &now).is_ok() {
                     *drawn = Some(now);
@@ -523,6 +535,13 @@ pub fn look_again(app: &AppHandle) {
     if let Some(looking) = app.state::<Tray>().looking.get() {
         looking.unpark();
     }
+}
+
+/// Look again now, and read the AI apps' settings for it: the app has changed them, or
+/// tried to. Returns at once.
+pub fn settings_changed(app: &AppHandle) {
+    app.state::<Tray>().changed.store(true, Ordering::Relaxed);
+    look_again(app);
 }
 
 /// Whether the icon is up, shown by the desktop or not.
@@ -900,6 +919,57 @@ mod tests {
         assert_eq!(settings.stores(false, now, || panic!("read again")), named);
         settings.forget();
         assert!(settings.stores(false, now, Vec::new).is_empty());
+    }
+
+    #[test]
+    fn the_settings_are_read_again_once_after_the_app_changed_them() {
+        let now = Instant::now();
+        let (tray, mut settings) = (Tray::default(), Settings::default());
+        let mut names = |named: Option<&str>| {
+            tray.note_change(&mut settings);
+            let mut read = false;
+            let stores = settings.stores(false, now, || {
+                read = true;
+                named.into_iter().map(str::to_string).collect()
+            });
+            (stores.len(), read)
+        };
+        // Read twice, and kept from then on.
+        assert_eq!(
+            [(); 3].map(|()| names(None)),
+            [(0, true), (0, true), (0, false)]
+        );
+        tray.changed.store(true, Ordering::Relaxed);
+        assert_eq!(
+            [(); 3].map(|()| names(Some("/a.db"))),
+            [(1, true), (1, true), (1, false)]
+        );
+    }
+
+    /// Neither the thread that looks nor a change of an AI app's settings runs in a test.
+    #[test]
+    fn a_change_of_the_settings_is_told_to_the_tray_whatever_came_of_it() {
+        let told = |source: &str, lines: &str| {
+            let plain = |text: &str| -> String {
+                let code = text.lines().filter(|l| !l.trim_start().starts_with("//"));
+                code.flat_map(str::split_whitespace).collect()
+            };
+            plain(source).matches(&plain(lines)).count()
+        };
+        let change = "\
+            .await
+            .unwrap_or(Err(Reason::Failed.into()));
+            tray::settings_changed(&told);
+            done
+        }";
+        assert_eq!(told(include_str!("connections/write.rs"), change), 1);
+        let this = include_str!("tray.rs").split("mod tests").next().unwrap();
+        for lines in [
+            "tray.note_change(&mut settings); let now = look(",
+            "changed.store(true, Ordering::Relaxed); look_again(app);",
+        ] {
+            assert_eq!(told(this, lines), 1, "{lines}");
+        }
     }
 
     /// The word the process screen has for one of its service's states.
