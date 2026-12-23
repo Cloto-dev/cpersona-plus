@@ -26,6 +26,8 @@ export type Why =
   /** The app's CPersona is not set up, and no other is there. `connector`: Claude Code once
    *  used a claude.ai connector named so, which may be gone. */
   | { is: "unset"; connector: boolean }
+  /** The app's CPersona was set up and does not start, and no other is there. */
+  | { is: "damaged" }
   /** None of these is known to be so. */
   | { is: "unknown" };
 
@@ -56,8 +58,14 @@ function withoutService({ stores: { stores }, apps }: Facts): boolean {
   );
 }
 
-/** `needed`: the app's own CPersona is still to be set up. */
-export function whyOf(facts: Facts, needed: boolean): Why {
+/** How the app's own CPersona stands: whether the setup has something to do for it, and
+ *  whether that is because it does not start. */
+export interface Own {
+  needed: boolean;
+  damaged: boolean;
+}
+
+export function whyOf(facts: Facts, { needed, damaged }: Own): Why {
   const { stores, apps } = facts;
   // One that runs now and gave no answer may give one the next time.
   if (stores.stores.some((s) => s.running)) return { is: "unknown" };
@@ -71,7 +79,9 @@ export function whyOf(facts: Facts, needed: boolean): Why {
       return { is: "remote" };
   }
   if (needed && !apps.some((a) => a.other))
-    return { is: "unset", connector: apps.some((a) => a.remote === "seen") };
+    return damaged
+      ? { is: "damaged" }
+      : { is: "unset", connector: apps.some((a) => a.remote === "seen") };
   return { is: "unknown" };
 }
 

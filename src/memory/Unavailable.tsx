@@ -11,8 +11,9 @@ import { type Facts, followReach, type Why, whyOf } from "./reach";
 
 /** Where the screens can send the user. The app gives it to all of them at once. */
 export const Ways = createContext({
-  /** The app's own CPersona is still to be set up. */
+  /** How the app's own CPersona stands (`Own`). */
   needed: false,
+  damaged: false,
   setup: () => {},
   connections: () => {},
 });
@@ -61,7 +62,7 @@ export function Unavailable({
           found === "asking"
             ? null
             : found
-              ? whyOf(found, needed)
+              ? whyOf(found, ways)
               : { is: "unknown" }
         }
         home={found && found !== "asking" ? found.stores.home : ""}
@@ -124,6 +125,8 @@ export function reachText(why: Why, needed: boolean): string {
           ? "claude.aiのコネクターでCPersonaを使用している場合、その記憶はこのバージョンのCPersona+では表示できません。"
           : ""
       }`;
+    case "damaged":
+      return "CPersona+で導入したCPersonaが正常に起動しないため、CPersonaサービスを起動できません。セットアップで修復できます。修復後、接続したAIアプリが記憶を使用すると、記憶が表示されます。";
     case "unknown":
       return "このPCでCPersonaサービスが起動していないか、応答していません。CPersonaを接続したAIアプリが記憶を使用すると自動で起動し、起動後に「もう一度読み込む」を押すと再接続され、記憶が表示されます。";
   }
@@ -143,7 +146,10 @@ export function Unreachable(props: {
   const { why, home, needed, onRetry, onClear } = props;
   const off = why?.is === "stopped" ? why : null;
   const failed = off && failure(off.store.act);
-  const setup = why?.is === "unset" || (why?.is === "no-service" && needed);
+  const setup =
+    why?.is === "unset" ||
+    why?.is === "damaged" ||
+    (why?.is === "no-service" && needed);
   const connections = why?.is === "no-service";
   const helps = off?.can || setup || connections;
   return (

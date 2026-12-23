@@ -135,7 +135,8 @@ the app can tell, and offer what helps:
   the screen that [switches the install](#switching-from-another-install).
 - The AI apps use [a CPersona on a server](#a-cpersona-on-a-server) and none here: this
   version of the app cannot show its memories, and the AI apps go on using it.
-- The app's CPersona is not set up and there is no other: the setup.
+- The app's CPersona is not set up, or no longer starts, and there is no other: the setup,
+  which also repairs it.
 
 When none of these is known to be so, they say that the service starts when a connected AI
 app uses memory. A version that is not known is not called old. The app looks when the

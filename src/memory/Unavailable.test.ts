@@ -41,6 +41,7 @@ async function shown(
   on: { stores?: Partial<Store>[]; apps?: Partial<AppStatus>[]; can?: boolean },
   needed = false,
   error = UNREACHABLE,
+  damaged = false,
 ) {
   const did: string[] = [];
   let running = false;
@@ -65,6 +66,7 @@ async function shown(
   const root = createRoot(place as unknown as Element);
   const value = {
     needed,
+    damaged,
     setup: () => did.push("setup"),
     connections: () => did.push("connections"),
   };
@@ -153,6 +155,15 @@ it("offers the setup where nothing is set up, and claims no connector", async ()
   const seen = await shown({ apps: [{ remote: "seen" }] }, true);
   expect(seen.text).toContain("コネクターでCPersonaを使用している場合");
   expect(seen.offers()).toEqual(["b-na-setup"]);
+});
+
+it("says that a CPersona that was set up has to be repaired", async () => {
+  const apps = [{ ours: true }];
+  const s = await shown({ apps }, true, UNREACHABLE, true);
+  expect(s.text).toContain("正常に起動しない");
+  expect(s.text).toContain("修復できます。");
+  expect(s.text).not.toContain("完了していない");
+  expect(s.offers()).toEqual(["b-na-setup"]);
 });
 
 it("says what it said of anything else", async () => {

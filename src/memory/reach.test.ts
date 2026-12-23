@@ -46,6 +46,10 @@ const OLD = { other: true, local: "old" } as const;
 const OTHER = { other: true, local: "other" } as const;
 const SERVER = { other: true, remote: "set" } as const;
 const SEEN = { remote: "seen" } as const;
+/** The app's own CPersona is there, is not yet, or does not start. */
+const READY = { needed: false, damaged: false };
+const UNSET = { needed: true, damaged: false };
+const DAMAGED = { needed: true, damaged: true };
 /** A store whose file is there and that no service was noted for. */
 const PLAIN = { startable: false };
 
@@ -54,7 +58,7 @@ describe("why no service answers", () => {
     const held = store("/held.db", { held: true });
     const paused = store("/paused.db", { last_used: "2026-12-20" });
     const older = store("/older.db", { last_used: "2026-12-19" });
-    const why = (...of: Parameters<typeof facts>) => whyOf(facts(...of), false);
+    const why = (...of: Parameters<typeof facts>) => whyOf(facts(...of), READY);
     const shown = (s: Store, can = true) => ({ is: "stopped", store: s, can });
     expect(why([held], { code: OURS })).toEqual(shown(held));
     expect(why([older, paused], { code: OURS })).toEqual(shown(paused));
@@ -77,7 +81,7 @@ describe("why no service answers", () => {
 
   it("is another install without a service, where that is known", () => {
     const is = (...of: Parameters<typeof facts>) =>
-      whyOf(facts(...of), true).is;
+      whyOf(facts(...of), UNSET).is;
     expect(is([], { code: OLD })).toBe("no-service");
     expect(is([], { code: OLD, codex: SERVER })).toBe("no-service");
     expect(is([store("/a.db", PLAIN)], { code: OTHER })).toBe("no-service");
@@ -95,7 +99,7 @@ describe("why no service answers", () => {
 
   it("is a CPersona on a server alone, and only by the AI apps' settings", () => {
     const is = (needed: boolean, ...of: Parameters<typeof facts>) =>
-      whyOf(facts(...of), needed).is;
+      whyOf(facts(...of), { needed, damaged: false }).is;
     for (const needed of [true, false]) {
       expect(is(needed, [], { cursor: SERVER })).toBe("remote");
       expect(is(needed, [], { cursor: SERVER, code: OTHER })).toBe("unknown");
@@ -108,18 +112,22 @@ describe("why no service answers", () => {
   });
 
   it("is that nothing is set up, with a connector told only as a sign", () => {
-    expect(whyOf(facts([]), true)).toEqual({ is: "unset", connector: false });
-    expect(whyOf(facts([], { code: SEEN }), true)).toEqual({
+    expect(whyOf(facts([]), UNSET)).toEqual({ is: "unset", connector: false });
+    expect(whyOf(facts([], { code: SEEN }), UNSET)).toEqual({
       is: "unset",
       connector: true,
     });
     // The app's own entry starts nothing without the CPersona it is for.
-    expect(whyOf(facts([], { code: OURS }), true).is).toBe("unset");
-    expect(whyOf(facts([]), false)).toEqual({ is: "unknown" });
+    expect(whyOf(facts([], { code: OURS }), UNSET).is).toBe("unset");
+    expect(whyOf(facts([]), READY)).toEqual({ is: "unknown" });
     const unreadable = facts([], { code: { unreadable: true } });
-    expect(whyOf(unreadable, true)).toEqual({ is: "unknown" });
+    expect(whyOf(unreadable, UNSET)).toEqual({ is: "unknown" });
+    // One that was set up and does not start is not one that never was.
+    expect(whyOf(facts([], { code: OURS }), DAMAGED)).toEqual({
+      is: "damaged",
+    });
     // Another install that is turned off is there all the same.
-    expect(whyOf(facts([], { code: { other: true } }), true)).toEqual({
+    expect(whyOf(facts([], { code: { other: true } }), UNSET)).toEqual({
       is: "unknown",
     });
   });
