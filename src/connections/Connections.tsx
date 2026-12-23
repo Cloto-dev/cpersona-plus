@@ -1,9 +1,15 @@
 // The connections screen: each AI app on this computer, whether CPersona is
 // connected to it, and the filter's counts, as the design prototype draws them.
-// Connecting and disconnecting are not offered yet: their buttons are drawn,
-// disabled, where the prototype draws them.
 import { useState } from "react";
-import { APPS, type Conn, counts, type Filter, listed, rowView } from "./apps";
+import {
+  type Action,
+  APPS,
+  counts,
+  type Filter,
+  listed,
+  removable,
+  rowView,
+} from "./apps";
 import type { Found } from "./status";
 import "./connections.css";
 
@@ -29,10 +35,13 @@ export function Connections({
         <h1>AIアプリとの接続</h1>
       </main>
     );
-  const rows = APPS.map((app, i): [(typeof APPS)[number], Conn] => [
+  const all = APPS.map((app, i) => ({
     app,
-    found.conns[i],
-  ]).filter(([, c]) => listed(c, filter));
+    c: found.conns[i],
+    note: found.notes[i],
+  }));
+  const rows = all.filter(({ c }) => listed(c, filter));
+  const toRemove = removable(found.conns, found.notes);
   return (
     <main>
       <div>
@@ -43,8 +52,10 @@ export function Connections({
       </div>
       <div className="box">
         {rows.length ? (
-          rows.map(([app, c]) => {
-            const v = rowView(app, c, help);
+          rows.map(({ app, c, note }) => {
+            const v = rowView(app, c, help, note);
+            const press = (does: Action["does"]) =>
+              does === "help" ? setHelp((h) => !h) : found.set(app.id, does);
             return [
               <div className="row" data-k={`cr-${app.id}`} key={app.id}>
                 <div className="f1">
@@ -59,10 +70,8 @@ export function Connections({
                       className={a.primary ? "btn p" : "btn"}
                       id={a.id}
                       key={a.id}
-                      disabled={a.disabled || a.does !== "help"}
-                      onClick={
-                        a.does === "help" ? () => setHelp((h) => !h) : undefined
-                      }
+                      disabled={a.disabled}
+                      onClick={() => press(a.does)}
                     >
                       {a.label}
                     </button>
@@ -97,7 +106,15 @@ export function Connections({
         )}
       </div>
       <div className="foot2">
-        <button type="button" className="btn" id="b-dcall" disabled>
+        <button
+          type="button"
+          className="btn"
+          id="b-dcall"
+          disabled={!toRemove.length}
+          onClick={() => {
+            for (const id of toRemove) found.set(id, "off");
+          }}
+        >
           すべての接続を解除
         </button>
         <span>

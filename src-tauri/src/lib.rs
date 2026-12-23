@@ -1,8 +1,13 @@
+mod computer;
 mod connections;
 mod controls;
+mod embedding;
+mod general;
+mod instructions;
 mod processes;
 mod provision;
 mod service;
+mod tool_surface;
 mod tray;
 
 use std::sync::Mutex;
@@ -17,6 +22,21 @@ struct Current(Mutex<Option<Record>>);
 fn find(app: &tauri::AppHandle) -> Option<Record> {
     let home = app.path().home_dir().ok()?;
     service::first_running(&service::records(&service::service_dir(&home))).map(|(r, _)| r)
+}
+
+/// The services that run now, the one the screens read from first: the one found last
+/// while it runs, then the newest. Told by the proof alone, as asking which run must not
+/// count as use.
+fn running_services(app: &tauri::AppHandle) -> Vec<Record> {
+    let Ok(home) = app.path().home_dir() else {
+        return Vec::new();
+    };
+    let known = app.state::<Current>().0.lock().unwrap().clone();
+    let mut found = service::records(&service::service_dir(&home));
+    found.splice(..0, known);
+    let running = processes::running(&found);
+    let told = found.into_iter().zip(running);
+    told.filter_map(|(r, runs)| runs.then_some(r)).collect()
 }
 
 /// GET `/api/v1/<route>` from the running service. The service found last is asked
@@ -53,20 +73,14 @@ async fn api_get(
     })
 }
 
-/// Which AI apps are on this computer and whether each one's MCP settings
-/// already start CPersona. Only the classification comes back: no path and no
-/// settings value.
+/// Which AI apps are on this computer, whether each one's MCP settings already
+/// start CPersona, and whether CPersona+'s entry may be added. Only the
+/// classification comes back: no path and no settings value.
 #[tauri::command]
-async fn connections_status(app: tauri::AppHandle) -> Result<Vec<connections::AppStatus>, String> {
-    let home = app
-        .path()
-        .home_dir()
-        .map_err(|_| "the home folder could not be found".to_string())?;
-    tauri::async_runtime::spawn_blocking(move || {
-        connections::status(&connections::Places::of_this_computer(home))
-    })
-    .await
-    .map_err(|_| "the AI apps could not be looked for".to_string())
+async fn connections_status(app: tauri::AppHandle) -> Result<Vec<connections::write::Row>, String> {
+    tauri::async_runtime::spawn_blocking(move || connections::write::rows(&app))
+        .await
+        .map_err(|_| "the AI apps could not be looked for".to_string())?
 }
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
@@ -74,37 +88,58 @@ pub fn run() {
     tauri::Builder::default()
         // First, so a second launch ends before it opens anything: the running app
         // opens its window instead.
-        .plugin(tauri_plugin_single_instance::init(|app, _, _| {
-            tray::open_window(app)
+        .plugin(tauri_plugin_single_instance::init(|app, args, _| {
+            tray::launched_again(app, general::at_login(args));
         }))
+        // Starts the app at login while the user has that turned on.
+        .plugin(
+            tauri_plugin_autostart::Builder::new()
+                .arg(general::AT_LOGIN)
+                .build(),
+        )
         // Hands links that open a new window to the system's browser, within the
         // addresses the capability allows.
         .plugin(tauri_plugin_opener::init())
         .manage(Current::default())
+        .manage(embedding::Model::default())
         .manage(provision::Running::default())
         .manage(tray::Tray::default())
         .manage(controls::Acts::default())
         .manage(controls::Asked::default())
+        .manage(connections::write::Changing::default())
         .setup(|app| {
-            // Without its icon the app still works, and ends when its window closes.
-            if let Err(e) = tray::build(app.handle()) {
-                eprintln!("no icon in the menu bar or the tray: {e}");
-            }
+            general::start(app.handle());
+            tray::start(app.handle());
+            // The window is made hidden (tauri.conf.json), so none flashes up at login.
+            tray::begin(app.handle(), general::at_login(std::env::args()));
             Ok(())
         })
         .on_window_event(tray::on_window_event)
         .invoke_handler(tauri::generate_handler![
             api_get,
             connections_status,
+            embedding::embedding_status,
+            embedding::embedding_install,
+            connections::write::connect_app,
+            connections::write::disconnect_app,
+            computer::computer,
+            general::general,
+            general::general_set,
             processes::services,
             controls::service_act,
             controls::embedding_pause,
             provision::provision_state,
-            provision::provision_run
+            provision::provision_run,
+            tool_surface::tool_surface_choose,
+            tool_surface::tool_surface_instructions
         ])
         .build(tauri::generate_context!())
         .expect("error while running tauri application")
         .run(|_app, _event| {
+            // A download of the embedding model ends with the app.
+            if let tauri::RunEvent::Exit = _event {
+                embedding::stop(_app);
+            }
             // The Dock icon was clicked, or the app launched again from the Finder.
             #[cfg(target_os = "macos")]
             if let tauri::RunEvent::Reopen { .. } = _event {

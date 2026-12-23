@@ -3,6 +3,8 @@
 // offered only when this is true.
 export const inApp = "__TAURI_INTERNALS__" in window;
 
+export const onMac = navigator.userAgent.includes("Mac");
+
 // macOS draws its window buttons over the app's own title bar; elsewhere, and in
 // a browser, there is no title bar to draw.
-export const overlaidTitleBar = inApp && navigator.userAgent.includes("Mac");
+export const overlaidTitleBar = inApp && onMac;

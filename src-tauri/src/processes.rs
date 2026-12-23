@@ -24,8 +24,8 @@
 //! recently used first; it only tells when a listed store was last used.
 //!
 //! `stores.json` also holds each store's settings, API keys among them. Only the path,
-//! the time and whether there are settings at all are read from it; nothing else, and no
-//! record's token, leaves here.
+//! the time and whether there is a setting besides the path are read from it; nothing
+//! else, and no record's token, leaves here.
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -152,7 +152,9 @@ pub fn stores_path(home: &Path) -> PathBuf {
 pub struct Noted {
     pub path: String,
     pub last_used: Option<String>,
-    pub settings: bool,
+    /// Whether its last service ran with settings of the store besides its path; None
+    /// when no service noted its settings.
+    pub configured: Option<bool>,
 }
 
 /// The stores `file` notes, in its order. A list that cannot be read is no list: the
@@ -175,7 +177,7 @@ pub fn noted(file: &Path) -> Vec<Noted> {
                     .get("last_used")
                     .and_then(|t| t.as_str())
                     .map(str::to_string),
-                settings: row.get("settings").is_some_and(|s| s.is_object()),
+                configured: service::more_than_path(row.get("settings")),
             })
         })
         .collect()
@@ -326,7 +328,7 @@ pub fn gather(
             .filter(|n| same_file(&store.path, &n.path))
             .peekable();
         store.last_used = rows.peek().and_then(|n| n.last_used.clone());
-        store.startable = store.held || rows.any(|n| n.settings);
+        store.startable = store.held || rows.any(|n| n.configured.is_some());
         store.holdable = store.running || store.held || Path::new(&store.path).is_file();
     }
     stores
@@ -799,7 +801,7 @@ mod tests {
             [Noted {
                 path: "/x.db".into(),
                 last_used: None,
-                settings: false,
+                configured: None,
             }]
         );
     }
@@ -959,5 +961,19 @@ mod tests {
                 "running {running}, held {held}"
             );
         }
+    }
+
+    #[test]
+    fn a_note_tells_whether_its_store_had_settings_besides_its_path() {
+        let f = Fixture::new("note-settings");
+        let told = |settings: serde_json::Value| {
+            f.note(serde_json::json!([{"path": "/x.db", "settings": settings}]));
+            noted(&f.0.join("stores.json"))[0].configured
+        };
+        let path = "CPERSONA_DB_PATH";
+        assert_eq!(told(serde_json::json!({path: "/x.db"})), Some(false));
+        let more = serde_json::json!({path: "/x.db", "EMBEDDING_MODE": "http"});
+        assert_eq!(told(more), Some(true));
+        assert_eq!(told(serde_json::Value::Null), None);
     }
 }

@@ -84,3 +84,21 @@
   letter-spacing: 0.04em;
   line-height: 1.2;
 }
+
+/* Not in the prototype: what CPersona or the system said, and paths, are as long as they
+   are, and a value of the facts table or a line of a row can be a problem. */
+.said,
+.path {
+  overflow-wrap: anywhere;
+}
+.kv .w,
+.srow .w {
+  color: var(--warn);
+}
+/* The table's first line has no other above it, on the value's side as on the name's. */
+.box.kv > :nth-child(2) {
+  border-top: 0;
+}
+.kv .d.path {
+  display: block;
+}

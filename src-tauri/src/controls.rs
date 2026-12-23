@@ -225,7 +225,7 @@ impl Asked {
 /// beside, as that takes up to a second, or a minute when it cannot answer; the look that
 /// follows finds what it said.
 pub fn verbs(app: &AppHandle) -> Verbs {
-    let Ok(launcher) = provision::launcher(app) else {
+    let Ok((launcher, _)) = provision::launcher(app) else {
         return Verbs::default();
     };
     let (verbs, ask) = app.state::<Asked>().known(&launcher, Instant::now());
@@ -301,7 +301,7 @@ pub fn act(app: &AppHandle, verb: Verb, target: &str) {
             Verb::Pause if target == EMBEDDING => pause_embedding(&home),
             Verb::Pause => pause(&home, target),
             Verb::Hold | Verb::Start => {
-                let launcher = provision::launcher(app).map_err(|_| Stage::Failed)?;
+                let (launcher, _) = provision::launcher(app).map_err(|_| Stage::Failed)?;
                 command(&launcher, verb, target)
             }
         }
