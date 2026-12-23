@@ -882,6 +882,8 @@ describe("whether the setup is needed", () => {
       // A remote server, or an install whose settings name no store.
       { apps: async () => [row("codex"), row("cursor", { other: true })] },
       { apps: async () => [row("code", { ours: true })] },
+      // A claude.ai connector that Claude Code has seen.
+      { apps: async () => [row("code", { remote: "seen" })] },
       // What cannot be known is not taken for nothing.
       { apps: async () => [row("code", { unreadable: true })] },
       { apps: () => Promise.reject("no") },

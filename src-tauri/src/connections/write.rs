@@ -116,11 +116,23 @@ impl From<Reason> for Failure {
     }
 }
 
+/// What tells that an AI app uses a CPersona on a server.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Remote {
+    /// An entry in its settings.
+    Set,
+    /// Only that it once used a connector named so, which may be gone.
+    Seen,
+}
+
 /// One AI app's row on the connections screen.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct Row {
     #[serde(flatten)]
     pub app: AppStatus,
+    /// The CPersona on a server the app reaches, or may.
+    pub remote: Option<Remote>,
     /// Why CPersona+'s entry may not be added; None when it may, and when it is there.
     /// Only `unsupported` can stand beside an entry of ours, which then cannot be
     /// removed here either.
@@ -197,6 +209,7 @@ impl Connector<'_> {
         let adds = blocked.is_none() && !status.ours;
         Row {
             app: status,
+            remote: self.remote(app),
             blocked,
             switch_blocked: self.switching(app, all).and_then(Result::err),
             undo: self.undoable(app),
@@ -204,6 +217,15 @@ impl Connector<'_> {
             plugin: self.plugin(app),
             // One who chose the store knows that it is another.
             new_store: adds && !self.chosen && self.passes_over_a_store(),
+        }
+    }
+
+    fn remote(&self, app: &App) -> Option<Remote> {
+        let mut others = app.others(self.launcher());
+        if others.any(|e| e.server().is_some()) {
+            Some(Remote::Set)
+        } else {
+            app.connector_seen.then_some(Remote::Seen)
         }
     }
 

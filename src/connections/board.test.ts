@@ -23,6 +23,7 @@ const rows = (...ours: AppId[]): AppStatus[] =>
     undo: null,
     through: null,
     new_store: false,
+    remote: null,
     plugin: null,
   }));
 

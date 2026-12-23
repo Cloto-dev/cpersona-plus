@@ -109,6 +109,9 @@ export interface AppStatus {
   through: AppId | null;
   /** Null for an app that takes no plugin, and when its settings do not tell. */
   plugin: Plugin | null;
+  /** The app reaches a CPersona on a server: its settings say so ("set"), or it only once
+   * used a connector named so, which may be gone ("seen"). */
+  remote: "set" | "seen" | null;
 }
 
 /** What an app's settings hold: the app is missing, not connected, waits, is connected. */

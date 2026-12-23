@@ -41,6 +41,7 @@ const found = (
   through: null,
   plugin: null,
   new_store: false,
+  remote: null,
   ...more,
 });
 

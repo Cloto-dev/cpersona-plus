@@ -56,9 +56,6 @@ use super::*;
 use crate::provision::is_version;
 use crate::provision::terminal::leads_to_launcher;
 
-/// The setting that names the server CPersona's relay reaches.
-const REMOTE_URL: &str = "CPERSONA_REMOTE_URL";
-
 /// What an entry holds when environment variables are taken from elsewhere: by Cursor from
 /// a file, by Codex from its own environment, and by uv from files.
 const FROM_ELSEWHERE: [&str; 3] = ["envFile", "env_vars", "UV_ENV_FILE"];

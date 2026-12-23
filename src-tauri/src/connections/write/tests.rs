@@ -1577,14 +1577,51 @@ fn a_row_carries_no_path_and_no_setting() {
         serde_json::json!({
             "id": "cursor", "present": true, "ours": false, "other": true,
             "unreadable": false, "blocked": "other_install", "through": null,
-            "plugin": null,
+            "plugin": null, "remote": null,
             "switch_blocked": null, "undo": null, "new_store": false
         })
     );
+    // Of a server and of a connector only that there is one, or was, is told.
+    d.settings(
+        "cursor",
+        serde_json::json!({NAME: {"url": "https://user:secret@cpersona.example/mcp?key=secret"}}),
+    );
+    let seen = r#"{"claudeAiMcpEverConnected":["claude.ai secret CPersona"]}"#;
+    d.write("home/.claude.json", seen);
+    let [code, cursor] = ["code", "cursor"].map(|id| serde_json::to_value(d.row(id)).unwrap());
+    assert_eq!(cursor["remote"], "set");
+    assert_eq!(
+        (&code["remote"], &code["other"]),
+        (&"seen".into(), &false.into())
+    );
+    for row in [code, cursor] {
+        let said = row.to_string();
+        assert!(
+            !said.contains("secret") && !said.contains("example"),
+            "{said}"
+        );
+    }
     assert_eq!(
         serde_json::to_value(Failure::from(Reason::NoCommand)).unwrap(),
         serde_json::json!({"reason": "no_command"})
     );
+}
+
+#[test]
+fn a_server_known_by_its_address_is_neither_switched_nor_removed_nor_connected_beside() {
+    for id in ALL {
+        let d = Desk::new(&format!("server-{id}"));
+        let server = serde_json::json!({"url": "https://cpersona.example/mcp"});
+        d.settings(id, serde_json::json!({"memory": server}));
+        let before = fs::read(d.file(id)).unwrap();
+        let row = d.row(id);
+        assert_eq!(row.blocked, Some(Reason::OtherInstall), "{id}");
+        assert_eq!(row.switch_blocked, Some(Reason::Remote), "{id}");
+        assert_eq!(row.remote, Some(Remote::Set), "{id}");
+        assert_eq!(d.connect(id), Err(Reason::OtherInstall), "{id}");
+        d.disconnect(id).unwrap();
+        assert_eq!(fs::read(d.file(id)).unwrap(), before, "{id}");
+    }
 }
 
 /// Connects and disconnects with each AI app's real command that is on this computer, the

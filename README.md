@@ -43,7 +43,8 @@ the installed CPersona cannot do is marked so and skipped. A setup goes on with 
 window closed. If the app is quit in the middle it goes on at the next start, but one
 that had stopped waits for the user. The steps can be left at any time, and do not come
 back by themselves after that; they are also only offered, by a button, where an AI app
-already has an entry for CPersona or a service runs.
+already has an entry for CPersona, one [on a server](#a-cpersona-on-a-server) included, or
+a service runs.
 
 The setup connects the AI apps as the app's own screen does, with
 [CPersona's plugin](#cpersonas-plugin) where one belongs to it. When only the plugin
@@ -237,6 +238,19 @@ not carry that command.
   as you connect, Claude Code's settings count and not that note: with no `agent_id` in
   them, the new plugin gets none. The app does not know of a plugin you used in between and
   removed or turned off again, and then uses the noted `agent_id` all the same.
+
+### A CPersona on a server
+
+An entry that reaches a server over a network, by a URL or through CPersona's relay
+(`CPERSONA_REMOTE_URL`), counts as a CPersona of another install when its name, or the host
+or the path of its address, has `cpersona` in it. The app does not connect an AI app beside
+such an entry, and neither switches nor removes it. An entry that starts another program on
+this computer does not count, whatever it is named.
+
+A connector of a claude.ai account is not in the settings of an AI app. Claude Code notes
+the names of those it has seen in `~/.claude.json`, which is not documented. One with
+`cpersona` in its name only keeps the setup from opening by itself: the app does not know
+whether it is still there. Neither an address nor a connector's name is shown or logged.
 
 ### Switching from another install
 
