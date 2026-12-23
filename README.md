@@ -318,17 +318,21 @@ service does not count as use, so it still stops by itself when no one uses it.
 
 ## What communicates with the outside
 
-The settings list each reason the app and the CPersona it sets up have to communicate with
-something outside the computer: the setup's downloads, the embedding model's once you agree
-to it, an embedding server elsewhere when a store's settings name one, which is sent the
-text of records and searches, and the page to report a problem on, which opens in your
-browser. No usage data and no crash report is sent.
+The settings list what the app and the CPersona it sets up communicate with outside the
+computer: the setup's downloads, the embedding model's once you agree to it, an embedding
+server elsewhere when a store's settings name one, which is sent the text of records and
+searches, and the page to report a problem on, which opens in your browser. No usage data
+and no crash report is sent.
 
-The setup downloads again when a damaged CPersona is repaired or another version replaces
-it. CPersona 2.7.0b1, which the app installs now, also asks PyPI for updates as it starts,
-at most once a day; the list does not have that, as the next version does not ask when the
-app set it up. What the AI apps and their own commands communicate is not in the list
-either.
+That list leaves out the following:
+
+- The setup downloads again when a damaged CPersona is repaired or another version replaces
+  it.
+- CPersona 2.7.0b1, which the app installs now, asks PyPI for updates as it starts, at most
+  once a day. The next version does not ask when the app set it up.
+- The link to the source under the app's version opens github.com in your browser.
+- The AI apps and their own commands, which the app runs to connect them, may communicate
+  with their makers.
 
 ## Development
 

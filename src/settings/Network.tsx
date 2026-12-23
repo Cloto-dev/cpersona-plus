@@ -1,5 +1,6 @@
-// The settings screen's "network" section: every reason the app has to communicate with
-// something outside this computer. A change that adds one belongs in this list.
+// The settings screen's "network" section: what the app and the CPersona it sets up
+// communicate with outside this computer. What this list leaves out is in the README; a
+// change that adds something belongs in one of the two.
 const REASONS = [
   [
     "初回セットアップ",
