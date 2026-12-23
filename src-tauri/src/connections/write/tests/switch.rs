@@ -263,6 +263,51 @@ fn only_an_entry_that_was_switched_is_said_to_have_been() {
 }
 
 #[test]
+fn a_row_says_that_connecting_leaves_a_store_with_other_settings_for_a_new_one() {
+    for id in ALL {
+        let mut d = desk(&format!("new-store-{id}"));
+        d.store = d.write("theirs.db", "").to_str().unwrap().into();
+        let theirs = d.theirs(serde_json::json!({"EMBEDDING_MODE": "http"}));
+        d.settings(id, serde_json::json!({NAME: theirs}));
+        d.noted = vec![note(&d.store, Some(true))];
+        assert!(!d.row(id).new_store, "{id}: it is blocked");
+        assert!(!d.switch(id).unwrap().new_store, "{id}: it is connected");
+        d.disconnect(id).unwrap();
+        // Its service has stopped and no app names it any more.
+        d.store = d.store_to_name();
+        let row = d.row(id);
+        assert!(row.blocked.is_none() && row.new_store, "{id}: {row:?}");
+
+        // The new one is there already, or was given to the app.
+        let new = d.store.clone();
+        fs::create_dir_all(Path::new(&new).parent().unwrap()).unwrap();
+        fs::write(&new, "").unwrap();
+        assert!(!d.row(id).new_store, "{id}");
+        fs::remove_file(&new).unwrap();
+        assert!(!d.connect(id).unwrap().new_store, "{id}");
+        d.disconnect(id).unwrap();
+        // The one with other settings is gone too, or none is noted with any.
+        let noted = std::mem::take(&mut d.noted);
+        for (path, configured) in [
+            ("/gone.db", Some(true)),
+            (&*noted[0].path, Some(false)),
+            (&*noted[0].path, None),
+        ] {
+            d.noted = vec![note(path, configured)];
+            assert!(!d.row(id).new_store, "{id}: {path} {configured:?}");
+        }
+        d.noted = noted;
+        assert!(d.row(id).new_store, "{id}");
+    }
+    // Someone who never used CPersona.
+    let d = Desk::new("new-store-first");
+    for id in ALL {
+        let row = d.row(id);
+        assert!(row.blocked.is_none() && !row.new_store, "{id}");
+    }
+}
+
+#[test]
 fn an_entry_added_after_the_settings_file_was_deleted_was_not_switched() {
     for id in ALL {
         let d = desk(&format!("undo-anew-{id}"));

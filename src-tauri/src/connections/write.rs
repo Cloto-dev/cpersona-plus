@@ -135,6 +135,10 @@ pub struct Row {
     /// CPersona's plugin there; None for an app that takes none, and when its settings do
     /// not tell.
     pub plugin: Option<plugin::Plugin>,
+    /// Whether connecting would give the app a new, empty store though the user has one: that
+    /// one was last used with settings an entry does not carry, so it is not the store an
+    /// entry names ([`store_to_name`]). False where connecting adds no entry.
+    pub new_store: bool,
 }
 
 /// What a change needs of this computer. Everything is passed in, so tests point it
@@ -185,14 +189,26 @@ impl Connector<'_> {
 
     fn row(&self, app: &App, all: &[App]) -> Row {
         let mut lenders = self.lenders(app, all);
+        let status = app.status(self.launcher());
+        let blocked = self.blocked(app, all);
+        let adds = blocked.is_none() && !status.ours;
         Row {
-            app: app.status(self.launcher()),
-            blocked: self.blocked(app, all),
+            app: status,
+            blocked,
             switch_blocked: self.switching(app, all).and_then(Result::err),
             undo: self.undoable(app),
             through: lenders.find(|lender| lender.ours).map(|lender| lender.id),
             plugin: self.plugin(app),
+            new_store: adds && self.passes_over_a_store(),
         }
+    }
+
+    /// Whether the store an entry names is not there yet, and one is that CPersona noted
+    /// with settings an entry does not carry.
+    fn passes_over_a_store(&self) -> bool {
+        let configured = |n: &Noted| n.settings.as_ref().is_some_and(|s| !s.is_empty());
+        let mut noted = self.noted.iter();
+        !is_there(self.store) && noted.any(|n| is_there(&n.path) && configured(n))
     }
 
     /// The apps whose servers `app` starts besides its own: Grok Build reads those of
@@ -798,6 +814,11 @@ fn stores_in_use(places: &Places) -> Vec<Used> {
     stores
 }
 
+/// Whether a store's file is there.
+fn is_there(path: &str) -> bool {
+    Path::new(path).is_absolute() && Path::new(path).is_file()
+}
+
 /// The store a new entry names. The launcher opens `data/cpersona.db` in whatever folder
 /// an AI app starts it in when it is told none, so an entry always names one.
 ///
@@ -816,8 +837,8 @@ fn stores_in_use(places: &Places) -> Vec<Used> {
 ///    refused once an entry without those settings came first.
 /// 5. One of CPersona+'s own (`own_store`).
 fn store_to_name(running: &[&str], used: &[Used], noted: &[Noted], home: &Path) -> String {
-    let there = |path: &str| Path::new(path).is_absolute() && Path::new(path).is_file();
-    let (open, not_there): (Vec<_>, Vec<_>) = used.iter().partition(|u| u.ours || there(&u.path));
+    let (open, not_there): (Vec<_>, Vec<_>) =
+        used.iter().partition(|u| u.ours || is_there(&u.path));
     let last_used = || noted.iter().map(|n| n.path.as_str());
     running
         .iter()
@@ -830,7 +851,7 @@ fn store_to_name(running: &[&str], used: &[Used], noted: &[Noted], home: &Path) 
         .or(not_there.first().map(|u| u.path.as_str()))
         .or_else(|| {
             let alone = |path: &str| noted_settings(noted, path).is_some_and(Settings::is_empty);
-            last_used().find(|path| there(path) && alone(path))
+            last_used().find(|path| is_there(path) && alone(path))
         })
         .map_or_else(|| own_store(noted, home), str::to_owned)
 }

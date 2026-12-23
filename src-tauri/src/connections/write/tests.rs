@@ -1503,7 +1503,7 @@ fn a_row_carries_no_path_and_no_setting() {
             "id": "cursor", "present": true, "ours": false, "other": true,
             "unreadable": false, "blocked": "other_install", "through": null,
             "plugin": null,
-            "switch_blocked": null, "undo": null
+            "switch_blocked": null, "undo": null, "new_store": false
         })
     );
     assert_eq!(
