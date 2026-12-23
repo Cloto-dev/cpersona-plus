@@ -39,16 +39,16 @@ describe("the service's state", () => {
     expect(SWORD[serviceState(s)]).toBe("実行中");
   });
 
-  it("reads 一時停止中 when it does not: state stopped, whose mark is the bars", () => {
+  it("reads 待機中 when it does not: state stopped, whose mark is the bars", () => {
     const s = store("/a.db");
     expect(serviceState(s)).toBe("stopped");
-    expect(SWORD[serviceState(s)]).toBe("一時停止中");
+    expect(SWORD[serviceState(s)]).toBe("待機中");
   });
 
-  it("reads 一時停止中 for an embedding server that does not run, however it stopped", () => {
+  it("reads 待機中 for an embedding server that does not run, however it stopped", () => {
     for (const a of [null, act("pause", "doing"), act("pause", "failed")]) {
       const stopped = { running: false, version: null, act: a };
-      expect(SWORD[serviceState(stopped)]).toBe("一時停止中");
+      expect(SWORD[serviceState(stopped)]).toBe("待機中");
       expect(SWORD[serviceState({ ...stopped, running: true })]).toBe("実行中");
     }
   });
@@ -116,7 +116,7 @@ describe("the service's buttons", () => {
         SWORD[c.to],
       ]);
     expect(of({ running: true })).toEqual([
-      ["一時停止", "pause", "一時停止中"],
+      ["一時停止", "pause", "待機中"],
       ["停止", "hold", "停止中"],
     ]);
     expect(of({ held: true })).toEqual([["起動", "start", "実行中"]]);

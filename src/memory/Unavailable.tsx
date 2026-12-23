@@ -115,7 +115,7 @@ export function reachText(why: Why, needed: boolean): string {
                 : ""
           }`;
         default:
-          return " のサービスは一時停止中です。AIアプリが次に記憶を使用すると自動で起動します。「起動」を押すと今すぐ起動し、記憶が表示されます。";
+          return " のサービスは待機中です。AIアプリが次に記憶を使用すると自動で起動します。「起動」を押すと今すぐ起動し、記憶が表示されます。";
       }
     case "no-service":
       return `AIアプリに設定されたCPersonaでは、CPersona+が接続できるサービスを確認できませんでした。サービスはCPersonaのバージョン2.7以降で使用できます。${

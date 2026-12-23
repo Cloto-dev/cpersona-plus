@@ -255,7 +255,7 @@ function state(
     case "queued":
       return {
         mark: "stopped",
-        word: "待機中",
+        word: "追加待ち",
         description: `埋め込みの追加を待機しています。残り${left}件です。`,
       };
     case "paused_backend":

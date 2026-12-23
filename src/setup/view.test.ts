@@ -179,7 +179,7 @@ describe("a row", () => {
   it("does not call a service that was not started running", () => {
     const run = play(at("service"), { type: "absent", job: "service" });
     expect(rowView("service", run, knew)).toMatchObject({
-      status: "一時停止中",
+      status: "待機中",
       ok: false,
       note: { text: "AIアプリが次に記憶を使用するときに自動で起動します。" },
     });
@@ -245,6 +245,8 @@ describe("the line under the table", () => {
       "埋め込みモデルのダウンロード許可を待機中",
     );
     expect(rowView("model", waiting, knew).status).toBe("許可待ち");
+    // A step not yet begun is not given the word for a service that waits for its use.
+    expect(rowView("check", waiting, knew).status).toBe("未実行");
   });
 });
 

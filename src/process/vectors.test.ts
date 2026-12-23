@@ -77,7 +77,7 @@ describe("the row of the embeddings", () => {
       false,
     ]);
     expect(read(counts({ fill: "queued" }))).toEqual([
-      "待機中",
+      "追加待ち",
       "埋め込みの追加を待機しています。残り1,234件です。",
       false,
     ]);
@@ -91,7 +91,7 @@ describe("the row of the embeddings", () => {
 
   it("does not say that a server which is starting cannot be used", () => {
     expect(read(counts({ fill: "paused_backend", server_ok: true }))).toEqual([
-      "待機中",
+      "追加待ち",
       "埋め込みの追加を待機しています。残り1,234件です。",
       false,
     ]);

@@ -100,7 +100,7 @@ it("starts a store that is kept stopped, and reads the memories then", async () 
   const s = await shown({ stores: [{ held: true }], apps: [{ ours: true }] });
   expect(s.text).toContain("記録先 ~/.cpersona/memory.db のサービス");
   expect(s.text).toContain("停止中です。");
-  expect(s.text).not.toMatch(/自動で起動|一時停止/);
+  expect(s.text).not.toMatch(/自動で起動|待機中/);
   expect(s.offers()).toEqual(["b-na-start"]);
   expect(s.did).toEqual(LOOKS);
   await s.click("b-na-start");
@@ -110,7 +110,7 @@ it("starts a store that is kept stopped, and reads the memories then", async () 
 
 it("says of a paused store that it also starts by itself", async () => {
   const s = await shown({ stores: [{}], apps: [{ ours: true }] });
-  expect(s.text).toContain("一時停止中です。");
+  expect(s.text).toContain("待機中です。");
   expect(s.text).toContain("自動で起動します。");
   expect(s.offers()).toEqual(["b-na-start"]);
 });

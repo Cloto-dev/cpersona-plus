@@ -179,7 +179,7 @@ fn word(state: State) -> &'static str {
         State::Running => "実行中",
         State::Starting => "起動中",
         State::Held => "停止中",
-        State::Paused => "一時停止中",
+        State::Paused => "待機中",
     }
 }
 
@@ -1005,7 +1005,7 @@ mod tests {
         assert_eq!(tooltip(RUNNING), "CPersona+: 実行中");
         assert_eq!(tooltip(STARTING), "CPersona+: 起動中");
         assert_eq!(tooltip(HELD), "CPersona+: 停止中");
-        assert_eq!(tooltip(PAUSED), "CPersona+: 一時停止中");
+        assert_eq!(tooltip(PAUSED), "CPersona+: 待機中");
         assert_eq!(tooltip(NO_STORE), "CPersona+");
     }
 
@@ -1027,7 +1027,7 @@ mod tests {
         let without = |stores: &[Store]| shown(stores, Verbs::default(), Path::new(HOME));
         for (now, says) in [
             (without(&[running("/a.db")]), "CPersonaサービス: 実行中"),
-            (without(&[store("/a.db")]), "CPersonaサービス: 一時停止中"),
+            (without(&[store("/a.db")]), "CPersonaサービス: 待機中"),
             (without(&[held("/a.db")]), "CPersonaサービス: 停止中"),
             (without(&[]), "CPersonaサービスに接続できません"),
             (show(&[]), "CPersonaサービスに接続できません"),
@@ -1048,7 +1048,7 @@ mod tests {
     fn the_menu_stops_the_store_it_names_or_starts_it_when_kept_stopped() {
         for (stores, says, does, verb) in [
             (running("/Users/a/m.db"), "実行中", "停止", Verb::Hold),
-            (store("/Users/a/m.db"), "一時停止中", "停止", Verb::Hold),
+            (store("/Users/a/m.db"), "待機中", "停止", Verb::Hold),
             (held("/Users/a/m.db"), "停止中", "起動", Verb::Start),
         ] {
             let act = Action::Service(verb, "/Users/a/m.db".into());

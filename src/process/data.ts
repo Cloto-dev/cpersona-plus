@@ -58,14 +58,14 @@ export interface Stores {
 /** A state of a service or a server, as the design prototype names them. */
 export type ProcessState = "running" | "stopped" | "paused" | "starting";
 
-// The word for each, as the prototype has them for the service. Two read the other way
-// round than they are named: "stopped" is the pause, which ends at the next use, and
+// The word for each. Two read the other way round than they are named: "stopped" waits for
+// the next use, which starts it, whether it was paused or went without use for a while, and
 // "paused" is the held stop, which lasts until the service is started. The embedding server
 // takes the same words, not the prototype's 停止中: it is for the next client that needs it
-// to start it, so it is only ever paused.
+// to start it, so it only ever waits. No other row says 待機中 of something else.
 export const SWORD: Record<ProcessState, string> = {
   running: "実行中",
-  stopped: "一時停止中",
+  stopped: "待機中",
   paused: "停止中",
   starting: "起動中",
 };

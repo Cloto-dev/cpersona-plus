@@ -136,7 +136,7 @@ function absent(
             "未起動",
             "接続したAIアプリが記憶を使用するときに、サービスが自動で起動します。",
           ]
-        : // A service that starts at its next use is what the app calls paused.
+        : // A service that starts at its next use is what the app calls waiting.
           [
             SWORD.stopped,
             "AIアプリが次に記憶を使用するときに自動で起動します。",
@@ -200,7 +200,7 @@ export function rowView(
   });
   switch (row.at) {
     case "wait":
-      return view(id === "model" && run.offer ? "許可待ち" : "待機中");
+      return view(id === "model" && run.offer ? "許可待ち" : "未実行");
     case "run": {
       const a = row.amount;
       if (!a) return view(RUNNING[id]);

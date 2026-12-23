@@ -182,7 +182,7 @@ describe("the report", () => {
         [
           "CPersona+ 0.1.0",
           "初回セットアップ: 完了",
-          "サービス: 実行中(記録先1)、一時停止中(記録先2)",
+          "サービス: 実行中(記録先1)、待機中(記録先2)",
           "記録先: a.db、b.db",
         ].join("\n"),
       );
@@ -230,7 +230,7 @@ describe("the report", () => {
       ],
     };
     expect(line({ stores: both }, "サービス")).toBe(
-      "実行中(記録先1)、一時停止中(記録先2)",
+      "実行中(記録先1)、待機中(記録先2)",
     );
     expect(line({ stores: both }, "記録先")).toBe("a.db、~/b.db");
     const held = { home: HOME, stores: [store("/srv/a.db", { held: true })] };
