@@ -1357,6 +1357,18 @@ fn an_entry_names_the_store_the_ai_apps_share_or_the_one_the_screens_show() {
     assert_eq!(named(&[&c], &used(&[&gone], true), &noted(&[&c])), gone);
     // They use none: the one the screens show, whatever was used before.
     assert_eq!(pick(&[&c, &b], &[], &noted(&[&a])), c);
+    assert_eq!(pick(&[&c], &[], &noted(&[&c, &a])), c);
+    // One used after it comes first, if it is there and was used with its path alone: that
+    // service may be one that never stops.
+    assert_eq!(pick(&[&c], &[], &noted(&[&a, &b, &c])), a);
+    assert_eq!(pick(&[&c], &[&gone], &noted(&[&a, &c])), a);
+    assert_eq!(pick(&[&c], &[], &noted(&[&gone, &c, &a])), c);
+    for settings in [Some(true), None] {
+        let since = [note(&a, settings), note(&c, Some(false))];
+        assert_eq!(pick(&[&c], &[], &since), c);
+    }
+    // But not before one the AI apps use.
+    assert_eq!(pick(&[&c], &[&b], &noted(&[&a, &c, &b])), b);
     // None runs either: the last CPersona opened that is still there.
     assert_eq!(pick(&[], &[], &noted(&[&gone, &b, &a])), b);
     let relative = "Cargo.toml".to_owned();

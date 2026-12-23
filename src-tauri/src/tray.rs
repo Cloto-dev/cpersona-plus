@@ -22,8 +22,8 @@
 
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Mutex, OnceLock};
-use std::thread::{self, Thread};
+use std::sync::{Condvar, Mutex};
+use std::thread;
 use std::time::{Duration, Instant};
 
 use tauri::image::Image;
@@ -442,6 +442,31 @@ fn image(state: Option<State>) -> Image<'static> {
     Image::new_owned(pixels, width, height)
 }
 
+/// The wait between two looks, which can be cut short. It is not the thread's own parking:
+/// a look asks the services in scoped threads, and the last of those to end unparks the one
+/// that began them. Parked after a look, that one would wake at once, and look at the
+/// services without a pause.
+#[derive(Default)]
+struct Wake {
+    asked: Mutex<bool>,
+    told: Condvar,
+}
+
+impl Wake {
+    /// End the wait under way, or else the next one.
+    fn ask(&self) {
+        *self.asked.lock().unwrap() = true;
+        self.told.notify_one();
+    }
+
+    /// Wait for `limit`, or until asked.
+    fn wait(&self, limit: Duration) {
+        let asked = self.asked.lock().unwrap();
+        let waited = self.told.wait_timeout_while(asked, limit, |asked| !*asked);
+        *waited.unwrap().0 = false;
+    }
+}
+
 /// What the app keeps about its icon.
 #[derive(Default)]
 pub struct Tray {
@@ -450,8 +475,8 @@ pub struct Tray {
     /// The state the icon shows; None when it has yet to be drawn. Held while the icon is
     /// drawn, made or taken down, so a state is never kept for another icon than its own.
     drawn: Mutex<Option<Shown>>,
-    /// The thread that looks at the state.
-    looking: OnceLock<Thread>,
+    /// Has the thread that looks at the state look again now.
+    wake: Wake,
     /// The app has changed an AI app's settings since that thread read them.
     changed: AtomicBool,
 }
@@ -493,7 +518,7 @@ pub fn start(app: &AppHandle) {
         }
     });
     let looked = app.clone();
-    let looking = thread::spawn(move || {
+    thread::spawn(move || {
         let mut settings = Settings::default();
         loop {
             if looked.tray_by_id(TRAY).is_some() {
@@ -505,10 +530,9 @@ pub fn start(app: &AppHandle) {
                     *drawn = Some(now);
                 }
             }
-            thread::park_timeout(LOOK_EVERY);
+            looked.state::<Tray>().wake.wait(LOOK_EVERY);
         }
     });
-    let _ = app.state::<Tray>().looking.set(looking.thread().clone());
 }
 
 /// Put the icon up or take it down. On an error there is no icon, and the app goes on as
@@ -532,9 +556,7 @@ pub fn show_icon(app: &AppHandle, on: bool) -> tauri::Result<()> {
 /// Look at the state again now: the icon was put up, or the app has begun or ended
 /// something it does to a service or has learnt what it can do.
 pub fn look_again(app: &AppHandle) {
-    if let Some(looking) = app.state::<Tray>().looking.get() {
-        looking.unpark();
-    }
+    app.state::<Tray>().wake.ask();
 }
 
 /// Look again now, and read the AI apps' settings for it: the app has changed them, or
@@ -944,6 +966,39 @@ mod tests {
             [(); 3].map(|()| names(Some("/a.db"))),
             [(1, true), (1, true), (1, false)]
         );
+    }
+
+    #[test]
+    fn a_look_at_the_services_does_not_cut_the_wait_after_it_short() {
+        let wake = Wake::default();
+        let limit = Duration::from_millis(60);
+        let waits = |looks: bool| {
+            let began = Instant::now();
+            if looks {
+                // As a look asks each service beside the others.
+                let asked = thread::scope(|s| s.spawn(|| true).join());
+                assert!(asked.unwrap());
+            }
+            wake.wait(limit);
+            began.elapsed() >= limit
+        };
+        assert_eq!([true, false, true, true].map(waits), [true; 4]);
+
+        // Asked before it began or while it goes on, it ends, and the next one is whole.
+        wake.ask();
+        wake.ask();
+        assert_eq!([(); 2].map(|()| waits(false)), [false, true]);
+        let began = Instant::now();
+        thread::scope(|s| {
+            s.spawn(|| wake.wait(Duration::from_secs(20)));
+            thread::sleep(limit);
+            wake.ask();
+        });
+        assert!(began.elapsed() < Duration::from_secs(10));
+        // The thread that looks waits so, and by no other way.
+        let this = include_str!("tray.rs").split("mod tests").next().unwrap();
+        assert_eq!(this.matches("wake.wait(LOOK_EVERY)").count(), 1);
+        assert!(!this.contains("thread::park"));
     }
 
     /// Neither the thread that looks nor a change of an AI app's settings runs in a test.

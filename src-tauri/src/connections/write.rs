@@ -886,10 +886,12 @@ fn is_there(path: &str) -> bool {
 /// 1. One the AI apps open (`used`): the one whose service runs, else the last used of
 ///    them, else the first listed. Its file is there, or CPersona+'s own entry names it:
 ///    that one is only waiting for its first use.
-/// 2. The first whose service runs (`running`), the one this app's screens show.
+/// 2. The first whose service runs (`running`), the one this app's screens show; but when
+///    CPersona noted (`noted`) that another was used after it, the last used, as in 4. A
+///    service that is never to stop runs on long after anyone used its store.
 /// 3. The first the AI apps' settings name though its file is not there. It can be long
 ///    gone, so it comes after those that surely are in use.
-/// 4. The last used that CPersona noted (`noted`), which a user who removed every
+/// 4. The last used that CPersona noted, which a user who removed every
 ///    connection had, if its file is there and it is known to have been used with nothing
 ///    but its path. A program not read here may still open one used with more, and would be
 ///    refused once an entry without those settings came first.
@@ -907,6 +909,12 @@ fn store_to_name(
     let (open, not_there): (Vec<_>, Vec<_>) =
         used.iter().partition(|u| u.ours || is_there(&u.path));
     let last_used = || noted.iter().map(|n| n.path.as_str());
+    let alone = |path: &str| noted_settings(noted, path).is_some_and(Settings::is_empty);
+    let free = |path: &&str| is_there(path) && alone(path);
+    let runs = running.first().copied();
+    let used_since = runs
+        .and_then(|runs| last_used().position(|path| same_file(path, runs)))
+        .and_then(|before| last_used().take(before).find(free));
     running
         .iter()
         .copied()
@@ -914,12 +922,10 @@ fn store_to_name(
         .find_map(|path| open.iter().find(|u| same_file(&u.path, path)))
         .or(open.first())
         .map(|u| u.path.as_str())
-        .or(running.first().copied())
+        .or(used_since)
+        .or(runs)
         .or(not_there.first().map(|u| u.path.as_str()))
-        .or_else(|| {
-            let alone = |path: &str| noted_settings(noted, path).is_some_and(Settings::is_empty);
-            last_used().find(|path| is_there(path) && alone(path))
-        })
+        .or_else(|| last_used().find(free))
         .map_or_else(|| own_store(noted, home, |_| true), str::to_owned)
 }
 
