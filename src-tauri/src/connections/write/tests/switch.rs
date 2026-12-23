@@ -263,6 +263,27 @@ fn only_an_entry_that_was_switched_is_said_to_have_been() {
 }
 
 #[test]
+fn an_entry_added_after_the_settings_file_was_deleted_was_not_switched() {
+    for id in ALL {
+        let d = desk(&format!("undo-anew-{id}"));
+        let theirs = d.theirs(serde_json::json!({"EMBEDDING_API_KEY": KEY}));
+        d.settings(id, serde_json::json!({NAME: theirs}));
+        d.switch(id).unwrap();
+        // Another server that was added since leaves the entry a switched one.
+        d.settings(id, serde_json::json!({"more": {"command": "npx"}}));
+        assert_eq!(d.row(id).undo, Some(Undo::Changed), "{id}");
+
+        fs::remove_file(d.file(id)).unwrap();
+        let row = d.connect(id).unwrap();
+        assert!(row.app.ours, "{id}");
+        // The copy of the switch is still there, of an entry of the same name.
+        assert!(!d.kept().is_empty(), "{id}");
+        assert_eq!(row.undo, None, "{id}");
+        assert_eq!(d.undo(id), Err(Reason::Changed), "{id}");
+    }
+}
+
+#[test]
 fn a_switch_is_not_undone_while_the_plugin_that_goes_with_it_is_there() {
     for id in ["code", "codex"] {
         let d = with_uvx(Desk::with_package(&format!("switch-plugin-{id}")));
