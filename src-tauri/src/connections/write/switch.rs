@@ -677,7 +677,8 @@ impl Connector<'_> {
     /// switch left it; None when no entry of ours is known to have been switched. The
     /// copies tell: in the newest that does not hold the entry as ours, it is of another
     /// install, and switching that one gives the entry that is there now. One that differs
-    /// was added since, as after the settings file was deleted. Of several, it is the switch that left the file as it is now, if one did.
+    /// was added since, as after the settings file was deleted. Of several, it is the switch
+    /// that left the file as it is now, if one did.
     fn switched_from(&self, app: &App) -> Option<(String, String)> {
         let launcher = self.launcher()?;
         let is = |e: &Entry, kind| classify(e, Some(launcher)) == Some(kind);
