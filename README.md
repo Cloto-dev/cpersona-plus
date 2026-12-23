@@ -67,7 +67,8 @@ the settings its last service had to the ones it is given, and CPersona refuses 
 app whose settings differ from the running service's. So the setup starts one only when
 it is sure to run with nothing but the path, as the apps the setup connects do.
 Otherwise the start is left to the first AI app that uses the store, as it is with a
-CPersona that has no such command.
+CPersona that has no such command. A store you [keep stopped](#stopping-and-starting-the-service)
+is not started: starting it would lift the hold.
 
 ## Stopping and starting the service
 

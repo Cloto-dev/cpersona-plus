@@ -14,7 +14,8 @@
 //! - A service is started here only when it is sure to run with [`settings`]. CPersona's
 //!   own `service start` prefers the settings the store's last service ran with, so it is
 //!   not used for a store that ran with more either. The start is then left to the first
-//!   AI app that uses the store, as it is with a CPersona that has no such command.
+//!   AI app that uses the store, as it is with a CPersona that has no such command. For a
+//!   store the user keeps stopped it is left to them, as that command would lift the hold.
 
 use std::path::{Path, PathBuf};
 use std::time::Duration;
@@ -26,7 +27,7 @@ use super::runner::System;
 use super::{Call, Env, Host, dropped, redacted, this_app, with};
 use crate::connections::{self, Places};
 use crate::processes::{self, Noted, same_file};
-use crate::service::Record;
+use crate::service::{self, Record};
 
 /// How a store's records are found, as far as the setup decides it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
@@ -78,6 +79,8 @@ pub enum Service {
     StartsOnUse,
     /// It was not started, and no AI app uses the store: one has to be connected first.
     NoApp,
+    /// It was not started, as the user keeps the store stopped until they start it.
+    Held,
 }
 
 /// What is on this computer that tells the store and what may start its service.
@@ -87,6 +90,8 @@ struct Here {
     last_used: Option<String>,
     /// The store's service runs.
     runs: bool,
+    /// The user keeps the store stopped.
+    held: bool,
     /// An AI app's settings name the store.
     used: bool,
     /// Neither an AI app's settings nor the service that runs give the store other settings
@@ -98,8 +103,9 @@ struct Here {
 
 impl Here {
     /// `places` has the app's launcher: without it the app's own entries read as another
-    /// install's. `running` has the service the memory screens read from first.
-    fn of(places: &Places, running: &[Record], noted: &[Noted]) -> Here {
+    /// install's. `running` has the service the memory screens read from first, and `held`
+    /// the stores kept stopped.
+    fn of(places: &Places, running: &[Record], noted: &[Noted], held: &[String]) -> Here {
         let configured = connections::configured_stores(places);
         let store = connections::write::store_in_use(places, running, noted);
         let is_it = |path: &str| same_file(path, &store);
@@ -108,6 +114,7 @@ impl Here {
             home: places.home.clone(),
             last_used: notes.clone().next().and_then(|n| n.last_used.clone()),
             runs: running.iter().filter_map(Record::store).any(is_it),
+            held: held.iter().any(|h| is_it(h)),
             used: configured.iter().any(|c| is_it(c)),
             ours: connections::write::opened_with_its_path_alone(places, running, &store),
             // As CPersona looks: the first of the store's notes that has settings.
@@ -125,7 +132,8 @@ impl Here {
         let noted = processes::noted(&processes::stores_path(&home));
         let mut places = Places::of_this_computer(home);
         places.launcher = Some(launcher.clone());
-        let here = Here::of(&places, &crate::running_services(app), &noted);
+        let held = processes::held(&service::service_dir(&places.home));
+        let here = Here::of(&places, &crate::running_services(app), &noted, &held);
         Ok((here, launcher))
     }
 
@@ -146,10 +154,12 @@ impl Here {
     }
 
     /// Has the store's service running with `launcher`'s CPersona, unless that has to be
-    /// left to the first AI app that uses it.
+    /// left to the user, who keeps it stopped, or to the first AI app that uses it.
     fn start(&self, sys: &dyn System, launcher: &Path, env: &Env) -> Result<Service, String> {
         let with_the_apps_settings = self.ours && !self.ran_with_more;
-        if self.runs
+        if self.held && !self.runs {
+            Ok(Service::Held)
+        } else if self.runs
             || (with_the_apps_settings && start(sys, &start_call(launcher, env, &self.store))?)
         {
             Ok(Service::Running)
@@ -219,7 +229,7 @@ fn start(sys: &dyn System, call: &Call) -> Result<bool, String> {
 }
 
 /// Has the service of the store the app uses running, unless that has to be left to the
-/// first AI app that uses it.
+/// user or to the first AI app that uses it.
 #[tauri::command]
 pub async fn setup_service(app: tauri::AppHandle) -> Result<Service, String> {
     tauri::async_runtime::spawn_blocking(move || {
@@ -284,6 +294,11 @@ mod tests {
         }
 
         fn here(&self, running: &[Record], noted: &[Noted]) -> Here {
+            self.here_holding(running, noted, &[])
+        }
+
+        /// As [`Home::here`], where the user keeps the stores `held` stopped.
+        fn here_holding(&self, running: &[Record], noted: &[Noted], held: &[String]) -> Here {
             let places = Places {
                 home: self.0.clone(),
                 app_dirs: Vec::new(),
@@ -292,7 +307,7 @@ mod tests {
                 launcher: Some(LAUNCHER.into()),
                 protected: Vec::new(),
             };
-            Here::of(&places, running, noted)
+            Here::of(&places, running, noted, held)
         }
     }
 
@@ -500,6 +515,30 @@ mod tests {
             let here = home.here(&[service(&home.path("r.db"), settings)], &[]);
             assert_eq!(started(&here), (Service::Running, None));
         }
+    }
+
+    #[test]
+    fn a_store_the_user_keeps_stopped_is_not_started() {
+        let home = Home::new("held");
+        let (store, other) = (home.store("s.db"), home.store("t.db"));
+        let held = [store.clone()];
+        // Whether an AI app names the store, or only its last use tells of it.
+        for used in [false, true] {
+            if used {
+                home.entry(LAUNCHER, &store);
+            }
+            let noted = [noted(&store, Some(false))];
+            let here = home.here_holding(&[], &noted, &held);
+            assert_eq!(here.store, store);
+            assert_eq!(started(&here), (Service::Held, None), "{used}");
+            // Another store's hold is not this one's.
+            let here = home.here_holding(&[], &noted, std::slice::from_ref(&other));
+            assert_eq!(started(&here), with_ours(&store), "{used}");
+        }
+        // One that runs all the same, started by an AI app that does not know the hold.
+        let here = home.here_holding(&[service(&store, &[DB_PATH])], &[], &held);
+        assert_eq!(started(&here), (Service::Running, None));
+        assert_eq!(serde_json::to_value(Service::Held).unwrap(), "held");
     }
 
     #[test]
