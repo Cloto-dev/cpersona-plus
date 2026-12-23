@@ -33,6 +33,8 @@ struct Fake {
     /// Each check's home folder, and whether it was an empty folder when the
     /// check ran.
     homes: RefCell<Vec<(PathBuf, bool)>>,
+    /// What the environment said of who manages it when its Python last started.
+    managed_by: RefCell<Option<String>>,
 }
 
 fn env_of<'c>(call: &'c Call, name: &str) -> Option<&'c Path> {
@@ -195,6 +197,9 @@ impl Fake {
     /// The environment's Python, asked for its CPersona version.
     fn import(&self, call: &Call) -> io::Result<Output> {
         let venv = call.program.parent().unwrap().parent().unwrap();
+        // CPersona reads who manages it once, as it starts.
+        self.managed_by
+            .replace(fs::read_to_string(venv.join("cpersona-managed-by")).ok());
         let python = fs::read_to_string(&call.program).unwrap_or_default();
         match python.strip_prefix("version=") {
             Some(version) if venv.join("lib/numpy/__init__.py").is_file() => {
@@ -450,6 +455,14 @@ fn a_first_setup_installs_checks_and_points_the_launcher_at_the_new_release() {
     let w = wanted("2.7.0b1", "a");
     assert_eq!(f.state(&fake, &w), State::NotSetUp);
     assert_eq!(f.run(&fake, &w), Ok(ready("2.7.0b1")));
+    let named = fake.managed_by.borrow().clone();
+    let config: serde_json::Value =
+        serde_json::from_str(include_str!("../../../tauri.conf.json")).unwrap();
+    assert_eq!(
+        named.as_deref().and_then(|text| text.strip_suffix('\n')),
+        config["productName"].as_str(),
+        "the name people know the app by is there before CPersona first starts"
+    );
     assert_eq!(f.releases(), ["2.7.0b1-1"]);
     assert_eq!(f.started().as_deref(), Some("2.7.0b1-1"));
     let written: Ready =

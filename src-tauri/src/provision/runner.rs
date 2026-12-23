@@ -563,6 +563,10 @@ impl Setup<'_> {
         }
         self.sys.step("packages");
         self.install_packages(&release, report)?;
+        // Before anything of the release is started: CPersona reads it as it starts.
+        self.sys.step("managed by");
+        fs::write(release.managed_by(), "CPersona+\n")
+            .map_err(|e| Failure::io(Stage::Packages, "the note of who manages it", &e))?;
 
         report(&Progress::unknown(Stage::Launcher));
         let version = self

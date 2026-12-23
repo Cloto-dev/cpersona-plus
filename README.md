@@ -364,14 +364,16 @@ in 49.0.0 and 50.0.0. CPersona uses it only to check the sign-in tokens of a ser
 others reach over a network with OAuth. On an Intel Mac the CPersona this app sets up
 refuses every such token, so run a server like that from an install of its own.
 
+The app decides which CPersona it runs, so its setup leaves a file named
+`cpersona-managed-by` in the environment, with the app's name in it. A CPersona that knows
+the file then asks PyPI for no updates and offers no `pip` command; changing the version by
+hand would make the app report the setup as damaged and replace it. 2.7.0b1, which the app
+installs now, does not know it yet and still does both. The entries the app adds do not
+turn the check off instead: that is a setting of the store, which every client of one store
+has to give alike, so an app connected to CPersona in another way would be refused.
+
 Not decided yet:
 
-- CPersona checks PyPI for updates by default and suggests a `pip` or `uv pip`
-  command for the environment it runs in. Running that inside the app's folder
-  changes the installed version, and the app then reports the setup as damaged
-  and replaces it. The entries the app adds do not turn the check off: that is a
-  setting of the store, which every client of one store has to give alike, so an
-  app connected to CPersona in another way would then be refused.
 - On Windows the launcher is a copy of uv's own `cpersona.exe` for the release,
   which cannot drop `PYTHONHOME` and `PYTHONPATH` as the macOS and Linux script
   does. When such a setting stops it, the setup's start check reports that
