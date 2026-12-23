@@ -35,6 +35,7 @@ use tauri::Manager;
 
 use super::*;
 use crate::processes::{self, Noted, same_file};
+use crate::provision::first_run::settings;
 use crate::provision::terminal::{SHELL_LIMIT, SYSTEM_PATH, shell_path, user_env};
 use crate::provision::{self, Call, Env, Host, System, Wanted, newer};
 use crate::service::{Record, Settings};
@@ -267,16 +268,17 @@ impl Connector<'_> {
         let launcher = self.launcher().ok_or(Reason::NotSetUp)?;
         match command.as_ref().map_err(|reason| *reason)? {
             Some(command) => {
-                let store = format!("{DB_PATH}={}", self.store);
-                self.run(app, command, &[adding(app.id, &store, launcher)])?;
+                let add = adding(app.id, &settings(self.store), launcher);
+                self.run(app, command, &[add])?;
             }
             None => self.add(app, launcher)?,
         }
         self.settled(id, |app| {
             let mut entries = app.own_entries().into_iter().flatten();
             entries.any(|e| {
+                let mut carried = settings(self.store).into_iter();
                 classify(e, Some(launcher)) == Some(Kind::Ours)
-                    && e.var(DB_PATH) == Some(self.store)
+                    && carried.all(|(name, value)| e.var(name) == Some(&value))
             })
         })
     }
@@ -346,7 +348,7 @@ impl Connector<'_> {
             if servers.iter().any(|server| self.kind(server).is_some()) {
                 return Err(Reason::Changed);
             }
-            servers.push((NAME.to_owned(), entry(launcher, self.store)?));
+            servers.push((NAME.to_owned(), entry(launcher, settings(self.store))?));
             Ok(())
         })
     }
@@ -496,21 +498,25 @@ fn named<'a>(all: &'a [App], id: &str) -> Result<&'a App, Reason> {
     all.iter().find(|a| a.id == id).ok_or(Reason::Missing)
 }
 
-/// The arguments with which each app's command adds the entry. They differ in where
-/// the settings of the entry go: Claude Code's `-e` takes every word up to the next
-/// flag, so the name goes before it, and Antigravity's flags go before the name. Claude
-/// Code writes to the folder it runs in unless told `user`.
-fn adding(id: &str, store: &str, launcher: &Path) -> Vec<OsString> {
-    let before: &[&str] = match id {
-        "code" => &["--scope", "user", NAME, "-e", store, "--"],
-        "codex" => &[NAME, "--env", store, "--"],
-        "agy" => &["--env", store, NAME],
-        _ => &["--scope", "user", "--env", store, NAME, "--"],
+/// The arguments with which each app's command adds an entry that carries `settings`. They
+/// differ in where those go: Claude Code's `-e` takes every word up to the next flag, so
+/// the name goes before it, and Antigravity's flags go before the name. Claude Code writes
+/// to the folder it runs in unless told `user`.
+fn adding(id: &str, settings: &[(&str, String)], launcher: &Path) -> Vec<OsString> {
+    let (before, flag, after): (&[&str], &str, &[&str]) = match id {
+        "code" => (&["--scope", "user", NAME], "-e", &["--"]),
+        "codex" => (&[NAME], "--env", &["--"]),
+        "agy" => (&[], "--env", &[NAME]),
+        _ => (&["--scope", "user"], "--env", &[NAME, "--"]),
     };
+    let set = settings.iter();
+    let set = set.flat_map(|(name, value)| [flag.into(), format!("{name}={value}").into()]);
     ["mcp", "add"]
         .iter()
         .chain(before)
         .map(OsString::from)
+        .chain(set)
+        .chain(after.iter().map(OsString::from))
         .chain([launcher.into()])
         .collect()
 }
@@ -635,15 +641,17 @@ fn edited(
     String::from_utf8(out).map_err(|_| Reason::Failed)
 }
 
-/// CPersona+'s entry in a JSON settings file.
-fn entry(launcher: &Path, store: &str) -> Result<Node, Reason> {
+/// CPersona+'s entry in a JSON settings file, which carries `settings`.
+fn entry(launcher: &Path, settings: Vec<(&str, String)>) -> Result<Node, Reason> {
     let raw = |value: Json| {
         serde_json::value::to_raw_value(&value)
             .map(Node::Kept)
             .map_err(|_| Reason::Failed)
     };
     let launcher = launcher.to_str().ok_or(Reason::Failed)?;
-    let env = vec![(DB_PATH.to_owned(), raw(store.into())?)];
+    let env = settings.into_iter();
+    let env = env.map(|(name, value)| Ok((name.to_owned(), raw(value.into())?)));
+    let env = env.collect::<Result<_, Reason>>()?;
     Ok(Node::Object(Members(vec![
         ("type".to_owned(), raw("stdio".into())?),
         ("command".to_owned(), raw(launcher.into())?),

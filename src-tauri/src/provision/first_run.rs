@@ -24,7 +24,7 @@ use serde::Serialize;
 use tauri::Manager;
 
 use super::runner::System;
-use super::{Call, Env, Host, dropped, redacted, this_app, with};
+use super::{Call, Env, Host, cpersona_call, redacted, this_app, with};
 use crate::connections::{self, Places};
 use crate::processes::{self, Noted, same_file};
 use crate::service::{self, Record};
@@ -55,8 +55,9 @@ pub struct StoreInUse {
     pub search: Search,
 }
 
-/// The settings the app gives `store`: its path, and CPersona's defaults for the rest.
-fn settings(store: &str) -> Vec<(&'static str, String)> {
+/// The settings the app gives `store`: its path, and CPersona's defaults for the rest. An
+/// AI app's entry carries these, and a service the setup starts is given them.
+pub fn settings(store: &str) -> Vec<(&'static str, String)> {
     vec![("CPERSONA_DB_PATH", store.to_owned())]
 }
 
@@ -185,27 +186,15 @@ pub async fn setup_store(app: tauri::AppHandle) -> Result<StoreInUse, String> {
 /// hangs.
 const START_LIMIT: Duration = Duration::from_secs(15 * 60);
 
-/// Where CPersona keeps what this app reads too, so both look in the same place when the
-/// environment moves them.
-const SHARED: [&str; 2] = ["CPERSONA_SERVICE_DIR", "CPERSONA_DASHBOARD_STORES_PATH"];
-
 /// Starts `store`'s service with the settings the app gives it, which CPersona takes from
 /// the environment, as it takes a client's, when it noted none for the store.
 fn start_call(launcher: &Path, inherited: &Env, store: &str) -> Call {
-    let mut env: Vec<_> = inherited
-        .iter()
-        .filter(|(n, _)| !dropped(n) || SHARED.iter().any(|shared| n == shared))
-        .cloned()
-        .collect();
+    let words = ["service", "start", store];
+    let mut call = cpersona_call(launcher, inherited, &words, START_LIMIT);
     for (name, value) in settings(store) {
-        env = with(env, &[(name, value.as_ref())]);
+        call.env = with(call.env, &[(name, value.as_ref())]);
     }
-    Call {
-        program: launcher.to_path_buf(),
-        args: ["service", "start", store].map(Into::into).to_vec(),
-        env,
-        limit: Some(START_LIMIT),
-    }
+    call
 }
 
 /// Runs `call`; whether the service runs now. A CPersona without the command answers with

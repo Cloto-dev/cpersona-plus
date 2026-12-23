@@ -440,6 +440,32 @@ fn connecting_adds_one_entry_with_the_launcher_and_the_store_and_disconnecting_r
 }
 
 #[test]
+fn an_entry_carries_the_settings_the_app_gives_a_store_and_each_of_them() {
+    // The same ones a service the setup starts is given.
+    for id in ALL {
+        let d = Desk::new(&format!("carries-{id}"));
+        d.connect(id).unwrap();
+        let env = d.servers(id)[NAME]["env"].clone();
+        let given = settings(&d.store).into_iter();
+        let given = given.map(|(name, value)| (name.to_owned(), value.into()));
+        assert_eq!(env, Json::Object(given.collect()), "{id}");
+    }
+    let two = || vec![("ONE", "1".to_owned()), ("TWO", "2".to_owned())];
+    let launcher = Path::new("/bin/cpersona");
+    for id in WITH_COMMAND {
+        let said = adding(id, &two(), launcher);
+        let flag = if id == "code" { "-e" } else { "--env" };
+        let whole = [flag, "ONE=1", flag, "TWO=2"].map(OsString::from);
+        assert!(said.windows(4).any(|w| w == whole), "{id}: {said:?}");
+    }
+    let Ok(node) = entry(launcher, two()) else {
+        panic!("no entry was made")
+    };
+    let entry = serde_json::to_value(node).unwrap();
+    assert_eq!(entry["env"], serde_json::json!({"ONE": "1", "TWO": "2"}));
+}
+
+#[test]
 fn connecting_works_from_no_settings_file_and_from_an_empty_one() {
     for id in ALL {
         let d = Desk::new(&format!("fresh-{id}"));
@@ -1182,7 +1208,7 @@ fn what_is_checked_is_what_the_settings_hold_once_the_command_was_found() {
 /// `edited` with an entry `new` added.
 fn plus(text: &str) -> Result<String, Reason> {
     edited(text, |servers| {
-        servers.push(("new".into(), entry(Path::new("/l"), "/s")?));
+        servers.push(("new".into(), entry(Path::new("/l"), settings("/s"))?));
         Ok(())
     })
 }

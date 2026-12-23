@@ -5,6 +5,24 @@ use std::collections::{BTreeSet, HashMap};
 
 use super::*;
 
+/// The setup's start of a service and the process screen's have to agree on them.
+#[test]
+fn the_folder_settings_of_this_app_are_listed_once() {
+    fn lists(dir: &Path) -> usize {
+        let files = fs::read_dir(dir).unwrap().map(|e| e.unwrap().path());
+        let count = |path: PathBuf| match path.is_dir() {
+            true => lists(&path),
+            false => {
+                let text = fs::read_to_string(path).unwrap_or_default();
+                let list = concat!("\"CPERSONA_SERVICE_DIR\", ", "\"CPERSONA_DASHBOARD");
+                text.matches(list).count()
+            }
+        };
+        files.map(count).sum()
+    }
+    assert_eq!(lists(&Path::new(env!("CARGO_MANIFEST_DIR")).join("src")), 1);
+}
+
 fn lock() -> toml::Table {
     LOCK.parse().expect("uv.lock is TOML")
 }
