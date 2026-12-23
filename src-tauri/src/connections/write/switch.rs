@@ -54,6 +54,7 @@ use toml::Spanned;
 
 use super::*;
 use crate::provision::is_version;
+use crate::provision::terminal::leads_to_launcher;
 
 /// The setting that names the server CPersona's relay reaches.
 const REMOTE_URL: &str = "CPERSONA_REMOTE_URL";
@@ -569,8 +570,9 @@ impl Connector<'_> {
         Ok((plan, entry))
     }
 
-    /// The version of CPersona an entry starts: the one it names, else what the install's
-    /// own Python says. That Python opens no store.
+    /// The version of CPersona an entry starts: the one it names, or CPersona+'s own where
+    /// its command is a link to the launcher, else what the install's own Python says. That
+    /// Python opens no store.
     fn version_of(&self, e: &Entry, install: Install) -> Option<String> {
         if install.pinned.is_some() {
             return install.pinned;
@@ -592,7 +594,12 @@ impl Connector<'_> {
         let (program, args) = match ask {
             Ask::Program(program, args) => (find(&program)?, args),
             Ask::Script(script) => {
-                let text = fs::read(find(&script)?).ok()?;
+                let script = find(&script)?;
+                // Its version is known, and a shell starts it, not a Python.
+                if leads_to_launcher(&script, self.launcher()?) {
+                    return Some(self.version.to_owned());
+                }
+                let text = fs::read(script).ok()?;
                 let first = text.split(|b| *b == b'\n').next()?;
                 let python = std::str::from_utf8(first).ok()?.strip_prefix("#!")?.trim();
                 // A script of the user's own can start with any program.

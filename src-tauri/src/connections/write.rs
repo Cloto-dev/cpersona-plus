@@ -14,8 +14,8 @@
 //!   decide whether it worked. Nothing is tried again or put back: the row then shows
 //!   what the settings hold, and the user decides.
 //!
-//! An entry is ours when its command is CPersona+'s launcher, whatever its name, and
-//! only such an entry is ever removed. A file that cannot be read as settings is never
+//! An entry is ours when its command is CPersona+'s launcher, or the path of a link to it,
+//! whatever its name, and only such an entry is ever removed. A file that cannot be read as settings is never
 //! written.
 
 pub mod plugin;

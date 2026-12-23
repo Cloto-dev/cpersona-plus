@@ -996,6 +996,38 @@ fn the_install_is_asked_as_the_ai_app_starts_it() {
     assert_eq!(d.fake.calls.borrow()[0].program, d.root.join("theirs/uvx"));
 }
 
+#[cfg(unix)]
+#[test]
+fn a_command_that_leads_to_the_launcher_is_switched_as_the_version_the_launcher_starts() {
+    for id in ALL {
+        let d = desk(&format!("leads-{id}"));
+        let link = d.link_to_launcher("bin");
+        let mut entry = d.theirs(serde_json::json!({}));
+        entry["command"] = "cpersona".into();
+        entry["args"] = Json::Array(Vec::new());
+        d.settings(id, serde_json::json!({"memory": entry}));
+        // Which `cpersona` the AI app finds depends on its own PATH.
+        let row = d.row(id);
+        assert!(row.app.other && !row.app.ours, "{id}: {row:?}");
+        let before = d.now(id);
+        let plan = d.plan(id).unwrap();
+        assert_eq!((plan.starts, &*plan.from), (Start::Command, OURS), "{id}");
+        assert!(d.commands().is_empty(), "{id}: nothing is asked");
+        let row = d.agree(id, &plan).unwrap();
+        assert!(row.app.ours && !row.app.other, "{id}: {row:?}");
+        assert_eq!(d.servers(id)["memory"]["command"], d.launcher(), "{id}");
+        assert_eq!(d.undo(id).unwrap().undo, None, "{id}");
+        assert_eq!(d.now(id), before, "{id}");
+
+        // One that names the link itself is CPersona+'s, and stays on no other install.
+        let mut ours = d.theirs(serde_json::json!({}));
+        ours["command"] = link.to_str().unwrap().into();
+        ours["args"] = Json::Array(Vec::new());
+        d.settings(beside(id), serde_json::json!({"memory": ours}));
+        assert!(d.plan(id).unwrap().others.is_empty(), "{id}");
+    }
+}
+
 #[test]
 fn an_install_that_cannot_be_asked_is_not_switched() {
     let d = desk("not-asked");

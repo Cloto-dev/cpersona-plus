@@ -266,6 +266,18 @@ impl Desk {
         path
     }
 
+    /// Puts the launcher where it is, and a link to it in the folder `rel`.
+    #[cfg(unix)]
+    fn link_to_launcher(&self, rel: &str) -> PathBuf {
+        let launcher = self.places.launcher.as_ref().unwrap();
+        let launcher = self.program(launcher.strip_prefix(&self.root).unwrap().to_str().unwrap());
+        fs::write(&launcher, "#!/bin/sh\n").unwrap();
+        let link = self.root.join(rel).join("cpersona");
+        fs::create_dir_all(link.parent().unwrap()).unwrap();
+        std::os::unix::fs::symlink(launcher, &link).unwrap();
+        link
+    }
+
     fn copies(&self) -> PathBuf {
         self.root.join("copies")
     }
@@ -945,6 +957,29 @@ fn only_entries_that_start_the_launcher_are_removed_whatever_their_name() {
         let names: Vec<String> = d.servers(id).keys().cloned().collect();
         assert_eq!(names, [NAME, "files"], "{id}");
         assert_eq!(d.servers(id)[NAME]["command"], "uvx", "{id}");
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn an_entry_that_starts_a_link_to_the_launcher_is_connected_and_can_be_removed() {
+    for id in ALL {
+        let d = Desk::new(&format!("linked-{id}"));
+        let link = d.link_to_launcher("home/.local/bin");
+        let mut entry = d.ours();
+        entry["command"] = link.to_str().unwrap().into();
+        d.settings(id, serde_json::json!({NAME: entry}));
+        let row = d.row(id);
+        assert!(row.app.ours && !row.app.other, "{id}: {row:?}");
+        assert_eq!((row.blocked, row.switch_blocked), (None, None), "{id}");
+        // It is not added a second time.
+        let before = fs::read(d.file(id)).unwrap();
+        assert_eq!(d.connect(id), Ok(row), "{id}");
+        assert_eq!(fs::read(d.file(id)).unwrap(), before, "{id}");
+        assert!(!d.disconnect(id).unwrap().app.ours, "{id}");
+        let names: Vec<String> = d.servers(id).keys().cloned().collect();
+        assert_eq!(names, ["files"], "{id}");
+        assert!(link.exists(), "{id}: the link itself is not the entry's");
     }
 }
 

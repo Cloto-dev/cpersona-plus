@@ -143,8 +143,8 @@ app gives up when another program changed the file meanwhile, and never writes a
 cannot read as JSON, comments in it included. After every change the settings are read
 again, and the screen shows what they hold.
 
-Disconnecting removes only entries that start this app's launcher, from the settings file
-in the table. An app that already starts a CPersona installed another way is not connected
+Disconnecting removes only entries that start this app's launcher, by its path or by that of
+a link to it, from the settings file in the table. An app that already starts a CPersona installed another way is not connected
 beside it: its row says so, and offers to
 [switch that entry](#switching-from-another-install) instead. Neither is one whose store
 is opened with settings the entry does not carry (`EMBEDDING_MODE`, for one), as CPersona

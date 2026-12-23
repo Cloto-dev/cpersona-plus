@@ -172,7 +172,7 @@ impl Terminal<'_> {
         };
         look.finds = match &seen.first {
             None => Finds::Nothing,
-            Some((_, found)) if self.is_launcher(found) => Finds::Ours,
+            Some((_, found)) if leads_to_launcher(found, self.launcher) => Finds::Ours,
             Some((_, found)) => {
                 look.by = installer(found);
                 Finds::Another
@@ -222,14 +222,6 @@ impl Terminal<'_> {
         if look.added { Err(look) } else { Ok(look) }
     }
 
-    /// Whether a command a terminal finds is the launcher, by itself or through a link.
-    fn is_launcher(&self, found: &Path) -> bool {
-        match (fs::canonicalize(found), fs::canonicalize(self.launcher)) {
-            (Ok(found), Ok(launcher)) => found == launcher,
-            _ => false,
-        }
-    }
-
     fn seen_in(&self, dirs: Vec<PathBuf>) -> Seen {
         let first = dirs
             .iter()
@@ -246,6 +238,14 @@ impl Terminal<'_> {
             Ok(rest) => Path::new("~").join(rest).display().to_string(),
             Err(_) => path.display().to_string(),
         }
+    }
+}
+
+/// Whether the command at `found` is the launcher, by itself or through a link.
+pub fn leads_to_launcher(found: &Path, launcher: &Path) -> bool {
+    match (fs::canonicalize(found), fs::canonicalize(launcher)) {
+        (Ok(found), Ok(launcher)) => found == launcher,
+        _ => false,
     }
 }
 
