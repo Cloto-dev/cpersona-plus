@@ -1,6 +1,7 @@
 // The process screen: the stores whose CPersona service runs, the stores an AI app's
 // MCP settings have CPersona open and the ones kept stopped, each with its service's
-// state and the buttons that stop and start it, as the design prototype lays them out;
+// state and the buttons that stop and start it, as the design prototype lays them out,
+// and whether its records have their embeddings, where its CPersona tells;
 // and, in a box of its own, the embedding server, which is one for all of them. A store
 // that is only in CPersona's list of stores, such as a test store no AI app uses, is not
 // listed. The log is not there yet, so its buttons show and do nothing.
@@ -25,6 +26,7 @@ import {
   type Verb,
 } from "./data";
 import { looks } from "./looks";
+import { type Answer, followVectors, vectorsRow } from "./vectors";
 import "./process.css";
 
 /** How often the states are looked at again while the screen is open. Asking is
@@ -140,6 +142,12 @@ export function Processes() {
                 logButton("svc"),
               ]}
             />
+            {/* Made anew for each store, so none shows what was said of another. */}
+            <Vectors
+              key={current.path}
+              store={current.path}
+              started={current.running ? (current.started_at ?? 0) : null}
+            />
           </div>
           {embedding && (
             <div>
@@ -192,12 +200,63 @@ export function Processes() {
   );
 }
 
+// The row for the embeddings of `store`, whose service was started at `started`, null while
+// none runs. The app's look at the services does not tell of them.
+function Vectors({
+  store,
+  started,
+}: {
+  store: string;
+  started: number | null;
+}) {
+  const [answer, setAnswer] = useState<Answer | null>(null);
+  const following = useRef<ReturnType<typeof followVectors> | null>(null);
+  useEffect(() => {
+    const followed = followVectors(
+      () => invoke<Answer>("vectors", { store }),
+      () => invoke("vectors_add", { store }),
+      setAnswer,
+      window,
+    );
+    following.current = followed;
+    return () => followed.end();
+  }, [store]);
+  useEffect(() => following.current?.service(started), [started]);
+
+  const row = vectorsRow(answer);
+  if (!row) return null;
+  return (
+    <Row
+      name="埋め込み"
+      description={row.description}
+      problems={[row.problem]}
+      state={row.mark}
+      word={row.word}
+      actions={[
+        row.canAdd && (
+          <button
+            type="button"
+            className="btn"
+            id="b-vec-add"
+            key="add"
+            onClick={() => following.current?.press()}
+          >
+            今すぐ追加
+          </button>
+        ),
+      ]}
+    />
+  );
+}
+
 // A row of a box. Each problem, where there is one, is said in a line of its own.
+// `word` stands beside the mark, the state's own unless the row has another.
 function Row(props: {
   name: string;
   description: string | null;
   problems: (string | null)[];
   state: ProcessState;
+  word?: string;
   actions: React.ReactNode[];
 }) {
   return (
@@ -216,7 +275,7 @@ function Row(props: {
       </div>
       <div className="ps">
         <span className={`mk ${props.state} svc`} />
-        <span>{SWORD[props.state]}</span>
+        <span>{props.word ?? SWORD[props.state]}</span>
       </div>
       <div className="acts w236">{props.actions}</div>
     </div>

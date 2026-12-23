@@ -61,6 +61,21 @@ describe("looks", () => {
     expect(look).toHaveBeenCalledTimes(2);
   });
 
+  it("looks again only while there is a time to wait, and when asked", async () => {
+    const { look, end } = slow();
+    let wait: number | null = 2000;
+    const l = looks(look, () => wait);
+    end(0);
+    await vi.advanceTimersByTimeAsync(2000);
+    expect(look).toHaveBeenCalledTimes(2);
+    wait = null;
+    end(1);
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(look).toHaveBeenCalledTimes(2);
+    l.now();
+    expect(look).toHaveBeenCalledTimes(3);
+  });
+
   it("does not look again once stopped, and leaves no one waiting", async () => {
     const { look, end } = slow();
     const l = looks(look, 5000);

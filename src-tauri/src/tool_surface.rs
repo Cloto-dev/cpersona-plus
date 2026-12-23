@@ -14,9 +14,10 @@ use crate::connections::Places;
 use crate::instructions::{self, Instructions};
 use crate::service::{self, ApiError, Record};
 
-/// Puts a question to the service in `records` that serves `store`. A record a stopped
-/// service left behind does not answer, and the next one is asked.
-fn of_store<T>(
+/// Puts a question to the service in `records` that serves `store`, whichever way either
+/// spells it. A record a stopped service left behind does not answer, and the next one is
+/// asked.
+pub fn of_store<T>(
     records: &[Record],
     store: &str,
     ask: impl Fn(&Record) -> Result<T, ApiError>,
@@ -24,7 +25,7 @@ fn of_store<T>(
     let mut answer = Err(ApiError::Unreachable {
         message: "the store's CPersona service is not running".into(),
     });
-    for record in records.iter().filter(|r| r.store() == Some(store)) {
+    for record in records.iter().filter(|r| r.serves(store)) {
         answer = ask(record);
         if !matches!(answer, Err(ApiError::Unreachable { .. })) {
             break;
@@ -85,7 +86,7 @@ pub async fn tool_surface_instructions(
 
 /// Runs `work` with the home folder and the services recorded in it, away from the threads
 /// that answer the screens.
-async fn with_records<T: Send + 'static>(
+pub async fn with_records<T: Send + 'static>(
     app: tauri::AppHandle,
     work: impl FnOnce(PathBuf, Vec<Record>) -> Result<T, ApiError> + Send + 'static,
 ) -> Result<T, ApiError> {

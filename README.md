@@ -90,6 +90,15 @@ one has run. The app can pause it, but does not start it: the next client that n
 embeddings is meant to, which CPersona 2.7.0b1 does not do yet. It is not paused while a
 service is having vectors made, or runs and does not say whether it is.
 
+Under a store's service the screen also says whether its records have their embeddings,
+the vectors a search by meaning needs: how many lack one, and whether CPersona is making
+them. A button has the missing ones made now, through the service's repair route; the
+service finishes that also when the app quits. The row shows only once the store's
+CPersona has told of its embeddings, which 2.7.0b1, the version the app installs now, does
+not. The question counts as use of the service, so it is asked when the store is shown,
+when its service starts or stops, when the window gets the focus and after a press, and
+repeated only while embeddings are being made or while the service is too busy to answer.
+
 ## The embedding model
 
 CPersona searches memories by meaning with an embedding model of about 0.6 GB. Neither

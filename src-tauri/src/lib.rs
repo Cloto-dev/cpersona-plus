@@ -9,6 +9,7 @@ mod provision;
 mod service;
 mod tool_surface;
 mod tray;
+mod vectors;
 
 use std::sync::Mutex;
 
@@ -106,6 +107,7 @@ pub fn run() {
         .manage(tray::Tray::default())
         .manage(controls::Acts::default())
         .manage(controls::Asked::default())
+        .manage(vectors::Vectors::default())
         .manage(connections::write::Changing::default())
         .setup(|app| {
             general::start(app.handle());
@@ -139,7 +141,9 @@ pub fn run() {
             provision::terminal::terminal_command_add,
             provision::terminal::terminal_command_remove,
             tool_surface::tool_surface_choose,
-            tool_surface::tool_surface_instructions
+            tool_surface::tool_surface_instructions,
+            vectors::vectors,
+            vectors::vectors_add
         ])
         .build(tauri::generate_context!())
         .expect("error while running tauri application")
