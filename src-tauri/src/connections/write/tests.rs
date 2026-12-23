@@ -1367,6 +1367,9 @@ fn an_entry_names_the_store_the_ai_apps_share_or_the_one_the_screens_show() {
         let since = [note(&a, settings), note(&c, Some(false))];
         assert_eq!(pick(&[&c], &[], &since), c);
     }
+    // Used last itself, it stays the one, also with settings an entry does not carry.
+    let last = [note(&c, Some(true)), note(&a, Some(false))];
+    assert_eq!(pick(&[&c], &[], &last), c);
     // But not before one the AI apps use.
     assert_eq!(pick(&[&c], &[&b], &noted(&[&a, &c, &b])), b);
     // None runs either: the last CPersona opened that is still there.
