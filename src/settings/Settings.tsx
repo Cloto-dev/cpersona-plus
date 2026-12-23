@@ -5,9 +5,9 @@
 import { SETTINGS_SECTIONS, type SettingsSection } from "../screens";
 import { About } from "./About";
 import { EmbeddingModel } from "./EmbeddingModel";
-import { ToolList } from "./ToolList";
 import { General } from "./General";
 import { Report } from "./Report";
+import { ToolList } from "./ToolList";
 import "./settings.css";
 
 export function Settings({
