@@ -1442,6 +1442,43 @@ fn a_store_the_user_chose_is_named_whatever_else_there_is() {
 }
 
 #[test]
+fn a_store_that_was_there_when_it_was_chosen_is_not_named_once_it_is_gone() {
+    let mut d = Desk::new("chosen-gone");
+    let store = |name: &str| d.write(name, "").to_str().unwrap().to_owned();
+    let (mine, theirs) = (store("mine.db"), store("theirs.db"));
+    let own = d.places.home.join(".cpersona/memory.db");
+    let own = own.to_str().unwrap().to_owned();
+    let uses = |path: &str| serde_json::json!({NAME: uvx(serde_json::json!({DB_PATH: path}))});
+    d.settings("code", uses(&theirs));
+    let kept = d.root.join("settings.json");
+    let choice = Chosen {
+        path: mine.clone(),
+        new: None,
+    };
+    general::choose(&kept, choice).unwrap();
+    let now = |d: &mut Desk| {
+        d.chosen = general::chosen(&kept);
+        d.store = d.store_to_name();
+        d.store.clone()
+    };
+    assert_eq!(now(&mut d), mine);
+
+    // The store in use is named, and the setup offers no new one at the old path.
+    fs::remove_file(&mine).unwrap();
+    assert_eq!(now(&mut d), theirs);
+    let offered = d.offered();
+    assert_eq!((offered.existing, offered.new), (Some(theirs), own.clone()));
+    // With only one an entry would be refused by, the row says that a new one is begun.
+    fs::remove_file(d.file("code")).unwrap();
+    d.noted = vec![note(d.store.as_str(), Some(true))];
+    assert_eq!(now(&mut d), own);
+    assert!(d.row("cursor").new_store);
+    d.write("mine.db", "");
+    assert_eq!(now(&mut d), mine);
+    assert!(!d.row("cursor").new_store);
+}
+
+#[test]
 fn a_store_a_program_not_read_here_configures_is_left_to_it_when_its_service_ended() {
     let mut d = Desk::new("noted-configured");
     let theirs = d.write("theirs.db", "").to_str().unwrap().to_owned();

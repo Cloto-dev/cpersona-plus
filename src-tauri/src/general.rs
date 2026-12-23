@@ -217,18 +217,22 @@ fn settings_file(app: &AppHandle) -> Result<PathBuf, String> {
     Ok(folder.join("settings.json"))
 }
 
-/// The store the user chose in the setup; None when there was no choice to make.
+/// The store the user chose in the setup; None when there was no choice to make, or when it
+/// does not count now ([`chosen`]).
 pub fn chosen_store(app: &AppHandle) -> Option<Chosen> {
     chosen(&settings_file(app).ok()?)
 }
 
+/// A store that was there when it was chosen counts only while its file is there. Without it
+/// the user has moved or deleted it, or its drive is not connected, and an entry that named
+/// it would have CPersona make an empty one at that path. A new store counts before its file
+/// is there: it is made when it is first used.
 pub(crate) fn chosen(file: &Path) -> Option<Chosen> {
     let kept = Kept::read(file);
     let whole = |path: &String| Path::new(path).is_absolute();
-    Some(Chosen {
-        path: kept.store.filter(whole)?,
-        new: kept.new_store.filter(whole),
-    })
+    let (path, new) = (kept.store.filter(whole)?, kept.new_store.filter(whole));
+    let counts = new.as_ref() == Some(&path) || Path::new(&path).is_file();
+    counts.then_some(Chosen { path, new })
 }
 
 /// Keep the store the user chose.
@@ -530,12 +534,21 @@ mod tests {
             path: path.into(),
             new: new.map(str::to_owned),
         };
-        for (path, new) in [("/s/one.db", "/s/one.db"), ("/s/two.db", "/s/one.db")] {
+        let there = app.folder.join("two.db");
+        fs::write(&there, b"").unwrap();
+        for path in ["/s/one.db", there.to_str().unwrap()] {
+            let new = "/s/one.db";
             choose(&app.file(), choice(path, Some(new))).unwrap();
             app.set(Setting::Login, true);
             assert_eq!(app.begin(), (ON, OFF));
             assert_eq!(chosen(&app.file()), Some(choice(path, Some(new))));
         }
+        // The one that was there is gone, and there again.
+        let two = chosen(&app.file());
+        fs::remove_file(&there).unwrap();
+        assert_eq!(chosen(&app.file()), None);
+        fs::write(&there, b"").unwrap();
+        assert_eq!(chosen(&app.file()), two);
         // Which store another path is depends on the folder the app runs in.
         choose(&app.file(), choice("two.db", Some("/s/one.db"))).unwrap();
         assert_eq!(chosen(&app.file()), None);

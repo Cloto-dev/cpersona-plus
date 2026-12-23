@@ -61,12 +61,13 @@ found, there is nothing to choose, and the step shows the new one's path.
 Your choice is kept in `settings.json` in the app's data folder as you go on from that
 step, and comes before everything the app would tell from the computer: the setup, also one
 that goes on after a restart, the service it starts and the AI apps connected later all use
-the store you chose. You can go back and choose the other one until the setup runs, and
-again after it failed: it then offers the same two stores, also when an AI app has made the
-new one meanwhile. An AI app that is connected already is not moved, whether CPersona+
-connected it or it starts another install: it goes on using the store its settings name.
-When you choose a new store, the step names those apps, as they do not share memories with
-it.
+the store you chose. A store that was there before counts only while its file is there;
+once it is moved or deleted, the app goes by the computer again. You can go back and choose
+the other one until the setup runs, and again after it failed: it then offers the same two
+stores, also when an AI app has made the new one meanwhile. An AI app that is connected
+already is not moved, whether CPersona+ connected it or it starts another install: it goes
+on using the store its settings name. When you choose a new store, the step names those
+apps, as they do not share memories with it.
 
 Whether the setup offers [the embedding model](#the-embedding-model) follows from what this
 build of the app installs. The app gives a store only its path. CPersona gives the records
@@ -174,13 +175,13 @@ whatever folder the AI app starts it in. Claude Code and Codex also get
 [CPersona's plugin](#cpersonas-plugin).
 
 The store is the one you [chose in the setup](#how-the-app-sets-cpersona-up). When there
-was nothing to choose, the app takes one that is in use or was used before, so that the AI
-apps share one memory, and names one of its own in `~/.cpersona` only when it finds none to
-take. The comment on `store_to_name` in
-[`write.rs`](src-tauri/src/connections/write.rs) gives the exact order. The process
-screen lists the store once the app is connected. Look there when an AI app's settings
-name a store whose file is gone, on a drive that is not connected for instance: the new
-entry can name that same path.
+was nothing to choose, or the existing store you chose is gone, the app takes one that is
+in use or was used before, so that the AI apps share one memory, and names one of its own
+in `~/.cpersona` only when it finds none to take. The comment on `store_to_name` in
+[`write.rs`](src-tauri/src/connections/write.rs) gives the exact order. The process screen
+lists the store once the app is connected. Look there when an AI app's settings name a
+store whose file is gone, on a drive that is not connected for instance: the new entry can
+name that same path.
 
 | AI app | How its settings are changed | The settings file |
 | --- | --- | --- |

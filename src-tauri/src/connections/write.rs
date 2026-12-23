@@ -183,7 +183,8 @@ pub struct Connector<'a> {
     pub confirmed: bool,
     /// The store the entry names.
     pub store: &'a str,
-    /// The user chose that store in the setup.
+    /// The user chose that store in the setup. One that was there when it was chosen still is
+    /// ([`general::chosen_store`]).
     pub chosen: bool,
     /// The services that run now.
     pub running: &'a [Record],
@@ -874,9 +875,10 @@ fn is_there(path: &str) -> bool {
 /// The store a new entry names. The launcher opens `data/cpersona.db` in whatever folder
 /// an AI app starts it in when it is told none, so an entry always names one.
 ///
-/// The one the user chose in the setup (`chosen`) comes before all others, whether or not
-/// its file is there: a new one is made when it is first used, and until then nothing else
-/// here tells of it. Someone who had no choice to make, as there was no store yet, chose none.
+/// The one the user chose in the setup (`chosen`) comes before all others while it counts
+/// ([`general::chosen_store`]): a new one also before its file is there, as nothing else here
+/// tells of it until its first use, and one that was there before only while it still is.
+/// Someone who had no choice to make, as there was no store yet, chose none.
 ///
 /// Without a choice it is a store in use where there is one, so that the AI apps share one
 /// memory. The first of these that there is:
