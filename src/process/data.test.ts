@@ -1,9 +1,17 @@
 import { describe, expect, it } from "vitest";
 import {
+  type Act,
+  type Control,
   chosen,
+  failure,
+  leftHeld,
+  looked,
   ordered,
+  pressed,
+  type Screen,
   type Store,
   SWORD,
+  serviceControls,
   serviceDescription,
   serviceState,
   shortPath,
@@ -15,8 +23,13 @@ const store = (path: string, more: Partial<Store> = {}): Store => ({
   running: false,
   started_at: null,
   last_used: null,
+  held: false,
+  holdable: true,
+  startable: true,
+  act: null,
   ...more,
 });
+const act = (verb: Act["verb"], stage: Act["stage"]): Act => ({ verb, stage });
 const paths = (stores: Store[]) => stores.map((s) => s.path);
 
 describe("the service's state", () => {
@@ -27,10 +40,46 @@ describe("the service's state", () => {
   });
 
   it("reads 一時停止中 when it does not: state stopped, whose mark is the bars", () => {
-    // The general words would name the held stop instead.
     const s = store("/a.db");
     expect(serviceState(s)).toBe("stopped");
     expect(SWORD[serviceState(s)]).toBe("一時停止中");
+  });
+
+  it("reads 一時停止中 for an embedding server that does not run, however it stopped", () => {
+    for (const a of [null, act("pause", "doing"), act("pause", "failed")]) {
+      const stopped = { running: false, version: null, act: a };
+      expect(SWORD[serviceState(stopped)]).toBe("一時停止中");
+      expect(SWORD[serviceState({ ...stopped, running: true })]).toBe("実行中");
+    }
+  });
+
+  it("reads 停止中 for a store kept stopped: state paused, whose mark is the ring", () => {
+    const s = store("/a.db", { held: true });
+    expect(serviceState(s)).toBe("paused");
+    expect(SWORD[serviceState(s)]).toBe("停止中");
+  });
+
+  it("reads 実行中 when a service runs for a store kept stopped", () => {
+    const s = store("/a.db", { held: true, running: true });
+    expect(serviceState(s)).toBe("running");
+  });
+
+  it("reads 起動中 while the app starts it, until it runs", () => {
+    const starting = { act: act("start", "doing") };
+    for (const held of [true, false]) {
+      const s = store("/a.db", { held, ...starting });
+      expect(SWORD[serviceState(s)]).toBe("起動中");
+    }
+    expect(serviceState(store("/a.db", { running: true, ...starting }))).toBe(
+      "running",
+    );
+    // A start that failed is over, and stopping it is not starting it.
+    for (const a of [act("start", "failed"), act("hold", "doing")]) {
+      expect(serviceState(store("/a.db", { held: true, act: a }))).toBe(
+        "paused",
+      );
+      expect(serviceState(store("/a.db", { act: a }))).toBe("stopped");
+    }
   });
 
   it("gives the version only while the service runs", () => {
@@ -42,6 +91,121 @@ describe("the service's state", () => {
       serviceDescription(store("/a.db", { version: "2.7.0b1" })),
     ).toBeNull();
     expect(serviceDescription(store("/a.db", { running: true }))).toBeNull();
+  });
+});
+
+describe("the service's buttons", () => {
+  const both = { hold: true, start: true };
+  const labels = (controls: Control[]) =>
+    controls.map((c) => (c.disabled ? `(${c.label})` : c.label));
+
+  it("are the prototype's for each state", () => {
+    const of = (more: Partial<Store>) =>
+      labels(serviceControls(store("/a.db", more), both));
+    expect(of({ running: true })).toEqual(["一時停止", "停止"]);
+    expect(of({})).toEqual(["起動", "停止"]);
+    expect(of({ held: true })).toEqual(["起動"]);
+    expect(of({ act: act("start", "doing") })).toEqual([]);
+  });
+
+  it("do what they say", () => {
+    const of = (more: Partial<Store>) =>
+      serviceControls(store("/a.db", more), both).map((c) => [
+        c.label,
+        c.verb,
+        SWORD[c.to],
+      ]);
+    expect(of({ running: true })).toEqual([
+      ["一時停止", "pause", "一時停止中"],
+      ["停止", "hold", "停止中"],
+    ]);
+    expect(of({ held: true })).toEqual([["起動", "start", "実行中"]]);
+  });
+
+  it("offer the pause alone with a CPersona that neither holds nor starts", () => {
+    const of = (more: Partial<Store>) =>
+      labels(
+        serviceControls(store("/a.db", more), { hold: false, start: false }),
+      );
+    expect(of({ running: true })).toEqual(["一時停止", "(停止)"]);
+    expect(of({})).toEqual(["(起動)", "(停止)"]);
+    expect(of({ held: true })).toEqual(["(起動)"]);
+  });
+
+  it("offer neither what CPersona would refuse for this store", () => {
+    const s = store("/new.db", { holdable: false, startable: false });
+    expect(labels(serviceControls(s, both))).toEqual(["(起動)", "(停止)"]);
+    const noted = store("/new.db", { holdable: false });
+    expect(labels(serviceControls(noted, both))).toEqual(["起動", "(停止)"]);
+  });
+
+  it("wait while the app is at work on the service, and come back after", () => {
+    const of = (a: Act) =>
+      labels(serviceControls(store("/a.db", { running: true, act: a }), both));
+    expect(of(act("hold", "doing"))).toEqual(["(一時停止)", "(停止)"]);
+    expect(of(act("hold", "failed"))).toEqual(["一時停止", "停止"]);
+  });
+});
+
+describe("a service that runs although its store is kept stopped", () => {
+  const both = { hold: true, start: true };
+  const neither = { hold: false, start: false };
+  const left = store("/a.db", { running: true, held: true });
+  const labels = (s: Store, verbs: typeof both) =>
+    serviceControls(s, verbs).map((c) => [c.label, c.verb, c.disabled]);
+
+  it("says that some AI apps are refused, and can be started, which lifts the hold", () => {
+    expect(leftHeld(left, both)).toBe(
+      "「停止」が解除されておらず、サービスは実行中ですが、記憶を使用できないAIアプリがあります。「起動」ボタンを押すと停止が解除されます。",
+    );
+    expect(labels(left, both)).toEqual([
+      ["起動", "start", false],
+      ["停止", "hold", false],
+    ]);
+  });
+
+  it("names no button and keeps the pause where CPersona cannot start it", () => {
+    expect(leftHeld(left, neither)).toBe(
+      "「停止」が解除されておらず、サービスは実行中ですが、記憶を使用できないAIアプリがあります。",
+    );
+    expect(labels(left, neither)).toEqual([
+      ["一時停止", "pause", false],
+      ["停止", "hold", true],
+    ]);
+  });
+
+  it("is not told while the app holds or starts it, nor of any other store", () => {
+    for (const verb of ["hold", "start"] as const) {
+      const s = { ...left, act: act(verb, "doing") };
+      expect(leftHeld(s, both)).toBeNull();
+      expect(labels(s, both)).toEqual([
+        ["一時停止", "pause", true],
+        ["停止", "hold", true],
+      ]);
+      // One that failed leaves it as it was.
+      expect(leftHeld({ ...s, act: act(verb, "failed") }, both)).not.toBeNull();
+    }
+    expect(leftHeld(store("/a.db", { running: true }), both)).toBeNull();
+    expect(leftHeld(store("/a.db", { held: true }), both)).toBeNull();
+  });
+});
+
+describe("what the app does to a service", () => {
+  it("is what was pressed, over what the last look said", () => {
+    const s = store("/a.db", { act: act("hold", "failed") });
+    expect(pressed(s, "start").act).toEqual(act("start", "doing"));
+    expect(pressed(s, undefined)).toBe(s);
+  });
+
+  it("is said in one line when it was not done", () => {
+    expect(failure(act("pause", "failed"))).toBe("一時停止できませんでした。");
+    expect(failure(act("hold", "failed"))).toBe("停止できませんでした。");
+    expect(failure(act("start", "failed"))).toBe("起動できませんでした。");
+    expect(failure(act("pause", "busy"))).toBe(
+      "記憶をベクトルに変換中のため、埋め込みサーバーを一時停止できませんでした。",
+    );
+    expect(failure(act("pause", "doing"))).toBeNull();
+    expect(failure(null)).toBeNull();
   });
 });
 
@@ -91,5 +255,48 @@ describe("chosen", () => {
   it("falls back to the first when the picked store is gone, and to none", () => {
     expect(chosen(list, "/gone.db")?.path).toBe("/a.db");
     expect(chosen([], "/a.db")).toBeNull();
+  });
+});
+
+describe("the screen after a look", () => {
+  const first: Screen = { loading: true, data: null, picked: null };
+  const found = (...stores: Store[]) => ({
+    home: "/Users/a",
+    stores,
+    embedding: null,
+    verbs: { hold: true, start: true },
+  });
+  const listed = (screen: Screen) => screen.data && paths(screen.data.stores);
+
+  it("keeps the store on screen as the list's order changes around it", () => {
+    const look = (a: Partial<Store>, b: Partial<Store>) =>
+      found(store("/b.db", b), store("/a.db", a));
+    const run = (at: number) => ({ running: true, started_at: at });
+    // Nobody picked one: a.db comes first, as it was the last started.
+    const both = looked(first, look(run(20), run(10)));
+    expect(listed(both)).toEqual(["/a.db", "/b.db"]);
+    expect(both).toMatchObject({ loading: false, picked: "/a.db" });
+    // It is stopped, and the other comes first.
+    const stopped = looked(both, look({ held: true }, run(10)));
+    expect(listed(stopped)).toEqual(["/b.db", "/a.db"]);
+    expect(stopped.picked).toBe("/a.db");
+    const failed = looked(stopped, null);
+    expect(failed).toEqual({ loading: false, data: null, picked: "/a.db" });
+    // Neither runs, and the other was the last used.
+    const early = { last_used: "2026-12-01" };
+    const late = { last_used: "2026-12-20" };
+    const paused = looked(failed, look(early, late));
+    expect(listed(paused)).toEqual(["/b.db", "/a.db"]);
+    expect(paused.picked).toBe("/a.db");
+  });
+
+  it("goes to the first store once its own is no longer listed", () => {
+    const picked = { ...first, picked: "/gone.db" };
+    expect(looked(picked, found(store("/a.db"))).picked).toBe("/a.db");
+    expect(looked(picked, found()).picked).toBe("/gone.db");
+  });
+
+  it("is not loading once the first look has ended, whatever came of it", () => {
+    expect(looked(first, null)).toEqual({ ...first, loading: false });
   });
 });

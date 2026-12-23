@@ -2032,12 +2032,13 @@ export function mountGraph(pane, network, memory, opts = {}) {
   const byMem = new Map(core.nodes.filter(n => n.kind === "memory").map(n => [n.mem, n]));
   const onClear = () => { if (opts.onClear) opts.onClear(); };
   clear.addEventListener("click", onClear);
-  function search(ids, q) {
+  function search(ids, q, notes = []) {
     q = (q || "").trim();
     if (!q) { core.search = null; chip.hidden = true; core.redraw(); return; }
     const hits = ids.map(id => byMem.get(id)).filter(Boolean).slice(0, 30);
     core.search = new Set(hits.map(n => n.id)); core.sel = null; core.hover = null;
     chip.hidden = false; chip.firstElementChild.textContent = `「${q}」の想起の結果 ${hits.length}件`;
+    if (notes.length) { const el = document.createElement("small"); el.className = "fsn"; el.textContent = notes.join("\n"); chip.firstElementChild.append(el); }
     if (hits.length) {
       let x0 = 1e9, y0 = 1e9, x1 = -1e9, y1 = -1e9;
       for (const n of hits) { x0 = Math.min(x0, n.x); y0 = Math.min(y0, n.y); x1 = Math.max(x1, n.x); y1 = Math.max(y1, n.y); }

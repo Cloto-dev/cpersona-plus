@@ -1,6 +1,23 @@
-// What the process screen shows of each store, worked out from what the app's
-// process found: the stores whose service runs and the stores an AI app's MCP
-// settings name, and whether each one's service runs.
+// What the process screen shows of each store and of the embedding server, and what
+// it can do to them, worked out from what the app's process found.
+
+/** What the app can ask of a service: to stop until its next use, to stop until it
+ *  is started, or to start. */
+export type Verb = "pause" | "hold" | "start";
+
+/** What the app does to a service, or could not do. */
+export interface Act {
+  verb: Verb;
+  /** "busy": not done, as a service is having vectors made. */
+  stage: "doing" | "failed" | "busy";
+}
+
+/** Which of the two commands the CPersona the app set up has: neither while none is
+ *  set up, and until it has said. */
+export interface Verbs {
+  hold: boolean;
+  start: boolean;
+}
 
 /** A store as the app's process lists it. */
 export interface Store {
@@ -14,45 +31,153 @@ export interface Store {
   /** When a server last opened it (an ISO 8601 time in UTC); none for a store no
    *  server has opened yet. */
   last_used: string | null;
+  /** Whether the user keeps its service stopped. */
+  held: boolean;
+  /** Whether CPersona would hold it, and whether it would start it. */
+  holdable: boolean;
+  startable: boolean;
+  act: Act | null;
+}
+
+/** The embedding server, one for every store of the user. */
+export interface Embedding {
+  running: boolean;
+  version: string | null;
+  act: Act | null;
 }
 
 /** What the `services` command answers. */
 export interface Stores {
   home: string;
   stores: Store[];
+  /** None until one has run for this user. */
+  embedding: Embedding | null;
+  verbs: Verbs;
 }
 
 /** A state of a service or a server, as the design prototype names them. */
 export type ProcessState = "running" | "stopped" | "paused" | "starting";
 
-export const WORD: Record<ProcessState, string> = {
-  running: "実行中",
-  stopped: "停止中",
-  paused: "一時停止中",
-  starting: "起動中",
-};
-// The service's words swap two of them: "stopped" is the pause, after which the
-// service starts again when an AI app uses memory, and "paused" is the held stop,
-// which lasts until the service is started.
+// The word for each, as the prototype has them for the service. Two read the other way
+// round than they are named: "stopped" is the pause, which ends at the next use, and
+// "paused" is the held stop, which lasts until the service is started. The embedding server
+// takes the same words, not the prototype's 停止中: it is for the next client that needs it
+// to start it, so it is only ever paused.
 export const SWORD: Record<ProcessState, string> = {
-  ...WORD,
+  running: "実行中",
   stopped: "一時停止中",
   paused: "停止中",
+  starting: "起動中",
 };
 
 /**
- * The state of a store's service. A service that does not run is one that starts
- * again when an AI app uses the store: every store listed without a running service
- * is one an AI app's settings name, and CPersona has no way yet to keep it stopped,
- * nor a sign of one starting.
+ * The state of a store's service, or of the embedding server. One that runs is said to
+ * run even when its store is held: an AI app of an older CPersona, which does not know the
+ * hold, started it. One that does not run and is not held starts again when it is next
+ * used; the embedding server cannot be held.
  */
-export function serviceState(store: Store): ProcessState {
-  return store.running ? "running" : "stopped";
+export function serviceState(of: Store | Embedding): ProcessState {
+  if (of.running) return "running";
+  if (of.act?.verb === "start" && of.act.stage === "doing") return "starting";
+  return "held" in of && of.held ? "paused" : "stopped";
 }
 
-/** The service row's description: its version, which is known while it runs. */
-export function serviceDescription(store: Store): string | null {
-  return store.running && store.version ? `バージョン${store.version}` : null;
+/** The description of the service's or the embedding server's row: its version, which
+ *  is known while it runs. */
+export function serviceDescription(of: Store | Embedding): string | null {
+  return of.running && of.version ? `バージョン${of.version}` : null;
+}
+
+/** Whether a service runs although its store is kept stopped: an AI app of a CPersona that
+ *  does not know the hold started it. The apps of one that does are still refused it. While
+ *  the app is at work on the service the two can differ only for a moment. */
+function runsWhileHeld(store: Store): boolean {
+  return store.running && store.held && store.act?.stage !== "doing";
+}
+
+/** What `of` is once the user has pressed a button for `verb`: the app's process does
+ *  not say so before it is asked again. */
+export function pressed<T extends Store | Embedding>(
+  of: T,
+  verb: Verb | undefined,
+): T {
+  return verb ? { ...of, act: { verb, stage: "doing" } } : of;
+}
+
+const FAILED: Record<Verb, string> = {
+  pause: "一時停止できませんでした。",
+  hold: "停止できませんでした。",
+  start: "起動できませんでした。",
+};
+
+/** The row's line for an act that was not done. It says what came of the last try, not
+ *  what holds now, as it stays until the next one. */
+export function failure(act: Act | null): string | null {
+  if (act?.stage === "busy")
+    return "記憶をベクトルに変換中のため、埋め込みサーバーを一時停止できませんでした。";
+  return act?.stage === "failed" ? FAILED[act.verb] : null;
+}
+
+/** The row's line for a hold that is left while the service runs, and how to lift it where
+ *  that can be done. */
+export function leftHeld(store: Store, verbs: Verbs): string | null {
+  if (!runsWhileHeld(store)) return null;
+  const left =
+    "「停止」が解除されておらず、サービスは実行中ですが、記憶を使用できないAIアプリがあります。";
+  return verbs.start
+    ? `${left}「起動」ボタンを押すと停止が解除されます。`
+    : left;
+}
+
+/** A button of a row. `to` is the state it leads to, which its id carries. */
+export interface Control {
+  verb: Verb;
+  label: string;
+  to: ProcessState;
+  primary?: boolean;
+  disabled: boolean;
+}
+
+/**
+ * The service row's buttons, as the prototype has them for each state. A pause is
+ * asked of the service itself; holding and starting take a CPersona that can (`verbs`)
+ * and a store it would do it for. While the app is at work on the service, none can be
+ * pressed. A service that runs while its store is held has the held store's button to start
+ * it, which lifts the hold, in the place of the pause, which would not.
+ */
+export function serviceControls(store: Store, verbs: Verbs): Control[] {
+  const working = store.act?.stage === "doing";
+  const pause: Control = {
+    verb: "pause",
+    label: "一時停止",
+    to: "stopped",
+    disabled: working,
+  };
+  const hold: Control = {
+    verb: "hold",
+    label: "停止",
+    to: "paused",
+    disabled: working || !verbs.hold || !store.holdable,
+  };
+  const start: Control = {
+    verb: "start",
+    label: "起動",
+    to: "running",
+    primary: true,
+    disabled: working || !verbs.start || !store.startable,
+  };
+  switch (serviceState(store)) {
+    case "running":
+      return runsWhileHeld(store) && verbs.start
+        ? [start, hold]
+        : [pause, hold];
+    case "paused":
+      return [start];
+    case "starting":
+      return [];
+    case "stopped":
+      return [start, hold];
+  }
 }
 
 /** `path` with the home folder written as ~, as the prototype shows paths. */
@@ -81,7 +206,30 @@ export function ordered(stores: Store[]): Store[] {
   });
 }
 
-/** The store to show: the one chosen while it is still listed, else the first. */
+/** The store to show of `stores`, in the list's order: the one at `path` while it is still
+ *  listed, else the first. */
 export function chosen(stores: Store[], path: string | null): Store | null {
   return stores.find((s) => s.path === path) ?? stores[0] ?? null;
+}
+
+/** What the screen has from one look at the services to the next. */
+export interface Screen {
+  /** Whether the first look is still under way. */
+  loading: boolean;
+  /** What the last look found, in the list's order; null when it found no list to read,
+   *  as always outside the desktop app. */
+  data: Stores | null;
+  /** The path of the store on screen, picked in the list or shown there first. */
+  picked: string | null;
+}
+
+/** The screen after a look that found `found`, null when it failed. The store it shows is
+ *  kept, also when nobody picked it: the list's order changes as services start and stop,
+ *  and the store on screen, whose buttons may be about to be pressed, must not change with
+ *  it. */
+export function looked(before: Screen, found: Stores | null): Screen {
+  if (!found) return { ...before, loading: false, data: null };
+  const data = { ...found, stores: ordered(found.stores) };
+  const picked = chosen(data.stores, before.picked)?.path ?? before.picked;
+  return { loading: false, data, picked };
 }

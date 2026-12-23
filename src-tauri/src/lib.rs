@@ -1,7 +1,13 @@
+mod computer;
 mod connections;
+mod controls;
+mod embedding;
+mod general;
+mod instructions;
 mod processes;
 mod provision;
 mod service;
+mod tool_surface;
 mod tray;
 
 use std::sync::Mutex;
@@ -82,39 +88,61 @@ pub fn run() {
     tauri::Builder::default()
         // First, so a second launch ends before it opens anything: the running app
         // opens its window instead.
-        .plugin(tauri_plugin_single_instance::init(|app, _, _| {
-            tray::open_window(app)
+        .plugin(tauri_plugin_single_instance::init(|app, args, _| {
+            tray::launched_again(app, general::at_login(args));
         }))
+        // Starts the app at login while the user has that turned on.
+        .plugin(
+            tauri_plugin_autostart::Builder::new()
+                .arg(general::AT_LOGIN)
+                .build(),
+        )
         // Hands links that open a new window to the system's browser, within the
         // addresses the capability allows.
         .plugin(tauri_plugin_opener::init())
         .manage(Current::default())
+        .manage(embedding::Model::default())
         .manage(provision::Running::default())
         .manage(tray::Tray::default())
+        .manage(controls::Acts::default())
+        .manage(controls::Asked::default())
         .manage(connections::write::Changing::default())
         .setup(|app| {
-            // Without its icon the app still works, and ends when its window closes.
-            if let Err(e) = tray::build(app.handle()) {
-                eprintln!("no icon in the menu bar or the tray: {e}");
-            }
+            general::start(app.handle());
+            tray::start(app.handle());
+            // The window is made hidden (tauri.conf.json), so none flashes up at login.
+            tray::begin(app.handle(), general::at_login(std::env::args()));
             Ok(())
         })
         .on_window_event(tray::on_window_event)
         .invoke_handler(tauri::generate_handler![
             api_get,
             connections_status,
+            embedding::embedding_status,
+            embedding::embedding_install,
             connections::write::connect_app,
             connections::write::disconnect_app,
             connections::write::switch::plan_switch,
             connections::write::switch::switch_app,
             connections::write::switch::undo_switch,
+            computer::computer,
+            general::general,
+            general::general_set,
             processes::services,
+            controls::service_act,
+            controls::embedding_pause,
             provision::provision_state,
-            provision::provision_run
+            provision::provision_run,
+            tool_surface::tool_surface_choose,
+            tool_surface::tool_surface_instructions
         ])
         .build(tauri::generate_context!())
         .expect("error while running tauri application")
         .run(|_app, _event| {
+            // A download of the embedding model ends with the app.
+            if let tauri::RunEvent::Exit = _event {
+                embedding::stop(_app);
+            }
             // The Dock icon was clicked, or the app launched again from the Finder.
             #[cfg(target_os = "macos")]
             if let tauri::RunEvent::Reopen { .. } = _event {

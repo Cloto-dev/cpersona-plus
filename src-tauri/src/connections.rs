@@ -99,7 +99,7 @@ impl Places {
         }
     }
 
-    fn codex_dir(&self) -> PathBuf {
+    pub fn codex_dir(&self) -> PathBuf {
         self.codex_home
             .clone()
             .unwrap_or_else(|| self.home.join(".codex"))
@@ -126,10 +126,10 @@ impl Places {
         self.in_bundles(name).iter().any(|b| b.exists())
     }
 
-    /// A project folder whose files can be read without a permission dialog:
+    /// A project folder, or a file, that can be read without a permission dialog:
     /// an absolute path with no `..`, outside every protected folder. Names
     /// are compared without case, as macOS's file system does.
-    fn readable_project(&self, folder: &Path) -> bool {
+    pub fn readable_project(&self, folder: &Path) -> bool {
         let lower = |p: &Path| -> Vec<String> {
             p.components()
                 .map(|c| c.as_os_str().to_string_lossy().to_lowercase())

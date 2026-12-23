@@ -6,7 +6,7 @@ use std::collections::VecDeque;
 use std::fs::{self, File};
 use std::io::{self, BufRead, BufReader, Read};
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
+use std::process::{Child, Command, Stdio};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::mpsc::{self, RecvTimeoutError};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
@@ -57,12 +57,25 @@ enum Said {
     Line(String),
 }
 
+/// Where a program is kept while it runs, so another thread can stop it ([`stop`]).
+pub(crate) type Slot = Mutex<Option<Child>>;
+
+/// Stops the program in `slot`, if one runs. Only what this process started is ever
+/// in one.
+pub(crate) fn stop(slot: &Slot) {
+    if let Some(child) = slot.lock().unwrap().as_mut() {
+        let _ = child.kill();
+    }
+}
+
 /// The computer itself.
 pub struct Host;
 
-impl System for Host {
-    fn run(
+impl Host {
+    /// Runs `call` as [`System::run`] does, keeping its program in `slot` meanwhile.
+    pub(crate) fn run_in(
         &self,
+        slot: &Slot,
         call: &Call,
         line: &mut dyn FnMut(&str),
         tick: &mut dyn FnMut(),
@@ -85,6 +98,7 @@ impl System for Host {
         let mut child = command.spawn()?;
         let mut out = child.stdout.take().expect("stdout is piped");
         let err = child.stderr.take().expect("stderr is piped");
+        *slot.lock().unwrap() = Some(child);
         // Each reader ends when its pipe closes, and lets go of `said` then.
         let (said, heard) = mpsc::channel();
         let to = said.clone();
@@ -144,14 +158,16 @@ impl System for Host {
                 ticked = Instant::now();
             }
             if status.is_none() {
-                status = child.try_wait()?;
+                let mut kept = slot.lock().unwrap();
+                status = kept.as_mut().expect("kept until the end").try_wait()?;
             }
             if over.is_none() {
                 if status.is_some() {
                     over = Some(Instant::now());
                 } else if call.limit.is_some_and(|limit| started.elapsed() > limit) {
-                    // The process started here, and no other.
-                    let _ = child.kill();
+                    // A check and a `cpersona service` command have a limit, uv has none. A
+                    // hold or a start that ends here has failed, whatever it did before.
+                    stop(slot);
                     stopped = Some(started.elapsed());
                     over = Some(Instant::now());
                 }
@@ -160,6 +176,7 @@ impl System for Host {
                 break;
             }
         }
+        *slot.lock().unwrap() = None;
         if let Some(after) = stopped {
             tail.push_back(format!("stopped after {} seconds", after.as_secs()));
         }
@@ -168,6 +185,17 @@ impl System for Host {
             stdout,
             stderr: Vec::from(tail).join("\n"),
         })
+    }
+}
+
+impl System for Host {
+    fn run(
+        &self,
+        call: &Call,
+        line: &mut dyn FnMut(&str),
+        tick: &mut dyn FnMut(),
+    ) -> io::Result<Output> {
+        self.run_in(&Slot::default(), call, line, tick)
     }
 
     fn in_use(&self, dir: &Path) -> bool {
@@ -316,6 +344,14 @@ impl Setup<'_> {
         match self.active() {
             Active::Release { release, .. } => release.ready().map(|r| r.cpersona),
             Active::Missing | Active::Unknown { .. } => None,
+        }
+    }
+
+    /// The Python of the release the launcher starts, if that release was finished.
+    pub fn python(&self) -> Option<PathBuf> {
+        match self.active() {
+            Active::Release { release, .. } if release.finished() => Some(release.python()),
+            _ => None,
         }
     }
 
@@ -750,4 +786,4 @@ fn finished(stage: Stage, out: io::Result<Output>) -> Result<(), Failure> {
 }
 
 #[cfg(test)]
-mod tests;
+pub(super) mod tests;

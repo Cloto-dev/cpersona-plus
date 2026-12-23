@@ -35,6 +35,48 @@ A setup does not replace a newer CPersona, set up by a newer copy of the app,
 unless it is asked to move CPersona back: the newer version may have changed
 the store in a way the older one does not read.
 
+## Stopping and starting the service
+
+The process screen lists the stores whose service runs, those the AI apps' settings
+name and those kept stopped. For each it offers to pause the service, which starts again
+when an AI app next uses memory, to stop it until it is started, and to start it. A pause
+is the service's own stop request. Keeping a service stopped and starting it are
+`cpersona service hold` and `cpersona service start`, run with the CPersona the app set
+up; both are disabled while that version does not have the commands, and a service starts
+with the settings noted for its store, never the app's. An AI app that uses an older
+CPersona, one that does not know the hold, still starts a stopped service, while the AI
+apps that use a newer one are still refused it. The screen then says so, and starting the
+service from it lifts the hold.
+
+The local embedding server, one for all of the user's stores, has a row of its own once
+one has run. The app can pause it, but does not start it: the next client that needs
+embeddings is meant to, which CPersona 2.7.0b1 does not do yet. It is not paused while a
+service is having vectors made, or runs and does not say whether it is.
+
+## The embedding model
+
+CPersona searches memories by meaning with an embedding model of about 0.6 GB. Neither
+CPersona nor the app downloads it until you agree to it in the app, which names the host
+and the size first. The app runs CPersona's own command for this, `cpersona embedding`:
+the command knows the files, where they come from and their hashes, and keeps them in one
+folder for the user, whatever the store. A download that stops, as it does when the app
+quits, continues from there the next time. The settings show whether the files are in
+place and can check them whole again. When the installed CPersona does not have the
+command, they say so and offer nothing.
+
+## The tools AI apps are shown
+
+CPersona can show AI apps a short list of its tools instead of all of them, and the
+settings let you choose for a store. An AI app whose own settings name a list
+(`CPERSONA_TOOL_SURFACE`) gets that one instead. An AI app can call by name only what the list shows,
+so instructions you wrote for it that call another tool by name stop working with the short
+list. Before that change, and while the short list is in use, the app looks for such names
+in the instructions that Claude Code, Codex, Antigravity and Grok Build load in every
+project, and says in which app's file they are. It takes the names from CPersona itself.
+It reads those files on this computer only and keeps and sends nothing of them. It does not
+look at files they import, at further rules files, or at a project's own instructions, and
+says so.
+
 ## How the app connects AI apps
 
 Connecting an AI app adds one MCP server entry, `cpersona`, to that app's own settings.
@@ -143,12 +185,25 @@ settings.
 
 ## In the menu bar
 
-The app stays in the menu bar (the tray on Windows and Linux) when its window is
-closed. Its icon is faint while no CPersona service runs. A click on it opens a menu with
-the service's state in words and lines to open the window and to quit. On Linux the menu
-opens with a right click, and a left click opens the window where the desktop hands the
-click to the app. Where a Linux desktop shows no tray icons, closing the window ends the
-app. Launching the app again opens the window of the one that runs.
+The app stays in the menu bar (the tray on Windows and Linux) when its window is closed.
+Its icon is faint while no CPersona service runs, and crossed out too while the store it
+stands for is kept stopped. A click on it opens a menu with the service's state in words
+and lines to open the window and to quit, and, where the CPersona the app set up can do
+it, one that stops the service or starts it again. On Linux the menu opens with a right
+click, and a left click opens the window where the desktop hands the click to the app.
+Launching the app again opens the window of the one that runs.
+
+The settings can hide the icon and have the app start at login, which is off at first.
+The app runs without its window only while the desktop shows its icon: started at login
+it opens no window. On macOS it is also in the Dock while it runs, and macOS may bring it
+to the front as it starts, at login too. With the icon hidden, or on a Linux desktop that
+shows no tray icons, closing the window ends the app, and a start at login opens the
+window. Whether the icon is hidden is kept in `settings.json` in the app's data folder;
+starting at login is an entry of the system's own
+(`~/Library/LaunchAgents/CPersona+.plist` on macOS, the registry's `Run` key on Windows,
+`~/.config/autostart/CPersona+.desktop` on Linux). The entry starts the copy of the app
+it was turned on in; when that copy is gone, as after a move, the next copy that is
+started takes its place.
 
 Neither closing the window nor quitting the app stops CPersona's service: AI apps keep
 using memory without the app. The icon asks the service only whether it runs, which the
@@ -232,6 +287,11 @@ The screens read the store through CPersona's local service. To see data while
 developing, have a CPersona 2.7 service running on this machine (an AI app
 connected to CPersona starts one when it uses memory); the app reads from the
 most recently started one.
+
+The search shows results in the order CPersona's recall gives them to an AI, which the
+service answers at `/api/v1/search?sort=relevance`. CPersona 2.7.0b1, the version the app
+installs, does not have that order yet. With a service that lacks it the search button is
+disabled, and it works once the running service has it.
 
 ## License
 

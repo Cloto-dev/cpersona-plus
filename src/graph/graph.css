@@ -579,6 +579,18 @@
   font-size: 12px;
   color: var(--text);
 }
+/* What the ranking lacks, under the label, so that the clear button stays beside it. As
+   wide as leaves the agents on the right free, and on the ground, as lit lines may run
+   under it. */
+.gs-chip .fsn {
+  position: absolute;
+  top: 100%;
+  left: 0;
+  width: clamp(280px, 100vw - 520px, 440px);
+  background: rgba(var(--net-ground-rgb), 0.78);
+  white-space: pre-line;
+  pointer-events: none;
+}
 .gs-chip[hidden] {
   display: none;
 }

@@ -1,4 +1,4 @@
-//! Reading a CPersona store through its local service.
+//! Reading a CPersona store through its local service, and asking a service to stop.
 //!
 //! A store's service listens on a loopback port and writes a record of itself
 //! (port, token, version) to the services folder. A port is not an identity:
@@ -13,10 +13,11 @@
 use std::collections::BTreeMap;
 use std::fmt;
 use std::fs;
-use std::io::{Read, Write};
+use std::io::{self, Read, Write};
 use std::net::{Ipv4Addr, SocketAddr, TcpStream};
 use std::path::{Path, PathBuf};
-use std::time::Duration;
+use std::thread;
+use std::time::{Duration, Instant};
 
 use hmac::{Hmac, KeyInit, Mac};
 use serde::{Deserialize, Serialize};
@@ -37,6 +38,13 @@ const MAX_RESPONSE: usize = 64 * 1024 * 1024;
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(1);
 const PROVE_TIMEOUT: Duration = Duration::from_secs(3);
 const READ_TIMEOUT: Duration = Duration::from_secs(60);
+
+/// How long a service that took the request to stop is waited for. It finishes what it
+/// is answering first. The embedding server allows itself a minute for that, after up to
+/// two minutes of waiting for the lock its clients start it under (`FINISH_WAIT_SECS` and
+/// `STOP_LOCK_WAIT_SECS` in its `service.py`); CPersona's service sets itself no limit.
+pub const STOP_WAIT: Duration = Duration::from_secs(200);
+const STOP_LOOK_EVERY: Duration = Duration::from_millis(100);
 
 /// What a service wrote about itself in the services folder.
 #[derive(Clone, Debug, Deserialize)]
@@ -264,9 +272,44 @@ fn parse_head(head: &[u8]) -> Result<Head, String> {
     Ok(out)
 }
 
+/// Why a connection to a recorded port was not proven.
+struct Unproven {
+    message: String,
+    /// Whether the connection was taken and the time for the answer ran out.
+    late: bool,
+}
+
+impl Unproven {
+    fn unanswered(what: &str, e: io::Error) -> Unproven {
+        Unproven {
+            message: format!("{what}: {e}"),
+            // A wait that ran out is the one or the other, by system.
+            late: matches!(
+                e.kind(),
+                io::ErrorKind::TimedOut | io::ErrorKind::WouldBlock
+            ),
+        }
+    }
+}
+
+impl From<String> for Unproven {
+    fn from(message: String) -> Unproven {
+        Unproven {
+            message,
+            late: false,
+        }
+    }
+}
+
+impl From<&str> for Unproven {
+    fn from(message: &str) -> Unproven {
+        message.to_owned().into()
+    }
+}
+
 /// Prove that what listens on `stream` holds `token`. Nothing but the question,
 /// which does not carry the token, is sent before the answer matches.
-fn prove(stream: &mut TcpStream, token: &str, port: u16) -> Result<(), String> {
+fn prove(stream: &mut TcpStream, token: &str, port: u16) -> Result<(), Unproven> {
     let mut nonce = [0u8; NONCE_BYTES];
     getrandom::fill(&mut nonce).map_err(|e| format!("no random nonce: {e}"))?;
     let mut question = format!(
@@ -277,7 +320,7 @@ fn prove(stream: &mut TcpStream, token: &str, port: u16) -> Result<(), String> {
     question.extend_from_slice(&nonce);
     stream
         .write_all(&question)
-        .map_err(|e| format!("the proof could not be sent: {e}"))?;
+        .map_err(|e| Unproven::unanswered("the proof could not be sent", e))?;
 
     // Read exactly to the end of the answer: the request is sent next on this
     // connection, and nothing else may be waiting on it.
@@ -293,7 +336,7 @@ fn prove(stream: &mut TcpStream, token: &str, port: u16) -> Result<(), String> {
         match stream.read(&mut byte) {
             Ok(0) => return Err("the connection closed before the proof was answered".into()),
             Ok(_) => buf.push(byte[0]),
-            Err(e) => return Err(format!("the proof was not answered: {e}")),
+            Err(e) => return Err(Unproven::unanswered("the proof was not answered", e)),
         }
     };
     let head = parse_head(&buf[..head_end])?;
@@ -307,9 +350,9 @@ fn prove(stream: &mut TcpStream, token: &str, port: u16) -> Result<(), String> {
     let mut body = vec![0u8; length];
     stream
         .read_exact(&mut body)
-        .map_err(|e| format!("the proof was not answered: {e}"))?;
+        .map_err(|e| Unproven::unanswered("the proof was not answered", e))?;
     if head.status != 200 {
-        return Err(format!("the proof was answered with HTTP {}", head.status));
+        return Err(format!("the proof was answered with HTTP {}", head.status).into());
     }
     if !same(&body, proof_answer(token, &nonce, port).as_bytes()) {
         return Err("the answer to the proof does not match the service's record".into());
@@ -353,16 +396,21 @@ fn encode(text: &str) -> String {
         .collect()
 }
 
-/// A route is one lowercase word: never a path of its own, nor a query.
+/// A route is one lowercase name: never a path of its own, nor a query.
 fn valid_route(route: &str) -> bool {
     !route.is_empty()
         && route.len() <= 32
-        && route.bytes().all(|b| b.is_ascii_lowercase() || b == b'_')
+        && route
+            .bytes()
+            .all(|b| b.is_ascii_lowercase() || matches!(b, b'_' | b'-'))
 }
 
 /// A connection to the service `record` describes, proven to hold its token.
-fn proven(record: &Record) -> Result<TcpStream, String> {
+fn proven(record: &Record) -> Result<TcpStream, Unproven> {
     let address = SocketAddr::from((Ipv4Addr::LOCALHOST, record.port));
+    // One that cannot be made is not late, even when the time for it ran out: the system
+    // makes it for a busy service too, and Windows can take longer than this to refuse one to
+    // a port nothing listens on.
     let mut stream =
         TcpStream::connect_timeout(&address, CONNECT_TIMEOUT).map_err(|e| e.to_string())?;
     stream
@@ -379,8 +427,16 @@ fn proven(record: &Record) -> Result<TcpStream, String> {
 /// asked nothing more. The proof carries no token and the service does not count it
 /// as use, so asking does not keep an idle service from stopping, as a request with
 /// the token would.
+///
+/// One that takes the connection and is late with its answer runs too: it has much to do.
+/// Taken for one that has ended, it would be said to have stopped, and the embedding server
+/// would be stopped under its work. Another program that took the port of a service that has
+/// ended is told from it by its answer; one that says nothing at all is not.
 pub fn answers(record: &Record) -> bool {
-    proven(record).is_ok()
+    match proven(record) {
+        Ok(_) => true,
+        Err(why) => why.late,
+    }
 }
 
 /// GET `/api/v1/<route>` from the service `record` describes, on a proven connection.
@@ -389,15 +445,89 @@ pub fn get(
     route: &str,
     query: &[(String, String)],
 ) -> Result<serde_json::Value, ApiError> {
-    let unreachable = |message: String| ApiError::Unreachable { message };
+    request(record, route, query, None)
+}
+
+/// POST `body` to `/api/v1/<route>` of the service `record` describes, on a proven
+/// connection. When it cannot be reached after the request went out, the service may
+/// have done what was asked all the same.
+pub fn post(
+    record: &Record,
+    route: &str,
+    body: &serde_json::Value,
+) -> Result<serde_json::Value, ApiError> {
+    request(record, route, &[], Some(body))
+}
+
+/// Ask each of `asked`, services recorded in `dir`, to stop through its own stop route,
+/// and wait up to `wait` for those that took the request to end. A service removes its
+/// record as it ends, after its last answer; its port closes before that. Whether none of
+/// them runs any more, as `answers` tells it: one still finishing after `wait` takes no new
+/// request, and one too busy to take the request has not stopped.
+pub fn stop(dir: &Path, asked: &[Record], wait: Duration) -> bool {
+    let deadline = Instant::now() + wait;
+    let told: Vec<&Record> = asked
+        .iter()
+        .filter(|r| post(r, "stop", &serde_json::json!({})).is_ok())
+        .collect();
+    let recorded = |r: &&Record| records(dir).iter().any(|now| now.token == r.token);
+    while told.iter().any(recorded) && Instant::now() < deadline {
+        thread::sleep(STOP_LOOK_EVERY);
+    }
+    !asked.iter().any(answers)
+}
+
+/// The names of the tools the service `record` describes shows a client that asks for the
+/// list `surface` ("default", the short one, or "full"), as it answers MCP's own
+/// `tools/list`. The question names no connection, so no client's list changes by it.
+pub fn tools(record: &Record, surface: &str) -> Result<Vec<String>, ApiError> {
+    let ask = serde_json::json!({"jsonrpc": "2.0", "id": 1, "method": "tools/list"});
+    // The transport answers only a client that takes both forms.
+    let headers = format!(
+        "Accept: application/json, text/event-stream\r\nX-CPersona-Tool-Surface: {surface}\r\n"
+    );
+    let (status, body) = exchange(record, "/mcp/", &headers, Some(&ask))?;
+    let names = (status == 200).then(|| listed(&body)).flatten();
+    names.ok_or_else(|| ApiError::Http {
+        status,
+        message: "the service did not list its tools".into(),
+    })
+}
+
+/// The tools' names in an answer to `tools/list`, sent as JSON or as an event that carries
+/// it. None when it is not the whole list: a name it lacks would be taken for a tool
+/// CPersona does not have.
+fn listed(body: &[u8]) -> Option<Vec<String>> {
+    let result = std::str::from_utf8(body)
+        .ok()?
+        .lines()
+        .map(|line| line.strip_prefix("data:").unwrap_or(line))
+        .filter_map(|line| serde_json::from_str::<serde_json::Value>(line).ok())
+        .find_map(|message| message.get("result").cloned())?;
+    if result.get("nextCursor").is_some_and(|next| !next.is_null()) {
+        return None;
+    }
+    let names: Vec<String> = result
+        .get("tools")?
+        .as_array()?
+        .iter()
+        .map(|tool| Some(tool.get("name")?.as_str()?.to_owned()))
+        .collect::<Option<_>>()?;
+    (!names.is_empty()).then_some(names)
+}
+
+fn request(
+    record: &Record,
+    route: &str,
+    query: &[(String, String)],
+    body: Option<&serde_json::Value>,
+) -> Result<serde_json::Value, ApiError> {
     if !valid_route(route) {
         return Err(ApiError::Http {
             status: 400,
             message: format!("not a route: {route:?}"),
         });
     }
-    let mut stream = proven(record).map_err(unreachable)?;
-
     let mut target = format!("/api/v1/{route}");
     if !query.is_empty() {
         let pairs: Vec<String> = query
@@ -406,10 +536,52 @@ pub fn get(
             .collect();
         target = format!("{target}?{}", pairs.join("&"));
     }
+    let (status, body) = exchange(record, &target, "Accept: application/json\r\n", body)?;
+    let value: serde_json::Value = serde_json::from_slice(&body).map_err(|_| ApiError::Http {
+        status,
+        message: "the answer is not JSON".into(),
+    })?;
+    if !(200..300).contains(&status) {
+        let message = value
+            .get("error")
+            .and_then(|e| e.as_str())
+            .unwrap_or("the service refused the request");
+        return Err(ApiError::Http {
+            status,
+            message: message.to_string(),
+        });
+    }
+    Ok(value)
+}
+
+/// Sends one request, a POST when it has a body, to `target` of the service `record`
+/// describes, on a proven connection, and returns the status and the body it answers with.
+/// `headers` are whole lines.
+fn exchange(
+    record: &Record,
+    target: &str,
+    headers: &str,
+    body: Option<&serde_json::Value>,
+) -> Result<(u16, Vec<u8>), ApiError> {
+    let unreachable = |message: String| ApiError::Unreachable { message };
+    let mut stream = proven(record).map_err(|why| unreachable(why.message))?;
+    let body = body.map(|b| b.to_string());
+    let (method, about_body) = match &body {
+        None => ("GET", String::new()),
+        Some(body) => (
+            "POST",
+            format!(
+                "Content-Type: application/json\r\nContent-Length: {}\r\n",
+                body.len()
+            ),
+        ),
+    };
     let request = format!(
-        "GET {target} HTTP/1.1\r\nHost: 127.0.0.1:{}\r\nAuthorization: Bearer {}\r\n\
-         Accept: application/json\r\nConnection: close\r\n\r\n",
-        record.port, record.token
+        "{method} {target} HTTP/1.1\r\nHost: 127.0.0.1:{}\r\nAuthorization: Bearer {}\r\n\
+         {headers}{about_body}Connection: close\r\n\r\n{}",
+        record.port,
+        record.token,
+        body.unwrap_or_default()
     );
     stream
         .set_read_timeout(Some(READ_TIMEOUT))
@@ -440,28 +612,172 @@ pub fn get(
     } else {
         rest.to_vec()
     };
-    let value: serde_json::Value = serde_json::from_slice(&body).map_err(|_| ApiError::Http {
-        status: head.status,
-        message: "the answer is not JSON".into(),
-    })?;
-    if !(200..300).contains(&head.status) {
-        let message = value
-            .get("error")
-            .and_then(|e| e.as_str())
-            .unwrap_or("the service refused the request");
-        return Err(ApiError::Http {
-            status: head.status,
-            message: message.to_string(),
-        });
+    Ok((head.status, body))
+}
+
+/// A stand-in for a service, for this file's tests and those of what acts on services.
+#[cfg(test)]
+pub mod standin {
+    use std::net::TcpListener;
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::{Arc, Mutex};
+
+    use super::*;
+
+    /// A service that runs until it is asked to stop or the test ends.
+    pub struct Standin {
+        pub record: Record,
+        /// The first line of each request it was asked with the token.
+        asked: Arc<Mutex<Vec<String>>>,
+        served: Option<thread::JoinHandle<()>>,
+        over: Arc<AtomicBool>,
     }
-    Ok(value)
+
+    /// What a stand-in does when it is asked to stop.
+    #[derive(Clone, Copy, PartialEq)]
+    pub enum Stops {
+        /// Refuses.
+        Never,
+        /// Closes its port, finishes for this long and then removes its record.
+        After(Duration),
+        /// Ends and leaves its record behind.
+        Untidily,
+        /// Never hears of it: it takes a connection and answers nothing on it, not the
+        /// proof either, as one with too much to do.
+        Silent,
+    }
+
+    impl Standin {
+        /// One recorded in `dir` for `store`, which answers `says` to all but the proof and
+        /// the request to stop: as an error when it names one, as CPersona's errors do.
+        pub fn new(dir: &Path, store: &str, says: &'static str, stops: Stops) -> Standin {
+            fs::create_dir_all(dir).unwrap();
+            let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+            listener.set_nonblocking(true).unwrap();
+            let port = listener.local_addr().unwrap().port();
+            let token = format!("token-{port}");
+            let file = dir.join(format!("{port}.json"));
+            let body =
+                serde_json::json!({"store": store, "port": port, "token": token, "proof": 1});
+            fs::write(&file, body.to_string()).unwrap();
+            let asked = Arc::new(Mutex::new(Vec::new()));
+            let over = Arc::new(AtomicBool::new(false));
+            let served = {
+                let (asked, over, token) = (asked.clone(), over.clone(), token.clone());
+                thread::spawn(move || {
+                    let mut stopping = false;
+                    let mut unanswered = Vec::new();
+                    while !stopping && !over.load(Ordering::Relaxed) {
+                        let Ok((mut s, _)) = listener.accept() else {
+                            thread::sleep(Duration::from_millis(5));
+                            continue;
+                        };
+                        if stops == Stops::Silent {
+                            unanswered.push(s);
+                            continue;
+                        }
+                        s.set_nonblocking(false).unwrap();
+                        let line = answer(&mut s, &token, port, says, stops != Stops::Never);
+                        stopping = stops != Stops::Never
+                            && line.as_deref() == Some("POST /api/v1/stop HTTP/1.1");
+                        asked.lock().unwrap().extend(line);
+                    }
+                    drop(listener);
+                    if let Stops::After(finishes) = stops {
+                        let ends = Instant::now() + finishes;
+                        while Instant::now() < ends && !over.load(Ordering::Relaxed) {
+                            thread::sleep(Duration::from_millis(5));
+                        }
+                        let _ = fs::remove_file(&file);
+                    }
+                })
+            };
+            let record = records(dir)
+                .into_iter()
+                .find(|r| r.token == token)
+                .expect("the record just written");
+            Standin {
+                record,
+                asked,
+                served: Some(served),
+                over,
+            }
+        }
+
+        pub fn asked(&self) -> Vec<String> {
+            self.asked.lock().unwrap().clone()
+        }
+    }
+
+    impl Drop for Standin {
+        fn drop(&mut self) {
+            self.over.store(true, Ordering::Relaxed);
+            let _ = self.served.take().map(thread::JoinHandle::join);
+        }
+    }
+
+    /// Answer the proof and one request after it, and give that request's first line. None
+    /// for a client that only asked the proof.
+    fn answer(
+        s: &mut TcpStream,
+        token: &str,
+        port: u16,
+        says: &str,
+        stops: bool,
+    ) -> Option<String> {
+        loop {
+            let mut head = Vec::new();
+            let mut b = [0u8; 1];
+            while !head.ends_with(b"\r\n\r\n") {
+                if !matches!(s.read(&mut b), Ok(1)) {
+                    return None;
+                }
+                head.push(b[0]);
+            }
+            let mut body = vec![0u8; body_length(&head)];
+            s.read_exact(&mut body).ok()?;
+            let line = String::from_utf8_lossy(&head).lines().next()?.to_owned();
+            let proof = line.starts_with("POST /api/v1/proof ");
+            let (status, said) = if proof {
+                (200, proof_answer(token, &body, port))
+            } else if !line.starts_with("POST /api/v1/stop ") {
+                let status = if says.contains(r#""error":"#) {
+                    429
+                } else {
+                    200
+                };
+                (status, says.to_owned())
+            } else if stops {
+                (200, r#"{"stopping":true}"#.to_owned())
+            } else {
+                (500, r#"{"error":"no"}"#.to_owned())
+            };
+            let length = said.len();
+            write!(
+                s,
+                "HTTP/1.1 {status} X\r\ncontent-length: {length}\r\n\r\n{said}"
+            )
+            .ok()?;
+            if !proof {
+                return Some(line);
+            }
+        }
+    }
+
+    /// How long the body is that `head`, a request's, announces.
+    pub fn body_length(head: &[u8]) -> usize {
+        let text = String::from_utf8_lossy(head).to_ascii_lowercase();
+        text.lines()
+            .find_map(|line| line.strip_prefix("content-length:")?.trim().parse().ok())
+            .unwrap_or(0)
+    }
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
+    use super::standin::{Standin, Stops, body_length};
     use super::*;
     use std::net::TcpListener;
-    use std::thread;
 
     // Computed with the service's own formula (cpersona/_vendored_mcp_common/service_proof.py, `answer`).
     #[test]
@@ -476,6 +792,14 @@ mod tests {
             proof_answer("test-token", &nonce, 54322),
             "565adc3fdec1d1a2d74c6832544303dd3c36674fe1cb2d04dc7b01c4716a40d2"
         );
+    }
+
+    /// A record of a service for `store`.
+    pub(crate) fn record_of(port: u16, token: &str, store: &str) -> Record {
+        Record {
+            store: Some(store.into()),
+            ..record(port, token)
+        }
     }
 
     fn record(port: u16, token: &str) -> Record {
@@ -493,14 +817,27 @@ mod tests {
 
     /// A stand-in for the service: answers the proof with `proof_token`'s answer,
     /// then answers one request, and hands back what that request said.
-    fn serve_once(
+    pub(crate) fn serve_once(
         proof_token: &'static str,
         status: u16,
         body: &'static str,
     ) -> (u16, thread::JoinHandle<String>) {
+        let (port, served) = serve_each(proof_token, status, [body]);
+        (
+            port,
+            thread::spawn(move || served.join().unwrap().remove(0)),
+        )
+    }
+
+    /// As `serve_once`, for one connection after another: each gets the next of `bodies`.
+    pub(crate) fn serve_each<const N: usize>(
+        proof_token: &'static str,
+        status: u16,
+        bodies: [&'static str; N],
+    ) -> (u16, thread::JoinHandle<Vec<String>>) {
         let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
         let port = listener.local_addr().unwrap().port();
-        let handle = thread::spawn(move || {
+        let answer_next = move |body: &'static str| {
             let (mut s, _) = listener.accept().unwrap();
             let mut head = Vec::new();
             let mut b = [0u8; 1];
@@ -532,6 +869,9 @@ mod tests {
                     _ => break,
                 }
             }
+            let mut sent = vec![0u8; body_length(&request)];
+            s.read_exact(&mut sent).unwrap();
+            request.extend(sent);
             // A client that refused the proof has closed the connection, and writing to
             // it fails on some systems (Linux: a broken pipe); there is no one to answer.
             let _ = write!(
@@ -540,8 +880,9 @@ mod tests {
                 body.len()
             );
             String::from_utf8(request).unwrap()
-        });
-        (port, handle)
+        };
+        let served = thread::spawn(move || bodies.map(answer_next).into());
+        (port, served)
     }
 
     #[test]
@@ -560,6 +901,107 @@ mod tests {
             "{request}"
         );
         assert!(request.contains("\r\nAuthorization: Bearer right\r\n"));
+    }
+
+    #[test]
+    fn a_post_sends_its_body_as_json_with_the_token() {
+        let (port, served) = serve_once("right", 200, r#"{"ok":true}"#);
+        let body = serde_json::json!({"choice": "é"});
+        let value = post(&record(port, "right"), "tool-surface", &body).unwrap();
+        assert_eq!(value["ok"], true);
+        let request = served.join().unwrap();
+        let (head, sent) = request.split_once("\r\n\r\n").unwrap();
+        assert!(
+            head.starts_with("POST /api/v1/tool-surface HTTP/1.1\r\n"),
+            "{head}"
+        );
+        for line in [
+            "Authorization: Bearer right",
+            "Content-Type: application/json",
+        ] {
+            assert!(head.lines().any(|l| l == line), "{line}: {head}");
+        }
+        assert_eq!(sent, r#"{"choice":"é"}"#);
+    }
+
+    /// The tools of `body`, as a service answers `tools/list` with it.
+    fn tools_of(status: u16, body: &'static str) -> Result<Vec<String>, ApiError> {
+        let (port, served) = serve_once("right", status, body);
+        let answer = tools(&record(port, "right"), "full");
+        served.join().unwrap();
+        answer
+    }
+
+    #[test]
+    fn a_tool_list_is_asked_of_the_mcp_route_by_the_lists_name() {
+        let (port, served) = serve_once(
+            "right",
+            200,
+            "event: message\r\ndata: {\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{\"tools\":[{\"name\":\"recall\",\"description\":\"d\"},{\"name\":\"store\"}]}}\r\n\r\n",
+        );
+        assert_eq!(
+            tools(&record(port, "right"), "default").unwrap(),
+            ["recall", "store"]
+        );
+        let request = served.join().unwrap();
+        let (head, sent) = request.split_once("\r\n\r\n").unwrap();
+        assert!(head.starts_with("POST /mcp/ HTTP/1.1\r\n"), "{head}");
+        for line in [
+            "Authorization: Bearer right",
+            "Accept: application/json, text/event-stream",
+            "X-CPersona-Tool-Surface: default",
+        ] {
+            assert!(head.lines().any(|l| l == line), "{line}: {head}");
+        }
+        // A named connection would be kept by the service, with the list it was shown.
+        assert!(!head.contains("X-CPersona-Connection"), "{head}");
+        let sent: serde_json::Value = serde_json::from_str(sent).unwrap();
+        assert_eq!(sent["method"], "tools/list");
+    }
+
+    #[test]
+    fn a_tool_list_that_is_not_whole_is_not_a_list() {
+        assert_eq!(
+            tools_of(
+                200,
+                r#"{"result":{"tools":[{"name":"recall"}],"nextCursor":null}}"#
+            )
+            .unwrap(),
+            ["recall"]
+        );
+        for (status, body) in [
+            (
+                200,
+                r#"{"result":{"tools":[{"name":"recall"}],"nextCursor":"2"}}"#,
+            ),
+            (200, r#"{"result":{"tools":[{"name":"recall"},{}]}}"#),
+            (200, r#"{"result":{"tools":[]}}"#),
+            (200, r#"{"error":{"code":-32600,"message":"no"}}"#),
+            (200, "not an answer"),
+            (503, r#"{"result":{"tools":[{"name":"recall"}]}}"#),
+        ] {
+            assert_eq!(
+                tools_of(status, body),
+                Err(ApiError::Http {
+                    status,
+                    message: "the service did not list its tools".into()
+                }),
+                "{body}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_service_that_cannot_prove_the_token_is_sent_no_post() {
+        let (port, served) = serve_once("wrong", 200, "{}");
+        let err = post(
+            &record(port, "right"),
+            "tool-surface",
+            &serde_json::json!({}),
+        )
+        .unwrap_err();
+        assert!(matches!(err, ApiError::Unreachable { .. }), "{err:?}");
+        assert_eq!(served.join().unwrap(), "");
     }
 
     #[test]
@@ -587,6 +1029,34 @@ mod tests {
             }
         );
         served.join().unwrap();
+    }
+
+    #[test]
+    fn a_refusal_reaches_the_screens_with_its_status() {
+        // The screens tell a service without a feature by the status, so the names and
+        // the values are the ones src/api.ts reads.
+        let (port, served) = serve_once(
+            "right",
+            400,
+            r#"{"ok":false,"error":"sort is one of new, old, recalled"}"#,
+        );
+        let err = get(&record(port, "right"), "search", &[]).unwrap_err();
+        served.join().unwrap();
+        assert_eq!(
+            serde_json::to_value(&err).unwrap(),
+            serde_json::json!({
+                "kind": "http",
+                "status": 400,
+                "message": "sort is one of new, old, recalled"
+            })
+        );
+        let gone = ApiError::Unreachable {
+            message: "no service".into(),
+        };
+        assert_eq!(
+            serde_json::to_value(&gone).unwrap(),
+            serde_json::json!({ "kind": "unreachable", "message": "no service" })
+        );
     }
 
     /// What the stand-in was asked after the proof, once it is done; a test fails
@@ -628,6 +1098,38 @@ mod tests {
     }
 
     #[test]
+    fn a_service_too_busy_to_answer_in_time_runs_and_has_not_stopped() {
+        let service = Alone::new("silent", Stops::Silent);
+        assert!(answers(&service.1.record));
+        let started = Instant::now();
+        assert!(!service.stop(LONG));
+        // It did not take the request, so there is nothing to wait for.
+        assert!(started.elapsed() < LONG);
+    }
+
+    #[test]
+    fn a_program_that_ends_the_connection_instead_of_answering_is_no_service() {
+        let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+        let port = listener.local_addr().unwrap().port();
+        // Once it has read the question, or before: the system ends the two differently.
+        for read in [NONCE_BYTES, 0] {
+            std::thread::scope(|scope| {
+                scope.spawn(|| {
+                    let (mut s, _) = listener.accept().unwrap();
+                    let mut head = Vec::new();
+                    let mut b = [0u8; 1];
+                    while read > 0 && !head.ends_with(b"\r\n\r\n") {
+                        s.read_exact(&mut b).unwrap();
+                        head.push(b[0]);
+                    }
+                    s.read_exact(&mut vec![0u8; read]).unwrap();
+                });
+                assert!(!answers(&record(port, "right")), "{read}");
+            });
+        }
+    }
+
+    #[test]
     fn a_record_names_its_store_and_version() {
         let r: Record = serde_json::from_str(
             r#"{"key":"k","store":"/s.db","port":1,"pid":7,"token":"t","version":"2.7.0b1","started_at":1,"proof":1}"#,
@@ -639,6 +1141,105 @@ mod tests {
             serde_json::from_str(r#"{"store":null,"port":1,"token":"t","version":2,"proof":1}"#)
                 .unwrap();
         assert_eq!((odd.store(), odd.version()), (None, None));
+    }
+
+    #[test]
+    fn a_post_carries_its_body_and_the_token_on_a_proven_connection() {
+        let (port, served) = serve_once("right", 200, r#"{"stopping":true}"#);
+        let body = serde_json::json!({"note": "\u{e9}"});
+        let value = post(&record(port, "right"), "stop", &body).unwrap();
+        assert_eq!(value["stopping"], true);
+        let request = served.join().unwrap();
+        assert!(
+            request.starts_with("POST /api/v1/stop HTTP/1.1\r\n"),
+            "{request}"
+        );
+        assert!(request.contains("\r\nAuthorization: Bearer right\r\n"));
+        // Its length is in bytes, not in characters.
+        assert!(request.contains("\r\nContent-Length: 13\r\n"), "{request}");
+        assert!(
+            request.ends_with("\r\n\r\n{\"note\":\"\u{e9}\"}"),
+            "{request}"
+        );
+
+        let (port, served) = serve_once("wrong", 200, "{}");
+        assert!(post(&record(port, "right"), "stop", &body).is_err());
+        assert_eq!(asked_after_proof(served), "");
+        let err = post(&record(1, "t"), "../stop", &body).unwrap_err();
+        assert!(matches!(err, ApiError::Http { status: 400, .. }), "{err:?}");
+    }
+
+    const LONG: Duration = Duration::from_secs(20);
+
+    /// A stand-in recorded in a folder of its own, which is removed with it.
+    struct Alone(PathBuf, Standin);
+
+    impl Alone {
+        fn new(name: &str, stops: Stops) -> Alone {
+            let dir = std::env::temp_dir().join(format!("cpp-stop-{name}-{}", std::process::id()));
+            let _ = fs::remove_dir_all(&dir);
+            let service = Standin::new(&dir, "/s.db", "{}", stops);
+            Alone(dir, service)
+        }
+
+        fn stop(&self, wait: Duration) -> bool {
+            stop(&self.0, std::slice::from_ref(&self.1.record), wait)
+        }
+    }
+
+    impl Drop for Alone {
+        fn drop(&mut self) {
+            let _ = fs::remove_dir_all(&self.0);
+        }
+    }
+
+    #[test]
+    fn a_service_asked_to_stop_is_waited_for_until_it_has_finished() {
+        let finishes = Duration::from_millis(400);
+        let service = Alone::new("finishes", Stops::After(finishes));
+        assert!(answers(&service.1.record));
+        let started = Instant::now();
+        assert!(service.stop(LONG));
+        // Neither when it answers that it stops nor when its port closes: it still
+        // finishes what it was asked before.
+        assert!(started.elapsed() >= finishes);
+        assert!(started.elapsed() < LONG / 2);
+        assert_eq!(service.1.asked(), ["POST /api/v1/stop HTTP/1.1"]);
+    }
+
+    #[test]
+    fn a_service_that_does_not_take_the_request_has_not_stopped() {
+        let service = Alone::new("refuses", Stops::Never);
+        let started = Instant::now();
+        assert!(!service.stop(LONG));
+        // There is nothing to wait for.
+        assert!(started.elapsed() < LONG / 2);
+    }
+
+    #[test]
+    fn a_service_that_answers_no_more_has_stopped_even_when_its_record_stays() {
+        let wait = Duration::from_millis(300);
+        for (name, stops) in [("slow", Stops::After(LONG)), ("untidy", Stops::Untidily)] {
+            let service = Alone::new(name, stops);
+            assert!(service.stop(wait), "{name}");
+            assert_eq!(records(&service.0).len(), 1, "{name}");
+        }
+    }
+
+    #[test]
+    fn a_record_whose_service_is_gone_has_nothing_to_stop() {
+        let service = Alone::new("gone", Stops::Untidily);
+        assert!(service.stop(Duration::ZERO));
+        // Its port is free for any program to take, and no one is waited for.
+        let started = Instant::now();
+        assert!(service.stop(LONG));
+        assert!(started.elapsed() < LONG / 2);
+    }
+
+    #[test]
+    fn a_stop_is_waited_for_longer_than_the_embedding_server_may_take() {
+        // Its STOP_LOCK_WAIT_SECS and FINISH_WAIT_SECS.
+        assert!(STOP_WAIT > Duration::from_secs(120 + 60));
     }
 
     #[test]
@@ -693,8 +1294,8 @@ mod tests {
     }
 
     #[test]
-    fn a_route_is_one_word() {
-        for bad in ["", "../stop", "overview?x=1", "Overview", "a/b"] {
+    fn a_route_is_one_name() {
+        for bad in ["", "../stop", "overview?x=1", "Overview", "a/b", "a.b"] {
             let err = get(&record(1, "t"), bad, &[]).unwrap_err();
             assert!(
                 matches!(err, ApiError::Http { status: 400, .. }),
@@ -765,6 +1366,29 @@ mod live {
         assert!(overview["counts"]["memories"].is_number());
     }
 
+    /// Reads the two tool lists: the short one is part of the full one but for the
+    /// gateways, which only it shows.
+    #[test]
+    #[ignore = "needs a running CPersona service"]
+    fn live_tool_lists() {
+        let home = PathBuf::from(std::env::var_os("HOME").unwrap());
+        let (record, _) = first_running(&records(&service_dir(&home))).expect("a running service");
+        let (short, full) = (
+            tools(&record, "default").unwrap(),
+            tools(&record, "full").unwrap(),
+        );
+        let (kept, gateways): (Vec<_>, Vec<_>) = short.iter().partition(|n| full.contains(n));
+        println!("kept {kept:?}\ngateways {gateways:?}");
+        println!(
+            "left out {:?}",
+            full.iter()
+                .filter(|n| !short.contains(n))
+                .collect::<Vec<_>>()
+        );
+        assert!(!kept.is_empty() && kept.len() < full.len());
+        assert!(gateways.iter().all(|n| n.ends_with("_ops")));
+    }
+
     /// Reads the first page of each list a screen pages through, as the screens ask
     /// for them, and checks each total against the overview's count.
     #[test]
@@ -804,5 +1428,57 @@ mod live {
                 .iter()
                 .all(|n| n["mem"].is_number() && n["agent"].is_string())
         );
+    }
+
+    /// Asks for a search as the screens do. A service that ranks a search as a recall
+    /// does answers an empty query with no rows, and one from before that refuses it;
+    /// either is told from what it answers.
+    #[test]
+    #[ignore = "needs a running CPersona service"]
+    fn live_search() {
+        let home = PathBuf::from(std::env::var_os("HOME").unwrap());
+        let (record, instance) =
+            first_running(&records(&service_dir(&home))).expect("a running service");
+        // What the screens tell one service from the next by.
+        let (key, version, pid) = (&instance["key"], &instance["version"], &instance["pid"]);
+        println!("instance: key {key} version {version} pid {pid}");
+        assert!(key.is_string() && version.is_string() && pid.is_number());
+        let search = |kind: &str, q: &str, sort: &str| {
+            let query = [("sort", sort), ("kind", kind), ("q", q), ("limit", "50")]
+                .map(|(k, v)| (k.to_string(), v.to_string()));
+            get(&record, "search", &query)
+        };
+        // What the screens are given for a refusal.
+        let refused = |err: ApiError| {
+            let seen = serde_json::to_value(err).unwrap();
+            println!("refused: {seen}");
+            assert_eq!(
+                (&seen["kind"], &seen["status"]),
+                (&"http".into(), &400.into())
+            );
+            assert!(seen["message"].as_str().is_some_and(|m| !m.is_empty()));
+        };
+        refused(search("memories", "", "no-such-order").unwrap_err());
+        let empty = match search("memories", "", "relevance") {
+            Ok(answer) => answer,
+            Err(err) => return refused(err),
+        };
+        println!("empty query: {empty}");
+        assert_eq!(empty["rows"], serde_json::json!([]));
+        assert!(empty["vector"].is_null());
+        for kind in ["memories", "episodes"] {
+            let answer = search(kind, "ログイン login & 設定", "relevance").unwrap();
+            println!("{kind}: {answer}");
+            assert!(
+                answer["rows"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .all(|r| r["snippet"].is_string() && r["id"].is_number())
+            );
+            assert!(answer["vector"].is_string() || answer["vector"].is_null());
+            let agents = &answer["agents"];
+            assert!(agents["searched"].as_u64().unwrap() <= agents["readable"].as_u64().unwrap());
+        }
     }
 }

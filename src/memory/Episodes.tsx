@@ -22,51 +22,61 @@ export function Episodes({
   const box = useHitScroll("ep", search?.hit);
   const ranked = search?.ranked;
   if (ranked && "error" in ranked)
-    return <Unavailable error={ranked.error} onRetry={() => search?.retry()} />;
+    return (
+      <Unavailable
+        error={ranked.error}
+        onRetry={() => search?.retry()}
+        onClear={search?.clear}
+      />
+    );
   if (shown.state === "loading") return <main />;
   if (shown.state === "failed")
     return <Unavailable error={shown.error} onRetry={retry} />;
-  const rows = ranked ? ranked.rows : shown.rows;
+  // Until the first answer comes there are no rows: the list's own order under a
+  // search would pass for a ranking.
+  const rows = search ? ranked?.rows : shown.rows;
   return (
     <main>
       <div>
         <h1>エピソード</h1>
         <p className="sub">{fmt(shown.total)}件</p>
       </div>
-      {ranked && search && (
+      {search && (
         <SearchHead
-          query={ranked.query}
-          n={rows.length}
+          query={ranked?.query ?? search.query}
+          ranking={ranked ?? null}
           onClear={search.clear}
         />
       )}
-      <div className="box" id="el" ref={box}>
-        {rows.length ? (
-          rows.map((e, i) => (
-            <div
-              className={search?.hit?.id === e.id ? "lr hit" : "lr"}
-              data-k={`ep-${e.id}`}
-              key={e.id}
-              ref={!search && i === rows.length - 1 ? last : undefined}
-            >
-              <div className="tx">{e.snippet}</div>
-              <div className="mt">
-                <span className="agn">
-                  <AgentMark agent={e.agent_id} px={14} />
-                  {e.agent_id}
-                </span>
-                <span>{whenStored(episodeTime(e))}</span>
+      {rows && (
+        <div className="box" id="el" ref={box}>
+          {rows.length ? (
+            rows.map((e, i) => (
+              <div
+                className={search?.hit?.id === e.id ? "lr hit" : "lr"}
+                data-k={`ep-${e.id}`}
+                key={e.id}
+                ref={!search && i === rows.length - 1 ? last : undefined}
+              >
+                <div className="tx">{e.snippet}</div>
+                <div className="mt">
+                  <span className="agn">
+                    <AgentMark agent={e.agent_id} px={14} />
+                    {e.agent_id}
+                  </span>
+                  <span>{whenStored(episodeTime(e))}</span>
+                </div>
               </div>
+            ))
+          ) : (
+            <div className="lr none">
+              {search
+                ? "一致するエピソードはありません。"
+                : "エピソードはまだありません。"}
             </div>
-          ))
-        ) : (
-          <div className="lr none">
-            {search
-              ? "一致するエピソードはありません。"
-              : "エピソードはまだありません。"}
-          </div>
-        )}
-      </div>
+          )}
+        </div>
+      )}
     </main>
   );
 }
