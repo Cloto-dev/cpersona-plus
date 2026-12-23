@@ -158,7 +158,8 @@ settings files above, from CPersona's running services and from what CPersona no
 last one of each store; it compares the settings inside the app and never shows their
 values. When only a program that is not in the table opened a store with such settings and
 its service has ended, the store is left to that program: an entry then names another one,
-and the memories in the two are not shared.
+and the memories in the two are not shared. The row says so before you connect when
+that begins a new store although one with your records is there.
 
 Before every change the settings file is copied to `settings-copies` in the app's data
 folder, which only you can open. **A copy holds everything the file held, so it can hold
