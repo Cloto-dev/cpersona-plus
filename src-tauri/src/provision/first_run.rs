@@ -9,9 +9,10 @@
 //! CPersona refuses the clients of a store whose settings differ. The AI apps the setup
 //! connects give a store [`settings`] and nothing else, and two rules follow from that:
 //!
-//! - What the setup says of a store is read from [`settings`], unless an entry the app did
-//!   not add, or the service that runs for it, already gives it more. Such an entry is
-//!   another install's, or one that was switched from it and kept its settings.
+//! - What the setup says of a store is read from [`settings`] and from the packages it
+//!   installs ([`embeds`]), unless an entry the app did not add, or the service that runs for
+//!   it, already gives it more. Such an entry is another install's, or one that was switched
+//!   from it and kept its settings.
 //! - A service is started here only when it is sure to run with [`settings`]. CPersona's
 //!   own `service start` prefers the settings the store's last service ran with, so it is
 //!   not used for a store that ran with more either. The start is then left to the first
@@ -25,7 +26,7 @@ use serde::Serialize;
 use tauri::Manager;
 
 use super::runner::System;
-use super::{Call, Env, Host, cpersona_call, redacted, this_app, with};
+use super::{Call, Env, Host, LOCK, cpersona_call, locks, redacted, this_app, with};
 use crate::connections::{self, Places, write::Offered};
 use crate::general;
 use crate::processes::{self, Noted, same_file};
@@ -35,10 +36,10 @@ use crate::service::{self, Record};
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Search {
-    /// By meaning too: the app's settings have them given vectors, which is what the
-    /// embedding model is for.
+    /// By meaning too, once the user agreed to the embedding model: the app's settings and
+    /// the packages it installs have them given vectors.
     Vectors,
-    /// By their words alone: the app's settings have them given none.
+    /// By their words alone: they have them given none.
     Words,
     /// As the settings have it that the store gets from elsewhere.
     Others,
@@ -55,6 +56,9 @@ pub struct StoreInUse {
     /// When a server last opened it, from CPersona's list of stores.
     pub last_used: Option<String>,
     pub search: Search,
+    /// Whether a store that is given the app's settings alone, as a new one is, has its
+    /// records found by meaning too. It tells more than `search` for one set from elsewhere.
+    pub embeds: bool,
     /// The store that is there already; None when none is, and there is nothing to choose.
     pub existing: Option<Existing>,
     /// The path a new store gets, or has when one was chosen.
@@ -77,14 +81,35 @@ pub fn settings(store: &str) -> Vec<(&'static str, String)> {
     vec![("CPERSONA_DB_PATH", store.to_owned())]
 }
 
-/// Whether a store with `settings` has its records given vectors. CPersona gives none,
-/// and finds records by their words alone, until a setting names a mode; that the model's
-/// files are there changes nothing.
-fn embeds(settings: &[(&str, String)]) -> bool {
-    settings.iter().any(|(name, mode)| {
-        ["CPERSONA_EMBEDDING_MODE", "EMBEDDING_MODE"].contains(name)
-            && !["", "none"].contains(&mode.as_str())
-    })
+/// The settings that name an embedding mode, and those that name a server for one. CPersona
+/// takes the first of the modes that is not empty.
+const MODES: [&str; 2] = ["CPERSONA_EMBEDDING_MODE", "EMBEDDING_MODE"];
+const SERVERS: [&str; 4] = [
+    "CPERSONA_EMBEDDING_URL",
+    "EMBEDDING_HTTP_URL",
+    "CPERSONA_EMBEDDING_API_URL",
+    "EMBEDDING_API_URL",
+];
+
+/// Whether a CPersona installed from `lock` gives the records of a store with `settings`
+/// vectors. A mode the settings name decides it. With none, CPersona runs a server itself if
+/// the cembedding package is installed beside it, once the user agreed to the model; one
+/// without the package gives none, whether or not the model's files are there. A server
+/// that is named without a mode is not used, and keeps CPersona from running its own.
+///
+/// The lock is what a build of the app installs, so what the setup offers changes with it,
+/// and there is nothing else to change when it moves to a CPersona that can do more.
+fn embeds(settings: &[(&str, String)], lock: &str) -> bool {
+    let given = |name: &&str| {
+        let mut named = settings
+            .iter()
+            .filter(|(n, value)| n == name && !value.is_empty());
+        named.next().map(|(_, value)| value.as_str())
+    };
+    match MODES.iter().find_map(given) {
+        Some(mode) => mode != "none",
+        None => SERVERS.iter().find_map(given).is_none() && locks(lock, "cembedding"),
+    }
 }
 
 /// How the store's service stands after the setup's last step.
@@ -176,10 +201,12 @@ impl Here {
         Ok((here, launcher))
     }
 
-    fn in_use(&self) -> StoreInUse {
+    /// `lock` pins what the setup installs.
+    fn in_use(&self, lock: &str) -> StoreInUse {
+        let embeds = embeds(&settings(&self.store), lock);
         let search = if !self.ours {
             Search::Others
-        } else if embeds(&settings(&self.store)) {
+        } else if embeds {
             Search::Vectors
         } else {
             Search::Words
@@ -190,6 +217,7 @@ impl Here {
             path: self.store.clone(),
             last_used: self.last_used.clone(),
             search,
+            embeds,
             existing: self.existing.clone(),
             new: self.new.clone(),
         }
@@ -222,7 +250,7 @@ impl Here {
 /// Which store the app's connections use. Nothing is opened or made.
 #[tauri::command]
 pub async fn setup_store(app: tauri::AppHandle) -> Result<StoreInUse, String> {
-    tauri::async_runtime::spawn_blocking(move || Ok(Here::look(&app)?.0.in_use()))
+    tauri::async_runtime::spawn_blocking(move || Ok(Here::look(&app)?.0.in_use(LOCK)))
         .await
         .map_err(|e| e.to_string())?
 }
@@ -237,7 +265,7 @@ pub async fn setup_choose_store(app: tauri::AppHandle, path: String) -> Result<S
             return Err("the store is not offered any more".into());
         }
         general::choose_store(&app, &path)?;
-        let now = Here::look(&app)?.0.in_use();
+        let now = Here::look(&app)?.0.in_use(LOCK);
         if now.path == path {
             Ok(now)
         } else {
@@ -309,6 +337,16 @@ mod tests {
 
     const LAUNCHER: &str = "/app/bin/cpersona";
     const DB_PATH: &str = "CPERSONA_DB_PATH";
+    /// A lock whose CPersona has no package to run the model with, though it names it for an
+    /// extra, and one that installs the package.
+    const PLAIN: &str = "\
+version = 1\n\
+[[package]]\nname = \"cpersona\"\nversion = \"2.7.0\"\n\
+[package.metadata]\nrequires-dist = [{ name = \"cembedding\", marker = \"extra == 'local'\" }]\n";
+    const EMBEDDING: &str = "\
+version = 1\n\
+[[package]]\nname = \"cembedding\"\nversion = \"0.9.3\"\n\
+[[package]]\nname = \"cpersona\"\nversion = \"2.7.0\"\n";
 
     /// A temporary home folder, removed when the test ends.
     /// The second is the store the user chose.
@@ -480,11 +518,11 @@ mod tests {
         home.entry(LAUNCHER, &connected);
         let runs = service(&screens, &[DB_PATH]);
         let here = home.here(std::slice::from_ref(&runs), &[]);
-        assert_eq!(here.in_use().path, connected);
+        assert_eq!(here.in_use(PLAIN).path, connected);
         // That the other one's service runs says nothing of this one's.
         assert_eq!(started(&here), with_ours(&connected));
         let here = home.here(&[runs, service(&connected, &[DB_PATH])], &[]);
-        assert_eq!(here.in_use().path, connected);
+        assert_eq!(here.in_use(PLAIN).path, connected);
         assert_eq!(started(&here), (Service::Running, None));
     }
 
@@ -494,7 +532,7 @@ mod tests {
         let there = home.store("there.db");
         let notes = [noted(&there, Some(false))];
         // Nothing to choose, as no store is there.
-        assert_eq!(home.here(&[], &[]).in_use().existing, None);
+        assert_eq!(home.here(&[], &[]).in_use(PLAIN).existing, None);
         home.entry(LAUNCHER, &there);
         std::fs::create_dir_all(home.0.join(".codex")).unwrap();
         let codex = |more: &str| {
@@ -506,7 +544,7 @@ mod tests {
         };
         codex("");
         let new = home.path(".cpersona/memory.db");
-        let shown = home.here(&[], &notes).in_use();
+        let shown = home.here(&[], &notes).in_use(PLAIN);
         assert_eq!((&shown.path, &shown.new), (&there, &new));
         let existing = |apps: &[&'static str]| Existing {
             path: there.clone(),
@@ -516,13 +554,13 @@ mod tests {
         assert_eq!(shown.existing, Some(existing(&["codex", "cursor"])));
         // An entry that is turned off uses nothing.
         codex("enabled = false\n");
-        let off = home.here(&[], &notes).in_use();
+        let off = home.here(&[], &notes).in_use(PLAIN);
         assert_eq!(off.existing, Some(existing(&["cursor"])));
 
         // The new one: it has its own service, and no last use.
         home.choose(&new, &notes);
         let here = home.here(&[service(&there, &[DB_PATH])], &notes);
-        let shown = here.in_use();
+        let shown = here.in_use(PLAIN);
         assert_eq!(
             (&shown.path, shown.exists, shown.last_used),
             (&new, false, None)
@@ -531,7 +569,7 @@ mod tests {
         assert_eq!(started(&here), with_ours(&new));
         // Back to the one that is there.
         home.choose(&there, &notes);
-        let shown = home.here(&[], &notes).in_use();
+        let shown = home.here(&[], &notes).in_use(PLAIN);
         assert_eq!((shown.path, shown.new), (there, new));
         // No other path is taken.
         assert!(!home.here(&[], &notes).offers(&home.path("other.db")));
@@ -577,14 +615,14 @@ mod tests {
         // Its service never ran, or ran before the setting was given.
         for noted in [vec![], vec![noted(&store, Some(false))]] {
             let here = home.here(&[], &noted);
-            assert_eq!(here.in_use().search, Search::Others);
+            assert_eq!(here.in_use(PLAIN).search, Search::Others);
             assert_eq!(started(&here), (Service::StartsOnUse, None));
         }
         // What describes the connection alone is no setting of the store.
         let surface = serde_json::json!({"CPERSONA_TOOL_SURFACE": "full"});
         home.entry_with(LAUNCHER, &store, surface);
         let here = home.here(&[], &[]);
-        assert_eq!(here.in_use().search, Search::Words);
+        assert_eq!(here.in_use(PLAIN).search, Search::Words);
         assert_eq!(started(&here), with_ours(&store));
     }
 
@@ -731,20 +769,59 @@ mod tests {
     }
 
     #[test]
-    fn records_get_vectors_only_by_a_setting_that_names_a_mode() {
-        let with =
-            |name, mode: &str| embeds(&[("CPERSONA_DB_PATH", "/s.db".into()), (name, mode.into())]);
-        for name in ["CPERSONA_EMBEDDING_MODE", "EMBEDDING_MODE"] {
-            assert!(with(name, "http"), "{name}");
-            assert!(!with(name, "none") && !with(name, ""), "{name}");
+    fn records_get_vectors_by_a_setting_that_names_a_mode_or_the_package_beside_cpersona() {
+        let with = |lock, more: &[(&'static str, &str)]| {
+            let mut given = settings("/s.db");
+            given.extend(more.iter().map(|(name, value)| (*name, value.to_string())));
+            embeds(&given, lock)
+        };
+        for (lock, package) in [(PLAIN, false), (EMBEDDING, true)] {
+            assert_eq!(with(lock, &[]), package);
+            for name in ["CPERSONA_EMBEDDING_MODE", "EMBEDDING_MODE"] {
+                // A mode that is written decides, and an empty one is none.
+                assert!(with(lock, &[(name, "http")]), "{name}");
+                assert!(!with(lock, &[(name, "none")]), "{name}");
+                assert_eq!(with(lock, &[(name, "")]), package, "{name}");
+            }
+            let both = [
+                ("EMBEDDING_MODE", "http"),
+                ("CPERSONA_EMBEDDING_MODE", "none"),
+            ];
+            assert!(!with(lock, &both));
+            for name in ["CPERSONA_EMBEDDING_URL", "EMBEDDING_API_URL"] {
+                assert!(!with(lock, &[(name, "http")]), "{name}");
+            }
         }
-        assert!(!with("CPERSONA_EMBEDDING_URL", "http"));
+        // A lock that cannot be read installs nothing.
+        assert!(!with("[[package", &[]));
+    }
+
+    #[test]
+    fn the_setup_offers_the_model_once_the_lock_installs_what_runs_it() {
+        let home = Home::new("lock");
+        let told = |running: &[Record], lock| {
+            let found = home.here(running, &[]).in_use(lock);
+            (found.search, found.embeds)
+        };
+        // The CPersona this build installs, 2.7.0b1, comes without the package. When that
+        // changes, so do the README's words on the model in the setup.
+        assert_eq!(told(&[], LOCK), (Search::Words, false));
+        assert_eq!(told(&[], EMBEDDING), (Search::Vectors, true));
+        // A store whose clients give more than its path is not the setup's to say.
+        let store = home.store("s.db");
+        home.entry(LAUNCHER, &store);
+        assert_eq!(told(&[], EMBEDDING), (Search::Vectors, true));
+        let more = service(&store, &[DB_PATH, "EMBEDDING_MODE"]);
+        assert_eq!(told(&[more], EMBEDDING), (Search::Others, true));
+        home.entry("uvx", &store);
+        assert_eq!(told(&[], EMBEDDING), (Search::Others, true));
+        assert_eq!(told(&[], PLAIN), (Search::Others, false));
     }
 
     #[test]
     fn a_store_is_searched_as_the_apps_settings_have_it_unless_others_are_given() {
         let home = Home::new("search");
-        let search = |running: &[Record], noted: &[Noted]| home.here(running, noted).in_use();
+        let search = |running: &[Record], noted: &[Noted]| home.here(running, noted).in_use(PLAIN);
         // The app's settings name no mode, so the setup promises none: neither for a new
         // store nor for one that is there, whatever its last service had.
         assert_eq!(search(&[], &[]).search, Search::Words);
@@ -773,7 +850,7 @@ mod tests {
     fn the_store_is_shown_with_its_last_use_and_whether_its_file_is_there() {
         let home = Home::new("shown");
         let store = home.store("s.db");
-        let shown = home.here(&[], &[noted(&store, Some(false))]).in_use();
+        let shown = home.here(&[], &[noted(&store, Some(false))]).in_use(PLAIN);
         assert_eq!((&shown.path, shown.exists), (&store, true));
         assert_eq!(shown.last_used, noted("", None).last_used);
         // Another store was used since, but this is the one an AI app opens.
@@ -782,10 +859,10 @@ mod tests {
             last_used: Some("2026-12-21T10:00:00+00:00".into()),
             ..noted(&home.store("t.db"), None)
         };
-        let again = home.here(&[], &[later, noted(&store, None)]).in_use();
+        let again = home.here(&[], &[later, noted(&store, None)]).in_use(PLAIN);
         assert_eq!((again.path, again.last_used), (store, shown.last_used));
         std::fs::remove_file(home.0.join(".cursor/mcp.json")).unwrap();
-        let new = home.here(&[], &[]).in_use();
+        let new = home.here(&[], &[]).in_use(PLAIN);
         assert_eq!(new.path, home.path(".cpersona/memory.db"));
         assert_eq!((new.exists, new.last_used), (false, None));
     }

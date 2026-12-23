@@ -93,10 +93,17 @@ export function problemText({ reason, app }: Problem): string {
 
 const UNAVAILABLE = "非対応";
 
+/** The status of a row for the model the setup gets none of. Not that it is not supported:
+ *  that reads as if the computer were not. */
+const NOT_PART = "対象外";
+
 /** What is said where the setup gets no model: the installed CPersona or this build
  *  cannot fetch it, or nothing would use it. The store it is about, new or not, is then
  *  searched by words alone, unless it is set from elsewhere, or is not known. */
 export function noModel(store: Setup["store"]): string {
+  // This CPersona can use the model, and it is this store that is set otherwise.
+  if (typeof store !== "string" && store.search === "others" && store.embeds)
+    return "選択中の記録先は、別のAIアプリや動作中のサービスの設定に従って検索されます。このセットアップでは埋め込みモデルをダウンロードしません。";
   const about =
     typeof store === "string" || store.search === "others" || !store.exists
       ? "新規の記録先"
@@ -113,7 +120,9 @@ function absent(
 ): [string, string?] {
   switch (id) {
     case "model":
-      return [UNAVAILABLE, noModel(store)];
+      return [NOT_PART, noModel(store)];
+    case "check":
+      return [NOT_PART];
     case "apps":
       return [UNAVAILABLE, "このCPersona+にはAIアプリ接続機能がありません。"];
     case "service":
@@ -369,7 +378,9 @@ export function steps(state: Setup): { label: string; sub: string }[] {
     { label: storeTitle(state), sub: choice ? STORES[choice] : "" },
     {
       label: "埋め込みモデル",
-      sub: none ? UNAVAILABLE : ((known && sizeOf(known)) ?? "bge-m3 (int8)"),
+      sub: none
+        ? "セットアップ対象外"
+        : ((known && sizeOf(known)) ?? "bge-m3 (int8)"),
     },
     { label: "AIアプリとの接続", sub: "AIアプリを選択" },
     {

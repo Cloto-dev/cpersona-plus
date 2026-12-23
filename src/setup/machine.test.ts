@@ -356,6 +356,7 @@ describe("the steps", () => {
       exists: true,
       last_used: null,
       search: "words" as const,
+      embeds: false,
       existing: { path: "/h/old.db", last_used: null, apps: [] },
       new: "/h/new.db",
     };

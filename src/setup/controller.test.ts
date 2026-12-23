@@ -84,6 +84,7 @@ function computer(over: Partial<Commands> = {}) {
       exists: false,
       last_used: null,
       search: "vectors",
+      embeds: true,
       existing: null,
       new: "/h/s.db",
     }),
@@ -679,6 +680,7 @@ describe("the choice of the store", () => {
       exists: there.chosen === "/h/old.db",
       last_used: null,
       search: there.chosen === "/h/old.db" ? "others" : "vectors",
+      embeds: true,
       existing: { path: "/h/old.db", last_used: null, apps: ["cursor"] },
       new: "/h/new.db",
     });

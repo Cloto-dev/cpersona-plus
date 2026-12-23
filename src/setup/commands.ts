@@ -72,6 +72,9 @@ export interface StoreInUse {
    *  for, or by their words alone, as the settings the app gives it have it; or as it is
    *  set from elsewhere, which the app does not decide. */
   search: "vectors" | "words" | "others";
+  /** Whether a store that is given the app's settings alone, as a new one is, is searched by
+   *  meaning too. */
+  embeds: boolean;
   /** The store that is there already, and the AI apps whose settings name it; null when
    *  there is none, and nothing to choose between. */
   existing: { path: string; last_used: string | null; apps: AppId[] } | null;

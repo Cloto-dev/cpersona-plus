@@ -141,6 +141,15 @@ impl Wanted {
     }
 }
 
+/// Whether `lock` installs `package`. That another package names it, for an extra that is not
+/// installed, is not enough.
+fn locks(lock: &str, package: &str) -> bool {
+    let lock = lock.parse::<toml::Table>().unwrap_or_default();
+    let packages = lock.get("package").and_then(toml::Value::as_array);
+    let mut names = packages.into_iter().flatten().map(|p| p.get("name"));
+    names.any(|name| name.and_then(toml::Value::as_str) == Some(package))
+}
+
 fn hex(bytes: &[u8]) -> String {
     bytes.iter().map(|b| format!("{b:02x}")).collect()
 }

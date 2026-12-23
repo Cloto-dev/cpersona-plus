@@ -6,9 +6,9 @@ import {
 } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it, vi } from "vitest";
-import type { StoreInUse } from "./commands";
+import type { ModelAnswer, StoreInUse } from "./commands";
 import { initial, reduce } from "./machine";
-import { Buttons, StoreStep } from "./Setup";
+import { Buttons, Setup, StoreStep } from "./Setup";
 
 // The AI apps' marks look at the system's appearance as they load.
 vi.hoisted(() => vi.stubGlobal("matchMedia", () => ({ matches: false })));
@@ -41,6 +41,46 @@ describe("the setup's button to go on", () => {
   });
 });
 
+describe("the step for the model", () => {
+  const step = (more: Partial<StoreInUse>, model: ModelAnswer) => {
+    const store = {
+      home: "/h",
+      path: "/h/s.db",
+      exists: false,
+      last_used: null,
+      search: "vectors",
+      embeds: true,
+      existing: null,
+      new: "/h/s.db",
+      ...more,
+    } as StoreInUse;
+    const state = { ...initial(null), step: 2 as const, store, model };
+    return renderToStaticMarkup(
+      createElement(Setup, { state, send: () => {} }),
+    );
+  };
+
+  it("offers the model before and after there is a CPersona to say what it fetches", () => {
+    const before = step({}, { state: "not_set_up" });
+    expect(before).toContain("bge-m3 (int8)");
+    expect(before).toContain("許可するまでダウンロードは開始されません。");
+    const offer = { host: "huggingface.co", total: 590348288 };
+    const after = step({}, { state: "absent", offer });
+    for (const said of ["bge-m3 (int8)", "約590MB", "huggingface.co"])
+      expect(after).toContain(said);
+    expect(after).toContain("ダウンロードして次へ");
+    for (const html of [before, after])
+      expect(html).not.toMatch(/キーワード|対象外|非対応/);
+  });
+
+  it("says that the setup leaves it out where nothing would use it", () => {
+    const html = step({ search: "words", embeds: false }, { state: "absent" });
+    expect(html).toContain("セットアップ対象外");
+    expect(html).toContain("キーワード検索のみ");
+    expect(html).not.toMatch(/非対応|ダウンロードして次へ/);
+  });
+});
+
 describe("the step for the store", () => {
   const found: StoreInUse = {
     home: "/Users/someone",
@@ -48,6 +88,7 @@ describe("the step for the store", () => {
     exists: true,
     last_used: "2026-12-20T20:00:00+00:00",
     search: "words",
+    embeds: false,
     existing: {
       path: "/Users/someone/.claude/cpersona.db",
       last_used: "2026-12-20T20:00:00+00:00",

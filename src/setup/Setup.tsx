@@ -258,7 +258,7 @@ function EmbeddingStep(props: { model: ModelStep; store: State["store"] }) {
       {model.state === "asking" && <p className="small">確認しています…</p>}
       {model.state === "later" && (
         <p className="small">
-          CPersona未導入のため、ダウンロード可否は未確認です。CPersona導入後に確認し、可能な場合はサイズとダウンロード元を表示します。許可するまでダウンロードは開始されません。
+          サイズとダウンロード元は、CPersonaの導入後に表示されます。許可するまでダウンロードは開始されません。
         </p>
       )}
       {model.state === "offer" && model.said && (

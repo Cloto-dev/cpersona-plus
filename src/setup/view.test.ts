@@ -49,6 +49,7 @@ const store = {
   exists: true,
   last_used: null,
   search: "vectors" as const,
+  embeds: false,
   existing: { path: "/s.db", last_used: null, apps: [] },
   new: "/new.db",
 };
@@ -62,6 +63,9 @@ const SAID = {
     "現在のCPersonaは初回セットアップで埋め込みモデルを用意できません。選択中の既存の記録先の記憶はキーワード検索のみとなります。",
   others:
     "現在のCPersonaは初回セットアップで埋め込みモデルを用意できません。新規の記録先の記憶はキーワード検索のみとなります。",
+  /** Where a new store would be searched by meaning. */
+  elsewhere:
+    "選択中の記録先は、別のAIアプリや動作中のサービスの設定に従って検索されます。このセットアップでは埋め込みモデルをダウンロードしません。",
 };
 const knows = (more: Partial<Setup>): Setup => ({
   ...initial(null),
@@ -162,9 +166,13 @@ describe("a row", () => {
             store: { ...store, exists, search },
           }),
         ).toMatchObject({
-          status: "非対応",
+          status: "対象外",
           note: { text: exists ? SAID[search] : SAID.others, warn: false },
         });
+    expect(rowView("check", run, knew)).toMatchObject({
+      status: "対象外",
+      note: null,
+    });
   });
 
   it("does not call a service that was not started running", () => {
@@ -371,7 +379,7 @@ describe("the step for the model", () => {
       expect(modelStep(state)).toEqual({ state: "absent" });
       expect(steps(state).map((s) => s.sub)).toEqual([
         "既存の記録先を使用",
-        "非対応",
+        "セットアップ対象外",
         "AIアプリを選択",
         "Python・本体",
       ]);
@@ -396,6 +404,10 @@ describe("the step for the model", () => {
     // The app's settings have it searched by meaning, but there is no model to do it.
     expect(noModel(store)).toBe(SAID.words);
     expect(noModel("failed")).toBe(SAID.others);
+    // With a CPersona that can use the model, a new store is not one of keyword search only.
+    const embeds = { ...store, embeds: true };
+    expect(noModel({ ...embeds, search: "others" })).toBe(SAID.elsewhere);
+    expect(noModel(embeds)).toBe(SAID.words);
   });
 
   it("asks in a sentence once the run is at the download", () => {

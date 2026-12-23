@@ -65,15 +65,21 @@ that is connected already is not moved, whether CPersona+ connected it or it sta
 install: it goes on using the store its settings name. When you choose a new store, the step
 names those apps, as they do not share memories with it.
 
-A model is not set up yet. CPersona gives records vectors only once the store's settings name an embedding
-mode, all clients of a store have to share its settings, and the app gives a store only
-its path. So a store the app connects is searched by keyword, whether it is new or was
-there before, unless another install, an entry
-[switched from one](#switching-from-another-install) or a running service gives it other
-settings. The step says so, and downloads nothing. Once the app's settings name a mode
-(`settings` in
-[`src-tauri/src/provision/first_run.rs`](src-tauri/src/provision/first_run.rs)), the
-step shows what CPersona would download and asks before it does.
+Whether the setup offers [the embedding model](#the-embedding-model) follows from what this
+build of the app installs. The app gives a store only its path. CPersona gives the records
+of such a store vectors, for a search by meaning, when the `cembedding` package is installed
+beside it and you agreed to the model. The app looks for that package in its own `uv.lock`:
+
+- When the lock has it, the step names the model, and shows its size and the host it comes
+  from as soon as there is a CPersona to say them. Nothing is downloaded before you agree
+  with both in view: at that step, or during the setup when CPersona is only installed then.
+- When the lock does not have it, as with 2.7.0b1, which the app installs now, the step says
+  that the setup leaves the model out, and that the store is searched by keyword. It
+  downloads nothing.
+
+A store that gets other settings from another install, an entry
+[switched from one](#switching-from-another-install) or a running service is searched as
+those have it, so the setup offers no model for it either.
 
 The last part starts the store's service with `cpersona service start`, which prefers
 the settings its last service had to the ones it is given, and CPersona refuses an AI
