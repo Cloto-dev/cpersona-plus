@@ -25,3 +25,21 @@ body {
   opacity: 0.45;
   background: none;
 }
+
+/* A row with buttons beside its text. The window can be made narrower than the
+   prototype's; the text then takes a line of its own, with the state and the
+   buttons under it, instead of the little that these leave. */
+@media (max-width: 959px) {
+  .row:has(> .acts) {
+    flex-wrap: wrap;
+    row-gap: 10px;
+  }
+  .row:has(> .acts) > .f1 {
+    flex-basis: 100%;
+  }
+  .row > .acts,
+  .row > .acts.w236 {
+    flex: 1;
+    width: auto;
+  }
+}

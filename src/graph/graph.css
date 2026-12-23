@@ -441,6 +441,17 @@
   background: var(--line);
   margin: 0 9px;
 }
+/* In a narrow window the hint wraps before the coordinates, which are drawn on the
+   canvas at the right. A line would then start with a divider, so there is none. */
+@media (max-width: 1019px) {
+  .d1-hint {
+    right: 160px;
+    gap: 2px 18px;
+  }
+  .d1-hint span + span::before {
+    display: none;
+  }
+}
 .d1-callout {
   position: absolute;
   left: 0;

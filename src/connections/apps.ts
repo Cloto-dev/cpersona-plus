@@ -395,7 +395,7 @@ const restText = (app: AiApp, note: Note) =>
  * whether that can be undone, and of an entry of another install that is still there. */
 function onText(app: AiApp, note: Note): string {
   const line = {
-    ready: `${SWITCHED}右の「元に戻す」で前のCPersonaに戻せます。前のバージョンによっては記録先を正しく読み取れない場合があります。`,
+    ready: `${SWITCHED}「元に戻す」で前のCPersonaに戻せます。前のバージョンによっては記録先を正しく読み取れない場合があります。`,
     changed: SWITCHED + NO_WAY_BACK,
   };
   const lacks = (note.plugin && LACKS[note.plugin]) ?? "";

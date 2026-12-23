@@ -392,7 +392,7 @@ describe("an entry of another install", () => {
     const DONE = "CPersona+に付属するCPersonaに切り替え済みです。";
     // What it was switched from may be older than what has used the store since.
     expect(on("ready")).toBe(
-      `${DONE}右の「元に戻す」で前のCPersonaに戻せます。前のバージョンによっては記録先を正しく読み取れない場合があります。 | 接続済み | 元に戻す#b-un-cursor | 解除#b-dc-cursor`,
+      `${DONE}「元に戻す」で前のCPersonaに戻せます。前のバージョンによっては記録先を正しく読み取れない場合があります。 | 接続済み | 元に戻す#b-un-cursor | 解除#b-dc-cursor`,
     );
     expect(on("changed")).toBe(
       `${DONE}切り替え後に設定ファイルが変更されたため、元の設定には戻せません。 | 接続済み | 解除#b-dc-cursor`,
