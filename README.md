@@ -5,7 +5,7 @@ for AI agents over MCP. It is for people who use AI apps but not a command line:
 the app sets CPersona up, connects it to the AI apps on the computer, and shows
 what it remembers.
 
-**Status: early development.** Nothing here runs yet, and there is no release.
+**Status: early development.** There is no release yet.
 
 ## How it relates to CPersona
 
@@ -34,6 +34,39 @@ stops at any point; the version before is kept for AI apps still running it.
 A setup does not replace a newer CPersona, set up by a newer copy of the app,
 unless it is asked to move CPersona back: the newer version may have changed
 the store in a way the older one does not read.
+
+On a computer with no CPersona the window opens on four steps: the store, the
+embedding model, the AI apps to connect, and the setup itself, which shows each part
+with the amounts the programs report and none where they report none. A part that
+fails stops there with its reason until it is tried again, and a part this build or
+the installed CPersona cannot do is marked so and skipped. A setup goes on with the
+window closed. If the app is quit in the middle it goes on at the next start, but one
+that had stopped waits for the user. The steps can be left at any time, and do not come
+back by themselves after that; they are also only offered, by a button, where an AI app
+already has an entry for CPersona or a service runs.
+
+The setup connects the AI apps as the app's own screen does, with
+[CPersona's plugin](#cpersonas-plugin) where one belongs to it. When only the plugin
+cannot be installed, the setup goes on and says so.
+
+The store is not a choice yet: the step shows the one the app's connections use. It is
+one the AI apps' settings name, the one whose service runs or else the last used of
+them; with none, the store of the service that runs; else the last one CPersona noted,
+if it was used with no settings besides its path; else a new file. Nor is a model set up
+yet. CPersona gives records vectors only once the store's settings name an embedding
+mode, all clients of a store have to share its settings, and the app gives a store only
+its path. So a store the app connects is searched by keyword, whether it is new or was
+there before, unless another install or a running service gives it other settings. The
+step says so, and downloads nothing. Once the app's settings name a mode (`settings` in
+[`src-tauri/src/provision/first_run.rs`](src-tauri/src/provision/first_run.rs)), the
+step shows what CPersona would download and asks before it does.
+
+The last part starts the store's service with `cpersona service start`, which prefers
+the settings its last service had to the ones it is given, and CPersona refuses an AI
+app whose settings differ from the running service's. So the setup starts one only when
+it is sure to run with nothing but the path, as the apps the setup connects do.
+Otherwise the start is left to the first AI app that uses the store, as it is with a
+CPersona that has no such command.
 
 ## Stopping and starting the service
 

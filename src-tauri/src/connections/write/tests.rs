@@ -363,9 +363,7 @@ impl Desk {
 
     /// The store a new entry names, from what this home holds and what runs.
     fn store_to_name(&self) -> String {
-        let running: Vec<&str> = self.running.iter().filter_map(Record::store).collect();
-        let used = stores_in_use(&self.places);
-        store_to_name(&running, &used, &self.noted, &self.places.home)
+        store_in_use(&self.places, &self.running, &self.noted)
     }
 
     /// An entry that starts the launcher.

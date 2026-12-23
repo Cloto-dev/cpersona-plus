@@ -13,6 +13,7 @@ import {
   ProcessIcon,
   SearchIcon,
   SettingsIcon,
+  SetupIcon,
 } from "./icons";
 import { Empty } from "./memory/Empty";
 import { Episodes } from "./memory/Episodes";
@@ -34,6 +35,9 @@ import {
 import { ranker } from "./search/ranker";
 import { useSearch } from "./search/useSearch";
 import { Settings } from "./settings/Settings";
+import { offered } from "./setup/machine";
+import { Setup } from "./setup/Setup";
+import { useSetup } from "./setup/useSetup";
 import { useShown } from "./useShown";
 
 const askOverview = () =>
@@ -72,7 +76,10 @@ export default function App() {
   const [loaded, setLoaded] = useState<Loaded>({ state: "loading" });
   // While the window is closed nothing runs behind it, and when it opens again the
   // screens read again, as at launch: it may have been closed for days.
-  const shown = useShown();
+  const opened = useShown();
+  const setup = useSetup(opened);
+  // The setup's screens cover the app's, which then do not run behind them either.
+  const shown = opened && !setup.state.open;
   const found = useConnections(shown && view === "conn");
   const connectionCounts = filterCounts(found);
   // The agent the graph view's card sends to the profile screen.
@@ -166,7 +173,8 @@ export default function App() {
       )}
       {shown && <WindowBackground />}
       <div id="wb">
-        <div className="ap">
+        {opened && setup.state.open && <Setup {...setup} />}
+        <div className="ap" hidden={setup.state.open}>
           <nav className="nv" aria-label="表示">
             <button
               type="button"
@@ -208,6 +216,17 @@ export default function App() {
               icon={<ProcessIcon />}
             />
             <div className="sp" />
+            {offered(setup.state) && (
+              <button
+                type="button"
+                id="nv-setup"
+                title="セットアップ"
+                onClick={() => setup.send({ type: "enter" })}
+              >
+                <SetupIcon />
+                <span>セットアップ</span>
+              </button>
+            )}
             <RailButton
               id="set"
               label="設定"

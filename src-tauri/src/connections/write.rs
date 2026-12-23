@@ -814,6 +814,13 @@ fn own_store(noted: &[Noted], home: &Path) -> String {
         .expect("the names do not end")
 }
 
+/// The store the app's connections use, by [`store_to_name`]. `running` has the service
+/// the memory screens read from first.
+pub fn store_in_use(places: &Places, running: &[Record], noted: &[Noted]) -> String {
+    let running: Vec<_> = running.iter().filter_map(Record::store).collect();
+    store_to_name(&running, &stores_in_use(places), noted, &places.home)
+}
+
 /// The AI apps whose settings are being changed.
 #[derive(Default)]
 pub struct Changing(Mutex<Vec<String>>);
@@ -861,12 +868,7 @@ fn on_this_computer<T>(
     places.launcher = Some(launcher);
     let running = crate::running_services(app);
     let noted = processes::noted(&processes::stores_path(&home));
-    let store = store_to_name(
-        &running.iter().filter_map(Record::store).collect::<Vec<_>>(),
-        &stores_in_use(&places),
-        &noted,
-        &home,
-    );
+    let store = store_in_use(&places, &running, &noted);
     let env: Vec<_> = std::env::vars_os().collect();
     let shell = std::env::var_os("SHELL")
         .filter(|s| !s.is_empty())

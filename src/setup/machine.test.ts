@@ -1,0 +1,543 @@
+import { describe, expect, it } from "vitest";
+import type { AppRow, RuntimeProgress } from "./commands";
+import {
+  advance,
+  begun,
+  currentRow,
+  due,
+  finished,
+  initial,
+  JOBS,
+  type Job,
+  type Kept,
+  kept,
+  offered,
+  type Plan,
+  type Problem,
+  picked,
+  type RowId,
+  type Run,
+  type RunEvent,
+  readKept,
+  reduce,
+  type Setup,
+  type SetupEvent,
+} from "./machine";
+
+const PLAN: Plan = { apps: ["code"], agreed: true };
+const problem: Problem = { reason: "network", detail: "why" };
+const play = (run: Run, ...events: RunEvent[]) => events.reduce(advance, run);
+const does = (job: Job): RunEvent[] => [
+  { type: "begin", job },
+  { type: "done", job },
+];
+/** A run at `job`, with every job before it done. */
+const at = (job: Job, plan = PLAN) =>
+  play(begun(plan), ...JOBS.slice(0, JOBS.indexOf(job)).flatMap(does), {
+    type: "begin",
+    job,
+  });
+const says = (run: Run) =>
+  Object.fromEntries(Object.entries(run.rows).map(([id, r]) => [id, r.at]));
+const progress = (more: Partial<RuntimeProgress>): RunEvent => ({
+  type: "runtime",
+  progress: { stage: "python", done: null, total: null, unit: null, ...more },
+});
+
+describe("a run", () => {
+  it("does its jobs in order and is then finished", () => {
+    let run = begun(PLAN);
+    const order: (Job | null)[] = [];
+    while (due(run)) {
+      const job = due(run) as Job;
+      order.push(job);
+      run = play(run, ...does(job));
+    }
+    expect(order).toEqual(["runtime", "model", "check", "apps", "service"]);
+    expect(finished(run)).toBe(true);
+    expect(currentRow(run)).toBe(null);
+  });
+
+  it("has nothing to connect when no app was chosen", () => {
+    const run = play(at("check", { apps: [], agreed: true }), {
+      type: "done",
+      job: "check",
+    });
+    expect(due(run)).toBe("service");
+  });
+
+  it("moves from Python to CPersona as the setup of them says", () => {
+    let run = at("runtime");
+    expect(says(run)).toMatchObject({ python: "run", cpersona: "wait" });
+    run = play(run, progress({ done: 3, total: 9, unit: "bytes" }));
+    expect(run.rows.python).toEqual({
+      at: "run",
+      amount: { done: 3, total: 9, unit: "bytes" },
+    });
+    // The amount goes when there is none any more: none is kept or made up.
+    run = play(run, progress({}));
+    expect(run.rows.python).toEqual({ at: "run", amount: null });
+    run = play(
+      run,
+      progress({ stage: "packages", done: 0, total: 39, unit: "packages" }),
+    );
+    expect(says(run)).toMatchObject({ python: "done", cpersona: "run" });
+    run = play(run, progress({ stage: "launcher" }));
+    expect(run.rows.cpersona).toEqual({ at: "run", amount: null });
+  });
+
+  it("counts a download by what came in and the check after it by nothing", () => {
+    const model = (stage: "download" | "verify", total: number | null) =>
+      play(at("model"), {
+        type: "model",
+        progress: { received: 5, total, stage },
+      }).rows.model;
+    expect(model("download", 10)).toEqual({
+      at: "run",
+      amount: { done: 5, total: 10, unit: "bytes" },
+    });
+    expect(model("download", null)).toMatchObject({ amount: { total: null } });
+    expect(model("verify", 10)).toEqual({ at: "run", amount: null });
+  });
+
+  it("takes no word of a job it is not at", () => {
+    const run = at("check");
+    for (const event of [
+      progress({ done: 1, total: 2, unit: "bytes" }),
+      {
+        type: "model",
+        progress: { received: 5, total: 10, stage: "download" },
+      },
+      { type: "done", job: "model" },
+      { type: "done", job: "service" },
+      { type: "absent", job: "apps" },
+      { type: "failed", job: "runtime", row: "python", problem },
+      { type: "begin", job: "service" },
+      { type: "connecting", app: "code" },
+      { type: "offer", offer: { state: "absent" } },
+      { type: "agree" },
+      { type: "retry" },
+    ] satisfies RunEvent[])
+      expect(advance(run, event), JSON.stringify(event)).toBe(run);
+  });
+
+  // Every row a job can fail at, and the job that is done next once tried again.
+  const failures: [Job, RowId, Job][] = [
+    ["runtime", "python", "runtime"],
+    ["runtime", "cpersona", "runtime"],
+    ["model", "model", "model"],
+    ["check", "check", "check"],
+    ["apps", "apps", "apps"],
+    ["service", "service", "service"],
+  ];
+  it.each(failures)(
+    "stops when %s fails at %s, and tries again from %s",
+    (job, row, again) => {
+      const stopped = play(at(job), { type: "failed", job, row, problem });
+      expect(stopped.rows[row]).toEqual({ at: "failed", problem });
+      expect(due(stopped)).toBe(null);
+      expect(finished(stopped)).toBe(false);
+      // The rows before it are done, those after it still wait.
+      const rows = Object.values(says(stopped));
+      const i = rows.indexOf("failed");
+      expect(rows.slice(0, i).every((r) => r === "done")).toBe(true);
+      expect(rows.slice(i + 1).every((r) => r === "wait")).toBe(true);
+
+      let run = play(stopped, { type: "retry" });
+      expect(Object.values(says(run))).not.toContain("failed");
+      expect(due(run)).toBe(again);
+      while (due(run)) run = play(run, ...does(due(run) as Job));
+      expect(finished(run)).toBe(true);
+    },
+  );
+
+  it("fetches the model again only after its files were found to be bad", () => {
+    const again = (job: "model" | "check", reason: string) => {
+      const run = play(
+        at(job),
+        { type: "failed", job, row: job, problem: { reason, detail: "" } },
+        { type: "retry" },
+      );
+      return [due(run), run.refetch];
+    };
+    expect(again("check", "hash_mismatch")).toEqual(["model", true]);
+    expect(again("check", "incomplete")).toEqual(["model", true]);
+    // A check that could not be made says nothing of the files.
+    expect(again("check", "other")).toEqual(["check", false]);
+    // Nor does a file that came in wrong: it was not put in place.
+    expect(again("model", "hash_mismatch")).toEqual(["model", false]);
+  });
+
+  it("goes on without what cannot be done, and has no files to check without a model", () => {
+    let run = play(at("model"), { type: "absent", job: "model" });
+    expect(says(run)).toMatchObject({ model: "absent", check: "absent" });
+    expect(due(run)).toBe("apps");
+    run = play(
+      run,
+      { type: "begin", job: "apps" },
+      { type: "absent", job: "apps" },
+    );
+    expect(due(run)).toBe("service");
+    run = play(
+      run,
+      { type: "begin", job: "service" },
+      { type: "absent", job: "service" },
+    );
+    expect(finished(run)).toBe(true);
+  });
+
+  it("waits for the user to agree before the model is fetched", () => {
+    const offer = { state: "absent" };
+    const waiting = play(at("model", { ...PLAN, agreed: false }), {
+      type: "offer",
+      offer,
+    });
+    expect(waiting.offer).toBe(offer);
+    expect(due(waiting)).toBe(null);
+    expect(waiting.plan.agreed).toBe(false);
+    const agreed = play(waiting, { type: "agree" });
+    expect(agreed.plan.agreed).toBe(true);
+    expect(due(agreed)).toBe("model");
+  });
+});
+
+const row = (id: AppRow["id"], more: Partial<AppRow> = {}) =>
+  ({
+    id,
+    present: true,
+    ours: false,
+    other: false,
+    unreadable: false,
+    ...more,
+  }) as AppRow;
+const act = (state: Setup, ...events: SetupEvent[]) =>
+  events.reduce(reduce, state);
+const next: SetupEvent = { type: "next", agreed: false };
+const looked = (
+  more: Partial<Extract<SetupEvent, { type: "looked" }>>,
+): SetupEvent => ({
+  type: "looked",
+  missing: false,
+  damaged: false,
+  elsewhere: false,
+  ...more,
+});
+
+describe("when the setup shows", () => {
+  it("opens by itself only for someone with no CPersona at all", () => {
+    const open = (event: SetupEvent) => {
+      const s = act(initial(null), event);
+      return [s.open, offered(s)];
+    };
+    expect(initial(null).open).toBe(false);
+    expect(open(looked({ missing: true }))).toEqual([true, false]);
+    expect(open(looked({ missing: true, elsewhere: true }))).toEqual([
+      false,
+      true,
+    ]);
+    expect(open(looked({ damaged: true }))).toEqual([false, true]);
+    expect(open(looked({}))).toEqual([false, false]);
+  });
+
+  it("is not brought back by itself once it was left with nothing at work", () => {
+    const s = act(initial(null), looked({ missing: true }), { type: "leave" });
+    const again = act(s, { type: "shown" }, looked({ missing: true }));
+    expect([again.open, offered(again)]).toEqual([false, true]);
+    // Nor by a restart of the app, until the user opens it again.
+    const restarted = act(initial(kept(s)), looked({ missing: true }));
+    expect([restarted.open, offered(restarted)]).toEqual([false, true]);
+    const entered = act(restarted, { type: "enter" });
+    expect([entered.open, kept(entered)]).toEqual([true, null]);
+  });
+
+  it("can be left at any time, and entered again where it was", () => {
+    let s = act(initial(null), looked({ missing: true }), next, {
+      type: "leave",
+    });
+    expect([s.open, offered(s), s.step]).toEqual([false, true, 2]);
+    s = act(s, { type: "enter" });
+    expect([s.open, s.step]).toEqual([true, 2]);
+  });
+
+  it("is not entered when it is not needed", () => {
+    expect(act(initial(null), { type: "enter" }).open).toBe(false);
+  });
+
+  it("shows again when the window opens while a run is not finished", () => {
+    const begun = act(
+      initial(null),
+      looked({ missing: true }),
+      next,
+      next,
+      next,
+    );
+    const failed: SetupEvent = {
+      type: "failed",
+      job: "runtime",
+      row: "python",
+      problem,
+    };
+    const shown = (...events: SetupEvent[]) => {
+      const s = act(begun, ...events);
+      expect(s.open).toBe(false);
+      return [act(s, { type: "shown" }).open, initial(kept(s)).open];
+    };
+    // Also after a restart of the app: at work, and stopped behind the app's screens.
+    expect(shown({ type: "leave" })).toEqual([true, true]);
+    expect(shown({ type: "leave" }, failed)).toEqual([true, true]);
+    // The user saw it stop, and left it so.
+    expect(shown(failed, { type: "leave" })).toEqual([false, false]);
+    // Nothing was begun: a window that opens does not bring it back by itself.
+    const before = act(
+      initial(null),
+      looked({ missing: true, elsewhere: true }),
+    );
+    expect(act(before, { type: "shown" }).open).toBe(false);
+  });
+});
+
+describe("the steps", () => {
+  it("lead to a run with what was chosen", () => {
+    const s = act(
+      initial(null),
+      {
+        type: "apps",
+        found: [
+          row("code"),
+          row("codex", { other: true }),
+          row("desktop", { blocked: "not_set_up" }),
+          row("cursor"),
+          row("agy", { unreadable: true }),
+          row("grok", { present: false }),
+        ],
+      },
+      { type: "pick", app: "cursor", on: true },
+      { type: "pick", app: "agy", on: true },
+      { type: "pick", app: "code", on: false },
+      next,
+      { type: "next", agreed: true },
+      next,
+    );
+    expect(s.step).toBe(4);
+    expect(s.run?.plan).toEqual({ apps: ["desktop", "cursor"], agreed: true });
+  });
+
+  it("remember which rows said that another plugin is removed", () => {
+    const s = act(
+      initial(null),
+      {
+        type: "apps",
+        found: [
+          row("code", { plugin: "other" }),
+          row("codex", { plugin: "absent" }),
+          row("cursor", { plugin: "other" }),
+        ],
+      },
+      next,
+      { type: "next", agreed: true },
+      next,
+    );
+    const plan = {
+      apps: ["code", "codex"],
+      replaces: ["code"],
+      agreed: true,
+    };
+    expect(s.run?.plan).toEqual(plan);
+    const text = JSON.stringify(kept(s));
+    expect(readKept(text)?.plan).toEqual(plan);
+  });
+
+  it("connect no app whose settings are not known", () => {
+    expect(picked(initial(null))).toEqual([]);
+    expect(picked({ ...initial(null), apps: "failed" })).toEqual([]);
+  });
+
+  it("offer no app that the build says cannot be connected", () => {
+    const s = act(initial(null), {
+      type: "apps",
+      found: [
+        row("code", { blocked: "store_settings" }),
+        row("codex", { ours: true }),
+      ],
+    });
+    expect(picked(s)).toEqual([]);
+  });
+
+  it("lead to a run without an app when the store has another app's settings", () => {
+    // Told before CPersona is set up, though that is in the way too.
+    const s = act(
+      initial(null),
+      {
+        type: "apps",
+        found: [
+          row("code", { other: true }),
+          row("codex", { blocked: "store_settings" }),
+          row("desktop", { blocked: "store_settings" }),
+        ],
+      },
+      next,
+      next,
+      next,
+    );
+    expect(s.run?.plan.apps).toEqual([]);
+    expect(s.run?.rows.apps).toEqual({ at: "done" });
+  });
+
+  it("take the agreement back when the step is gone through again without it", () => {
+    const s = act(
+      initial(null),
+      next,
+      { type: "next", agreed: true },
+      { type: "back" },
+    );
+    expect(s.step).toBe(2);
+    expect(act(s, next, next).run?.plan.agreed).toBe(false);
+  });
+
+  it("can be gone back to from a run only once it failed, and then changed", () => {
+    let s = act(initial(null), next, next, next);
+    expect(act(s, { type: "back" })).toBe(s);
+    s = act(
+      s,
+      { type: "begin", job: "runtime" },
+      { type: "failed", job: "runtime", row: "python", problem },
+      { type: "back" },
+    );
+    expect(s.step).toBe(3);
+    // It is still not finished, should the app close here.
+    expect(kept(s)).not.toBe(null);
+    s = act(s, next);
+    expect(s.step).toBe(4);
+    expect(due(s.run)).toBe("runtime");
+  });
+});
+
+describe("a run across restarts", () => {
+  const all: SetupEvent[] = JOBS.flatMap(does);
+  /** A run that was at work when the app ended. */
+  const CUT_OFF: Kept = { plan: PLAN, stop: null, left: false };
+  const restart = (s: Setup) => initial(readKept(JSON.stringify(kept(s))));
+
+  it("is remembered until it is finished", () => {
+    let s = act(initial(null), next, next, next);
+    for (const event of all) {
+      expect(kept(s), JSON.stringify(event)).toEqual({
+        plan: { apps: [], agreed: false },
+        stop: null,
+        left: false,
+      });
+      s = act(s, event);
+    }
+    expect(kept(s)).toBe(null);
+  });
+
+  it("begins again from the first job, with the same choices, when it was at work", () => {
+    const s = initial(CUT_OFF);
+    expect([s.open, s.step, due(s.run)]).toEqual([true, 4, "runtime"]);
+    expect(s.run?.plan).toEqual(PLAN);
+  });
+
+  it("still waits for the user when it had stopped, and shows where", () => {
+    const events: SetupEvent[] = [
+      ...does("runtime"),
+      { type: "begin", job: "model" },
+      { type: "absent", job: "model" },
+      ...does("apps"),
+      { type: "begin", job: "service" },
+      { type: "failed", job: "service", row: "service", problem },
+    ];
+    const s = restart(act(initial(CUT_OFF), ...events));
+    expect(due(s.run)).toBe(null);
+    expect(s.run && says(s.run)).toEqual({
+      python: "done",
+      cpersona: "done",
+      model: "absent",
+      check: "absent",
+      apps: "done",
+      service: "failed",
+    });
+    expect(s.run?.rows.service).toEqual({ at: "failed", problem });
+    const again = act(s, { type: "retry" });
+    expect(due(again.run)).toBe("service");
+    // Tried again, it is at work: a second restart goes on with it.
+    expect(due(restart(again).run)).toBe("runtime");
+  });
+
+  it("does not make a connection again that it had made", () => {
+    const both = { ...CUT_OFF, plan: { ...PLAN, apps: ["code", "codex"] } };
+    const s = act(
+      initial(both as Kept),
+      ...does("runtime"),
+      ...does("model"),
+      ...does("check"),
+      { type: "begin", job: "apps" },
+      { type: "connecting", app: "code" },
+      { type: "connected", app: "code" },
+      { type: "connecting", app: "codex" },
+    );
+    expect(s.run?.connected).toEqual(["code"]);
+    expect(restart(s).run?.plan.apps).toEqual(["codex"]);
+    const failed = act(s, {
+      type: "failed",
+      job: "apps",
+      row: "apps",
+      problem: { ...problem, app: "codex" },
+    });
+    expect(restart(failed).run?.plan.apps).toEqual(["codex"]);
+    expect(restart(failed).run?.rows.apps).toMatchObject({
+      problem: { app: "codex" },
+    });
+  });
+
+  it("stays on the screen when it ends there, until the user has seen it", () => {
+    let s = act(initial(CUT_OFF), ...all);
+    expect(s.open).toBe(true);
+    expect(s.run && finished(s.run)).toBe(true);
+    s = act(s, { type: "finish" });
+    expect([s.open, s.run, s.step, offered(s)]).toEqual([
+      false,
+      null,
+      1,
+      false,
+    ]);
+  });
+
+  it("is over when it ends behind the app's screens", () => {
+    const s = act(initial(CUT_OFF), { type: "leave" }, ...all);
+    expect([s.open, s.run, offered(s)]).toEqual([false, null, false]);
+  });
+
+  it("cannot be finished before it is", () => {
+    const s = initial(CUT_OFF);
+    expect(act(s, { type: "finish" })).toBe(s);
+  });
+
+  it("is read back only from what was written", () => {
+    const stop = { row: "apps", problem, absent: ["model", "check"] } as const;
+    for (const said of [
+      CUT_OFF,
+      { ...CUT_OFF, stop },
+      { plan: null, stop: null, left: true },
+    ])
+      expect(readKept(JSON.stringify(said))).toEqual(said);
+    expect(
+      readKept('{"plan":{"apps":["codex","code","x"],"agreed":1},"left":1}'),
+    ).toEqual({
+      plan: { apps: ["code", "codex"], agreed: false },
+      stop: null,
+      left: false,
+    });
+    for (const text of [
+      null,
+      "",
+      "{",
+      "3",
+      "{}",
+      '{"plan":{"apps":"code"}}',
+      // It had stopped, at a place this version does not know: it does not go on.
+      JSON.stringify({ ...CUT_OFF, stop: { ...stop, row: "unknown" } }),
+      JSON.stringify({ ...CUT_OFF, stop: { row: "apps", problem } }),
+    ])
+      expect(readKept(text), String(text)).toBe(null);
+  });
+});

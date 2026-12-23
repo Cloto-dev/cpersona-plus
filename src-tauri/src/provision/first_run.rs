@@ -1,0 +1,598 @@
+//! What the first-run screens ask besides the setup itself: which store the app's
+//! connections use, how its records are searched, and its service.
+//!
+//! No setting of the app names a store: [`connections::write::store_in_use`] tells it from what
+//! is on this computer, and all the rest here is asked of the store it names. So the setup
+//! shows the store that is used, and offers no choice that nothing would keep.
+//!
+//! CPersona refuses the clients of a store whose settings differ. The AI apps the setup
+//! connects give a store [`settings`] and nothing else, and two rules follow from that:
+//!
+//! - What the setup says of a store is read from [`settings`], unless another install, or
+//!   the service that runs for it, already gives it more.
+//! - A service is started here only when it is sure to run with [`settings`]. CPersona's
+//!   own `service start` prefers the settings the store's last service ran with, so it is
+//!   not used for a store that ran with more either. The start is then left to the first
+//!   AI app that uses the store, as it is with a CPersona that has no such command.
+
+use std::path::{Path, PathBuf};
+use std::time::Duration;
+
+use serde::Serialize;
+use tauri::Manager;
+
+use super::runner::System;
+use super::{Call, Env, Host, dropped, redacted, this_app, with};
+use crate::connections::{self, Places};
+use crate::processes::{self, Noted, same_file};
+use crate::service::{Record, Settings};
+
+/// How a store's records are found, as far as the setup decides it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Search {
+    /// By meaning too: the app's settings have them given vectors, which is what the
+    /// embedding model is for.
+    Vectors,
+    /// By their words alone: the app's settings have them given none.
+    Words,
+    /// As the settings have it that the store gets from elsewhere.
+    Others,
+}
+
+/// The store the app's connections use, for the setup's first two steps.
+#[derive(Debug, PartialEq, Serialize)]
+pub struct StoreInUse {
+    /// The home folder its path is shortened against.
+    pub home: String,
+    pub path: String,
+    /// Whether its file is there; one that is not is made when it is first used.
+    pub exists: bool,
+    /// When a server last opened it, from CPersona's list of stores.
+    pub last_used: Option<String>,
+    pub search: Search,
+}
+
+/// The settings the app gives `store`: its path, and CPersona's defaults for the rest.
+fn settings(store: &str) -> Vec<(&'static str, String)> {
+    vec![("CPERSONA_DB_PATH", store.to_owned())]
+}
+
+/// Whether a store with `settings` has its records given vectors. CPersona gives none,
+/// and finds records by their words alone, until a setting names a mode; that the model's
+/// files are there changes nothing.
+fn embeds(settings: &[(&str, String)]) -> bool {
+    settings.iter().any(|(name, mode)| {
+        ["CPERSONA_EMBEDDING_MODE", "EMBEDDING_MODE"].contains(name)
+            && !["", "none"].contains(&mode.as_str())
+    })
+}
+
+/// How the store's service stands after the setup's last step.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Service {
+    Running,
+    /// It was not started: it starts when an AI app next uses memory.
+    StartsOnUse,
+    /// It was not started, and no AI app uses the store: one has to be connected first.
+    NoApp,
+}
+
+/// What is on this computer that tells the store and what may start its service.
+struct Here {
+    home: PathBuf,
+    store: String,
+    last_used: Option<String>,
+    /// The store's service runs.
+    runs: bool,
+    /// An AI app's settings name the store.
+    used: bool,
+    /// Neither an AI app's settings nor the service that runs give the store other settings
+    /// than the app does.
+    ours: bool,
+    /// The store's last service ran with more settings than the app gives.
+    ran_with_more: bool,
+}
+
+impl Here {
+    /// `places` has the app's launcher: without it the app's own entries read as another
+    /// install's. `running` has the service the memory screens read from first.
+    fn of(places: &Places, running: &[Record], noted: &[Noted]) -> Here {
+        let configured = connections::configured_stores(places);
+        let store = connections::write::store_in_use(places, running, noted);
+        let is_it = |path: &str| same_file(path, &store);
+        let mut services = running.iter().filter(|r| r.store().is_some_and(is_it));
+        let mut notes = noted.iter().filter(|n| is_it(&n.path));
+        Here {
+            home: places.home.clone(),
+            last_used: notes.clone().next().and_then(|n| n.last_used.clone()),
+            runs: services.clone().next().is_some(),
+            used: configured.iter().any(|c| is_it(c)),
+            ours: !connections::others_open(places, &store)
+                && !services.any(|r| r.differs(&Settings::default())),
+            // As CPersona looks: the first of the store's notes that has settings.
+            ran_with_more: notes
+                .find_map(|n| n.settings.as_ref())
+                .is_some_and(|settings| !settings.is_empty()),
+            store,
+        }
+    }
+
+    /// With the launcher of the CPersona the app sets up.
+    fn look(app: &tauri::AppHandle) -> Result<(Here, PathBuf), String> {
+        let home = app.path().home_dir().map_err(|e| e.to_string())?;
+        let launcher = this_app(app)?.0.launcher();
+        let noted = processes::noted(&processes::stores_path(&home));
+        let mut places = Places::of_this_computer(home);
+        places.launcher = Some(launcher.clone());
+        let here = Here::of(&places, &crate::running_services(app), &noted);
+        Ok((here, launcher))
+    }
+
+    fn in_use(&self) -> StoreInUse {
+        StoreInUse {
+            home: self.home.to_string_lossy().into_owned(),
+            path: self.store.clone(),
+            exists: Path::new(&self.store).is_file(),
+            last_used: self.last_used.clone(),
+            search: if !self.ours {
+                Search::Others
+            } else if embeds(&settings(&self.store)) {
+                Search::Vectors
+            } else {
+                Search::Words
+            },
+        }
+    }
+
+    /// Has the store's service running with `launcher`'s CPersona, unless that has to be
+    /// left to the first AI app that uses it.
+    fn start(&self, sys: &dyn System, launcher: &Path, env: &Env) -> Result<Service, String> {
+        let with_the_apps_settings = self.ours && !self.ran_with_more;
+        if self.runs
+            || (with_the_apps_settings && start(sys, &start_call(launcher, env, &self.store))?)
+        {
+            Ok(Service::Running)
+        } else if self.used {
+            Ok(Service::StartsOnUse)
+        } else {
+            Ok(Service::NoApp)
+        }
+    }
+}
+
+/// Which store the app's connections use. Nothing is opened or made.
+#[tauri::command]
+pub async fn setup_store(app: tauri::AppHandle) -> Result<StoreInUse, String> {
+    tauri::async_runtime::spawn_blocking(move || Ok(Here::look(&app)?.0.in_use()))
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+/// How long `cpersona service start` may run. It ends by itself: it waits up to two
+/// minutes for each lock of the store's service, and up to a minute each for a service of
+/// an earlier version to stop and for the new one to answer. This only ends one that
+/// hangs.
+const START_LIMIT: Duration = Duration::from_secs(15 * 60);
+
+/// Where CPersona keeps what this app reads too, so both look in the same place when the
+/// environment moves them.
+const SHARED: [&str; 2] = ["CPERSONA_SERVICE_DIR", "CPERSONA_DASHBOARD_STORES_PATH"];
+
+/// Starts `store`'s service with the settings the app gives it, which CPersona takes from
+/// the environment, as it takes a client's, when it noted none for the store.
+fn start_call(launcher: &Path, inherited: &Env, store: &str) -> Call {
+    let mut env: Vec<_> = inherited
+        .iter()
+        .filter(|(n, _)| !dropped(n) || SHARED.iter().any(|shared| n == shared))
+        .cloned()
+        .collect();
+    for (name, value) in settings(store) {
+        env = with(env, &[(name, value.as_ref())]);
+    }
+    Call {
+        program: launcher.to_path_buf(),
+        args: ["service", "start", store].map(Into::into).to_vec(),
+        env,
+        limit: Some(START_LIMIT),
+    }
+}
+
+/// Runs `call`; whether the service runs now. A CPersona without the command answers with
+/// the usage of `cpersona service`; one that knows no settings for the store says that and
+/// starts nothing. Of a failure only the first line is passed on: the last lines of the
+/// service's log follow.
+fn start(sys: &dyn System, call: &Call) -> Result<bool, String> {
+    let out = sys
+        .run(call, &mut |_| {}, &mut || {})
+        .map_err(|e| format!("CPersona could not be started: {e}"))?;
+    if out.success {
+        Ok(true)
+    } else if out.stderr.contains("usage: cpersona service")
+        || out.stderr.contains("no settings are noted for it")
+    {
+        Ok(false)
+    } else {
+        let line = out.stderr.lines().next().unwrap_or_default();
+        Err(redacted(line.trim_end_matches("; last lines:")))
+    }
+}
+
+/// Has the service of the store the app uses running, unless that has to be left to the
+/// first AI app that uses it.
+#[tauri::command]
+pub async fn setup_service(app: tauri::AppHandle) -> Result<Service, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let (here, launcher) = Here::look(&app)?;
+        let env: Vec<_> = std::env::vars_os().collect();
+        here.start(&Host, &launcher, &env)
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+#[cfg(test)]
+mod tests {
+    use std::cell::RefCell;
+    use std::ffi::OsString;
+    use std::io;
+
+    use super::super::runner::Output;
+    use super::*;
+
+    const LAUNCHER: &str = "/app/bin/cpersona";
+    const DB_PATH: &str = "CPERSONA_DB_PATH";
+
+    /// A temporary home folder, removed when the test ends.
+    struct Home(PathBuf);
+
+    impl Home {
+        fn new(name: &str) -> Home {
+            let dir =
+                std::env::temp_dir().join(format!("cpp-first-run-{name}-{}", std::process::id()));
+            let _ = std::fs::remove_dir_all(&dir);
+            std::fs::create_dir_all(dir.join(".cursor")).unwrap();
+            Home(dir)
+        }
+
+        /// `name` in the home folder, spelled as the system does.
+        fn path(&self, name: &str) -> String {
+            let path = name
+                .split('/')
+                .fold(self.0.clone(), |at, part| at.join(part));
+            path.to_string_lossy().into_owned()
+        }
+
+        /// A store's file, which is there.
+        fn store(&self, name: &str) -> String {
+            std::fs::write(self.0.join(name), b"").unwrap();
+            self.path(name)
+        }
+
+        /// Writes Cursor's settings, with an entry for `store` that starts `command`.
+        fn entry(&self, command: &str, store: &str) {
+            let entry = serde_json::json!({"mcpServers": {"cpersona": {
+                "command": command, "args": ["cpersona"], "env": {DB_PATH: store},
+            }}});
+            std::fs::write(self.0.join(".cursor/mcp.json"), entry.to_string()).unwrap();
+        }
+
+        fn here(&self, running: &[Record], noted: &[Noted]) -> Here {
+            let places = Places {
+                home: self.0.clone(),
+                app_dirs: Vec::new(),
+                bin_dirs: Vec::new(),
+                codex_home: None,
+                launcher: Some(LAUNCHER.into()),
+                protected: Vec::new(),
+            };
+            Here::of(&places, running, noted)
+        }
+    }
+
+    impl Drop for Home {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
+    /// The service that runs for `store`, started with these settings.
+    fn service(store: &str, settings: &[&str]) -> Record {
+        let settings = settings.iter().map(|name| (*name, "0123456789abcdef"));
+        serde_json::from_value(serde_json::json!({
+            "store": store, "port": 1, "token": "fixture-token-value", "proof": 1,
+            "settings": settings.collect::<std::collections::BTreeMap<_, _>>(),
+        }))
+        .unwrap()
+    }
+
+    /// A store CPersona noted, and whether its last service had settings besides its path.
+    fn noted(path: &str, configured: Option<bool>) -> Noted {
+        let more = |more: bool| more.then(|| ("EMBEDDING_MODE".to_owned(), "http".to_owned()));
+        Noted {
+            path: path.into(),
+            last_used: Some("2026-12-20T10:00:00+00:00".into()),
+            settings: configured.map(|c| more(c).into_iter().collect()),
+        }
+    }
+
+    /// Notes the call it is given, and ends as it is told.
+    struct Ends {
+        with: fn() -> io::Result<Output>,
+        called: RefCell<Option<Call>>,
+    }
+
+    impl Ends {
+        fn new(with: fn() -> io::Result<Output>) -> Ends {
+            Ends {
+                with,
+                called: RefCell::new(None),
+            }
+        }
+    }
+
+    impl System for Ends {
+        fn run(
+            &self,
+            call: &Call,
+            _line: &mut dyn FnMut(&str),
+            _tick: &mut dyn FnMut(),
+        ) -> io::Result<Output> {
+            *self.called.borrow_mut() = Some(call.clone());
+            (self.with)()
+        }
+
+        fn in_use(&self, _dir: &Path) -> bool {
+            true
+        }
+    }
+
+    fn done() -> io::Result<Output> {
+        Ok(Output {
+            success: true,
+            ..Output::default()
+        })
+    }
+
+    fn said(stderr: &str) -> io::Result<Output> {
+        Ok(Output {
+            success: false,
+            stdout: Vec::new(),
+            stderr: stderr.into(),
+        })
+    }
+
+    /// As CPersona 2.7.0b1, which has no `start`, answers.
+    fn no_start() -> io::Result<Output> {
+        said("usage: cpersona service [list | stop [KEY]]")
+    }
+
+    /// How `here`'s service stands after the setup, where CPersona starts any it is asked
+    /// to, and the store it was asked to start, by its name and by the setting given.
+    fn started(here: &Here) -> (Service, Option<(String, String)>) {
+        let sys = Ends::new(done);
+        let service = here.start(&sys, Path::new(LAUNCHER), &[]).unwrap();
+        let call = sys.called.take().map(|call| {
+            assert_eq!(call.args[..2], ["service", "start"]);
+            let text = |text: &OsString| text.to_string_lossy().into_owned();
+            let given = call.env.iter().find(|(name, _)| name == DB_PATH);
+            (text(&call.args[2]), text(&given.unwrap().1))
+        });
+        (service, call)
+    }
+
+    /// Its service was started, with the app's settings.
+    fn with_ours(store: &str) -> (Service, Option<(String, String)>) {
+        (Service::Running, Some((store.into(), store.into())))
+    }
+
+    #[test]
+    fn the_store_that_is_shown_is_the_one_that_is_started() {
+        let home = Home::new("one-store");
+        let (screens, connected) = (home.store("screens.db"), home.store("connected.db"));
+        // The memory screens read a store that no AI app read here uses, and Cursor is
+        // connected to another one.
+        home.entry(LAUNCHER, &connected);
+        let runs = service(&screens, &[DB_PATH]);
+        let here = home.here(std::slice::from_ref(&runs), &[]);
+        assert_eq!(here.in_use().path, connected);
+        // That the other one's service runs says nothing of this one's.
+        assert_eq!(started(&here), with_ours(&connected));
+        let here = home.here(&[runs, service(&connected, &[DB_PATH])], &[]);
+        assert_eq!(here.in_use().path, connected);
+        assert_eq!(started(&here), (Service::Running, None));
+    }
+
+    #[test]
+    fn a_service_is_started_only_when_it_is_sure_to_run_with_the_apps_settings() {
+        let home = Home::new("ours");
+        // Before any AI app is connected.
+        let new = home.path(".cpersona/memory.db");
+        assert_eq!(started(&home.here(&[], &[])), with_ours(&new));
+
+        let store = home.store("s.db");
+        home.entry(LAUNCHER, &store);
+        for (configured, starts) in [(None, true), (Some(false), true), (Some(true), false)] {
+            // CPersona starts it with what its last service had, whatever it is given.
+            let here = home.here(&[], &[noted(&store, configured)]);
+            let wanted = match starts {
+                true => with_ours(&store),
+                false => (Service::StartsOnUse, None),
+            };
+            assert_eq!(started(&here), wanted, "{configured:?}");
+        }
+        // Another store's note says nothing of this one, and of its own notes the first
+        // that has settings tells.
+        let other = noted(&home.store("other.db"), Some(true));
+        let own = |configured| noted(&store, configured);
+        let here = home.here(&[], &[other, own(None), own(Some(false)), own(Some(true))]);
+        assert_eq!(started(&here), with_ours(&store));
+
+        // Another install's entry can give it settings that are not known here.
+        home.entry("uvx", &store);
+        let here = home.here(&[], &[noted(&store, Some(false))]);
+        assert_eq!(started(&here), (Service::StartsOnUse, None));
+    }
+
+    #[test]
+    fn another_installs_settings_for_another_store_do_not_keep_this_one_from_starting() {
+        let home = Home::new("elsewhere");
+        let (mine, theirs) = (home.store("mine.db"), home.path("theirs.db"));
+        home.entry(LAUNCHER, &mine);
+        std::fs::create_dir_all(home.0.join(".codex")).unwrap();
+        let codex = format!(
+            "[mcp_servers.cpersona]\ncommand = \"uvx\"\nargs = [\"cpersona\"]\n\
+             env = {{ {DB_PATH} = {theirs:?} }}\n"
+        );
+        std::fs::write(home.0.join(".codex/config.toml"), codex).unwrap();
+        let here = home.here(&[], &[noted(&mine, Some(false))]);
+        assert_eq!(here.store, mine);
+        assert_eq!(started(&here), with_ours(&mine));
+    }
+
+    #[test]
+    fn a_running_service_is_not_started_again() {
+        let home = Home::new("runs");
+        for settings in [&[DB_PATH][..], &[DB_PATH, "EMBEDDING_MODE"]] {
+            let here = home.here(&[service(&home.path("r.db"), settings)], &[]);
+            assert_eq!(started(&here), (Service::Running, None));
+        }
+    }
+
+    #[test]
+    fn a_start_left_to_the_first_use_says_whether_an_ai_app_is_there_to_use_it() {
+        let home = Home::new("left");
+        let refused = || {
+            said(
+                "The CPersona service for /s.db was not started: no settings are noted for it, and \
+                 a service started with this terminal's settings would refuse the AI apps that use \
+                 the store.",
+            )
+        };
+        let store = home.path("s.db");
+        for with in [no_start as fn() -> _, refused] {
+            let start = || {
+                let here = home.here(&[], &[]);
+                here.start(&Ends::new(with), Path::new(LAUNCHER), &[])
+            };
+            for command in [LAUNCHER, "uvx"] {
+                home.entry(command, &store);
+                assert_eq!(start(), Ok(Service::StartsOnUse), "{command}");
+            }
+            std::fs::remove_file(home.0.join(".cursor/mcp.json")).unwrap();
+            assert_eq!(start(), Ok(Service::NoApp));
+        }
+    }
+
+    #[test]
+    fn a_start_that_fails_says_why_without_a_password_or_the_services_log() {
+        let home = Home::new("fails");
+        let start = |with| {
+            let here = home.here(&[], &[]);
+            here.start(&Ends::new(with), Path::new(LAUNCHER), &[])
+        };
+        assert_eq!(
+            start(|| said(
+                "The CPersona service for /s.db did not start: proxy http://me:secret@proxy:80 \
+                 (log: /l.log); last lines:\na line of the log\nIt is still kept stopped."
+            )),
+            Err(
+                "The CPersona service for /s.db did not start: proxy http://***@proxy:80 \
+                 (log: /l.log)"
+                    .to_string()
+            )
+        );
+        assert_eq!(
+            start(|| Err(io::Error::from(io::ErrorKind::NotFound))),
+            Err(format!(
+                "CPersona could not be started: {}",
+                io::Error::from(io::ErrorKind::NotFound)
+            ))
+        );
+    }
+
+    #[test]
+    fn a_start_passes_on_no_setting_of_cpersonas_but_where_it_keeps_what_the_app_reads() {
+        let inherited: Vec<(OsString, OsString)> = [
+            ("HOME", "/h"),
+            ("CPERSONA_DB_PATH", "/other.db"),
+            ("CPERSONA_SERVICE_DIR", "/services"),
+            ("EMBEDDING_API_KEY", "fixture-key-value"),
+        ]
+        .map(|(n, v)| (n.into(), v.into()))
+        .to_vec();
+        let call = start_call(Path::new(LAUNCHER), &inherited, "/s.db");
+        assert_eq!(call.program, Path::new(LAUNCHER));
+        let named = |name: &str| {
+            let mut found = call.env.iter().filter(|(n, _)| n == name);
+            let value = found.next().and_then(|(_, v)| v.to_str());
+            assert!(found.next().is_none(), "{name} is given twice");
+            value
+        };
+        assert_eq!(named("HOME"), Some("/h"));
+        assert_eq!(named("CPERSONA_SERVICE_DIR"), Some("/services"));
+        assert_eq!(named(DB_PATH), Some("/s.db"));
+        assert_eq!(named("EMBEDDING_API_KEY"), None);
+    }
+
+    #[test]
+    fn records_get_vectors_only_by_a_setting_that_names_a_mode() {
+        let with =
+            |name, mode: &str| embeds(&[("CPERSONA_DB_PATH", "/s.db".into()), (name, mode.into())]);
+        for name in ["CPERSONA_EMBEDDING_MODE", "EMBEDDING_MODE"] {
+            assert!(with(name, "http"), "{name}");
+            assert!(!with(name, "none") && !with(name, ""), "{name}");
+        }
+        assert!(!with("CPERSONA_EMBEDDING_URL", "http"));
+    }
+
+    #[test]
+    fn a_store_is_searched_as_the_apps_settings_have_it_unless_others_are_given() {
+        let home = Home::new("search");
+        let search = |running: &[Record], noted: &[Noted]| home.here(running, noted).in_use();
+        // The app's settings name no mode, so the setup promises none: neither for a new
+        // store nor for one that is there, whatever its last service had.
+        assert_eq!(search(&[], &[]).search, Search::Words);
+        let store = home.store("s.db");
+        home.entry(LAUNCHER, &store);
+        for configured in [None, Some(false), Some(true)] {
+            let found = search(&[], &[noted(&store, configured)]);
+            assert_eq!((found.path, found.search), (store.clone(), Search::Words));
+        }
+        let runs = service(&store, &[DB_PATH]);
+        assert_eq!(search(&[runs], &[]).search, Search::Words);
+        // The service that runs for it has more settings, and another store's says nothing.
+        let more = [DB_PATH, "EMBEDDING_MODE"];
+        assert_eq!(
+            search(&[service(&store, &more)], &[]).search,
+            Search::Others
+        );
+        let elsewhere = service(&home.store("t.db"), &more);
+        assert_eq!(search(&[elsewhere], &[]).search, Search::Words);
+        // Another install's entry can give it more.
+        home.entry("uvx", &store);
+        assert_eq!(search(&[], &[]).search, Search::Others);
+    }
+
+    #[test]
+    fn the_store_is_shown_with_its_last_use_and_whether_its_file_is_there() {
+        let home = Home::new("shown");
+        let store = home.store("s.db");
+        let shown = home.here(&[], &[noted(&store, Some(false))]).in_use();
+        assert_eq!((&shown.path, shown.exists), (&store, true));
+        assert_eq!(shown.last_used, noted("", None).last_used);
+        // Another store was used since, but this is the one an AI app opens.
+        home.entry("uvx", &store);
+        let later = Noted {
+            last_used: Some("2026-12-21T10:00:00+00:00".into()),
+            ..noted(&home.store("t.db"), None)
+        };
+        let again = home.here(&[], &[later, noted(&store, None)]).in_use();
+        assert_eq!((again.path, again.last_used), (store, shown.last_used));
+        std::fs::remove_file(home.0.join(".cursor/mcp.json")).unwrap();
+        let new = home.here(&[], &[]).in_use();
+        assert_eq!(new.path, home.path(".cpersona/memory.db"));
+        assert_eq!((new.exists, new.last_used), (false, None));
+    }
+}

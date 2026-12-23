@@ -1,0 +1,535 @@
+// The first-run setup as a state machine: what the screens show, and what is to be
+// done next. It does nothing itself; controller.ts does what it says and tells it what
+// came of it.
+//
+// One rule covers whatever can go wrong. The run is a list of jobs, done in order, one
+// at a time. Each job looks at what is there before it changes anything, so it can be
+// done again at any time. A job that fails stops the run at its own row, with the
+// reason, until the user tries again, which starts from that job. What this build or
+// the installed CPersona cannot do is marked so and the run goes on without it. A run
+// that did not finish is remembered: one that was at work when the app ended goes on
+// when it starts, and one that had stopped still waits for the user.
+//
+// And one rule covers when the screens show. They come by themselves for work that goes
+// on, for what the user has not seen of it, and for someone with no CPersona at all.
+// Once the user left them with nothing at work, only the user opens them again.
+import { APPS, type AppId } from "../connections/apps";
+import type {
+  AppRow,
+  ModelAnswer,
+  ModelProgress,
+  RuntimeProgress,
+  StoreInUse,
+} from "./commands";
+
+/** What a run does, in order. */
+export const JOBS = ["runtime", "model", "check", "apps", "service"] as const;
+export type Job = (typeof JOBS)[number];
+
+/** The rows of the last step's table. Python and CPersona are set up by one job. */
+export type RowId =
+  "python" | "cpersona" | "model" | "check" | "apps" | "service";
+const ROWS: Record<Job, readonly RowId[]> = {
+  runtime: ["python", "cpersona"],
+  model: ["model"],
+  check: ["check"],
+  apps: ["apps"],
+  service: ["service"],
+};
+
+/** How much of a row is done; `total` is null while it is not known. */
+export interface Amount {
+  done: number;
+  total: number | null;
+  unit: "bytes" | "packages";
+}
+
+/** Why a job stopped: a word for the reason, and what the program that failed said. */
+export interface Problem {
+  reason: string;
+  detail: string;
+  /** The AI app that could not be connected. */
+  app?: AppId;
+}
+
+/** What is left to do in an AI app that was connected: the plugin that comes with the
+ *  connection could not be installed, or its hooks wait for the user's approval. */
+export type Left = "plugin" | "unapproved";
+
+export type Row =
+  | { at: "wait" }
+  /** `amount` is null while there is none to tell. */
+  | { at: "run"; amount: Amount | null }
+  | { at: "done" }
+  /** This build, or the installed CPersona, cannot do it; `why` where that differs. */
+  | { at: "absent"; why?: string }
+  | { at: "failed"; problem: Problem };
+
+/** What the user chose before the run. */
+export interface Plan {
+  apps: AppId[];
+  /** Those of them whose row said that another marketplace's plugin is removed. */
+  replaces?: AppId[];
+  /** The user agreed to the download of the model, having seen what it fetches. */
+  agreed: boolean;
+}
+
+export interface Run {
+  /** The same object for as long as it is the same run. */
+  mark: object;
+  plan: Plan;
+  rows: Record<RowId, Row>;
+  /** What the download would fetch, while the user has yet to agree to it. */
+  offer: ModelAnswer | null;
+  /** The AI app being connected. */
+  app: AppId | null;
+  /** The AI apps found connected in this run. A connection removed since then was
+   *  removed by the user, and is not made again. */
+  connected: AppId[];
+  /** What is left to do in those. */
+  still: { app: AppId; left: Left }[];
+  /** The model's files were found damaged, so they are fetched again although the
+   *  command calls them ready: its quick answer compares only their sizes. */
+  refetch: boolean;
+}
+
+const WAIT: Row = { at: "wait" };
+const DONE: Row = { at: "done" };
+
+export function begun(plan: Plan): Run {
+  return {
+    mark: {},
+    plan,
+    rows: {
+      python: WAIT,
+      cpersona: WAIT,
+      model: WAIT,
+      check: WAIT,
+      // With no app chosen there is nothing to do, and the row is not shown.
+      apps: plan.apps.length ? WAIT : DONE,
+      service: WAIT,
+    },
+    offer: null,
+    app: null,
+    connected: [],
+    still: [],
+    refetch: false,
+  };
+}
+
+const settled = (row: Row) => row.at === "done" || row.at === "absent";
+
+/** The job the run is at; null when there is none left. */
+function current(run: Run): Job | null {
+  return (
+    JOBS.find((job) => !ROWS[job].every((r) => settled(run.rows[r]))) ?? null
+  );
+}
+
+/** The row the run is at; null when it is finished. */
+export function currentRow(run: Run): RowId | null {
+  const job = current(run);
+  return job && (ROWS[job].find((r) => !settled(run.rows[r])) ?? null);
+}
+
+export const finished = (run: Run) => current(run) === null;
+
+export const failed = (run: Run) =>
+  Object.values(run.rows).some((r) => r.at === "failed");
+
+/** The job to do now; null while the run waits for the user, or is finished. */
+export function due(run: Run | null): Job | null {
+  return run && !failed(run) && !run.offer ? current(run) : null;
+}
+
+export type RunEvent =
+  | { type: "begin"; job: Job }
+  | { type: "runtime"; progress: RuntimeProgress }
+  | { type: "model"; progress: ModelProgress }
+  | { type: "connecting"; app: AppId }
+  | { type: "connected"; app: AppId; left?: Left }
+  | { type: "done"; job: Job }
+  | { type: "absent"; job: Job; why?: string }
+  | { type: "failed"; job: Job; row: RowId; problem: Problem }
+  | { type: "offer"; offer: ModelAnswer }
+  | { type: "agree" }
+  | { type: "retry" };
+
+/** `run` with the rows of `jobs` set to `row`. */
+function set(run: Run, jobs: readonly Job[], row: Row): Run {
+  const rows = { ...run.rows };
+  for (const job of jobs) for (const id of ROWS[job]) rows[id] = row;
+  return { ...run, rows };
+}
+
+/** What a check says of files that were read, or are not all there: they have to be
+ *  fetched. A check that could not be made says nothing of them. */
+const BAD_FILES = ["hash_mismatch", "incomplete"];
+
+function amountOf(p: RuntimeProgress): Amount | null {
+  return p.done !== null && p.total !== null && p.unit
+    ? { done: p.done, total: p.total, unit: p.unit }
+    : null;
+}
+
+export function advance(run: Run, event: RunEvent): Run {
+  const at = due(run);
+  switch (event.type) {
+    case "begin": {
+      if (event.job !== at) return run;
+      const [first] = ROWS[at];
+      return {
+        ...run,
+        rows: { ...run.rows, [first]: { at: "run", amount: null } },
+      };
+    }
+    // A report that comes after its job ended says nothing about the next one.
+    case "runtime": {
+      if (at !== "runtime") return run;
+      const row: Row = { at: "run", amount: amountOf(event.progress) };
+      return {
+        ...run,
+        rows:
+          event.progress.stage === "python"
+            ? { ...run.rows, python: row }
+            : { ...run.rows, python: DONE, cpersona: row },
+      };
+    }
+    case "model": {
+      if (at !== "model") return run;
+      const { received, total, stage } = event.progress;
+      return set(run, ["model"], {
+        at: "run",
+        amount:
+          stage === "download"
+            ? { done: received, total, unit: "bytes" }
+            : null,
+      });
+    }
+    case "connecting":
+      return at === "apps" ? { ...run, app: event.app } : run;
+    case "connected":
+      return at === "apps"
+        ? {
+            ...run,
+            app: null,
+            connected: [...run.connected, event.app],
+            still: event.left
+              ? [...run.still, { app: event.app, left: event.left }]
+              : run.still,
+          }
+        : run;
+    case "done":
+      return event.job === at ? set(run, [at], DONE) : run;
+    case "absent":
+      if (event.job !== at) return run;
+      // Without the model's command there are no files to check either.
+      return set(run, at === "model" ? ["model", "check"] : [at], {
+        at: "absent",
+        ...(event.why && { why: event.why }),
+      });
+    case "failed": {
+      if (event.job !== at) return run;
+      const rows = { ...run.rows };
+      for (const id of ROWS[at]) {
+        if (id === event.row) {
+          rows[id] = { at: "failed", problem: event.problem };
+          break;
+        }
+        rows[id] = DONE;
+      }
+      return { ...run, rows, app: null };
+    }
+    case "offer":
+      return at === "model"
+        ? { ...set(run, ["model"], WAIT), offer: event.offer }
+        : run;
+    case "agree":
+      return run.offer
+        ? { ...run, offer: null, plan: { ...run.plan, agreed: true } }
+        : run;
+    case "retry": {
+      const stop = stopOf(run);
+      if (!stop) return run;
+      const { row, problem } = stop;
+      if (row === "check" && BAD_FILES.includes(problem.reason))
+        return { ...set(run, ["model", "check"], WAIT), refetch: true };
+      return set(run, [JOBS.find((j) => ROWS[j].includes(row)) as Job], WAIT);
+    }
+  }
+}
+
+/** An answer of the app's process: not there yet, there, or it could not be had. */
+export type Asked<T> = "asking" | "failed" | T;
+
+export type Step = 1 | 2 | 3 | 4;
+
+export interface Setup {
+  /** The setup's screens show in place of the app's. */
+  open: boolean;
+  /** The app's own CPersona is not there or does not start. */
+  needed: boolean;
+  step: Step;
+  /** The step shown before this one. */
+  before: Step;
+  /** The versions there are once a run has ended. */
+  versions: { python: string; cpersona: string } | null;
+  store: Asked<StoreInUse>;
+  /** "missing": this build has no command for the model. */
+  model: Asked<ModelAnswer> | "missing";
+  apps: Asked<AppRow[]>;
+  pick: Record<AppId, boolean>;
+  /** The user agreed to the model's download at its step. */
+  agreed: boolean;
+  run: Run | null;
+  /** The user left the screens while nothing was at work. */
+  left: boolean;
+}
+
+export type SetupEvent =
+  | RunEvent
+  /** The window opened. */
+  | { type: "shown" }
+  /** Whether the app's CPersona is set up, and whether another install already
+   *  serves an AI app. */
+  | { type: "looked"; missing: boolean; damaged: boolean; elsewhere: boolean }
+  | { type: "versions"; python: string; cpersona: string }
+  | { type: "store"; found: Asked<StoreInUse> }
+  | { type: "asked-model"; found: Setup["model"] }
+  | { type: "apps"; found: Asked<AppRow[]> }
+  | { type: "pick"; app: AppId; on: boolean }
+  /** `agreed`: the button pressed said that it downloads the model. */
+  | { type: "next"; agreed: boolean }
+  | { type: "back" }
+  | { type: "leave" }
+  | { type: "enter" }
+  | { type: "finish" };
+
+/** Where a run stopped, and what it had not been able to do before that. */
+export interface Stop {
+  row: RowId;
+  problem: Problem;
+  absent: RowId[];
+}
+
+/** What is remembered of the setup across a restart of the app. */
+export interface Kept {
+  /** What the run that is not finished has still to do; null when there is none. */
+  plan: Plan | null;
+  /** Null for a run that had not stopped. */
+  stop: Stop | null;
+  left: boolean;
+}
+
+const ROW_IDS: readonly RowId[] = JOBS.flatMap((job) => ROWS[job]);
+
+function stopOf(run: Run): Stop | null {
+  for (const id of ROW_IDS) {
+    const row = run.rows[id];
+    if (row.at === "failed")
+      return {
+        row: id,
+        problem: row.problem,
+        absent: ROW_IDS.filter((r) => run.rows[r].at === "absent"),
+      };
+  }
+  return null;
+}
+
+/** The run `plan` was chosen for, as it stood at `stop`. */
+function resumed(plan: Plan, stop: Stop | null): Run {
+  const run = begun(plan);
+  if (!stop) return run;
+  const rows = { ...run.rows };
+  for (const id of ROW_IDS.slice(0, ROW_IDS.indexOf(stop.row)))
+    rows[id] = stop.absent.includes(id) ? { at: "absent" } : DONE;
+  rows[stop.row] = { at: "failed", problem: stop.problem };
+  return { ...run, rows };
+}
+
+/** The setup as the app starts, going on with what was `kept` of it. */
+export function initial(kept: Kept | null): Setup {
+  const run = kept?.plan ? resumed(kept.plan, kept.stop) : null;
+  const left = kept?.left ?? false;
+  return {
+    open: run !== null && !left,
+    needed: run !== null,
+    step: run ? 4 : 1,
+    before: run ? 4 : 1,
+    versions: null,
+    store: "asking",
+    model: "asking",
+    apps: "asking",
+    pick: {
+      code: true,
+      codex: true,
+      desktop: true,
+      cursor: false,
+      agy: false,
+      grok: false,
+    },
+    agreed: run?.plan.agreed ?? false,
+    run,
+    left,
+  };
+}
+
+/** Whether the setup can connect `app`. It is asked before CPersona is set up, so
+ *  that it is not set up yet is no obstacle. */
+export function connectable(app: AppRow): boolean {
+  if (!app.present || app.ours || app.other || app.unreadable) return false;
+  return !app.blocked || app.blocked === "not_set_up";
+}
+
+/** The AI apps the run is to connect. */
+export function picked(state: Setup): AppId[] {
+  if (typeof state.apps === "string") return [];
+  return state.apps
+    .filter((a) => connectable(a) && state.pick[a.id])
+    .map((a) => a.id);
+}
+
+/** Those of them whose other plugin their rows said is removed. */
+function replaced(state: Setup): AppId[] {
+  if (typeof state.apps === "string") return [];
+  const others = state.apps.filter((a) => a.plugin === "other");
+  return picked(state).filter((id) => others.some((a) => a.id === id));
+}
+
+/** What to remember of the setup, should the app end now; null when nothing. */
+export function kept({ run, left }: Setup): Kept | null {
+  if (!run || finished(run))
+    return left ? { plan: null, stop: null, left } : null;
+  const { plan, connected } = run;
+  const apps = plan.apps.filter((app) => !connected.includes(app));
+  return { plan: { ...plan, apps }, stop: stopOf(run), left };
+}
+
+/** What `text` holds of a setup, or null when it holds none. */
+export function readKept(text: string | null): Kept | null {
+  const list = (v: unknown): v is unknown[] => Array.isArray(v);
+  const known = (ids: unknown[]) =>
+    APPS.map((a) => a.id).filter((id) => ids.includes(id));
+  try {
+    const { plan, stop, left } = JSON.parse(text ?? "null") as Kept;
+    if (plan && !list(plan.apps)) return null;
+    // One that stopped somewhere unknown must not go on by itself.
+    if (
+      stop &&
+      !(ROW_IDS.includes(stop.row) && list(stop.absent) && stop.problem)
+    )
+      return null;
+    if (!plan) return left ? { plan: null, stop: null, left: true } : null;
+    return {
+      plan: {
+        apps: known(plan.apps),
+        ...(list(plan.replaces) && { replaces: known(plan.replaces) }),
+        agreed: plan.agreed === true,
+      },
+      stop: stop ?? null,
+      left: left === true,
+    };
+  } catch {
+    return null;
+  }
+}
+
+/** Whether the app's screens offer the setup: it is not shown, and not done. */
+export const offered = (state: Setup) => !state.open && state.needed;
+
+const go = (state: Setup, step: Step): Setup => ({
+  ...state,
+  step,
+  before: state.step,
+});
+
+function next(state: Setup, agreed: boolean): Setup {
+  switch (state.step) {
+    case 1:
+      return go(state, 2);
+    case 2:
+      return { ...go(state, 3), agreed };
+    case 3: {
+      const replaces = replaced(state);
+      return {
+        ...go(state, 4),
+        needed: true,
+        run: begun({
+          apps: picked(state),
+          ...(replaces.length && { replaces }),
+          agreed: state.agreed,
+        }),
+      };
+    }
+    case 4:
+      return state;
+  }
+}
+
+/** The app's screens again; the next setup starts from its first step. */
+const closed = (state: Setup): Setup => ({
+  ...state,
+  open: false,
+  needed: false,
+  step: 1,
+  before: 1,
+  run: null,
+  left: false,
+});
+
+export function reduce(state: Setup, event: SetupEvent): Setup {
+  switch (event.type) {
+    case "shown":
+      return state.run && !finished(state.run) && !state.left
+        ? { ...state, open: true }
+        : state;
+    case "looked":
+      return {
+        ...state,
+        needed: event.missing || event.damaged,
+        // Someone whose memory already works through another install, or who had it
+        // working until now, is not taken away from it: the app's screens offer the
+        // setup instead.
+        open: state.open || (event.missing && !event.elsewhere && !state.left),
+      };
+    case "versions":
+      return {
+        ...state,
+        versions: { python: event.python, cpersona: event.cpersona },
+      };
+    case "store":
+      return { ...state, store: event.found };
+    case "asked-model":
+      return { ...state, model: event.found };
+    case "apps":
+      return { ...state, apps: event.found };
+    case "pick":
+      return { ...state, pick: { ...state.pick, [event.app]: event.on } };
+    case "next":
+      return next(state, event.agreed);
+    case "back":
+      // From a run only once it has failed: the choices can then be changed, and the
+      // next run starts over with them.
+      if (state.step === 1 || (state.step === 4 && !canGoBack(state)))
+        return state;
+      return go(state, (state.step - 1) as Step);
+    case "leave":
+      return { ...state, open: false, left: due(state.run) === null };
+    case "enter":
+      return state.needed ? { ...state, open: true, left: false } : state;
+    case "finish":
+      return state.run && finished(state.run) ? closed(state) : state;
+    default: {
+      if (!state.run) return state;
+      const run = advance(state.run, event);
+      if (run === state.run) return state;
+      if (!finished(run)) return { ...state, run };
+      // Finished behind the app's screens: there is nobody to press the last button.
+      return state.open ? { ...state, run, needed: false } : closed(state);
+    }
+  }
+}
+
+/** Whether the run can be left for the steps before it. */
+export const canGoBack = (state: Setup) =>
+  state.run !== null && failed(state.run);

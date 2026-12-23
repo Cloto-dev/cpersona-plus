@@ -1,0 +1,44 @@
+/* What the setup's screens add to the prototype's own rules for them: the lines under
+   a row of the last step, which the prototype has no state for, and a width that fits
+   a window narrower than the prototype's. */
+.task .nt {
+  display: block;
+  font-size: 12px;
+  color: var(--muted);
+}
+.task .nt.w {
+  color: var(--warn);
+}
+.task .nt.said {
+  max-height: 72px;
+  margin-top: 2px;
+  overflow: auto;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  user-select: text;
+}
+/* Beside a button the status takes only its own width. */
+.task .st:has(+ .btn) {
+  width: auto;
+}
+/* A step taller than the window scrolls with the buttons under it, not behind them. */
+.su-r #sc {
+  flex: 1 0 auto;
+}
+.ldx,
+.ls-root {
+  max-width: 100%;
+}
+.ls-lg {
+  max-width: 100%;
+}
+.ls-status {
+  flex-wrap: wrap;
+}
+.nav2 .acts {
+  width: auto;
+}
+/* The rail's words are up to four characters wide; this one is six. */
+#nv-setup > span {
+  font-size: 10px;
+}

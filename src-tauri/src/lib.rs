@@ -133,6 +133,8 @@ pub fn run() {
             controls::embedding_pause,
             provision::provision_state,
             provision::provision_run,
+            provision::first_run::setup_store,
+            provision::first_run::setup_service,
             provision::terminal::terminal_command,
             provision::terminal::terminal_command_add,
             provision::terminal::terminal_command_remove,

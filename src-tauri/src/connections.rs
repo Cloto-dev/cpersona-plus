@@ -14,6 +14,7 @@ use std::path::{Path, PathBuf};
 use serde::Serialize;
 use serde_json::Value as Json;
 
+use crate::processes::same_file;
 use crate::service::Settings;
 
 /// One AI app, as the connections screen needs to know it.
@@ -676,6 +677,28 @@ pub fn configured_stores(p: &Places) -> Vec<String> {
         }
     }
     stores
+}
+
+/// Whether an AI app has settings of its own for `store`: an entry of another CPersona
+/// install opens it, or may, as its settings do not always tell which store it opens
+/// here. So may one in a settings file that cannot be read. An entry with no command (a
+/// remote server) and the relay to one open no store here.
+pub fn others_open(p: &Places, store: &str) -> bool {
+    let launcher = p.launcher.as_deref();
+    let opens = |e: &Entry| {
+        classify(e, launcher) == Some(Kind::Other)
+            && e.command.is_some()
+            && !starts_relay(e)
+            && store_of(e, launcher).is_none_or(|s| same_file(s, store))
+    };
+    apps(p)
+        .iter()
+        .flat_map(|app| &app.reads)
+        .any(|read| match read {
+            Read::Absent => false,
+            Read::Unreadable => true,
+            Read::Entries(entries) => entries.iter().any(opens),
+        })
 }
 
 #[cfg(test)]
@@ -1394,5 +1417,79 @@ mod tests {
         );
         // The same entry does name the store to the process screen.
         assert_eq!(configured_stores(&h.places()), [a]);
+    }
+
+    /// The setup shows a store and starts its service, and the AI apps' entries name one.
+    /// By two rules these would sooner or later be two stores.
+    #[test]
+    fn one_rule_tells_which_store_the_app_uses() {
+        fn rules(dir: &Path) -> usize {
+            let files = fs::read_dir(dir).unwrap().map(|e| e.unwrap().path());
+            let count = |path: PathBuf| match path.is_dir() {
+                true => rules(&path),
+                false => {
+                    let text = fs::read_to_string(path).unwrap_or_default();
+                    text.matches(concat!("store_to_", "name(running: &"))
+                        .count()
+                }
+            };
+            files.map(count).sum()
+        }
+        assert_eq!(rules(&Path::new(env!("CARGO_MANIFEST_DIR")).join("src")), 1);
+    }
+
+    #[test]
+    fn a_store_is_anothers_when_an_entry_of_another_install_opens_it_or_may() {
+        let h = Home::new("others");
+        let (a, b) = (db(&h, "a.db"), db(&h, "b.db"));
+        let launcher = h.root.join("app/bin/cpersona");
+        let places = Places {
+            launcher: Some(launcher.clone()),
+            ..h.places()
+        };
+        assert!(!others_open(&places, &a));
+        let cases = [
+            // The launcher's own entry, whatever its name.
+            (
+                serde_json::json!({"command": launcher, "env": env(&a)}),
+                false,
+            ),
+            (
+                serde_json::json!({"command": "uvx", "args": ["cpersona"], "env": env(&a)}),
+                true,
+            ),
+            (
+                serde_json::json!({"command": "uvx", "args": ["cpersona"], "env": env(&b)}),
+                false,
+            ),
+            // Which store these open is not told.
+            (
+                serde_json::json!({"command": "uvx", "args": ["cpersona"]}),
+                true,
+            ),
+            (
+                serde_json::json!({"command": "ssh", "args": ["host", "cpersona"], "env": env(&b)}),
+                true,
+            ),
+            // These open none here.
+            (
+                serde_json::json!({"type": "http", "url": "https://memory.example/mcp"}),
+                false,
+            ),
+            (
+                serde_json::json!({"command": "python3", "args": ["-m", "cpersona.proxy_stdio"]}),
+                false,
+            ),
+        ];
+        for (entry, others) in cases {
+            h.write(
+                "home/.cursor/mcp.json",
+                &mcp(serde_json::json!({ "cpersona": entry })),
+            );
+            assert_eq!(others_open(&places, &a), others, "{entry}");
+        }
+        // A file that cannot be read may hold such an entry.
+        h.write("home/.cursor/mcp.json", r#"{"mcpServers":{"cper"#);
+        assert!(others_open(&places, &a));
     }
 }

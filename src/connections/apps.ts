@@ -12,9 +12,9 @@ export interface AiApp {
 
 // The prototype's texts for an app that gets the one MCP line, and for one that gets
 // CPersona's plugin with it.
-const LINE_ON = "MCPの設定を1行追加済みです。";
+export const LINE_ON = "MCPの設定を1行追加済みです。";
 const LINE_OFF = "MCPの設定を1行追加します。";
-const PLUGIN_ON = "MCPの設定1行とプラグインをインストール済みです。";
+export const PLUGIN_ON = "MCPの設定1行とプラグインをインストール済みです。";
 const PLUGIN_OFF = "MCPの設定1行とプラグインをインストールします。";
 
 export const APPS: AiApp[] = [
@@ -302,7 +302,7 @@ function why(app: AiApp, reason: Reason, note: Note): string {
 }
 
 /** Whether CPersona+'s own plugin is there. */
-function hasPlugin({ plugin }: Note): boolean {
+export function hasPlugin({ plugin }: Pick<Note, "plugin">): boolean {
   return plugin === "installed" || plugin === "unapproved";
 }
 
@@ -314,7 +314,7 @@ const LACKS: Partial<Record<Plugin, string>> = {
 };
 
 /** What a row says of what is there, and of what connecting does. */
-function holds(connected: boolean, note: Note): string {
+export function holds(connected: boolean, note: Note): string {
   const { plugin } = note;
   const lender = APPS.find((a) => a.id === note.through);
   if (connected) {
