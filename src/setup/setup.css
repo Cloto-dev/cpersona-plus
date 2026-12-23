@@ -17,6 +17,12 @@
   overflow-wrap: anywhere;
   user-select: text;
 }
+/* A radio or a check box keeps its size beside a text longer than its row, which would
+   otherwise squeeze it. */
+.opt input,
+.app input {
+  flex: none;
+}
 /* The store that is made where there is none to choose is no button. */
 .opt:not(:has(input)) {
   cursor: default;

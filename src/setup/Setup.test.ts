@@ -1,3 +1,5 @@
+// @ts-expect-error type error without @types/node package
+import { readFileSync } from "node:fs";
 import {
   createElement,
   isValidElement,
@@ -218,6 +220,12 @@ describe("the step for the store", () => {
     expect(made).toContain("(Cursor)とは、記憶が共有されません。");
     step()[0].props.onChange();
     expect(state.pickedStore).toBe("existing");
+  });
+
+  it("keeps the size of a radio beside the warning", () => {
+    // The tests lay nothing out, so the rule itself is looked for.
+    const css = readFileSync("src/setup/setup.css", "utf8");
+    expect(css).toMatch(/\.opt input,\n\.app input \{\n {2}flex: none;/);
   });
 
   it("names the AI apps on another store than the one that is there", () => {
