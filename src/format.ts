@@ -1,7 +1,7 @@
 // Numbers and times, written as the design prototype writes them.
 const p2 = (n: number) => String(n).padStart(2, "0");
 const md = (d: Date) => `${p2(d.getMonth() + 1)}-${p2(d.getDate())}`;
-const hm = (d: Date) => `${p2(d.getHours())}:${p2(d.getMinutes())}`;
+export const hm = (d: Date) => `${p2(d.getHours())}:${p2(d.getMinutes())}`;
 
 export const fmt = (n: number) => n.toLocaleString("en-US");
 export const ymd = (d: Date) => `${d.getFullYear()}-${md(d)}`;

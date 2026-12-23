@@ -6,44 +6,80 @@ export type AppId = "code" | "codex" | "desktop" | "cursor" | "agy" | "grok";
 export interface AiApp {
   id: AppId;
   name: string;
-  /** The description once connected. */
-  on: string;
-  /** The description while not connected. */
-  off: string;
   /** The description while the app's hooks wait for the user's approval. */
   pend?: string;
-  /** The app asks the user to approve the plugin's hooks before they run. */
-  hook?: boolean;
 }
 
-// The prototype draws Grok Build only as an app it did not find, so it has no
-// texts of its own; once found it is offered the same one MCP line as Claude
-// Desktop and Cursor, with their texts.
-const LINE_ON = "MCPの設定を1行追加済みです。";
+// The prototype's texts for an app that gets the one MCP line, and for one that gets
+// CPersona's plugin with it.
+export const LINE_ON = "MCPの設定を1行追加済みです。";
 const LINE_OFF = "MCPの設定を1行追加します。";
+export const PLUGIN_ON = "MCPの設定1行とプラグインをインストール済みです。";
 const PLUGIN_OFF = "MCPの設定1行とプラグインをインストールします。";
-const PLUGIN_ON = "MCPの設定1行とプラグインをインストール済みです。";
 
 export const APPS: AiApp[] = [
-  { id: "code", name: "Claude Code", on: PLUGIN_ON, off: PLUGIN_OFF },
+  { id: "code", name: "Claude Code" },
   {
     id: "codex",
     name: "Codex",
-    hook: true,
-    on: PLUGIN_ON,
     pend: "フックが承認待ちです。Codexで/hooksを開いて承認してください。",
-    off: PLUGIN_OFF,
   },
-  { id: "desktop", name: "Claude Desktop", on: LINE_ON, off: LINE_OFF },
-  { id: "cursor", name: "Cursor", on: LINE_ON, off: LINE_OFF },
-  {
-    id: "agy",
-    name: "Antigravity",
-    on: "発言時および会話圧縮後に動作するフックはありません。",
-    off: PLUGIN_OFF,
-  },
-  { id: "grok", name: "Grok Build", on: LINE_ON, off: LINE_OFF },
+  { id: "desktop", name: "Claude Desktop" },
+  { id: "cursor", name: "Cursor" },
+  { id: "agy", name: "Antigravity" },
+  { id: "grok", name: "Grok Build" },
 ];
+
+/**
+ * CPersona's plugin in an app: not installed, the plugin of the same name from another
+ * marketplace, installed with its hooks waiting for the user's approval, or installed.
+ */
+export type Plugin = "absent" | "other" | "unapproved" | "installed";
+
+/** Why connecting is not offered, or why a change did not happen, as the app says. */
+export type Reason =
+  | "missing"
+  | "unsupported"
+  | "unreadable"
+  | "other_install"
+  | "not_set_up"
+  | "store_settings"
+  | "busy"
+  | "no_command"
+  | "no_copy"
+  | "changed"
+  | "failed"
+  | "plugin"
+  | "plugin_settings"
+  | "remote"
+  | "not_told"
+  | "newer"
+  | "unversioned"
+  | "folder_only"
+  | "turned_off";
+
+/** What switching an entry of another install to the app's own CPersona does, as the
+ * app works it out. It names the settings the entry keeps and holds no value. */
+export interface Plan {
+  /** The entry's name, which stays. */
+  entry: string;
+  starts: "uvx" | "pipx" | "uv" | "command" | "python" | "checkout";
+  /** The CPersona version it starts now, and after the switch. */
+  from: string;
+  to: string;
+  /** The store it opens, which stays. */
+  store: string;
+  keeps: string[];
+  /** The AI apps in whose settings another entry goes on having another install open that
+   * store. */
+  others: AppId[];
+}
+
+/** What a row showed when one of its buttons was pressed. */
+export interface Seen {
+  plugin?: Plugin | null;
+  plan?: Plan;
+}
 
 /** What the app found for one AI app (the connections_status command). */
 export interface AppStatus {
@@ -52,31 +88,54 @@ export interface AppStatus {
   ours: boolean;
   other: boolean;
   unreadable: boolean;
+  /** Why the MCP line may not be added; null when it may, and when it is there. */
+  blocked: Reason | null;
+  /** Where an entry of another install is there (`other`), in the way of the MCP line or
+   * beside it: why that entry may not be switched to the app's own CPersona; null when it
+   * may. */
+  switch_blocked: Reason | null;
+  /** The MCP line is one that was switched, and whether it can be put back: not once
+   * the settings file was changed after the switch. */
+  undo: "ready" | "changed" | null;
+  /**
+   * The other app whose settings hold the MCP line and whose servers this app may
+   * load too, so that it can use CPersona without a line of its own.
+   */
+  through: AppId | null;
+  /** Null for an app that takes no plugin, and when its settings do not tell. */
+  plugin: Plugin | null;
 }
 
+/** What an app's settings hold: the app is missing, not connected, waits, is connected. */
+export type Held = "miss" | "off" | "pending" | "on";
+
 /**
- * A row's state. While busy, `dir` says which way: connecting ("on") or
- * disconnecting ("off").
+ * A row's state. While busy, `dir` says which way, and `from` what the settings held when
+ * the change began; when that is not said, it is what `dir` leaves. A connected app can be
+ * connecting too, for its plugin, or switching one more entry, and one that is not can be
+ * disconnecting.
  */
-export type Conn =
-  | { state: "miss" | "off" | "pending" | "on" }
-  | { state: "busy"; dir: "on" | "off" };
+export type Conn = { state: Held } | { state: "busy"; dir: Way; from?: Held };
 
 /**
  * The state a row starts in, from what was found. An app whose hooks need the
  * user's approval is waiting for it until the approval has been read back, so
  * an entry of ours there is "pending", never "on". An entry from another
- * install of CPersona is not ours; until the screen can offer to switch it,
- * that row reads as not connected.
+ * install of CPersona is not ours: that row reads as not connected, and says why
+ * it cannot be (`Note`).
  */
-export function stateOf(app: AiApp, found: AppStatus | undefined): Conn {
+export function stateOf(
+  app: AiApp,
+  found: AppStatus | undefined,
+): { state: Held } {
   if (!found?.present) return { state: "miss" };
-  if (found.ours) return { state: app.hook ? "pending" : "on" };
-  return { state: "off" };
+  if (!found.ours) return { state: "off" };
+  const waits = app.pend && found.plugin === "unapproved";
+  return { state: waits ? "pending" : "on" };
 }
 
 /** Each listed app's state, in the order of APPS. */
-export function connsOf(found: AppStatus[]): Conn[] {
+export function connsOf(found: AppStatus[]): { state: Held }[] {
   return APPS.map((app) =>
     stateOf(
       app,
@@ -85,13 +144,11 @@ export function connsOf(found: AppStatus[]): Conn[] {
   );
 }
 
-/** Connected: on, waiting for approval, or busy disconnecting. */
+/** Connected: on or waiting for approval, also while that is being changed. */
 export function connected(c: Conn): boolean {
-  return (
-    c.state === "on" ||
-    c.state === "pending" ||
-    (c.state === "busy" && c.dir === "off")
-  );
+  const leaves = { on: "off", switch: "off", off: "on", undo: "on" };
+  const held = c.state === "busy" ? (c.from ?? leaves[c.dir]) : c.state;
+  return held === "on" || held === "pending";
 }
 
 export type Filter = "all" | "on" | "off";
@@ -107,11 +164,16 @@ export function listed(c: Conn, filter: string): boolean {
   return filter === "all" || (filter === "on") === connected(c);
 }
 
+/** Connect ("on") or disconnect ("off"); have the entry of another install start the
+ * app's own CPersona ("switch"), or put that entry back ("undo"). */
+export type Way = "on" | "off" | "switch" | "undo";
+
 export interface Action {
   label: string;
   id: string;
-  /** What the button does: connect, disconnect, or show the approval steps. */
-  does: "cn" | "dc" | "help";
+  /** What the button does: change the row that way, ask what a switch would do, or show
+   * the approval steps. */
+  does: Exclude<Way, "switch"> | "plan" | "help";
   primary?: boolean;
   disabled?: boolean;
 }
@@ -124,18 +186,234 @@ export interface RowView {
   actions: Action[];
 }
 
+/** What a row says beside its state. */
+export interface Note {
+  blocked: Reason | null;
+  /** Why the last change of this row did not happen, and which way it was to go. */
+  failed?: Reason;
+  asked?: Way;
+  through?: AppId | null;
+  plugin?: Plugin | null;
+  /** An entry of another install is there. */
+  other?: boolean;
+  switchBlocked?: Reason | null;
+  undo?: AppStatus["undo"];
+  /** What a switch would do, for the user to agree to; "asking" until it is known. */
+  plan?: Plan | "asking";
+}
+
+/** Whether a row offers to switch the entry of another install, in the way of the MCP line
+ * or beside it: the app said that nothing is in the way of that. */
+function switchable(note: Note): boolean {
+  const there = note.blocked ? note.blocked === "other_install" : note.other;
+  return !!there && note.switchBlocked === null;
+}
+
+const STARTS: Record<Plan["starts"], string> = {
+  uvx: "uvxで起動",
+  pipx: "pipxで起動",
+  uv: "uvで起動",
+  command: "cpersonaコマンドで起動",
+  python: "Pythonで起動",
+  checkout: "ソースコードから起動",
+};
+
+/** What a plan says, as labelled lines; `id` where the value is an identifier. */
+export function planLines(
+  plan: Plan,
+): { label: string; value: string; id?: boolean }[] {
+  return [
+    { label: "設定名", value: plan.entry, id: true },
+    {
+      label: "現在のCPersona",
+      value: `${plan.from}（${STARTS[plan.starts]}）`,
+    },
+    { label: "切り替え後のCPersona", value: `${plan.to}（CPersona+付属）` },
+    { label: "記録先", value: plan.store, id: true },
+    plan.keeps.length
+      ? { label: "そのまま残る設定", value: plan.keeps.join("、"), id: true }
+      : { label: "そのまま残る設定", value: "なし" },
+  ];
+}
+
+/** What a plan says of the AI apps that stay on another install; null when there is none. */
+export function othersText(plan: Plan): string | null {
+  const names = APPS.filter((a) => plan.others.includes(a.id));
+  return names.length
+    ? `同じ記録先を使用する別の設定（${names.map((a) => a.name).join("、")}）は、切り替え後も現在のCPersonaを起動します。CPersonaのバージョンが異なると記録先を正しく読み取れない場合があるため、あわせて切り替えることを推奨します。`
+    : null;
+}
+
+/** The rows すべての接続を解除 disconnects: each connected one that may be changed. */
+export function removable(conns: Conn[], notes: Note[]): AppId[] {
+  return APPS.map(({ id }) => id).filter(
+    (_, i) =>
+      conns[i].state !== "busy" && connected(conns[i]) && !notes[i].blocked,
+  );
+}
+
+const NOT_CHANGED =
+  "設定を変更できませんでした。再試行すると成功する場合があります。";
+
+function why(app: AiApp, reason: Reason, note: Note): string {
+  switch (reason) {
+    case "missing":
+      return "このPCでは検出されませんでした。";
+    case "unsupported":
+      return "このOSでは接続機能に未対応です。";
+    case "unreadable":
+      return "設定ファイルを読み取れません。";
+    case "other_install":
+      return "CPersona+以外で導入されたCPersonaが設定済みです。";
+    case "not_set_up":
+      return "CPersona+の初回セットアップが完了していません。";
+    case "store_settings":
+      return "記録先がCPersona+と異なる設定で使用されているため、CPersonaが一方の接続を拒否します。";
+    case "remote":
+      return "ネットワーク上のCPersonaに接続する設定のため、切り替えの対象外です。";
+    case "not_told":
+      return "この設定や同じ記録先を使う別の設定に、記録先・起動方法・設定内容を確認できないものがあるため切り替えの対象外です。";
+    case "newer":
+      return "CPersona+に付属するものより新しいCPersonaがこの記録先を使用しているため、切り替えられません。";
+    case "unversioned":
+      return "設定されているCPersonaのバージョンを確認できないため、切り替えられません。";
+    case "folder_only":
+      return "特定のフォルダーでのみ有効な設定のため、切り替えの対象外です。";
+    case "turned_off":
+      return "この設定は無効化されているため、切り替えの対象外です。有効にすると再度確認できます。";
+    case "no_command":
+      return `${app.name}の設定用コマンドが見つかりません。設定は変更されていません。`;
+    case "no_copy":
+      return "設定ファイルのバックアップを作成できませんでした。設定は変更されていません。";
+    case "plugin":
+      if (note.asked !== "off")
+        return "プラグインをインストールできませんでした。MCPの設定は追加済みです。";
+      // The plugin can be gone, and only its marketplace be left.
+      return hasPlugin(note)
+        ? "プラグインを削除できませんでした。再試行すると成功する場合があります。"
+        : NOT_CHANGED;
+    case "plugin_settings":
+      return "設定ファイル(~/.claude/settings.json)を読み取れないため、変更しませんでした。";
+    case "busy":
+    case "changed":
+    case "failed":
+      return NOT_CHANGED;
+  }
+}
+
+/** Whether CPersona+'s own plugin is there. */
+export function hasPlugin({ plugin }: Pick<Note, "plugin">): boolean {
+  return plugin === "installed" || plugin === "unapproved";
+}
+
+/** What a connected row says of a plugin that is not CPersona+'s own, by the plugin. */
+const LACKS: Partial<Record<Plugin, string>> = {
+  absent: "プラグインが未インストールです。",
+  other:
+    "別の配布元のCPersonaプラグインがインストール済みです。「プラグイン切り替え」で削除し、CPersona+のプラグインをインストールします。",
+};
+
+/** What a row says of what is there, and of what connecting does. */
+export function holds(connected: boolean, note: Note): string {
+  const { plugin } = note;
+  const lender = APPS.find((a) => a.id === note.through);
+  if (connected) {
+    const lacks = plugin && LACKS[plugin];
+    if (lacks)
+      return (
+        (plugin === "absent" ? "MCPの設定1行は追加済みです。" : "") + lacks
+      );
+    return plugin ? PLUGIN_ON : LINE_ON;
+  }
+  if (lender)
+    return `未接続でも、${lender.name}の設定を読み込んでCPersonaを利用できる場合があります。`;
+  if (hasPlugin(note))
+    return "MCPの設定はなく、CPersona+のプラグインのみインストール済みです。";
+  if (plugin === "other")
+    return `${PLUGIN_OFF}別の配布元からインストールされたCPersonaのプラグインは削除されます。`;
+  return plugin ? PLUGIN_OFF : LINE_OFF;
+}
+
+/** Why the entry of another install cannot be switched to the app's own CPersona, where
+ * that is not what the row says already. */
+function whyNoSwitch(app: AiApp, note: Note): string {
+  const reason = note.switchBlocked;
+  if (!reason || reason === "other_install") return "";
+  return reason === "store_settings"
+    ? "同じ記録先が別の設定でも使用されているため切り替えられません。切り替えるとCPersonaが一方の接続を拒否します。"
+    : why(app, reason, note);
+}
+
+const SWITCHED = "CPersona+に付属するCPersonaに切り替え済みです。";
+
+/** What a connected row says: of its MCP line and plugin, once the line was switched also
+ * whether that can be undone, and of an entry of another install that is still there. */
+function onText(app: AiApp, note: Note): string {
+  const line = {
+    ready: `${SWITCHED}右の「元に戻す」で前のCPersonaに戻せます。前のバージョンによっては記録先を正しく読み取れない場合があります。`,
+    changed: `${SWITCHED}切り替え後に設定ファイルが変更されたため、元の設定には戻せません。`,
+  };
+  const rest = `CPersona+以外で導入されたCPersonaの設定も残っています。${whyNoSwitch(app, note)}`;
+  const lacks = (note.plugin && LACKS[note.plugin]) ?? "";
+  return (
+    (note.undo ? line[note.undo] + lacks : holds(true, note)) +
+    (note.other ? rest : "")
+  );
+}
+
 /** What a row shows. `helpOpen`: the approval steps are shown. */
-export function rowView(app: AiApp, c: Conn, helpOpen: boolean): RowView {
+export function rowView(
+  app: AiApp,
+  c: Conn,
+  helpOpen: boolean,
+  note: Note = { blocked: null },
+): RowView {
+  const { plugin } = note;
+  const text =
+    c.state === "pending" && app.pend
+      ? app.pend
+      : connected(c)
+        ? onText(app, note)
+        : holds(false, note);
   const connect = (more: Partial<Action>): Action => ({
     label: "接続",
     id: `b-cn-${app.id}`,
-    does: "cn",
+    does: "on",
     ...more,
   });
   const disconnect: Action = {
     label: "解除",
     id: `b-dc-${app.id}`,
-    does: "dc",
+    does: "off",
+    // Any other reason is in the way of adding only.
+    ...(note.blocked === "unsupported" && { disabled: true }),
+  };
+  const offers = switchable(note);
+  const plan: Action = {
+    label: "切り替え",
+    id: `b-sw-${app.id}`,
+    does: "plan",
+    primary: true,
+  };
+  // What holds now says more than what went wrong before it, except where a switch is
+  // offered: that one can be tried again.
+  const reason = (offers ? note.failed : null) ?? note.blocked ?? note.failed;
+  // Beside a reason, a row still says which plugin a press of its buttons would remove.
+  let removes = "";
+  if (plugin === "other" && !note.blocked)
+    removes = connected(c) ? (LACKS.other ?? "") : text;
+  else if (c.state === "off" && note.blocked && hasPlugin(note))
+    removes = "CPersona+のプラグインはインストール済みです。";
+  const switching = offers
+    ? "CPersona+に付属するCPersonaに切り替えられます。"
+    : whyNoSwitch(app, note);
+  const said = {
+    description: reason
+      ? why(app, reason, note) +
+        (reason === "other_install" ? switching : "") +
+        removes
+      : text,
+    warn: reason ? reason !== note.blocked || reason === "unreadable" : false,
   };
   switch (c.state) {
     case "miss":
@@ -147,21 +425,39 @@ export function rowView(app: AiApp, c: Conn, helpOpen: boolean): RowView {
       };
     case "off":
       return {
-        description: app.off,
-        warn: false,
-        status: "未接続",
-        actions: [connect({ primary: true })],
+        ...said,
+        status: note.plan === "asking" ? "確認中" : "未接続",
+        // Once it is known what a switch does, the buttons are below that.
+        actions: note.plan
+          ? []
+          : [
+              offers
+                ? plan
+                : connect(
+                    note.blocked ? { disabled: true } : { primary: true },
+                  ),
+              ...(hasPlugin(note) ? [disconnect] : []),
+            ],
       };
-    case "busy":
+    case "busy": {
+      // What the state it is leaving says.
+      const leaving = connected(c)
+        ? note.undo || c.dir === "undo"
+          ? SWITCHED
+          : holds(true, note)
+        : c.dir === "switch"
+          ? why(app, "other_install", note)
+          : text;
       return {
-        description: c.dir === "on" ? app.off : app.on,
+        description: leaving,
         warn: false,
         status: "処理中",
         actions: [],
       };
+    }
     case "pending":
       return {
-        description: app.pend ?? app.off,
+        ...said,
         warn: true,
         status: "承認待ち",
         actions: [
@@ -173,12 +469,34 @@ export function rowView(app: AiApp, c: Conn, helpOpen: boolean): RowView {
           disconnect,
         ],
       };
-    case "on":
+    case "on": {
+      // Connecting again adds what is missing.
+      const add =
+        plugin === "absent"
+          ? connect({ label: "インストール", id: `b-pl-${app.id}` })
+          : plugin === "other"
+            ? connect({ label: "プラグイン切り替え", id: `b-pl-${app.id}` })
+            : null;
       return {
-        description: app.on,
-        warn: false,
-        status: "接続済み",
-        actions: [disconnect],
+        ...said,
+        status: note.plan === "asking" ? "確認中" : "接続済み",
+        actions: note.plan
+          ? []
+          : [
+              ...(offers ? [plan] : []),
+              ...(note.undo === "ready" && !note.blocked
+                ? [
+                    {
+                      label: "元に戻す",
+                      id: `b-un-${app.id}`,
+                      does: "undo" as const,
+                    },
+                  ]
+                : []),
+              ...(add && !note.blocked ? [add] : []),
+              disconnect,
+            ],
       };
+    }
   }
 }

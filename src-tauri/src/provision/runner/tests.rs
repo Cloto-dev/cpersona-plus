@@ -300,7 +300,7 @@ fn venv_python(release: &Path) -> Option<String> {
 /// and a test that runs the next setup at once would find it busy.
 static PROGRAMS: std::sync::RwLock<()> = std::sync::RwLock::new(());
 
-fn starts_programs() -> std::sync::RwLockWriteGuard<'static, ()> {
+pub(crate) fn starts_programs() -> std::sync::RwLockWriteGuard<'static, ()> {
     PROGRAMS.write().unwrap_or_else(|e| e.into_inner())
 }
 
@@ -375,6 +375,14 @@ impl Fixture {
 
     fn state(&self, fake: &Fake, wanted: &Wanted) -> State {
         self.setup(fake, wanted).state()
+    }
+
+    fn finished(&self, fake: &Fake, wanted: &Wanted) -> bool {
+        self.setup(fake, wanted).installed().is_some()
+    }
+
+    fn package(&self, fake: &Fake, wanted: &Wanted) -> Option<(PathBuf, String)> {
+        self.setup(fake, wanted).package()
     }
 
     /// The release folders, by name.
@@ -466,6 +474,23 @@ fn a_first_setup_installs_checks_and_points_the_launcher_at_the_new_release() {
     assert_eq!(f.run(&fake, &w), Ok(ready("2.7.0b1")));
     assert_eq!(fake.uv_calls(), 0);
     assert_eq!(f.releases(), ["2.7.0b1-1"]);
+}
+
+#[test]
+fn the_installed_python_is_the_one_a_finished_setup_left_the_launcher_starting() {
+    let f = Fixture::new("python", Os::Unix);
+    let fake = Fake::new("2.7.0b1");
+    let w = wanted("2.7.0b1", "a");
+    let python = |f: &Fixture| f.setup(&fake, &w).python();
+    assert_eq!(python(&f), None);
+    f.run(&fake, &w).unwrap();
+    let release = f.release("2.7.0b1-1");
+    assert_eq!(python(&f), Some(release.join(".venv/bin/python")));
+    fs::remove_file(release.join("ready.json")).unwrap();
+    assert_eq!(python(&f), None, "the release was never finished");
+    fs::write(release.join("ready.json"), b"{}").unwrap();
+    fs::remove_file(f.layout.launcher()).unwrap();
+    assert_eq!(python(&f), None, "AI apps start nothing");
 }
 
 #[test]
@@ -674,6 +699,58 @@ fn a_damaged_release_is_replaced_by_a_new_one_not_repaired_in_place() {
     assert_eq!(f.started().as_deref(), Some("2.7.0b1-2"));
     assert!(!numpy.exists(), "the damaged release was not edited");
     assert_eq!(f.state(&fake, &w), ready("2.7.0b1"));
+}
+
+#[test]
+fn a_setup_is_finished_only_while_the_launcher_names_a_finished_release() {
+    let f = Fixture::new("finished", Os::Unix);
+    let fake = Fake::new("2.7.0b1");
+    let w = wanted("2.7.0b1", "a");
+    assert!(!f.finished(&fake, &w), "nothing is there");
+    f.run(&fake, &w).unwrap();
+    fake.calls.borrow_mut().clear();
+    assert!(f.finished(&fake, &w));
+    // Another version set up by another copy of the app is a finished setup too.
+    let another = wanted("2.7.0b2", "b");
+    assert!(f.finished(&fake, &another));
+    let installed = f.setup(&fake, &another).installed();
+    assert_eq!(installed.as_deref(), Some("2.7.0b1"));
+
+    let ready_file = f.release("2.7.0b1-1").join("ready.json");
+    let kept = fs::read(&ready_file).unwrap();
+    fs::remove_file(&ready_file).unwrap();
+    assert!(!f.finished(&fake, &w), "the release was not finished");
+    fs::write(&ready_file, kept).unwrap();
+
+    let launcher = f.layout.launcher();
+    fs::write(&launcher, b"#!/bin/sh\nexec something-else\n").unwrap();
+    assert!(!f.finished(&fake, &w), "the launcher starts something else");
+    fs::remove_file(&launcher).unwrap();
+    assert!(!f.finished(&fake, &w), "there is no launcher");
+    assert!(fake.calls.borrow().is_empty(), "no program is run to tell");
+}
+
+#[test]
+fn the_package_is_the_one_of_the_finished_release_the_launcher_starts() {
+    for (os, lib) in [
+        (Os::Unix, ".venv/lib/python3.13"),
+        (Os::Windows, ".venv/Lib"),
+    ] {
+        let f = Fixture::new("package", os);
+        let fake = Fake::new("2.7.0b1");
+        let w = wanted("2.7.0b1", "a");
+        assert_eq!(f.package(&fake, &w), None, "nothing is there");
+        f.run(&fake, &w).unwrap();
+        let of = |release: &str| f.release(release).join(lib).join("site-packages/cpersona");
+        assert_eq!(f.package(&fake, &w), None, "the release has no package");
+        fs::create_dir_all(of("2.7.0b1-1")).unwrap();
+        // Another release's is not taken, nor one of the same that was never finished.
+        fs::create_dir_all(of("2.7.0b1-2")).unwrap();
+        let found = Some((of("2.7.0b1-1"), "2.7.0b1".to_owned()));
+        assert_eq!(f.package(&fake, &w), found);
+        fs::remove_file(f.release("2.7.0b1-1").join("ready.json")).unwrap();
+        assert_eq!(f.package(&fake, &w), None, "the release was not finished");
+    }
 }
 
 #[test]
@@ -1326,6 +1403,64 @@ fn the_computer_runs_a_program_with_only_the_environment_it_is_given() {
     assert!(!out.success);
     assert!(started.elapsed() < Duration::from_secs(10));
     assert!(out.stderr.contains("stopped after"), "{}", out.stderr);
+}
+
+/// Runs `script` with `sh` on this computer, and tells how long that took.
+#[cfg(unix)]
+fn sh(script: &str, limit: Duration) -> (Output, Duration) {
+    let call = Call {
+        program: "/bin/sh".into(),
+        args: ["-c", script].map(OsString::from).to_vec(),
+        env: vec![("PATH".into(), "/bin:/usr/bin".into())],
+        limit: Some(limit),
+    };
+    let started = Instant::now();
+    let out = Host.run(&call, &mut |_| {}, &mut || {}).unwrap();
+    (out, started.elapsed())
+}
+
+#[cfg(unix)]
+#[test]
+fn a_program_that_left_another_running_is_not_waited_for() {
+    let _programs = starts_programs();
+    // A shell's files can start a helper that holds the output, the error output or
+    // both open, for as long as it runs.
+    for held in ["2>/dev/null", ">/dev/null", ""] {
+        let script = format!("sleep 30 {held} & echo $!; echo said >&2");
+        let (out, took) = sh(&script, Duration::from_secs(20));
+        let said = String::from_utf8(out.stdout).unwrap();
+        // Only the program this test started.
+        let left = Command::new("/bin/kill").arg(said.trim()).status().unwrap();
+        assert!(left.success(), "{held:?}: it was still running: {said:?}");
+        assert!(took < Duration::from_secs(10), "{held:?}: {took:?}");
+        assert!(out.success, "{held:?}: {}", out.stderr);
+        assert_eq!(out.stderr, "said", "{held:?}");
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn the_limit_holds_whatever_a_program_does_with_its_output() {
+    let _programs = starts_programs();
+    let limit = Duration::from_millis(500);
+    for (script, said) in [
+        ("echo said; exec sleep 30", "said\n"),
+        ("echo said; exec sleep 30 >/dev/null 2>&1", "said\n"),
+        ("echo said; exec 2>/dev/null sleep 30", "said\n"),
+        ("exec sleep 30", ""),
+    ] {
+        let (out, took) = sh(script, limit);
+        assert!(took >= limit, "{script}: {took:?}");
+        assert!(took < Duration::from_secs(10), "{script}: {took:?}");
+        assert!(!out.success, "{script}");
+        // What it said before it was stopped is kept.
+        assert_eq!(String::from_utf8(out.stdout).unwrap(), said, "{script}");
+        assert!(
+            out.stderr.contains("stopped after"),
+            "{script}: {}",
+            out.stderr
+        );
+    }
 }
 
 #[cfg(unix)]

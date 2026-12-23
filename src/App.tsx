@@ -99,13 +99,14 @@ export default function App() {
   }, []);
   const search = useSearch(
     shown ? ranker : null,
+    loaded.state === "ready" ? loaded.data : null,
     view,
     memoryScreen,
     showMemory,
   );
 
   const main = () => {
-    if (view === "set") return <Settings section={section} />;
+    if (view === "set") return <Settings section={section} shown={shown} />;
     // The process screen draws its own side list and main pane.
     if (view === "proc") return null;
     if (view === "conn")
@@ -179,8 +180,13 @@ export default function App() {
               type="button"
               id="nv-search"
               className="srch"
-              title="検索 (⌘K)"
+              title={
+                search.refused
+                  ? "実行中のCPersonaのバージョンはこの検索機能に未対応のため、検索できません。"
+                  : "検索 (⌘K)"
+              }
               aria-keyshortcuts="Meta+K Control+K"
+              disabled={!search.open}
               onClick={search.open}
             >
               <SearchIcon />

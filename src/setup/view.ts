@@ -1,8 +1,15 @@
 // What the setup's screens say of each state, in the design prototype's words where it
 // has them.
-import { APPS, type AppId } from "../connections/apps";
+import {
+  APPS,
+  type AppId,
+  hasPlugin,
+  holds,
+  LINE_ON,
+  PLUGIN_ON,
+} from "../connections/apps";
 import { parseStored, ymd } from "../format";
-import { SWORD, shortPath, WORD } from "../process/data";
+import { SWORD, shortPath } from "../process/data";
 import type { AppRow, ModelAnswer } from "./commands";
 import { answersForModel, fetchable } from "./controller";
 import {
@@ -60,6 +67,19 @@ const APP_REASONS: Record<string, string> = {
     "設定ファイルのバックアップを作成できませんでした。設定は変更されていません。",
   failed: "設定を変更できませんでした。再試行すると成功する場合があります。",
 };
+
+/** What is left to do in the AI apps that were connected; null when there is nothing. */
+function leftText({ still }: Run): string | null {
+  const text = ({ app, left }: Run["still"][number]) => {
+    const pend = APPS.find((a) => a.id === app)?.pend;
+    return left === "unapproved" && pend
+      ? pend
+      : "プラグインをインストールできませんでした。MCPの設定は追加済みです。";
+  };
+  return still.length
+    ? still.map((s) => `${nameOf(s.app)}: ${text(s)}`).join(" ")
+    : null;
+}
 
 export function problemText({ reason, app }: Problem): string {
   if (app)
@@ -143,7 +163,7 @@ const RUNNING: Record<RowId, string> = {
   model: "処理中",
   check: "検証中",
   apps: "処理中",
-  service: WORD.starting,
+  service: SWORD.starting,
 };
 
 export function rowView(
@@ -168,11 +188,13 @@ export function rowView(
       if (!a) return view(RUNNING[id]);
       return view(amount(a), { bar: a.total ? a.done / a.total : null });
     }
-    case "done":
+    case "done": {
+      const left = id === "apps" ? leftText(run) : null;
       return view(
-        id === "check" ? "一致" : id === "service" ? WORD.running : "完了",
-        { ok: true },
+        id === "check" ? "一致" : id === "service" ? SWORD.running : "完了",
+        { ok: true, note: left ? { text: left, warn: true } : null },
       );
+    }
     case "absent": {
       const [status, text] = absent(id, store, row.why);
       return view(status, { note: text ? { text, warn: false } : null });
@@ -339,9 +361,10 @@ export function lastUsed(at: string | null): string {
 
 /** What an AI app's row says at its step. */
 export function appNote(app: AppRow): string {
-  if (connectable(app)) return "MCPの設定を1行追加します。";
+  if (connectable(app))
+    return holds(false, { blocked: null, plugin: app.plugin });
   if (!app.present) return APP_REASONS.missing;
-  if (app.ours) return "MCPの設定を1行追加済みです。";
+  if (app.ours) return hasPlugin(app) ? PLUGIN_ON : LINE_ON;
   if (app.other) return APP_REASONS.other_install;
   if (app.unreadable) return APP_REASONS.unreadable;
   return APP_REASONS[app.blocked ?? ""] ?? APP_REASONS.failed;

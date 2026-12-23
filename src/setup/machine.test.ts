@@ -322,6 +322,31 @@ describe("the steps", () => {
     expect(s.run?.plan).toEqual({ apps: ["desktop", "cursor"], agreed: true });
   });
 
+  it("remember which rows said that another plugin is removed", () => {
+    const s = act(
+      initial(null),
+      {
+        type: "apps",
+        found: [
+          row("code", { plugin: "other" }),
+          row("codex", { plugin: "absent" }),
+          row("cursor", { plugin: "other" }),
+        ],
+      },
+      next,
+      { type: "next", agreed: true },
+      next,
+    );
+    const plan = {
+      apps: ["code", "codex"],
+      replaces: ["code"],
+      agreed: true,
+    };
+    expect(s.run?.plan).toEqual(plan);
+    const text = JSON.stringify(kept(s));
+    expect(readKept(text)?.plan).toEqual(plan);
+  });
+
   it("connect no app whose settings are not known", () => {
     expect(picked(initial(null))).toEqual([]);
     expect(picked({ ...initial(null), apps: "failed" })).toEqual([]);

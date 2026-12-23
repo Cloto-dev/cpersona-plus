@@ -167,13 +167,30 @@ export function controller(
       const now = await c.apps();
       for (const app of plan.apps) {
         if (connected.includes(app)) continue;
-        if (!now.find((a) => a.id === app)?.ours) {
+        const found = now.find((a) => a.id === app);
+        let plugin = found?.plugin;
+        // One that was cut off before its plugin was installed is gone on with.
+        if (!found?.ours || plugin === "absent" || plugin === "other") {
           tell({ type: "connecting", app });
-          const row = await c.connect(app);
-          // The answer is what the app's settings hold after the change.
-          if (row?.ours === false) throw { reason: "failed", detail: "" };
+          try {
+            const seen = plan.replaces?.includes(app) ? "other" : "absent";
+            const row = await c.connect(app, seen);
+            // The answer is what the app's settings hold after the change.
+            if (row?.ours === false) throw { reason: "failed", detail: "" };
+            plugin = row?.plugin;
+          } catch (e) {
+            // The connection stays without the plugin, and memory works. The screen that
+            // connects the apps offers to install it.
+            if (problemOf(e).reason !== "plugin") throw e;
+            tell({ type: "connected", app, left: "plugin" });
+            continue;
+          }
         }
-        tell({ type: "connected", app });
+        tell({
+          type: "connected",
+          app,
+          ...(plugin === "unapproved" && { left: plugin }),
+        });
       }
       return { type: "done", job: "apps" };
     },

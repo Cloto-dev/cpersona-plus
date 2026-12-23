@@ -52,6 +52,10 @@ export interface Problem {
   app?: AppId;
 }
 
+/** What is left to do in an AI app that was connected: the plugin that comes with the
+ *  connection could not be installed, or its hooks wait for the user's approval. */
+export type Left = "plugin" | "unapproved";
+
 export type Row =
   | { at: "wait" }
   /** `amount` is null while there is none to tell. */
@@ -64,6 +68,8 @@ export type Row =
 /** What the user chose before the run. */
 export interface Plan {
   apps: AppId[];
+  /** Those of them whose row said that another marketplace's plugin is removed. */
+  replaces?: AppId[];
   /** The user agreed to the download of the model, having seen what it fetches. */
   agreed: boolean;
 }
@@ -80,6 +86,8 @@ export interface Run {
   /** The AI apps found connected in this run. A connection removed since then was
    *  removed by the user, and is not made again. */
   connected: AppId[];
+  /** What is left to do in those. */
+  still: { app: AppId; left: Left }[];
   /** The model's files were found damaged, so they are fetched again although the
    *  command calls them ready: its quick answer compares only their sizes. */
   refetch: boolean;
@@ -104,6 +112,7 @@ export function begun(plan: Plan): Run {
     offer: null,
     app: null,
     connected: [],
+    still: [],
     refetch: false,
   };
 }
@@ -138,7 +147,7 @@ export type RunEvent =
   | { type: "runtime"; progress: RuntimeProgress }
   | { type: "model"; progress: ModelProgress }
   | { type: "connecting"; app: AppId }
-  | { type: "connected"; app: AppId }
+  | { type: "connected"; app: AppId; left?: Left }
   | { type: "done"; job: Job }
   | { type: "absent"; job: Job; why?: string }
   | { type: "failed"; job: Job; row: RowId; problem: Problem }
@@ -201,7 +210,14 @@ export function advance(run: Run, event: RunEvent): Run {
       return at === "apps" ? { ...run, app: event.app } : run;
     case "connected":
       return at === "apps"
-        ? { ...run, app: null, connected: [...run.connected, event.app] }
+        ? {
+            ...run,
+            app: null,
+            connected: [...run.connected, event.app],
+            still: event.left
+              ? [...run.still, { app: event.app, left: event.left }]
+              : run.still,
+          }
         : run;
     case "done":
       return event.job === at ? set(run, [at], DONE) : run;
@@ -373,6 +389,13 @@ export function picked(state: Setup): AppId[] {
     .map((a) => a.id);
 }
 
+/** Those of them whose other plugin their rows said is removed. */
+function replaced(state: Setup): AppId[] {
+  if (typeof state.apps === "string") return [];
+  const others = state.apps.filter((a) => a.plugin === "other");
+  return picked(state).filter((id) => others.some((a) => a.id === id));
+}
+
 /** What to remember of the setup, should the app end now; null when nothing. */
 export function kept({ run, left }: Setup): Kept | null {
   if (!run || finished(run))
@@ -385,6 +408,8 @@ export function kept({ run, left }: Setup): Kept | null {
 /** What `text` holds of a setup, or null when it holds none. */
 export function readKept(text: string | null): Kept | null {
   const list = (v: unknown): v is unknown[] => Array.isArray(v);
+  const known = (ids: unknown[]) =>
+    APPS.map((a) => a.id).filter((id) => ids.includes(id));
   try {
     const { plan, stop, left } = JSON.parse(text ?? "null") as Kept;
     if (plan && !list(plan.apps)) return null;
@@ -397,7 +422,8 @@ export function readKept(text: string | null): Kept | null {
     if (!plan) return left ? { plan: null, stop: null, left: true } : null;
     return {
       plan: {
-        apps: APPS.map((a) => a.id).filter((id) => plan.apps.includes(id)),
+        apps: known(plan.apps),
+        ...(list(plan.replaces) && { replaces: known(plan.replaces) }),
         agreed: plan.agreed === true,
       },
       stop: stop ?? null,
@@ -423,12 +449,18 @@ function next(state: Setup, agreed: boolean): Setup {
       return go(state, 2);
     case 2:
       return { ...go(state, 3), agreed };
-    case 3:
+    case 3: {
+      const replaces = replaced(state);
       return {
         ...go(state, 4),
         needed: true,
-        run: begun({ apps: picked(state), agreed: state.agreed }),
+        run: begun({
+          apps: picked(state),
+          ...(replaces.length && { replaces }),
+          agreed: state.agreed,
+        }),
       };
+    }
     case 4:
       return state;
   }

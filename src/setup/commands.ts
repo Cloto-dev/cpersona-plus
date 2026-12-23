@@ -3,7 +3,7 @@
 // from one that failed (`isMissing`), so its step can say so and the others go on.
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
-import type { AppId, AppStatus } from "../connections/apps";
+import type { AppId, AppStatus, Plugin } from "../connections/apps";
 import type { Stores } from "../process/data";
 
 /** Whether the app's own CPersona is set up (provision.rs, `State`). */
@@ -84,11 +84,13 @@ export interface Commands {
   modelStatus(verify: boolean): Promise<ModelAnswer>;
   modelInstall(): Promise<unknown>;
   apps(): Promise<AppRow[]>;
-  connect(id: AppId): Promise<Partial<AppRow> | null>;
+  /** `plugin` is the one the user was shown there: another marketplace's is removed only
+   *  then. */
+  connect(id: AppId, plugin: Plugin): Promise<Partial<AppRow> | null>;
   store(): Promise<StoreInUse>;
   startService(): Promise<ServiceStart>;
   /** The stores a service runs for, or an AI app's settings name. */
-  stores(): Promise<Stores>;
+  stores(): Promise<Pick<Stores, "stores">>;
   onRuntime(tell: (p: RuntimeProgress) => void): void;
   onModel(tell: (p: ModelProgress) => void): void;
 }
@@ -99,7 +101,7 @@ export const commands: Commands = {
   modelStatus: (verify) => invoke("embedding_status", { verify }),
   modelInstall: () => invoke("embedding_install"),
   apps: () => invoke("connections_status"),
-  connect: (id) => invoke("connect_app", { id }),
+  connect: (id, plugin) => invoke("connect_app", { id, plugin }),
   store: () => invoke("setup_store"),
   startService: () => invoke("setup_service"),
   stores: () => invoke("services"),

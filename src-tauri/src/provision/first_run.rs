@@ -1,7 +1,7 @@
 //! What the first-run screens ask besides the setup itself: which store the app's
 //! connections use, how its records are searched, and its service.
 //!
-//! No setting of the app names a store: [`connections::store_in_use`] tells it from what
+//! No setting of the app names a store: [`connections::write::store_in_use`] tells it from what
 //! is on this computer, and all the rest here is asked of the store it names. So the setup
 //! shows the store that is used, and offers no choice that nothing would keep.
 //!
@@ -25,7 +25,7 @@ use super::runner::System;
 use super::{Call, Env, Host, dropped, redacted, this_app, with};
 use crate::connections::{self, Places};
 use crate::processes::{self, Noted, same_file};
-use crate::service::Record;
+use crate::service::{Record, Settings};
 
 /// How a store's records are found, as far as the setup decides it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
@@ -100,7 +100,7 @@ impl Here {
     /// install's. `running` has the service the memory screens read from first.
     fn of(places: &Places, running: &[Record], noted: &[Noted]) -> Here {
         let configured = connections::configured_stores(places);
-        let store = connections::store_in_use(places, running, noted);
+        let store = connections::write::store_in_use(places, running, noted);
         let is_it = |path: &str| same_file(path, &store);
         let mut services = running.iter().filter(|r| r.store().is_some_and(is_it));
         let mut notes = noted.iter().filter(|n| is_it(&n.path));
@@ -110,9 +110,11 @@ impl Here {
             runs: services.clone().next().is_some(),
             used: configured.iter().any(|c| is_it(c)),
             ours: !connections::others_open(places, &store)
-                && !services.any(Record::configures_store),
+                && !services.any(|r| r.differs(&Settings::default())),
             // As CPersona looks: the first of the store's notes that has settings.
-            ran_with_more: notes.find_map(|n| n.configured) == Some(true),
+            ran_with_more: notes
+                .find_map(|n| n.settings.as_ref())
+                .is_some_and(|settings| !settings.is_empty()),
             store,
         }
     }
@@ -307,10 +309,11 @@ mod tests {
 
     /// A store CPersona noted, and whether its last service had settings besides its path.
     fn noted(path: &str, configured: Option<bool>) -> Noted {
+        let more = |more: bool| more.then(|| ("EMBEDDING_MODE".to_owned(), "http".to_owned()));
         Noted {
             path: path.into(),
             last_used: Some("2026-12-20T10:00:00+00:00".into()),
-            configured,
+            settings: configured.map(|c| more(c).into_iter().collect()),
         }
     }
 

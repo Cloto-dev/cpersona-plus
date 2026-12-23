@@ -38,6 +38,8 @@ const missing = (command: string) => () =>
  *  and `calls` notes the ones that change something. */
 function computer(over: Partial<Commands> = {}) {
   const calls: string[] = [];
+  /** The plugin each app was connected with. */
+  const shown: string[] = [];
   const there = {
     runtime: runtime("not_set_up"),
     model: {
@@ -64,9 +66,14 @@ function computer(over: Partial<Commands> = {}) {
       there.model = { state: "ready", dir: "/m" };
     },
     apps: async () => there.apps,
-    connect: async (id) => {
+    connect: async (id, seen) => {
       calls.push(`connect ${id}`);
-      const now = row(id, { ours: true });
+      shown.push(seen);
+      const plugin = there.apps.find((a) => a.id === id)?.plugin;
+      const now = row(id, {
+        ours: true,
+        plugin: plugin && (id === "codex" ? "unapproved" : "installed"),
+      });
       there.apps = there.apps.map((a) => (a.id === id ? now : a));
       return now;
     },
@@ -81,7 +88,7 @@ function computer(over: Partial<Commands> = {}) {
       calls.push("service");
       return "running";
     },
-    stores: async () => ({ home: "/h", stores: [] }),
+    stores: async () => ({ stores: [] }),
     onRuntime: (tell) => {
       onRuntime = tell;
     },
@@ -99,6 +106,7 @@ function computer(over: Partial<Commands> = {}) {
   };
   return {
     calls,
+    shown,
     there,
     commands,
     keep,
@@ -223,11 +231,24 @@ describe("a run that had stopped", () => {
     expect(pc.remembered()).toBe(null);
   });
 
+  it("has another marketplace's plugin removed only where the row said so", async () => {
+    const pc = computer();
+    pc.there.apps = [row("code", { plugin: "other" })];
+    pc.start({ apps: ["code"], agreed: true });
+    await settle();
+    pc.there.apps = [row("code", { plugin: "other" })];
+    pc.start({ apps: ["code"], replaces: ["code"], agreed: true });
+    await settle();
+    expect(pc.shown).toEqual(["absent", "other"]);
+  });
+
   it("makes no connection again that was removed since, also without a restart", async () => {
     const pc = computer();
     const { connect } = pc.commands;
-    pc.commands.connect = (id) =>
-      id === "codex" ? Promise.reject({ reason: "no_command" }) : connect(id);
+    pc.commands.connect = (id, plugin) =>
+      id === "codex"
+        ? Promise.reject({ reason: "no_command" })
+        : connect(id, plugin);
     const setup = pc.start({ apps: ["code", "codex"], agreed: true });
     await settle();
     expect(pc.remembered()).toMatchObject({
@@ -463,13 +484,13 @@ describe("a job that fails", () => {
     const pc = computer();
     const connect = pc.commands.connect;
     let changed = false;
-    pc.commands.connect = async (id) => {
+    pc.commands.connect = async (id, plugin) => {
       if (id === "codex" && !changed) {
         changed = true;
         // The command came back, but the settings do not hold the entry.
         return row(id);
       }
-      return connect(id);
+      return connect(id, plugin);
     };
     const setup = pc.start({ apps: ["code", "codex"], agreed: true });
     await settle();
@@ -487,6 +508,44 @@ describe("a job that fails", () => {
       "connect codex",
       "service",
     ]);
+  });
+
+  it("of a plugin leaves the AI app connected, and says so", async () => {
+    const pc = computer();
+    pc.there.apps = [
+      row("code", { plugin: "absent" }),
+      row("codex", { plugin: "absent" }),
+    ];
+    const { connect } = pc.commands;
+    pc.commands.connect = async (id, plugin) => {
+      const now = await connect(id, plugin);
+      if (id === "code") throw { reason: "plugin", detail: null };
+      return now;
+    };
+    const setup = pc.start({ apps: ["code", "codex"], agreed: true });
+    await settle();
+    const { run } = setup.get();
+    expect(run?.rows.apps).toEqual({ at: "done" });
+    expect(run?.connected).toEqual(["code", "codex"]);
+    expect(run?.still).toEqual([
+      { app: "code", left: "plugin" },
+      { app: "codex", left: "unapproved" },
+    ]);
+    expect(pc.calls).toContain("service");
+  });
+
+  it("before a plugin was installed has it installed the next time", async () => {
+    const pc = computer();
+    pc.there.apps = [
+      row("code", { ours: true, plugin: "absent" }),
+      row("codex", { ours: true, plugin: "installed" }),
+    ];
+    const setup = pc.start({ apps: ["code", "codex"], agreed: true });
+    await settle();
+    expect(pc.calls.filter((c) => c.startsWith("connect"))).toEqual([
+      "connect code",
+    ]);
+    expect(setup.get().run?.still).toEqual([]);
   });
 
   it("at the service starts only it again", async () => {
@@ -626,9 +685,13 @@ describe("whether the setup is needed", () => {
       running: true,
       started_at: 1,
       last_used: null,
+      held: false,
+      holdable: false,
+      startable: false,
+      act: null,
     };
     for (const over of [
-      { stores: async () => ({ home: "/h", stores: [store] }) },
+      { stores: async () => ({ stores: [store] }) },
       // A remote server, or an install whose settings name no store.
       { apps: async () => [row("codex"), row("cursor", { other: true })] },
       { apps: async () => [row("code", { ours: true })] },

@@ -108,6 +108,25 @@ describe("a row", () => {
     });
   });
 
+  it("says what is left to do in the AI apps that were connected", () => {
+    const note = (...still: Run["still"]) =>
+      rowView(
+        "apps",
+        { ...play(at("apps"), { type: "done", job: "apps" }), still },
+        knew,
+      ).note;
+    expect(note()).toBeNull();
+    expect(
+      note(
+        { app: "code", left: "plugin" },
+        { app: "codex", left: "unapproved" },
+      ),
+    ).toEqual({
+      text: "Claude Code: プラグインをインストールできませんでした。MCPの設定は追加済みです。 Codex: フックが承認待ちです。Codexで/hooksを開いて承認してください。",
+      warn: true,
+    });
+  });
+
   it("names what it did by the prototype's words", () => {
     const run = play(at("service"), { type: "done", job: "service" });
     expect(rowsOf(run).map((id) => rowView(id, run, knew).status)).toEqual([
@@ -370,5 +389,28 @@ describe("the other steps", () => {
     expect(new Set(notes).size).toBe(7);
     expect(notes[2]).toBe("このPCでは検出されませんでした。");
     expect(notes[3]).toBe("MCPの設定を1行追加済みです。");
+  });
+
+  it("say of CPersona's plugin what connecting does, and what it removes", () => {
+    const note = (plugin: AppRow["plugin"], ours = false) =>
+      appNote({
+        id: "code",
+        present: true,
+        ours,
+        other: false,
+        unreadable: false,
+        blocked: null,
+        plugin,
+      } as AppRow);
+    const OFF = "MCPの設定1行とプラグインをインストールします。";
+    expect(note(null)).toBe("MCPの設定を1行追加します。");
+    expect(note("absent")).toBe(OFF);
+    expect(note("other")).toBe(
+      `${OFF}別の配布元からインストールされたCPersonaのプラグインは削除されます。`,
+    );
+    const ON = "MCPの設定1行とプラグインをインストール済みです。";
+    expect(note("unapproved", true)).toBe(ON);
+    // What the setup has no button for is left to the screen that connects the apps.
+    expect(note("absent", true)).toBe("MCPの設定を1行追加済みです。");
   });
 });

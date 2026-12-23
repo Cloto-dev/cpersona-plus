@@ -19,11 +19,19 @@ export function List({
   const box = useHitScroll("rl", search?.hit);
   const ranked = search?.ranked;
   if (ranked && "error" in ranked)
-    return <Unavailable error={ranked.error} onRetry={() => search?.retry()} />;
+    return (
+      <Unavailable
+        error={ranked.error}
+        onRetry={() => search?.retry()}
+        onClear={search?.clear}
+      />
+    );
   if (shown.state === "loading") return <main />;
   if (shown.state === "failed")
     return <Unavailable error={shown.error} onRetry={retry} />;
-  const rows = ranked ? ranked.rows : shown.rows;
+  // Until the first answer comes there are no rows: the list's own order under a
+  // search would pass for a ranking.
+  const rows = search ? ranked?.rows : shown.rows;
   return (
     <main>
       <div>
@@ -32,39 +40,41 @@ export function List({
           <span data-b="n">{fmt(shown.total)}</span>件
         </p>
       </div>
-      {ranked && search && (
+      {search && (
         <SearchHead
-          query={ranked.query}
-          n={rows.length}
+          query={ranked?.query ?? search.query}
+          ranking={ranked ?? null}
           onClear={search.clear}
         />
       )}
-      <div className="box" id="ml" ref={box}>
-        {rows.length ? (
-          rows.map((r, i) => (
-            <div
-              className={search?.hit?.id === r.id ? "lr hit" : "lr"}
-              data-k={`rl-${r.id}`}
-              key={r.id}
-              ref={!search && i === rows.length - 1 ? last : undefined}
-            >
-              <div className="tx">{r.snippet}</div>
-              <div className="mt">
-                <span className="agn">
-                  <AgentMark agent={r.agent_id} px={14} />
-                  {r.agent_id}
-                </span>
-                <span>{whenStored(r.timestamp)}</span>
-                <span>想起回数: {r.recall_count}</span>
+      {rows && (
+        <div className="box" id="ml" ref={box}>
+          {rows.length ? (
+            rows.map((r, i) => (
+              <div
+                className={search?.hit?.id === r.id ? "lr hit" : "lr"}
+                data-k={`rl-${r.id}`}
+                key={r.id}
+                ref={!search && i === rows.length - 1 ? last : undefined}
+              >
+                <div className="tx">{r.snippet}</div>
+                <div className="mt">
+                  <span className="agn">
+                    <AgentMark agent={r.agent_id} px={14} />
+                    {r.agent_id}
+                  </span>
+                  <span>{whenStored(r.timestamp)}</span>
+                  <span>想起回数: {r.recall_count}</span>
+                </div>
               </div>
+            ))
+          ) : (
+            <div className="lr none">
+              {search ? "一致する記憶はありません。" : "記憶はまだありません。"}
             </div>
-          ))
-        ) : (
-          <div className="lr none">
-            {search ? "一致する記憶はありません。" : "記憶はまだありません。"}
-          </div>
-        )}
-      </div>
+          )}
+        </div>
+      )}
     </main>
   );
 }

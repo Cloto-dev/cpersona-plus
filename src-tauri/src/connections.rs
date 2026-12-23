@@ -1,10 +1,12 @@
 //! Which AI apps are on this computer, whether each one's MCP settings already
-//! start CPersona, and which stores those settings have CPersona open. This only
-//! reads: nothing here writes to an app's settings. The settings files hold other
-//! servers' environment values and tokens, and their paths hold the user's name,
-//! so the answers carry nothing more than they need: a classification per app for
-//! the connections screen, and for the process screen the store paths CPersona's
-//! own entries name.
+//! start CPersona, and which stores those settings have CPersona open. This file
+//! only reads; [`write`] adds and removes CPersona+'s own entry. The settings files
+//! hold other servers' environment values and tokens, and their paths hold the
+//! user's name, so the answers carry nothing more than they need: a classification
+//! per app for the connections screen, and for the process screen the store paths
+//! CPersona's own entries name.
+
+pub mod write;
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -12,8 +14,8 @@ use std::path::{Path, PathBuf};
 use serde::Serialize;
 use serde_json::Value as Json;
 
-use crate::processes::{Noted, same_file};
-use crate::service::Record;
+use crate::processes::same_file;
+use crate::service::Settings;
 
 /// One AI app, as the connections screen needs to know it.
 #[derive(Serialize, Debug, Clone, Copy, PartialEq, Eq)]
@@ -98,30 +100,37 @@ impl Places {
         }
     }
 
-    fn codex_dir(&self) -> PathBuf {
+    pub fn codex_dir(&self) -> PathBuf {
         self.codex_home
             .clone()
             .unwrap_or_else(|| self.home.join(".codex"))
     }
 
-    /// A command in the user's own bin folder or in one of the shared ones.
+    /// Where a command is put: the user's own bin folder, then the shared ones.
+    fn commands(&self, name: &str) -> Vec<PathBuf> {
+        std::iter::once(self.home.join(".local/bin"))
+            .chain(self.bin_dirs.iter().cloned())
+            .map(|dir| dir.join(name))
+            .collect()
+    }
+
     fn command(&self, name: &str) -> bool {
-        self.home.join(".local/bin").join(name).exists()
-            || self.bin_dirs.iter().any(|d| d.join(name).exists())
+        self.commands(name).iter().any(|c| c.exists())
+    }
+
+    /// A path in an application bundle, in each folder that holds bundles.
+    fn in_bundles(&self, path: &str) -> Vec<PathBuf> {
+        self.app_dirs.iter().map(|d| d.join(path)).collect()
     }
 
     fn bundle(&self, name: &str) -> bool {
-        self.app_dirs.iter().any(|d| d.join(name).exists())
+        self.in_bundles(name).iter().any(|b| b.exists())
     }
 
-    fn bundle_file(&self, path: &str) -> bool {
-        self.app_dirs.iter().any(|d| d.join(path).exists())
-    }
-
-    /// A project folder whose files can be read without a permission dialog:
+    /// A project folder, or a file, that can be read without a permission dialog:
     /// an absolute path with no `..`, outside every protected folder. Names
     /// are compared without case, as macOS's file system does.
-    fn readable_project(&self, folder: &Path) -> bool {
+    pub fn readable_project(&self, folder: &Path) -> bool {
         let lower = |p: &Path| -> Vec<String> {
             p.components()
                 .map(|c| c.as_os_str().to_string_lossy().to_lowercase())
@@ -139,32 +148,106 @@ impl Places {
     }
 }
 
-/// One MCP server entry, reduced to what tells which program it starts and
-/// which store it opens. Of its environment only CPersona's store path is kept:
-/// other values can be tokens.
+const DB_PATH: &str = "CPERSONA_DB_PATH";
+
+/// The CPersona version the two lists below were read from. A test compares it with the
+/// version the app installs, as the lists change from version to version.
+#[cfg(test)]
+const LISTS_READ_FROM: &str = "2.7.0b1";
+
+/// The settings that describe one client's connection, in which the clients of a store
+/// may differ: `CONNECTION_SETTINGS` of CPersona's `service.py`. Every other `CPERSONA_*`
+/// and `EMBEDDING_*` setting is the store's, and CPersona refuses a client that gives
+/// another one than the store's running service has.
+const OF_A_CONNECTION: [&str; 14] = [
+    "CPERSONA_TRANSPORT",
+    "CPERSONA_REMOTE_URL",
+    "CPERSONA_AUTH_TOKEN",
+    "CPERSONA_PROXY_MAX_INFLIGHT",
+    "CPERSONA_HTTP_HOST",
+    "CPERSONA_HTTP_PORT",
+    "CPERSONA_LOCAL_SERVICE",
+    "CPERSONA_SERVICE_DIR",
+    "CPERSONA_SERVICE_TOKEN",
+    "CPERSONA_SERVICE_KEY",
+    "CPERSONA_SERVICE_SETTINGS",
+    "CPERSONA_SERVICE_SALT",
+    "CPERSONA_SERVICE_OWN",
+    "CPERSONA_TOOL_SURFACE",
+];
+
+/// The settings that say something when they are empty: `EMPTY_IS_A_VALUE` of the same
+/// file. Any other one counts as not set then.
+const EMPTY_IS_A_VALUE: [&str; 2] = ["EMBEDDING_API_URL", "EMBEDDING_MODEL"];
+
+/// Whether an environment variable is a setting that every client of a store has to
+/// give alike, other than the store's path.
+fn configures_store(name: &str, value: &str) -> bool {
+    (name.starts_with("CPERSONA_") || name.starts_with("EMBEDDING_"))
+        && name != DB_PATH
+        && !OF_A_CONNECTION.contains(&name)
+        && (!value.is_empty() || EMPTY_IS_A_VALUE.contains(&name))
+}
+
+/// The settings whose value is a path: CPersona compares them as the absolute file they
+/// name, with `~` expanded, unlike the store's own path.
+fn names_a_path(name: &str) -> bool {
+    let mut ends = ["_PATH", "_FILE", "_DIR"].iter();
+    name != DB_PATH && ends.any(|end| name.ends_with(end))
+}
+
+/// One MCP server entry. The values of its environment variables can be tokens, so it
+/// is neither printed nor sent anywhere: of an entry only its name, its store's path and
+/// its settings' names leave this process.
+#[derive(Clone, PartialEq)]
 struct Entry {
     name: String,
     command: Option<String>,
     args: Vec<String>,
-    /// CPERSONA_DB_PATH, when it is text.
-    db_path: Option<String>,
+    /// Its environment variables whose value is text.
+    env: Vec<(String, String)>,
+    /// The names of what else it holds: its members other than those above (a time
+    /// limit, for one), and its environment variables whose value is not text.
+    more: Vec<String>,
+    /// It says that the AI app is not to start it.
+    off: bool,
 }
 
 impl Entry {
-    /// `var` gives one of the entry's environment variables, when it is text.
-    fn new<'a>(
-        name: &str,
-        command: Option<&str>,
-        args: Vec<String>,
-        var: impl Fn(&str) -> Option<&'a str>,
-    ) -> Entry {
-        Entry {
-            name: name.to_owned(),
-            command: command.map(str::to_owned),
-            args,
-            db_path: var("CPERSONA_DB_PATH").map(str::to_owned),
+    fn var(&self, name: &str) -> Option<&str> {
+        let mut env = self.env.iter();
+        env.find(|(n, _)| n == name).map(|(_, v)| v.as_str())
+    }
+
+    /// The settings of the store besides its path it gives CPersona, with `home` for `~`,
+    /// spelled as CPersona compares them.
+    fn settings(&self, home: &Path) -> Settings {
+        let env = self.env.iter();
+        env.filter(|(name, value)| configures_store(name, value))
+            .map(|(name, value)| {
+                let whole = names_a_path(name).then(|| absolute(value, home)).flatten();
+                (name.clone(), whole.unwrap_or_else(|| value.clone()))
+            })
+            .collect()
+    }
+}
+
+/// The absolute path `value` names, with no `..` or doubled separator; None when it is
+/// relative to a folder the settings do not tell.
+fn absolute(value: &str, home: &Path) -> Option<String> {
+    let path = match value.strip_prefix('~') {
+        Some("") => home.to_path_buf(),
+        Some(rest) => home.join(rest.strip_prefix('/')?),
+        None => PathBuf::from(value),
+    };
+    let mut whole = PathBuf::new();
+    for part in path.is_absolute().then(|| path.components())? {
+        match part {
+            std::path::Component::ParentDir => _ = whole.pop(),
+            part => whole.push(part),
         }
     }
+    Some(whole.to_string_lossy().into_owned())
 }
 
 /// A settings file as read.
@@ -174,17 +257,31 @@ enum Read {
     Entries(Vec<Entry>),
 }
 
+/// An AI app's own command, which edits its settings.
+struct Cli {
+    name: &'static str,
+    /// Where it is put, in the order to look.
+    known: Vec<PathBuf>,
+}
+
 /// An AI app as found: whether it is here, and each settings file its MCP
 /// entries are read from, as read.
 struct App {
     id: &'static str,
     present: bool,
+    /// The user's own settings file, which holds for every folder.
+    file: PathBuf,
+    /// The app's command that edits `file`; None where it has none.
+    cli: Option<Cli>,
+    /// The settings file that says which plugins are installed; None for an app that
+    /// CPersona has no plugin for.
+    plugins: Option<PathBuf>,
+    /// `file` first, when it is there; then the narrower scopes.
     reads: Vec<Read>,
 }
 
 impl App {
-    /// The entries of the app's own settings file, which holds for every folder; None when
-    /// it cannot be read.
+    /// The entries of `file`; None when it cannot be read.
     fn own_entries(&self) -> Option<&[Entry]> {
         match self.reads.first() {
             Some(Read::Entries(entries)) => Some(entries),
@@ -324,9 +421,7 @@ fn store_of<'e>(e: &'e Entry, launcher: Option<&Path>) -> Option<&'e str> {
     if !(kind == Kind::Ours || runs_here(command)) || starts_relay(e) {
         return None;
     }
-    e.db_path
-        .as_deref()
-        .filter(|path| Path::new(path).is_absolute())
+    e.var(DB_PATH).filter(|path| Path::new(path).is_absolute())
 }
 
 fn entries_of_json(servers: Option<&Json>) -> Vec<Entry> {
@@ -336,21 +431,28 @@ fn entries_of_json(servers: Option<&Json>) -> Vec<Entry> {
     servers
         .iter()
         .map(|(name, v)| {
-            let env = v.get("env");
-            Entry::new(
-                name,
-                v.get("command").and_then(Json::as_str),
-                v.get("args")
-                    .and_then(Json::as_array)
-                    .map(|a| {
-                        a.iter()
-                            .filter_map(Json::as_str)
-                            .map(str::to_owned)
-                            .collect()
-                    })
-                    .unwrap_or_default(),
-                |key| env.and_then(|e| e.get(key)).and_then(Json::as_str),
-            )
+            let args = v.get("args").and_then(Json::as_array);
+            let text = |v: &Json| v.as_str().map_or_else(|| v.to_string(), str::to_owned);
+            let env = v.get("env").and_then(Json::as_object);
+            let env = || env.into_iter().flatten();
+            let members = v.as_object().into_iter().flatten().map(|(k, _)| k);
+            let members = members.filter(|k| !["type", "command", "args", "env"].contains(&&***k));
+            Entry {
+                name: name.clone(),
+                command: v.get("command").and_then(Json::as_str).map(str::to_owned),
+                args: args.into_iter().flatten().map(text).collect(),
+                env: env()
+                    .filter_map(|(k, v)| Some((k.clone(), v.as_str()?.to_owned())))
+                    .collect(),
+                more: env()
+                    .filter_map(|(k, v)| (!v.is_string()).then_some(k))
+                    .chain(members)
+                    .cloned()
+                    .collect(),
+                // Codex and Grok Build say it in one way, Antigravity in the other.
+                off: v.get("enabled") == Some(&Json::Bool(false))
+                    || v.get("disabled") == Some(&Json::Bool(true)),
+            }
         })
         .collect()
 }
@@ -364,16 +466,12 @@ fn text(path: &Path) -> Result<Option<String>, ()> {
     }
 }
 
-fn parse_json(text: Option<String>) -> Result<Option<Json>, ()> {
-    match text {
+fn read_json(path: &Path) -> Result<Option<Json>, ()> {
+    match text(path)? {
         None => Ok(None),
         Some(t) if t.trim().is_empty() => Ok(Some(Json::Object(Default::default()))),
         Some(t) => serde_json::from_str(&t).map(Some).map_err(|_| ()),
     }
-}
-
-fn read_json(path: &Path) -> Result<Option<Json>, ()> {
-    parse_json(text(path)?)
 }
 
 fn servers_of(json: Result<Option<Json>, ()>) -> Read {
@@ -390,52 +488,30 @@ fn json_servers(path: &Path) -> Read {
     servers_of(read_json(path))
 }
 
-/// A project's .mcp.json. One the system does not let this app read counts as
-/// absent: the project belongs to the user, not to Claude Code's settings.
+/// A project's .mcp.json. One that cannot be read counts as absent, whether the system
+/// refuses it or it is not JSON: the project belongs to the user, and says nothing about
+/// Claude Code's own settings file, the only one this app writes.
 fn project_servers(path: &Path) -> Read {
-    match fs::read_to_string(path) {
-        Ok(t) => servers_of(parse_json(Some(t))),
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Read::Absent,
-        Err(e) if e.kind() == std::io::ErrorKind::PermissionDenied => Read::Absent,
-        Err(_) => Read::Unreadable,
-    }
+    servers_of(read_json(path).or(Ok(None)))
 }
 
 /// The `[mcp_servers.*]` tables of a TOML settings file (Codex, Grok Build).
 fn toml_servers(path: &Path) -> Read {
-    let t = match text(path) {
-        Ok(None) => return Read::Absent,
-        Err(()) => return Read::Unreadable,
-        Ok(Some(t)) => t,
-    };
-    let Ok(table) = t.parse::<toml::Table>() else {
-        return Read::Unreadable;
-    };
-    let Some(toml::Value::Table(servers)) = table.get("mcp_servers") else {
-        return Read::Entries(Vec::new());
-    };
-    Read::Entries(
-        servers
-            .iter()
-            .map(|(name, v)| {
-                let env = v.get("env");
-                Entry::new(
-                    name,
-                    v.get("command").and_then(toml::Value::as_str),
-                    v.get("args")
-                        .and_then(toml::Value::as_array)
-                        .map(|a| {
-                            a.iter()
-                                .filter_map(toml::Value::as_str)
-                                .map(str::to_owned)
-                                .collect()
-                        })
-                        .unwrap_or_default(),
-                    |key| env.and_then(|e| e.get(key)).and_then(toml::Value::as_str),
-                )
-            })
-            .collect(),
-    )
+    match text(path) {
+        Ok(None) => Read::Absent,
+        Err(()) => Read::Unreadable,
+        Ok(Some(t)) => match entries_of_toml(&t) {
+            Some(entries) => Read::Entries(entries),
+            None => Read::Unreadable,
+        },
+    }
+}
+
+/// None when `text` is not TOML.
+fn entries_of_toml(text: &str) -> Option<Vec<Entry>> {
+    let table = text.parse::<toml::Table>().ok()?;
+    let servers = table.get("mcp_servers").map(serde_json::to_value);
+    Some(entries_of_json(servers.transpose().ok()?.as_ref()))
 }
 
 /// Claude Code keeps entries in three scopes: user (the top-level
@@ -443,12 +519,12 @@ fn toml_servers(path: &Path) -> Read {
 /// the same file) and project (`<folder>/.mcp.json`). A local or project entry
 /// takes precedence over the user entry in its folder, so all three are read,
 /// except a project's .mcp.json in a protected folder: reading it would make
-/// macOS ask the user for access. A project file that the system refuses to
-/// read is skipped too, as it says nothing about ~/.claude.json.
+/// macOS ask the user for access. A project file that cannot be read is skipped too.
 fn claude_code(p: &Places) -> App {
     let file = p.home.join(".claude.json");
-    let present =
-        file.exists() || p.command("claude") || p.home.join(".claude/local/claude").exists();
+    let mut known = p.commands("claude");
+    known.push(p.home.join(".claude/local/claude"));
+    let present = file.exists() || known.iter().any(|c| c.exists());
     let mut reads = Vec::new();
     match read_json(&file) {
         Ok(None) => {}
@@ -469,19 +545,34 @@ fn claude_code(p: &Places) -> App {
     App {
         id: "code",
         present,
+        file,
+        cli: Some(Cli {
+            name: "claude",
+            known,
+        }),
+        plugins: Some(p.home.join(".claude/settings.json")),
         reads,
     }
 }
 
+/// The ChatGPT app carries Codex's command: in a folder of its own in later
+/// versions, and as one file in earlier ones.
 fn codex(p: &Places) -> App {
     let dir = p.codex_dir();
-    let present = dir.exists()
-        || p.command("codex")
-        || p.bundle_file("ChatGPT.app/Contents/Resources/codex-cli");
+    let mut known = p.commands("codex");
+    known.extend(p.in_bundles("ChatGPT.app/Contents/Resources/codex-cli/bin/codex"));
+    known.extend(p.in_bundles("ChatGPT.app/Contents/Resources/codex-cli"));
+    let file = dir.join("config.toml");
     App {
         id: "codex",
-        present,
-        reads: vec![toml_servers(&dir.join("config.toml"))],
+        present: dir.exists() || known.iter().any(|c| c.exists()),
+        reads: vec![toml_servers(&file)],
+        plugins: Some(file.clone()),
+        file,
+        cli: Some(Cli {
+            name: "codex",
+            known,
+        }),
     }
 }
 
@@ -493,19 +584,26 @@ fn claude_desktop(p: &Places) -> App {
         id: "desktop",
         present: p.bundle("Claude.app") || file.exists(),
         reads: vec![json_servers(&file)],
+        file,
+        cli: None,
+        plugins: None,
     }
 }
 
 /// The editor, its command line tool (`cursor-agent`, which reads the same
-/// settings) or its settings folder.
+/// settings) or its settings folder. Neither of its commands adds an entry.
 fn cursor(p: &Places) -> App {
     let dir = p.home.join(".cursor");
+    let file = dir.join("mcp.json");
     let present =
         p.bundle("Cursor.app") || p.command("cursor") || p.command("cursor-agent") || dir.exists();
     App {
         id: "cursor",
         present,
-        reads: vec![json_servers(&dir.join("mcp.json"))],
+        reads: vec![json_servers(&file)],
+        file,
+        cli: None,
+        plugins: None,
     }
 }
 
@@ -517,16 +615,30 @@ fn antigravity(p: &Places) -> App {
         id: "agy",
         present: p.bundle("Antigravity.app") || p.command("agy") || file.exists(),
         reads: vec![json_servers(&file)],
+        file,
+        cli: Some(Cli {
+            name: "agy",
+            known: p.commands("agy"),
+        }),
+        plugins: None,
     }
 }
 
 fn grok(p: &Places) -> App {
     let dir = p.home.join(".grok");
     let file = dir.join("config.toml");
+    let mut known = vec![dir.join("bin/grok")];
+    known.extend(p.commands("grok"));
     App {
         id: "grok",
-        present: file.exists() || dir.join("bin/grok").exists() || p.command("grok"),
+        present: file.exists() || known.iter().any(|c| c.exists()),
         reads: vec![toml_servers(&file)],
+        file,
+        cli: Some(Cli {
+            name: "grok",
+            known,
+        }),
+        plugins: None,
     }
 }
 
@@ -540,12 +652,6 @@ fn apps(p: &Places) -> [App; 6] {
         antigravity(p),
         grok(p),
     ]
-}
-
-/// Every AI app the screen lists, in the screen's order.
-pub fn status(p: &Places) -> Vec<AppStatus> {
-    let launcher = p.launcher.as_deref();
-    apps(p).iter().map(|app| app.status(launcher)).collect()
 }
 
 /// The stores the AI apps' MCP settings have CPersona open on this computer, each
@@ -573,93 +679,6 @@ pub fn configured_stores(p: &Places) -> Vec<String> {
     stores
 }
 
-/// Whether the last service of the store at `path` had settings of the store besides its
-/// path, as CPersona noted them; None when it noted none.
-fn noted_settings(noted: &[Noted], path: &str) -> Option<bool> {
-    let mut rows = noted.iter().filter(|n| same_file(&n.path, path));
-    rows.find_map(|n| n.configured)
-}
-
-/// A store an AI app opens whatever folder it runs in.
-struct Used {
-    /// As the app's settings spell it.
-    path: String,
-    /// CPersona+'s own entry names it.
-    ours: bool,
-}
-
-/// The stores the AI apps' own settings name, in the order the screen lists the apps. One
-/// that only a folder's settings name is left out: it is for the work in that folder, and
-/// can be left from a trial.
-fn stores_in_use(places: &Places) -> Vec<Used> {
-    let launcher = places.launcher.as_deref();
-    let mut stores = Vec::new();
-    for app in apps(places) {
-        for e in app.own_entries().into_iter().flatten() {
-            stores.extend(store_of(e, launcher).map(|path| Used {
-                path: path.to_owned(),
-                ours: classify(e, launcher) == Some(Kind::Ours),
-            }));
-        }
-    }
-    stores
-}
-
-/// The store a new entry names. The launcher opens `data/cpersona.db` in whatever folder
-/// an AI app starts it in when it is told none, so an entry always names one.
-///
-/// It is a store in use where there is one, so that the AI apps share one memory. The
-/// first of these that there is:
-///
-/// 1. One the AI apps open (`used`): the one whose service runs, else the last used of
-///    them, else the first listed. Its file is there, or CPersona+'s own entry names it:
-///    that one is only waiting for its first use.
-/// 2. The first whose service runs (`running`), the one this app's screens show.
-/// 3. The first the AI apps' settings name though its file is not there. It can be long
-///    gone, so it comes after those that surely are in use.
-/// 4. The last used that CPersona noted (`noted`), which a user who removed every
-///    connection had, if its file is there and it is known to have been used with nothing
-///    but its path. A program not read here may still open one used with more, and would be
-///    refused once an entry without those settings came first.
-/// 5. One of CPersona+'s own (`own_store`).
-fn store_to_name(running: &[&str], used: &[Used], noted: &[Noted], home: &Path) -> String {
-    let there = |path: &str| Path::new(path).is_absolute() && Path::new(path).is_file();
-    let (open, not_there): (Vec<_>, Vec<_>) = used.iter().partition(|u| u.ours || there(&u.path));
-    let last_used = || noted.iter().map(|n| n.path.as_str());
-    running
-        .iter()
-        .copied()
-        .chain(last_used())
-        .find_map(|path| open.iter().find(|u| same_file(&u.path, path)))
-        .or(open.first())
-        .map(|u| u.path.as_str())
-        .or(running.first().copied())
-        .or(not_there.first().map(|u| u.path.as_str()))
-        .or_else(|| {
-            last_used().find(|path| there(path) && noted_settings(noted, path) == Some(false))
-        })
-        .map_or_else(|| own_store(noted, home), str::to_owned)
-}
-
-/// CPersona+'s own store, in CPersona's folder: `memory.db`, or the next name when that
-/// one is noted with settings an entry does not carry.
-fn own_store(noted: &[Noted], home: &Path) -> String {
-    let folder = home.join(".cpersona");
-    let names = (2..).map(|n| format!("memory-{n}.db"));
-    std::iter::once("memory.db".to_owned())
-        .chain(names)
-        .map(|name| folder.join(name).to_string_lossy().into_owned())
-        .find(|path| noted_settings(noted, path) != Some(true))
-        .expect("the names do not end")
-}
-
-/// The store the app's connections use, by [`store_to_name`]. `running` has the service
-/// the memory screens read from first.
-pub fn store_in_use(places: &Places, running: &[Record], noted: &[Noted]) -> String {
-    let running: Vec<_> = running.iter().filter_map(Record::store).collect();
-    store_to_name(&running, &stores_in_use(places), noted, &places.home)
-}
-
 /// Whether an AI app has settings of its own for `store`: an entry of another CPersona
 /// install opens it, or may, as its settings do not always tell which store it opens
 /// here. So may one in a settings file that cannot be read. An entry with no command (a
@@ -685,6 +704,12 @@ pub fn others_open(p: &Places, store: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Every AI app the screen lists, in the screen's order.
+    fn status(p: &Places) -> Vec<AppStatus> {
+        let launcher = p.launcher.as_deref();
+        apps(p).iter().map(|app| app.status(launcher)).collect()
+    }
 
     /// A temporary home with no app in it, and no place outside it.
     struct Home {
@@ -1038,6 +1063,30 @@ mod tests {
     }
 
     #[test]
+    fn a_project_file_that_is_not_json_is_skipped_not_unreadable() {
+        let project = Home::new("broken-project-folder");
+        let h = Home::new("broken-project-file");
+        h.write(
+            "home/.claude.json",
+            &projects(&[(&project.root.join("work"), "{}")]),
+        );
+        for body in ["{\n  // mine\n  \"mcpServers\": {}\n}", "<<<<<<< ours\n{}"] {
+            project.write("work/.mcp.json", body);
+            let s = h.status(&h.places(), "code");
+            assert_eq!(s, is("code", true, false, false), "{body}");
+        }
+    }
+
+    #[test]
+    fn the_lists_of_settings_are_those_of_the_cpersona_the_app_installs() {
+        // When this fails, read CONNECTION_SETTINGS and EMPTY_IS_A_VALUE in the
+        // cpersona/service.py of the version the app installs now, change
+        // OF_A_CONNECTION and EMPTY_IS_A_VALUE to them, and then LISTS_READ_FROM.
+        let installed = crate::provision::Wanted::shipped().cpersona;
+        assert_eq!(installed, LISTS_READ_FROM);
+    }
+
+    #[test]
     fn codex_home_moves_codex_settings() {
         let h = Home::new("codex-home");
         h.write(
@@ -1368,79 +1417,6 @@ mod tests {
         );
         // The same entry does name the store to the process screen.
         assert_eq!(configured_stores(&h.places()), [a]);
-    }
-
-    #[test]
-    fn the_store_in_use_is_the_ai_apps_then_the_screens_then_the_last_one_used_as_the_app_would() {
-        let h = Home::new("store-in-use");
-        let mut places = h.places();
-        places.launcher = Some(h.root.join("app/bin/cpersona"));
-        let db = |name: &str| h.write(name, "").to_string_lossy().into_owned();
-        let (a, b, c) = (db("a.db"), db("b.db"), db("c.db"));
-        let gone = h.root.join("gone.db").to_string_lossy().into_owned();
-        // Each store in an app of its own, in the screen's order.
-        let connect = |stores: &[&String]| {
-            let files = [
-                "home/.cursor/mcp.json",
-                "home/.gemini/config/mcp_config.json",
-            ];
-            for (i, file) in files.iter().enumerate() {
-                let entry = |s: &&String| serde_json::json!({ "cpersona": {"command": "uvx", "args": ["cpersona"], "env": env(s)} });
-                h.write(
-                    file,
-                    &mcp(stores.get(i).map_or(serde_json::json!({}), entry)),
-                );
-            }
-        };
-        let runs = |store: &String| -> Record {
-            let record = serde_json::json!({"store": store, "port": 1, "token": "t", "proof": 1});
-            serde_json::from_value(record).unwrap()
-        };
-        let note = |path: &String, configured| Noted {
-            path: path.clone(),
-            last_used: None,
-            configured,
-        };
-        let plain = |path: &String| note(path, Some(false));
-        let found = |running: &[Record], noted: &[Noted]| store_in_use(&places, running, noted);
-
-        // Of the stores the apps open, the one whose service runs, though the screens read
-        // one that none of them opens; else the last used of them.
-        connect(&[&a, &b]);
-        assert_eq!(found(&[runs(&c), runs(&b)], &[plain(&a)]), b);
-        assert_eq!(found(&[runs(&c)], &[plain(&c), plain(&b), plain(&a)]), b);
-        assert_eq!(found(&[runs(&c)], &[]), a);
-        // One that is gone comes after the one the screens read.
-        connect(&[&gone]);
-        assert_eq!(found(&[runs(&c)], &[]), c);
-        assert_eq!(found(&[], &[plain(&a)]), gone);
-        // The app's own entry names one that only waits for its first use.
-        let entry =
-            serde_json::json!({ "cpersona": {"command": places.launcher, "env": env(&gone)} });
-        h.write("home/.cursor/mcp.json", &mcp(entry));
-        assert_eq!(found(&[runs(&c)], &[plain(&c)]), gone);
-        // They open none.
-        connect(&[]);
-        assert_eq!(found(&[runs(&c), runs(&b)], &[plain(&a)]), c);
-        // None runs either: the last one used as the app would use it, and still there.
-        let last = [
-            plain(&gone),
-            note(&c, Some(true)),
-            note(&b, None),
-            plain(&a),
-        ];
-        assert_eq!(found(&[], &last), a);
-        // Else one of its own.
-        let own = |name: &str| {
-            h.root
-                .join("home/.cpersona")
-                .join(name)
-                .to_string_lossy()
-                .into_owned()
-        };
-        assert_eq!(found(&[], &last[..3]), own("memory.db"));
-        let other = note(&own("memory.db"), Some(true));
-        assert_eq!(found(&[], &[other]), own("memory-2.db"));
     }
 
     /// The setup shows a store and starts its service, and the AI apps' entries name one.
