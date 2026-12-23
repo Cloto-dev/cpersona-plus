@@ -109,6 +109,14 @@ describe("the row of the embeddings", () => {
     ]);
   });
 
+  it("says that a store has no model yet, and where one is to be had", () => {
+    expect(read({ kind: "not_set_up" })).toEqual([
+      "未準備",
+      "埋め込みの準備が未完了のため、現在はキーワード検索のみが使用されます。埋め込みモデルは設定の「埋め込みモデル」でダウンロードできます。",
+      false,
+    ]);
+  });
+
   it("tells a service that does not run from one that could not be read", () => {
     expect(read({ kind: "stopped" })).toEqual([
       "不明",
@@ -169,6 +177,7 @@ describe("the row of the embeddings", () => {
     for (const said of [
       counts(),
       { kind: "off" },
+      { kind: "not_set_up" },
       { kind: "stopped" },
       { kind: "unreadable" },
     ] as Said[])
@@ -222,6 +231,7 @@ describe("followVectors", () => {
       // A repair made the last ones while the fill waited.
       counts({ fill: "paused_backend", remaining: 0 }),
       { kind: "off" },
+      { kind: "not_set_up" },
       { kind: "silent" },
       { kind: "stopped" },
       { kind: "unreadable" },

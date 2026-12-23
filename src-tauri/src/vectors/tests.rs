@@ -77,7 +77,7 @@ fn a_store_without_embeddings_is_told_from_one_that_has_them_all() {
     assert_eq!(read(&state(told("none", "off", "disabled"))), Said::Off);
     assert_eq!(read(&state(told("http", "off", "disabled"))), Said::Off);
     let not_set_up = told("none", "not_set_up", "disabled");
-    assert_eq!(read(&state(not_set_up)), Said::Off);
+    assert_eq!(read(&state(not_set_up)), Said::NotSetUp);
     // Nor for the moment until it takes up a model that was just installed.
     let taking_up = told("none", "starting", "disabled");
     assert_eq!(read(&state(taking_up)), Said::Later);
@@ -239,6 +239,7 @@ fn a_store_is_known_to_tell_once_it_told_and_until_its_cpersona_does_not() {
     assert!(!known(Said::Stopped));
     assert!(!known(Said::Unreadable));
     assert!(known(Said::Off));
+    assert!(known(Said::NotSetUp));
     for unsaid in [Said::Stopped, Said::Later, Said::Unreadable] {
         assert!(known(unsaid));
     }
@@ -365,7 +366,7 @@ fn live_vectors() {
     };
 
     let without = start("without.db", &[]);
-    assert_eq!(said(&without), Said::Off);
+    assert_eq!(said(&without), Said::NotSetUp);
 
     let store = start(
         "with.db",

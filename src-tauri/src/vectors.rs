@@ -69,8 +69,10 @@ pub enum Said {
     Later,
     /// One runs, and what it says of them could not be read.
     Unreadable,
-    /// The store is searched without them.
+    /// The store is searched without them, as its settings say.
     Off,
+    /// The store is searched without them, as there is no model yet.
+    NotSetUp,
     Counts {
         repairing: bool,
         fill: Fill,
@@ -95,6 +97,7 @@ fn read(state: &serde_json::Value) -> Said {
         // The model was installed a moment ago, and the service has yet to take it up.
         // Until then it counts no record as one that lacks an embedding.
         ("none", "starting") => Said::Later,
+        ("none", "not_set_up") => Said::NotSetUp,
         ("none", _) | (_, "off") => Said::Off,
         _ => Said::Counts {
             repairing: told.repair_busy,
@@ -180,7 +183,7 @@ impl Vectors {
         let of = stores.entry(store.to_owned()).or_default();
         match said {
             Said::Silent => of.tells = false,
-            Said::Off | Said::Counts { .. } => of.tells = true,
+            Said::Off | Said::NotSetUp | Said::Counts { .. } => of.tells = true,
             Said::Stopped | Said::Later | Said::Unreadable => {}
         }
         // Whatever the press did not do was done since.

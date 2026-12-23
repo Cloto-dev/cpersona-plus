@@ -13,8 +13,10 @@ export type Said =
   /** It is to be asked again in a moment. */
   | { kind: "later" }
   | { kind: "unreadable" }
-  /** The store is searched without them. */
+  /** The store is searched without them, as its settings say. */
   | { kind: "off" }
+  /** The store is searched without them, as there is no model yet. */
+  | { kind: "not_set_up" }
   | {
       kind: "counts";
       repairing: boolean;
@@ -205,6 +207,13 @@ function state(
         word: "無効",
         description:
           "この記録先では埋め込みが無効に設定されており、キーワード検索のみが使用されます。",
+      };
+    case "not_set_up":
+      return {
+        mark: "paused",
+        word: "未準備",
+        description:
+          "埋め込みの準備が未完了のため、現在はキーワード検索のみが使用されます。埋め込みモデルは設定の「埋め込みモデル」でダウンロードできます。",
       };
     case "counts":
       break;
