@@ -160,7 +160,7 @@ describe("a row", () => {
           }),
         ).toMatchObject({
           status: "非対応",
-          note: { text: SAID[search], warn: false },
+          note: { text: exists ? SAID[search] : SAID.others, warn: false },
         });
   });
 
@@ -334,9 +334,11 @@ describe("the step for the model", () => {
     expect(modelStep(knows({ store: "failed", model })).state).toBe("offer");
   });
 
-  it("says of the store that is used how it is searched, whether it is new or not", () => {
+  it("says how the store that is used is searched, a new one or one that is there", () => {
     for (const exists of [true, false]) {
-      expect(noModel({ ...store, exists, search: "words" })).toBe(SAID.words);
+      expect(noModel({ ...store, exists, search: "words" })).toBe(
+        exists ? SAID.words : SAID.others,
+      );
       // Another install's settings decide it, so only a new store is told of.
       expect(noModel({ ...store, exists, search: "others" })).toBe(SAID.others);
     }

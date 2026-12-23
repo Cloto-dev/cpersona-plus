@@ -94,7 +94,7 @@ const UNAVAILABLE = "非対応";
  *  searched by words alone, unless it is set from elsewhere, or is not known. */
 export function noModel(store: Setup["store"]): string {
   const about =
-    typeof store === "string" || store.search === "others"
+    typeof store === "string" || store.search === "others" || !store.exists
       ? "新規の記録先"
       : "選択中の既存の記録先";
   return `現在のCPersonaは初回セットアップで埋め込みモデルを用意できません。${about}の記憶はキーワード検索のみとなります。`;
