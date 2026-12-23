@@ -10,6 +10,7 @@ mod service;
 mod tool_surface;
 mod tray;
 mod vectors;
+mod window;
 
 use std::sync::Mutex;
 
@@ -110,6 +111,7 @@ pub fn run() {
         .manage(vectors::Vectors::default())
         .manage(connections::write::Changing::default())
         .setup(|app| {
+            window::open(app)?;
             general::start(app.handle());
             tray::start(app.handle());
             // The window is made hidden (tauri.conf.json), so none flashes up at login.
