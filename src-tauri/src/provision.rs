@@ -50,7 +50,10 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use tauri::{Emitter, Manager};
 
-use runner::{Host, Setup};
+#[cfg(test)]
+pub use runner::Output;
+use runner::Setup;
+pub use runner::{Host, System};
 
 /// The CPersona version and Python this app installs, and the lock that pins the
 /// rest. Both are compiled in, so a checkout needs no resource path to find them.
@@ -1119,6 +1122,21 @@ fn this_app(app: &tauri::AppHandle) -> Result<(Layout, PathBuf), String> {
         .map(|dir| dir.join(Os::HERE.exe(SIDECAR)))
         .ok_or("the app's folder could not be found")?;
     Ok((Layout::new(root, Os::HERE), uv))
+}
+
+/// The launcher AI apps' settings start, and whether it starts a setup that was
+/// finished. No program is run, so a screen can ask this each time it is shown;
+/// whether that CPersona still starts is [`provision_state`]'s to tell.
+pub fn launcher(app: &tauri::AppHandle) -> Result<(PathBuf, bool), String> {
+    let (layout, uv) = this_app(app)?;
+    let setup = Setup {
+        sys: &Host,
+        layout: &layout,
+        wanted: &Wanted::shipped(),
+        uv: &uv,
+        env: &[],
+    };
+    Ok((layout.launcher(), setup.finished()))
 }
 
 /// Whether CPersona is set up. Runs the start check, so it takes about a second.

@@ -5,6 +5,8 @@
 #
 # To move to another CPersona or Python version, change it here, then run
 # `uv lock` in this folder with the uv the app bundles (README.md).
+# The lists of CPersona's settings in src-tauri/src/connections.rs move with it; a
+# test fails until they were read again.
 
 [project]
 name = "cpersona-plus-runtime"

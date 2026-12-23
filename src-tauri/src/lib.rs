@@ -20,6 +20,21 @@ fn find(app: &tauri::AppHandle) -> Option<Record> {
     service::first_running(&service::records(&service::service_dir(&home))).map(|(r, _)| r)
 }
 
+/// The services that run now, the one the screens read from first: the one found last
+/// while it runs, then the newest. Told by the proof alone, as asking which run must not
+/// count as use.
+fn running_services(app: &tauri::AppHandle) -> Vec<Record> {
+    let Ok(home) = app.path().home_dir() else {
+        return Vec::new();
+    };
+    let known = app.state::<Current>().0.lock().unwrap().clone();
+    let mut found = service::records(&service::service_dir(&home));
+    found.splice(..0, known);
+    let running = processes::running(&found);
+    let told = found.into_iter().zip(running);
+    told.filter_map(|(r, runs)| runs.then_some(r)).collect()
+}
+
 /// GET `/api/v1/<route>` from the running service. The service found last is asked
 /// first; when it cannot be reached, the services are looked for again once.
 #[tauri::command]
@@ -54,20 +69,14 @@ async fn api_get(
     })
 }
 
-/// Which AI apps are on this computer and whether each one's MCP settings
-/// already start CPersona. Only the classification comes back: no path and no
-/// settings value.
+/// Which AI apps are on this computer, whether each one's MCP settings already
+/// start CPersona, and whether CPersona+'s entry may be added. Only the
+/// classification comes back: no path and no settings value.
 #[tauri::command]
-async fn connections_status(app: tauri::AppHandle) -> Result<Vec<connections::AppStatus>, String> {
-    let home = app
-        .path()
-        .home_dir()
-        .map_err(|_| "the home folder could not be found".to_string())?;
-    tauri::async_runtime::spawn_blocking(move || {
-        connections::status(&connections::Places::of_this_computer(home))
-    })
-    .await
-    .map_err(|_| "the AI apps could not be looked for".to_string())
+async fn connections_status(app: tauri::AppHandle) -> Result<Vec<connections::write::Row>, String> {
+    tauri::async_runtime::spawn_blocking(move || connections::write::rows(&app))
+        .await
+        .map_err(|_| "the AI apps could not be looked for".to_string())?
 }
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
@@ -90,6 +99,7 @@ pub fn run() {
         .manage(Current::default())
         .manage(provision::Running::default())
         .manage(tray::Tray::default())
+        .manage(connections::write::Changing::default())
         .setup(|app| {
             general::start(app.handle());
             tray::start(app.handle());
@@ -101,6 +111,8 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             api_get,
             connections_status,
+            connections::write::connect_app,
+            connections::write::disconnect_app,
             computer::computer,
             general::general,
             general::general_set,
