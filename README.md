@@ -138,6 +138,11 @@ developing, have a CPersona 2.7 service running on this machine (an AI app
 connected to CPersona starts one when it uses memory); the app reads from the
 most recently started one.
 
+The search shows results in the order CPersona's recall gives them to an AI, which the
+service answers at `/api/v1/search?sort=relevance`. CPersona 2.7.0b1, the version the app
+installs, does not have that order yet. With a service that lacks it the search button is
+disabled, and it works once the running service has it.
+
 ## License
 
 The app is licensed under the GNU Affero General Public License, version 3 only

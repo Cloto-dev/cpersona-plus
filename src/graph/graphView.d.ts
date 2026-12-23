@@ -11,8 +11,12 @@ export interface GraphCap {
 export interface MountedGraph {
   /** Light the memories `ids` (best first, at most 30 of those drawn) as the
    * results for `query`, dim the rest and move the view to them; an empty query
-   * clears the search. */
-  search(ids: readonly number[], query: string): void;
+   * clears the search. `notes` say what the ranking lacks. */
+  search(
+    ids: readonly number[],
+    query: string,
+    notes?: readonly string[],
+  ): void;
   /** Choose the memory `id`, as a click on its point does. */
   pick(id: number): void;
   destroy(): void;
