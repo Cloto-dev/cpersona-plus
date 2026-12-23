@@ -309,11 +309,13 @@ fn encode(text: &str) -> String {
         .collect()
 }
 
-/// A route is one lowercase word: never a path of its own, nor a query.
+/// A route is one lowercase name: never a path of its own, nor a query.
 fn valid_route(route: &str) -> bool {
     !route.is_empty()
         && route.len() <= 32
-        && route.bytes().all(|b| b.is_ascii_lowercase() || b == b'_')
+        && route
+            .bytes()
+            .all(|b| b.is_ascii_lowercase() || matches!(b, b'_' | b'-'))
 }
 
 /// A connection to the service `record` describes, proven to hold its token.
@@ -345,15 +347,71 @@ pub fn get(
     route: &str,
     query: &[(String, String)],
 ) -> Result<serde_json::Value, ApiError> {
-    let unreachable = |message: String| ApiError::Unreachable { message };
+    request(record, route, query, None)
+}
+
+/// POST `body` to `/api/v1/<route>` of the service `record` describes, on a proven
+/// connection. When it cannot be reached after the request went out, the service may
+/// have done what was asked all the same.
+pub fn post(
+    record: &Record,
+    route: &str,
+    body: &serde_json::Value,
+) -> Result<serde_json::Value, ApiError> {
+    request(record, route, &[], Some(body))
+}
+
+/// The names of the tools the service `record` describes shows a client that asks for the
+/// list `surface` ("default", the short one, or "full"), as it answers MCP's own
+/// `tools/list`. The question names no connection, so no client's list changes by it.
+pub fn tools(record: &Record, surface: &str) -> Result<Vec<String>, ApiError> {
+    let ask = serde_json::json!({"jsonrpc": "2.0", "id": 1, "method": "tools/list"});
+    // The transport answers only a client that takes both forms.
+    let headers = format!(
+        "Accept: application/json, text/event-stream\r\nX-CPersona-Tool-Surface: {surface}\r\n"
+    );
+    let (status, body) = exchange(record, "/mcp/", &headers, Some(&ask))?;
+    let names = (status == 200).then(|| listed(&body)).flatten();
+    names.ok_or_else(|| ApiError::Http {
+        status,
+        message: "the service did not list its tools".into(),
+    })
+}
+
+/// The tools' names in an answer to `tools/list`, sent as JSON or as an event that carries
+/// it. None when it is not the whole list: a name it lacks would be taken for a tool
+/// CPersona does not have.
+fn listed(body: &[u8]) -> Option<Vec<String>> {
+    let result = std::str::from_utf8(body)
+        .ok()?
+        .lines()
+        .map(|line| line.strip_prefix("data:").unwrap_or(line))
+        .filter_map(|line| serde_json::from_str::<serde_json::Value>(line).ok())
+        .find_map(|message| message.get("result").cloned())?;
+    if result.get("nextCursor").is_some_and(|next| !next.is_null()) {
+        return None;
+    }
+    let names: Vec<String> = result
+        .get("tools")?
+        .as_array()?
+        .iter()
+        .map(|tool| Some(tool.get("name")?.as_str()?.to_owned()))
+        .collect::<Option<_>>()?;
+    (!names.is_empty()).then_some(names)
+}
+
+fn request(
+    record: &Record,
+    route: &str,
+    query: &[(String, String)],
+    body: Option<&serde_json::Value>,
+) -> Result<serde_json::Value, ApiError> {
     if !valid_route(route) {
         return Err(ApiError::Http {
             status: 400,
             message: format!("not a route: {route:?}"),
         });
     }
-    let mut stream = proven(record).map_err(unreachable)?;
-
     let mut target = format!("/api/v1/{route}");
     if !query.is_empty() {
         let pairs: Vec<String> = query
@@ -362,10 +420,52 @@ pub fn get(
             .collect();
         target = format!("{target}?{}", pairs.join("&"));
     }
+    let (status, body) = exchange(record, &target, "Accept: application/json\r\n", body)?;
+    let value: serde_json::Value = serde_json::from_slice(&body).map_err(|_| ApiError::Http {
+        status,
+        message: "the answer is not JSON".into(),
+    })?;
+    if !(200..300).contains(&status) {
+        let message = value
+            .get("error")
+            .and_then(|e| e.as_str())
+            .unwrap_or("the service refused the request");
+        return Err(ApiError::Http {
+            status,
+            message: message.to_string(),
+        });
+    }
+    Ok(value)
+}
+
+/// Sends one request, a POST when it has a body, to `target` of the service `record`
+/// describes, on a proven connection, and returns the status and the body it answers with.
+/// `headers` are whole lines.
+fn exchange(
+    record: &Record,
+    target: &str,
+    headers: &str,
+    body: Option<&serde_json::Value>,
+) -> Result<(u16, Vec<u8>), ApiError> {
+    let unreachable = |message: String| ApiError::Unreachable { message };
+    let mut stream = proven(record).map_err(unreachable)?;
+    let body = body.map(|b| b.to_string());
+    let (method, about_body) = match &body {
+        None => ("GET", String::new()),
+        Some(body) => (
+            "POST",
+            format!(
+                "Content-Type: application/json\r\nContent-Length: {}\r\n",
+                body.len()
+            ),
+        ),
+    };
     let request = format!(
-        "GET {target} HTTP/1.1\r\nHost: 127.0.0.1:{}\r\nAuthorization: Bearer {}\r\n\
-         Accept: application/json\r\nConnection: close\r\n\r\n",
-        record.port, record.token
+        "{method} {target} HTTP/1.1\r\nHost: 127.0.0.1:{}\r\nAuthorization: Bearer {}\r\n\
+         {headers}{about_body}Connection: close\r\n\r\n{}",
+        record.port,
+        record.token,
+        body.unwrap_or_default()
     );
     stream
         .set_read_timeout(Some(READ_TIMEOUT))
@@ -396,25 +496,11 @@ pub fn get(
     } else {
         rest.to_vec()
     };
-    let value: serde_json::Value = serde_json::from_slice(&body).map_err(|_| ApiError::Http {
-        status: head.status,
-        message: "the answer is not JSON".into(),
-    })?;
-    if !(200..300).contains(&head.status) {
-        let message = value
-            .get("error")
-            .and_then(|e| e.as_str())
-            .unwrap_or("the service refused the request");
-        return Err(ApiError::Http {
-            status: head.status,
-            message: message.to_string(),
-        });
-    }
-    Ok(value)
+    Ok((head.status, body))
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use std::net::TcpListener;
     use std::thread;
@@ -434,6 +520,14 @@ mod tests {
         );
     }
 
+    /// A record of a service for `store`.
+    pub(crate) fn record_of(port: u16, token: &str, store: &str) -> Record {
+        Record {
+            store: Some(store.into()),
+            ..record(port, token)
+        }
+    }
+
     fn record(port: u16, token: &str) -> Record {
         Record {
             port,
@@ -448,14 +542,27 @@ mod tests {
 
     /// A stand-in for the service: answers the proof with `proof_token`'s answer,
     /// then answers one request, and hands back what that request said.
-    fn serve_once(
+    pub(crate) fn serve_once(
         proof_token: &'static str,
         status: u16,
         body: &'static str,
     ) -> (u16, thread::JoinHandle<String>) {
+        let (port, served) = serve_each(proof_token, status, [body]);
+        (
+            port,
+            thread::spawn(move || served.join().unwrap().remove(0)),
+        )
+    }
+
+    /// As `serve_once`, for one connection after another: each gets the next of `bodies`.
+    pub(crate) fn serve_each<const N: usize>(
+        proof_token: &'static str,
+        status: u16,
+        bodies: [&'static str; N],
+    ) -> (u16, thread::JoinHandle<Vec<String>>) {
         let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
         let port = listener.local_addr().unwrap().port();
-        let handle = thread::spawn(move || {
+        let answer_next = move |body: &'static str| {
             let (mut s, _) = listener.accept().unwrap();
             let mut head = Vec::new();
             let mut b = [0u8; 1];
@@ -487,6 +594,14 @@ mod tests {
                     _ => break,
                 }
             }
+            let head = String::from_utf8_lossy(&request).into_owned();
+            let length = head
+                .lines()
+                .find_map(|l| l.strip_prefix("Content-Length: ")?.parse().ok())
+                .unwrap_or(0);
+            let mut sent = vec![0u8; length];
+            s.read_exact(&mut sent).unwrap();
+            request.extend(sent);
             // A client that refused the proof has closed the connection, and writing to
             // it fails on some systems (Linux: a broken pipe); there is no one to answer.
             let _ = write!(
@@ -495,8 +610,9 @@ mod tests {
                 body.len()
             );
             String::from_utf8(request).unwrap()
-        });
-        (port, handle)
+        };
+        let served = thread::spawn(move || bodies.map(answer_next).into());
+        (port, served)
     }
 
     #[test]
@@ -515,6 +631,107 @@ mod tests {
             "{request}"
         );
         assert!(request.contains("\r\nAuthorization: Bearer right\r\n"));
+    }
+
+    #[test]
+    fn a_post_sends_its_body_as_json_with_the_token() {
+        let (port, served) = serve_once("right", 200, r#"{"ok":true}"#);
+        let body = serde_json::json!({"choice": "é"});
+        let value = post(&record(port, "right"), "tool-surface", &body).unwrap();
+        assert_eq!(value["ok"], true);
+        let request = served.join().unwrap();
+        let (head, sent) = request.split_once("\r\n\r\n").unwrap();
+        assert!(
+            head.starts_with("POST /api/v1/tool-surface HTTP/1.1\r\n"),
+            "{head}"
+        );
+        for line in [
+            "Authorization: Bearer right",
+            "Content-Type: application/json",
+        ] {
+            assert!(head.lines().any(|l| l == line), "{line}: {head}");
+        }
+        assert_eq!(sent, r#"{"choice":"é"}"#);
+    }
+
+    /// The tools of `body`, as a service answers `tools/list` with it.
+    fn tools_of(status: u16, body: &'static str) -> Result<Vec<String>, ApiError> {
+        let (port, served) = serve_once("right", status, body);
+        let answer = tools(&record(port, "right"), "full");
+        served.join().unwrap();
+        answer
+    }
+
+    #[test]
+    fn a_tool_list_is_asked_of_the_mcp_route_by_the_lists_name() {
+        let (port, served) = serve_once(
+            "right",
+            200,
+            "event: message\r\ndata: {\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{\"tools\":[{\"name\":\"recall\",\"description\":\"d\"},{\"name\":\"store\"}]}}\r\n\r\n",
+        );
+        assert_eq!(
+            tools(&record(port, "right"), "default").unwrap(),
+            ["recall", "store"]
+        );
+        let request = served.join().unwrap();
+        let (head, sent) = request.split_once("\r\n\r\n").unwrap();
+        assert!(head.starts_with("POST /mcp/ HTTP/1.1\r\n"), "{head}");
+        for line in [
+            "Authorization: Bearer right",
+            "Accept: application/json, text/event-stream",
+            "X-CPersona-Tool-Surface: default",
+        ] {
+            assert!(head.lines().any(|l| l == line), "{line}: {head}");
+        }
+        // A named connection would be kept by the service, with the list it was shown.
+        assert!(!head.contains("X-CPersona-Connection"), "{head}");
+        let sent: serde_json::Value = serde_json::from_str(sent).unwrap();
+        assert_eq!(sent["method"], "tools/list");
+    }
+
+    #[test]
+    fn a_tool_list_that_is_not_whole_is_not_a_list() {
+        assert_eq!(
+            tools_of(
+                200,
+                r#"{"result":{"tools":[{"name":"recall"}],"nextCursor":null}}"#
+            )
+            .unwrap(),
+            ["recall"]
+        );
+        for (status, body) in [
+            (
+                200,
+                r#"{"result":{"tools":[{"name":"recall"}],"nextCursor":"2"}}"#,
+            ),
+            (200, r#"{"result":{"tools":[{"name":"recall"},{}]}}"#),
+            (200, r#"{"result":{"tools":[]}}"#),
+            (200, r#"{"error":{"code":-32600,"message":"no"}}"#),
+            (200, "not an answer"),
+            (503, r#"{"result":{"tools":[{"name":"recall"}]}}"#),
+        ] {
+            assert_eq!(
+                tools_of(status, body),
+                Err(ApiError::Http {
+                    status,
+                    message: "the service did not list its tools".into()
+                }),
+                "{body}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_service_that_cannot_prove_the_token_is_sent_no_post() {
+        let (port, served) = serve_once("wrong", 200, "{}");
+        let err = post(
+            &record(port, "right"),
+            "tool-surface",
+            &serde_json::json!({}),
+        )
+        .unwrap_err();
+        assert!(matches!(err, ApiError::Unreachable { .. }), "{err:?}");
+        assert_eq!(served.join().unwrap(), "");
     }
 
     #[test]
@@ -648,8 +865,8 @@ mod tests {
     }
 
     #[test]
-    fn a_route_is_one_word() {
-        for bad in ["", "../stop", "overview?x=1", "Overview", "a/b"] {
+    fn a_route_is_one_name() {
+        for bad in ["", "../stop", "overview?x=1", "Overview", "a/b", "a.b"] {
             let err = get(&record(1, "t"), bad, &[]).unwrap_err();
             assert!(
                 matches!(err, ApiError::Http { status: 400, .. }),
@@ -718,6 +935,29 @@ mod live {
             fs::write(out, overview.to_string()).unwrap();
         }
         assert!(overview["counts"]["memories"].is_number());
+    }
+
+    /// Reads the two tool lists: the short one is part of the full one but for the
+    /// gateways, which only it shows.
+    #[test]
+    #[ignore = "needs a running CPersona service"]
+    fn live_tool_lists() {
+        let home = PathBuf::from(std::env::var_os("HOME").unwrap());
+        let (record, _) = first_running(&records(&service_dir(&home))).expect("a running service");
+        let (short, full) = (
+            tools(&record, "default").unwrap(),
+            tools(&record, "full").unwrap(),
+        );
+        let (kept, gateways): (Vec<_>, Vec<_>) = short.iter().partition(|n| full.contains(n));
+        println!("kept {kept:?}\ngateways {gateways:?}");
+        println!(
+            "left out {:?}",
+            full.iter()
+                .filter(|n| !short.contains(n))
+                .collect::<Vec<_>>()
+        );
+        assert!(!kept.is_empty() && kept.len() < full.len());
+        assert!(gateways.iter().all(|n| n.ends_with("_ops")));
     }
 
     /// Reads the first page of each list a screen pages through, as the screens ask

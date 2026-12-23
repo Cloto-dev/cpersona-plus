@@ -1,9 +1,12 @@
 mod computer;
 mod connections;
+mod embedding;
 mod general;
+mod instructions;
 mod processes;
 mod provision;
 mod service;
+mod tool_surface;
 mod tray;
 
 use std::sync::Mutex;
@@ -97,6 +100,7 @@ pub fn run() {
         // addresses the capability allows.
         .plugin(tauri_plugin_opener::init())
         .manage(Current::default())
+        .manage(embedding::Model::default())
         .manage(provision::Running::default())
         .manage(tray::Tray::default())
         .manage(connections::write::Changing::default())
@@ -111,6 +115,8 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             api_get,
             connections_status,
+            embedding::embedding_status,
+            embedding::embedding_install,
             connections::write::connect_app,
             connections::write::disconnect_app,
             computer::computer,
@@ -118,11 +124,17 @@ pub fn run() {
             general::general_set,
             processes::services,
             provision::provision_state,
-            provision::provision_run
+            provision::provision_run,
+            tool_surface::tool_surface_choose,
+            tool_surface::tool_surface_instructions
         ])
         .build(tauri::generate_context!())
         .expect("error while running tauri application")
         .run(|_app, _event| {
+            // A download of the embedding model ends with the app.
+            if let tauri::RunEvent::Exit = _event {
+                embedding::stop(_app);
+            }
             // The Dock icon was clicked, or the app launched again from the Finder.
             #[cfg(target_os = "macos")]
             if let tauri::RunEvent::Reopen { .. } = _event {

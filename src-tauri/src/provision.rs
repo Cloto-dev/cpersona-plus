@@ -53,7 +53,7 @@ use tauri::{Emitter, Manager};
 #[cfg(test)]
 pub use runner::Output;
 use runner::Setup;
-pub use runner::{Host, System};
+pub(crate) use runner::{Host, Slot, System, stop};
 
 /// The CPersona version and Python this app installs, and the lock that pins the
 /// rest. Both are compiled in, so a checkout needs no resource path to find them.
@@ -995,7 +995,7 @@ impl Failure {
 
 /// The reason a failed uv run gives, from its error output. The words are uv's
 /// and the system's (Rust's `std::io::Error` text on each OS).
-fn reason_of(text: &str) -> Reason {
+pub(crate) fn reason_of(text: &str) -> Reason {
     let text = text.to_ascii_lowercase();
     let any = |words: &[&str]| words.iter().any(|w| text.contains(w));
     if any(&[
@@ -1033,7 +1033,7 @@ fn reason_of(text: &str) -> Reason {
 
 /// `text` with any password in an address (`scheme://user:password@host`, as a
 /// proxy setting can hold) replaced, so a failure shown on screen carries none.
-fn redacted(text: &str) -> String {
+pub(crate) fn redacted(text: &str) -> String {
     let mut out = String::with_capacity(text.len());
     let mut rest = text;
     while let Some(at) = rest.find("://") {
@@ -1124,19 +1124,36 @@ fn this_app(app: &tauri::AppHandle) -> Result<(Layout, PathBuf), String> {
     Ok((Layout::new(root, Os::HERE), uv))
 }
 
-/// The launcher AI apps' settings start, and whether it starts a setup that was
-/// finished. No program is run, so a screen can ask this each time it is shown;
-/// whether that CPersona still starts is [`provision_state`]'s to tell.
-pub fn launcher(app: &tauri::AppHandle) -> Result<(PathBuf, bool), String> {
+/// What the setup's files tell. No program is run, so a screen can ask this each time it
+/// is shown; whether that CPersona still starts is [`provision_state`]'s to tell.
+fn told<T>(app: &tauri::AppHandle, tell: impl FnOnce(&Setup) -> T) -> Result<T, String> {
     let (layout, uv) = this_app(app)?;
-    let setup = Setup {
+    Ok(tell(&Setup {
         sys: &Host,
         layout: &layout,
         wanted: &Wanted::shipped(),
         uv: &uv,
         env: &[],
-    };
-    Ok((layout.launcher(), setup.finished()))
+    }))
+}
+
+/// The launcher AI apps' settings start, and whether it starts a setup that was finished.
+pub fn launcher(app: &tauri::AppHandle) -> Result<(PathBuf, bool), String> {
+    told(app, |setup| (setup.layout.launcher(), setup.finished()))
+}
+
+/// The Python of the CPersona a finished setup left the launcher starting, for the
+/// commands of it this app runs itself; None before one finished.
+pub(crate) fn installed_python(app: &tauri::AppHandle) -> Result<Option<PathBuf>, String> {
+    told(app, |setup| setup.python())
+}
+
+/// The environment a command of the installed CPersona runs in: `inherited`, less what
+/// uv is not given either, and with Python's text in UTF-8, as on Windows a path the
+/// console's own encoding cannot write would end the command.
+pub(crate) fn command_env(inherited: &Env) -> Vec<(OsString, OsString)> {
+    let kept = inherited.iter().filter(|(n, _)| !dropped(n));
+    with(kept.cloned().collect(), &[("PYTHONUTF8", OsStr::new("1"))])
 }
 
 /// Whether CPersona is set up. Runs the start check, so it takes about a second.
@@ -1203,6 +1220,9 @@ pub async fn provision_run(
     .await
     .unwrap_or_else(|e| Err(Failure::new(Stage::Python, Reason::Other, e.to_string())))
 }
+
+#[cfg(test)]
+pub(crate) use runner::tests::starts_programs;
 
 #[cfg(test)]
 mod tests;

@@ -4,8 +4,10 @@
 // shows when the window opens.
 import { SETTINGS_SECTIONS, type SettingsSection } from "../screens";
 import { About } from "./About";
+import { EmbeddingModel } from "./EmbeddingModel";
 import { General } from "./General";
 import { Report } from "./Report";
+import { ToolList } from "./ToolList";
 import "./settings.css";
 
 export function Settings({
@@ -19,7 +21,13 @@ export function Settings({
   return (
     <main>
       <h1>{title}</h1>
-      {shown && section === "general" && <General />}
+      {shown && section === "general" && (
+        <>
+          <General />
+          <ToolList />
+        </>
+      )}
+      {shown && section === "model" && <EmbeddingModel />}
       {shown && section === "report" && <Report />}
       {shown && section === "about" && <About />}
     </main>
