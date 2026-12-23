@@ -36,15 +36,15 @@ unless it is asked to move CPersona back: the newer version may have changed
 the store in a way the older one does not read.
 
 On a computer with no CPersona the window opens on four steps: the store, the
-embedding model, the AI apps to connect, and the setup itself, which shows each part
+embedding model, the AI apps to connect, and the installation, which shows each part
 with the amounts the programs report and none where they report none. A part that
 fails stops there with its reason until it is tried again, and a part this build or
 the installed CPersona cannot do is marked so and skipped. A setup goes on with the
 window closed. If the app is quit in the middle it goes on at the next start, but one
 that had stopped waits for the user. The steps can be left at any time, and do not come
-back by themselves after that; they are also only offered, by a button, where an AI app
-already has an entry for CPersona, one [on a server](#a-cpersona-on-a-server) included, or
-a service runs.
+back by themselves after that; a button in the app's side bar opens them again. They are
+also only offered by that button where an AI app already has an entry for CPersona, one
+[on a server](#a-cpersona-on-a-server) included, or a service runs.
 
 The setup connects the AI apps as the app's own screen does, with
 [CPersona's plugin](#cpersonas-plugin) where one belongs to it. When only the plugin

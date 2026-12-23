@@ -384,8 +384,8 @@ export function steps(state: Setup): { label: string; sub: string }[] {
     },
     { label: "AIアプリとの接続", sub: "AIアプリを選択" },
     {
-      label: "セットアップ",
-      sub: none ? "Python・本体" : "Python・本体・モデル",
+      label: "インストール",
+      sub: none ? "Python・CPersona" : "Python・CPersona・モデル",
     },
   ];
 }

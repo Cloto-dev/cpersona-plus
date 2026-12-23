@@ -423,7 +423,8 @@ export function Buttons(props: { state: State; model: ModelStep; send: Send }) {
             id="b-setup-leave"
             onClick={() => send({ type: "leave" })}
           >
-            管理画面を開く
+            {/* Before a run there is nothing to go on behind the app's screens. */}
+            {run ? "管理画面を開く" : "後でセットアップ"}
           </button>
         )}
       </div>

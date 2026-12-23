@@ -7,7 +7,7 @@ import {
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it, vi } from "vitest";
 import type { ModelAnswer, StoreInUse } from "./commands";
-import { initial, reduce } from "./machine";
+import { initial, offered, reduce } from "./machine";
 import { Buttons, Setup, StoreStep } from "./Setup";
 
 // The AI apps' marks look at the system's appearance as they load.
@@ -38,6 +38,39 @@ describe("the setup's button to go on", () => {
     expect([press(1), press(2)]).toEqual([2, 2]);
     // The keyboard presses it without a count.
     expect(press(0)).toBe(3);
+  });
+});
+
+describe("the setup's button to the app's screens", () => {
+  it("puts the setup off before a run, and leaves the run to go on after", () => {
+    let state = reduce(initial(null), {
+      type: "looked",
+      missing: true,
+      damaged: false,
+      elsewhere: false,
+    });
+    const send = (event: Parameters<typeof reduce>[1]) => {
+      state = reduce(state, event);
+    };
+    const said = () => {
+      const html = renderToStaticMarkup(createElement(Setup, { state, send }));
+      return html.match(/id="b-setup-leave"[^>]*>([^<]*)</)?.[1];
+    };
+    expect(said()).toBe("後でセットアップ");
+    // The app's screens then show the way back.
+    send({ type: "leave" });
+    expect([state.open, offered(state)]).toEqual([false, true]);
+    send({ type: "enter" });
+    send({ type: "store", found: "failed" });
+    for (let i = 0; i < 3; i++) send({ type: "next", agreed: false });
+    expect([state.step, said()]).toEqual([4, "管理画面を開く"]);
+    // Also at the first step, once a run that failed was left for the choices.
+    const problem = { reason: "network", detail: "" };
+    send({ type: "begin", job: "runtime" });
+    send({ type: "failed", job: "runtime", row: "python", problem });
+    expect(said()).toBe("管理画面を開く");
+    for (let i = 0; i < 3; i++) send({ type: "back" });
+    expect([state.step, said()]).toEqual([1, "管理画面を開く"]);
   });
 });
 

@@ -381,9 +381,11 @@ describe("the step for the model", () => {
         "既存の記録先を使用",
         "セットアップ対象外",
         "AIアプリを選択",
-        "Python・本体",
+        "Python・CPersona",
       ]);
     }
+    const offered = steps(knows({ model })).map((s) => [s.label, s.sub]);
+    expect(offered[3]).toEqual(["インストール", "Python・CPersona・モデル"]);
     // Until the store is known, nothing is said either way.
     expect(modelStep(knows({ store: "asking", model })).state).toBe("asking");
     expect(modelStep(knows({ store: "failed", model })).state).toBe("offer");
