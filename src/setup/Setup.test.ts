@@ -133,7 +133,7 @@ describe("the step for the model", () => {
 
   it("says that the setup leaves it out where nothing would use it", () => {
     const html = step({ search: "words", embeds: false }, { state: "absent" });
-    expect(html).toContain("セットアップ対象外");
+    expect(html).toContain("今回は対象外");
     expect(html).toContain("キーワード検索のみ");
     expect(html).not.toMatch(/非対応|ダウンロードして次へ/);
   });
@@ -215,7 +215,7 @@ describe("the step for the store", () => {
     expect(again).toMatch(/class="opt on" data-id="new".*checked=""/);
     expect(again).toContain("~/.cpersona/memory.db");
     // It can hold memories by now.
-    expect(again).toContain("新規作成した記録先です。");
+    expect(again).toContain("以前の「新規作成」で作成された記録先です。");
     expect(html).not.toContain("空の記録先");
   });
 
@@ -240,7 +240,7 @@ describe("the step for the store", () => {
     const [, there, made] = html.split("<label");
     expect(there).not.toContain("checked");
     expect(made).toMatch(/class="opt on" data-id="new".*checked=""/);
-    expect(made).toContain("(Cursor)とは、記憶が共有されません。");
+    expect(made).toContain("Cursorは別の記録先を使用する設定になっており、");
     step()[0].props.onChange();
     expect(state.pickedStore).toBe("existing");
   });
@@ -257,7 +257,7 @@ describe("the step for the store", () => {
     const apart = existing && { ...existing, apart: ["cursor" as const] };
     const html = drawn(showing({ ...found, existing: apart }));
     const [, there, made] = html.split("<label");
-    expect(there).toContain("(Cursor)とは、記憶が共有されません。");
+    expect(there).toContain("Cursorは別の記録先を使用する設定になっており、");
     expect(made).not.toContain("引き続き");
   });
 });

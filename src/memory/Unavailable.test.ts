@@ -98,7 +98,7 @@ const LOOKS = ["services", "connections_status"];
 
 it("starts a store that is kept stopped, and reads the memories then", async () => {
   const s = await shown({ stores: [{ held: true }], apps: [{ ours: true }] });
-  expect(s.text).toContain("記録先 ~/.cpersona/memory.db のCPersona");
+  expect(s.text).toContain("記録先 ~/.cpersona/memory.db のサービス");
   expect(s.text).toContain("停止中です。");
   expect(s.text).not.toMatch(/自動で起動|一時停止/);
   expect(s.offers()).toEqual(["b-na-start"]);

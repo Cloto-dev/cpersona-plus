@@ -130,7 +130,7 @@ function Steps({ state }: { state: State }) {
 }
 
 const EMPTY = "空の記録先を新規作成します。";
-const MADE = "新規作成した記録先です。";
+const MADE = "以前の「新規作成」で作成された記録先です。";
 
 // With no store there yet the step only shows the one that is made: there is nothing to
 // choose.
@@ -146,7 +146,11 @@ export function StoreStep({ state, send }: { state: State; send: Send }) {
       {store === "failed" && (
         <p className="d w">記録先の情報を読み込めませんでした。</p>
       )}
-      {unkept && <p className="d w">記録先の選択を保存できませんでした。</p>}
+      {unkept && (
+        <p className="d w">
+          記録先の選択を保存できませんでした。もう一度選択して「次へ」を押すと再試行できます。
+        </p>
+      )}
       {known && (
         <div className="opts">
           {known.existing && choice ? (
@@ -273,7 +277,7 @@ function EmbeddingStep(props: { model: ModelStep; store: State["store"] }) {
       {model.state === "asking" && <p className="small">確認しています…</p>}
       {model.state === "later" && (
         <p className="small">
-          サイズとダウンロード元は、CPersonaの導入後に表示されます。許可するまでダウンロードは開始されません。
+          埋め込みモデルのサイズとダウンロード元は、CPersonaの導入後に表示されます。許可するまでダウンロードは開始されません。
         </p>
       )}
       {model.state === "offer" && model.said && (

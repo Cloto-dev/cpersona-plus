@@ -103,7 +103,7 @@ const NOT_PART = "対象外";
 export function noModel(store: Setup["store"]): string {
   // This CPersona can use the model, and it is this store that is set otherwise.
   if (typeof store !== "string" && store.search === "others" && store.embeds)
-    return "選択中の記録先は、別のAIアプリや動作中のサービスの設定に従って検索されます。このセットアップでは埋め込みモデルをダウンロードしません。";
+    return "選択中の記録先の検索方法は、別のAIアプリまたは動作中のサービスの設定で決まります。そのため、このセットアップでは埋め込みモデルをダウンロードしません。";
   const about =
     typeof store === "string" || store.search === "others" || !store.exists
       ? "新規の記録先"
@@ -380,8 +380,10 @@ export const storeTitle = (state: Setup) =>
 export function notShared(choice: StoreChoice, apart: AppId[]): string {
   const names = APPS.filter((a) => apart.includes(a.id));
   const list = names.map((a) => a.name).join("、");
-  return list || choice === "new"
-    ? `別の記録先を引き続き使用するAIアプリ${list && `(${list})`}とは、記憶が共有されません。`
+  if (list)
+    return `${list}は別の記録先を使用する設定になっており、設定は変更されません。引き続き別の記録先を使用するため、選択した記録先の記憶とは共有されません。`;
+  return choice === "new"
+    ? "別の記録先を使用し続けるAIアプリがある場合、選択した記録先の記憶とは共有されません。"
     : "";
 }
 
@@ -398,7 +400,7 @@ export function steps(state: Setup): { label: string; sub: string }[] {
     {
       label: "埋め込みモデル",
       sub: none
-        ? "セットアップ対象外"
+        ? "今回は対象外"
         : ((known && sizeOf(known)) ?? "bge-m3 (int8)"),
     },
     { label: "AIアプリとの接続", sub: "AIアプリを選択" },

@@ -126,8 +126,9 @@ focus again.
 
 ## When no service answers
 
-The memory screens read from CPersona's service. When none answers, they say why as far as
-the app can tell, and offer what helps:
+The memory screens read from CPersona's service: that of the store you
+[chose in the setup](#how-the-app-sets-cpersona-up) while it runs, else the one found last.
+When none answers, they say why as far as the app can tell, and offer what helps:
 
 - The store is kept stopped or is paused: a button starts its service. For one kept stopped
   while the app's CPersona is not set up or no longer starts, the setup is offered instead.

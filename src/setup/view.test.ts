@@ -66,7 +66,7 @@ const SAID = {
     "現在のCPersonaは初回セットアップで埋め込みモデルを用意できません。新規の記録先の記憶はキーワード検索のみとなります。",
   /** Where a new store would be searched by meaning. */
   elsewhere:
-    "選択中の記録先は、別のAIアプリや動作中のサービスの設定に従って検索されます。このセットアップでは埋め込みモデルをダウンロードしません。",
+    "選択中の記録先の検索方法は、別のAIアプリまたは動作中のサービスの設定で決まります。そのため、このセットアップでは埋め込みモデルをダウンロードしません。",
 };
 const knows = (more: Partial<Setup>): Setup => ({
   ...initial(null),
@@ -380,7 +380,7 @@ describe("the step for the model", () => {
       expect(modelStep(state)).toEqual({ state: "absent" });
       expect(steps(state).map((s) => s.sub)).toEqual([
         "既存の記録先を使用",
-        "セットアップ対象外",
+        "今回は対象外",
         "AIアプリを選択",
         "Python・CPersona",
       ]);
@@ -459,10 +459,10 @@ describe("the other steps", () => {
   it("name the AI apps that keep another store, where they are known", () => {
     for (const choice of ["existing", "new"] as const)
       expect(notShared(choice, ["cursor", "code"])).toBe(
-        "別の記録先を引き続き使用するAIアプリ(Claude Code、Cursor)とは、記憶が共有されません。",
+        "Claude Code、Cursorは別の記録先を使用する設定になっており、設定は変更されません。引き続き別の記録先を使用するため、選択した記録先の記憶とは共有されません。",
       );
     expect(notShared("new", [])).toBe(
-      "別の記録先を引き続き使用するAIアプリとは、記憶が共有されません。",
+      "別の記録先を使用し続けるAIアプリがある場合、選択した記録先の記憶とは共有されません。",
     );
     // With the store that is there, memories are shared unless an app is known to be apart.
     expect(notShared("existing", [])).toBe("");
