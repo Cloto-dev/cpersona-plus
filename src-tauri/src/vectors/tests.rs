@@ -5,10 +5,12 @@ use std::thread;
 use serde_json::json;
 
 use super::*;
-use crate::service::standin::{Standin, Stops};
+use crate::service::standin::{LATE, Standin, Stops};
 use crate::service::tests::{record_of, serve_once};
 
 const STORE: &str = "/a.db";
+/// How long the answer to a press is waited for here.
+const WAIT: Duration = Duration::from_secs(10);
 
 /// What a service answers, `vectors` being what it says of the embeddings.
 fn state(vectors: serde_json::Value) -> serde_json::Value {
@@ -30,6 +32,7 @@ fn counts(fill: Fill, remaining: u64) -> Said {
     Said::Counts {
         repairing: false,
         fill,
+        server_ok: true,
         done: 10,
         total: 30,
         remaining,
@@ -83,6 +86,22 @@ fn a_store_without_embeddings_is_told_from_one_that_has_them_all() {
 }
 
 #[test]
+fn a_server_that_cannot_be_used_is_told_from_one_that_is_starting() {
+    for (state_of_it, ok) in [
+        ("in_use", true),
+        ("starting", true),
+        ("failed", false),
+        ("unknown", false),
+    ] {
+        let said = read(&state(told("local", state_of_it, "paused_backend")));
+        let Said::Counts { server_ok, .. } = said else {
+            panic!("{said:?}");
+        };
+        assert_eq!(server_ok, ok, "{state_of_it}");
+    }
+}
+
+#[test]
 fn a_cpersona_that_does_not_tell_is_not_one_that_cannot_be_read() {
     assert_eq!(read(&json!({"memories": {"total": 3}})), Said::Silent);
     let mut unknown = told("http", "in_use", "asleep");
@@ -98,7 +117,7 @@ fn why_something_failed_does_not_leave_this_process() {
         serde_json::to_value(answer).unwrap(),
         json!({
             "said": {
-                "kind": "counts", "repairing": false, "fill": "idle",
+                "kind": "counts", "repairing": false, "fill": "idle", "server_ok": false,
                 "done": 10, "total": 30, "remaining": 20, "failed": 2,
             },
             "known": true,
@@ -160,7 +179,7 @@ fn a_service_that_cannot_be_read_is_told_from_one_that_does_not_run() {
 #[test]
 fn a_press_asks_for_the_two_repairs_and_no_other() {
     let (port, served) = serve_once("t", 200, r#"{"ok":true,"issues":[]}"#);
-    assert_eq!(add(&[record_of(port, "t", STORE)], STORE), Ok(()));
+    assert_eq!(add(&[record_of(port, "t", STORE)], STORE, WAIT), Ok(()));
     let request = served.join().unwrap();
     assert!(
         request.starts_with("POST /api/v1/repair HTTP/1.1"),
@@ -175,6 +194,20 @@ fn a_press_asks_for_the_two_repairs_and_no_other() {
             "continue_backfill": true,
         })
     );
+}
+
+#[test]
+fn a_repair_is_waited_for_as_long_as_it_may_take() {
+    let dir = std::env::temp_dir().join(format!("cpp-vectors-slow-{}", std::process::id()));
+    let slow = |wait| {
+        let service = Standin::new(&dir, STORE, r#"{"ok":true,"issues":[]}"#, Stops::Late);
+        add(std::slice::from_ref(&service.record), STORE, wait)
+    };
+    assert_eq!(slow(LATE * 20), Ok(()));
+    assert_eq!(slow(LATE / 10), Err(Stage::Failed));
+    std::fs::remove_dir_all(&dir).unwrap();
+    // Enough for a second a record, of which one run embeds up to 10,000.
+    assert!(REPAIR_LIMIT >= Duration::from_secs(10_000));
 }
 
 #[test]
@@ -193,10 +226,10 @@ fn what_a_press_did_not_do_is_told_from_what_it_could_not_begin() {
         (200, "", Err(Stage::Failed)),
     ] {
         let (port, _) = serve_once("t", status, says);
-        let done = add(&[record_of(port, "t", STORE)], STORE);
+        let done = add(&[record_of(port, "t", STORE)], STORE, WAIT);
         assert_eq!(done, came, "{status} {says}");
     }
-    assert_eq!(add(&[ended(STORE)], STORE), Err(Stage::Failed));
+    assert_eq!(add(&[ended(STORE)], STORE, WAIT), Err(Stage::Failed));
 }
 
 #[test]
@@ -360,17 +393,17 @@ fn live_vectors() {
     };
     assert_eq!(fill(said(&store)), (false, Fill::PausedBackend, RECORDS));
     // The fill goes on with it once the server answers, which the row says.
-    let added = add(&records, &store);
+    let added = add(&records, &store, REPAIR_LIMIT);
     println!("a press while the embedding server fails: {added:?}");
     assert_eq!(fill(said(&store)), (false, Fill::PausedBackend, RECORDS));
 
     takes.store(10, Ordering::Relaxed);
     let began = Instant::now();
     thread::scope(|scope| {
-        let first = scope.spawn(|| add(&records, &store));
+        let first = scope.spawn(|| add(&records, &store, REPAIR_LIMIT));
         thread::sleep(Duration::from_secs(5));
         assert!(fill(said(&store)).0, "the repair runs");
-        assert_eq!(add(&records, &store), Err(Stage::Busy));
+        assert_eq!(add(&records, &store, REPAIR_LIMIT), Err(Stage::Busy));
         assert_eq!(first.join().unwrap(), Ok(()));
     });
     println!("the repair took {:?}", began.elapsed());

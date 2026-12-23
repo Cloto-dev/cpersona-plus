@@ -96,8 +96,11 @@ them. A button has the missing ones made now, through the service's repair route
 service finishes that also when the app quits. The row shows only once the store's
 CPersona has told of its embeddings, which 2.7.0b1, the version the app installs now, does
 not. The question counts as use of the service, so it is asked when the store is shown,
-when its service starts or stops, when the window gets the focus and after a press, and
-repeated only while embeddings are being made or while the service is too busy to answer.
+when its service starts or stops, when the window gets the focus and after a press. It is
+repeated only while embeddings are being made or while the service is too busy to answer,
+and, while CPersona waits for an embedding server it cannot use, up to four times within
+nine minutes: after a longer outage the row can be out of date until the window gets the
+focus again.
 
 ## The embedding model
 

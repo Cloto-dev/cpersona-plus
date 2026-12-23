@@ -19,6 +19,8 @@ export type Said =
       kind: "counts";
       repairing: boolean;
       fill: "disabled" | "running" | "queued" | "paused_backend" | "idle";
+      /** Whether the embedding server is in use or starting. */
+      server_ok: boolean;
       done: number;
       total: number;
       remaining: number;
@@ -42,18 +44,50 @@ function working({ said, press }: Answer): boolean {
   return said.repairing || said.fill === "running" || said.fill === "queued";
 }
 
+/** Whether the fill stopped for the embedding server, to look again by itself after a
+ *  while. */
+function parked({ said }: Answer): boolean {
+  return (
+    said.kind === "counts" &&
+    said.fill === "paused_backend" &&
+    said.remaining > 0
+  );
+}
+
+/** Whether it does so although nothing is wrong with the server: one that was starting, or
+ *  busy with a search. The fill then only waits for its own next look. */
+function resuming({ said }: Answer): boolean {
+  return (
+    said.kind === "counts" && said.fill === "paused_backend" && said.server_ok
+  );
+}
+
 /** How long after an answer the next is asked for, while there is a reason to. */
 export const ASK_AGAIN_MS = 5000;
+/** The same while the fill waits for the embedding server: the waits CPersona has between
+ *  its own looks at that server. They begin anew when something changed; after the last
+ *  nothing is asked, as an outage can last and an idle service is to stop by itself. */
+export const PARKED_MS = [30_000, 60_000, 120_000, 300_000];
 /** How often in a row the service may put the question off before it counts as one that
  *  cannot be read. */
 export const PUT_OFF_MAX = 6;
+
+/** Whether records got their embedding, or the embedding server can be used again. */
+function changed(before: Said | undefined, now: Said): boolean {
+  return (
+    before?.kind === "counts" &&
+    now.kind === "counts" &&
+    (before.remaining !== now.remaining || before.server_ok !== now.server_ok)
+  );
+}
 
 /**
  * Keeps what is known of a store's embeddings up to date for as long as the store is
  * shown. The question is use of the store's service, which has to read every vector for it.
  * So it is asked when the store is first shown, when its service was started or stopped,
  * when `page`, the window, gets the focus and after a press; and again and again only while
- * embeddings are being made, or while the service puts it off.
+ * embeddings are being made, or while the service puts it off. While the fill waits for the
+ * embedding server it is asked a few times more, ever more rarely.
  */
 export function followVectors(
   ask: () => Promise<Answer>,
@@ -64,6 +98,8 @@ export function followVectors(
   let live = true;
   let answer: Answer | null = null;
   let putOff = 0;
+  // How often it was asked for a fill that waits, since something last changed.
+  let waits = 0;
   // Until the press has ended the app's process may not have heard of it yet.
   let adding = false;
   let service: number | null | undefined;
@@ -76,6 +112,7 @@ export function followVectors(
       (heard) => {
         if (!live) return;
         putOff = heard.said.kind === "later" ? putOff + 1 : 0;
+        if (changed(answer?.said, heard.said)) waits = 0;
         if (putOff === 0) answer = heard;
         else if (putOff >= PUT_OFF_MAX) {
           putOff = 0;
@@ -90,17 +127,21 @@ export function followVectors(
     );
   const again = () => {
     const known = now();
-    return putOff > 0 || (known && working(known)) ? ASK_AGAIN_MS : null;
+    if (putOff > 0 || (known && working(known))) return ASK_AGAIN_MS;
+    return known && parked(known) ? (PARKED_MS[waits++] ?? null) : null;
   };
-  const focused = () => looking?.now();
-  page.addEventListener("focus", focused);
+  const lookNow = () => {
+    waits = 0;
+    looking?.now();
+  };
+  page.addEventListener("focus", lookNow);
 
   return {
     /** The store's service is the one started at `started`, null while none runs. */
     service(started: number | null) {
       if (looking && started === service) return;
       service = started;
-      if (looking) looking.now();
+      if (looking) lookNow();
       else looking = looks(look, again);
     },
     /** Has the missing embeddings made. */
@@ -110,14 +151,14 @@ export function followVectors(
       tell(now());
       const over = () => {
         adding = false;
-        looking?.now();
+        lookNow();
       };
       add().then(over, over);
-      looking?.now();
+      lookNow();
     },
     end() {
       live = false;
-      page.removeEventListener("focus", focused);
+      page.removeEventListener("focus", lookNow);
       looking?.stop();
     },
   };
@@ -190,7 +231,7 @@ function state(
       word: "完了",
       description: "すべての記憶とエピソードに埋め込みがあります。",
     };
-  switch (said.fill) {
+  switch (resuming(answer) ? "queued" : said.fill) {
     case "running":
       return {
         mark: "running",
@@ -230,6 +271,6 @@ export function vectorsRow(answer: Answer | null): VectorsRow | null {
   return {
     ...row,
     problem: problem(press),
-    canAdd: missing && !working(answer),
+    canAdd: missing && !working(answer) && !resuming(answer),
   };
 }

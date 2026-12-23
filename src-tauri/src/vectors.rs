@@ -74,6 +74,9 @@ pub enum Said {
     Counts {
         repairing: bool,
         fill: Fill,
+        /// Whether the embedding server is in use or starting. The fill says that it waits
+        /// for the server also when that was only starting, until the fill looks again.
+        server_ok: bool,
         done: u64,
         total: u64,
         remaining: u64,
@@ -96,6 +99,7 @@ fn read(state: &serde_json::Value) -> Said {
         _ => Said::Counts {
             repairing: told.repair_busy,
             fill: told.backfill.state,
+            server_ok: matches!(told.state.as_str(), "in_use" | "starting"),
             done: told.backfill.done,
             total: told.backfill.total,
             remaining: told.backfill.remaining,
@@ -132,11 +136,12 @@ fn left_over(answer: &serde_json::Value) -> bool {
 
 /// Have the store's service make the embeddings that are missing, and return once it has.
 /// It goes on with that when this app ends meanwhile, and with what one run leaves over.
-fn add(records: &[Record], store: &str) -> Result<(), Stage> {
+/// `wait` is how long its answer is waited for.
+fn add(records: &[Record], store: &str, wait: Duration) -> Result<(), Stage> {
     let body = serde_json::json!({
         "checks": CHECKS, "dry_run": false, "continue_backfill": true,
     });
-    let repair = |r: &Record| service::post_within(r, "repair", &body, REPAIR_LIMIT);
+    let repair = |r: &Record| service::post_within(r, "repair", &body, wait);
     match of_store(records, store, repair) {
         Ok(answer) if left_over(&answer) => Err(Stage::Failed),
         Ok(_) => Ok(()),
@@ -218,7 +223,7 @@ pub async fn vectors(app: AppHandle, store: String) -> Result<Answer, ApiError> 
 pub async fn vectors_add(app: AppHandle, store: String) -> Result<(), ApiError> {
     with_records(app.clone(), move |_, records| {
         app.state::<Vectors>()
-            .press(&store, || add(&records, &store));
+            .press(&store, || add(&records, &store, REPAIR_LIMIT));
         Ok(())
     })
     .await

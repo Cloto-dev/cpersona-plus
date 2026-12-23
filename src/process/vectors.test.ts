@@ -3,6 +3,7 @@ import {
   type Answer,
   ASK_AGAIN_MS,
   followVectors,
+  PARKED_MS,
   PUT_OFF_MAX,
   type Said,
   vectorsRow,
@@ -14,6 +15,7 @@ const counts = (more: Partial<Counts> = {}): Counts => ({
   kind: "counts",
   repairing: false,
   fill: "idle",
+  server_ok: false,
   done: 0,
   total: 1234,
   remaining: 1234,
@@ -75,6 +77,16 @@ describe("the row of the embeddings", () => {
       "埋め込みサーバーを使用できないため、追加が中断されています。残り1,234件で、使用可能になると自動で再開されます。",
       true,
     ]);
+  });
+
+  it("does not say that a server which is starting cannot be used", () => {
+    expect(read(counts({ fill: "paused_backend", server_ok: true }))).toEqual([
+      "待機中",
+      "埋め込みの追加を待機しています。残り1,234件です。",
+      false,
+    ]);
+    // Where no fill waits for it, nothing else makes them.
+    expect(read(counts({ server_ok: true }))?.[2]).toBe(true);
   });
 
   it("says that a repair runs, whatever the fill does", () => {
@@ -207,7 +219,8 @@ describe("followVectors", () => {
     for (const said of [
       counts(),
       counts({ remaining: 0 }),
-      counts({ fill: "paused_backend" }),
+      // A repair made the last ones while the fill waited.
+      counts({ fill: "paused_backend", remaining: 0 }),
       { kind: "off" },
       { kind: "silent" },
       { kind: "stopped" },
@@ -243,6 +256,75 @@ describe("followVectors", () => {
       expect(f.word()).toBe("完了");
       f.end();
     }
+  });
+
+  it("follows a fill that waited for the embedding server to its end", async () => {
+    const f = follow();
+    f.service(100);
+    await f.say(counts({ fill: "paused_backend" }));
+    expect(f.word()).toBe("中断中");
+    await vi.advanceTimersByTimeAsync(PARKED_MS[0] - 1);
+    expect(f.asks(), "no sooner than the fill looks").toBe(1);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(f.asks()).toBe(2);
+    await f.say(counts({ fill: "running", done: 1000, remaining: 234 }));
+    expect(f.word()).toBe("追加中");
+    await vi.advanceTimersByTimeAsync(ASK_AGAIN_MS);
+    await f.say(counts({ remaining: 0 }));
+    expect(f.word()).toBe("完了");
+  });
+
+  it("asks ever more rarely during an outage, and then no more", async () => {
+    const f = follow();
+    const out = counts({ fill: "paused_backend" });
+    const outage = async () => {
+      for (const wait of PARKED_MS) {
+        const asks = f.asks();
+        await f.say(out);
+        await vi.advanceTimersByTimeAsync(wait - 1);
+        expect(f.asks()).toBe(asks);
+        await vi.advanceTimersByTimeAsync(1);
+        expect(f.asks()).toBe(asks + 1);
+      }
+      const asks = f.asks();
+      // Seen as it looks at the server, which is no sign that it can be used.
+      await f.say({ ...out, fill: "running" });
+      await vi.advanceTimersByTimeAsync(ASK_AGAIN_MS);
+      await f.say(out);
+      await vi.advanceTimersByTimeAsync(PARKED_MS[3] * 10);
+      expect(f.asks()).toBe(asks + 1);
+    };
+    f.service(100);
+    await outage();
+    // Each of these is a reason to begin anew.
+    f.focus();
+    await outage();
+    f.service(200);
+    await outage();
+    f.press();
+    await f.say(out);
+    f.pressed[0].end();
+    await f.settled();
+    await outage();
+  });
+
+  it("begins anew once the fill got on or the server is back", async () => {
+    const f = follow();
+    const out = counts({ fill: "paused_backend" });
+    f.service(100);
+    for (const said of [
+      out,
+      { ...out, remaining: 900 },
+      { ...out, remaining: 800 },
+      // The fill looks at the server again up to five minutes after it is back.
+      { ...out, remaining: 800, server_ok: true },
+    ]) {
+      await f.say(said);
+      await vi.advanceTimersByTimeAsync(PARKED_MS[0]);
+      await f.say(said);
+      await vi.advanceTimersByTimeAsync(PARKED_MS[1]);
+    }
+    expect(f.asks()).toBe(1 + 2 * 4);
   });
 
   it("asks when the service was started or stopped, and not at each look at it", async () => {
@@ -337,6 +419,21 @@ describe("followVectors", () => {
     await f.say(counts());
     f.press();
     expect(f.adds()).toBe(3);
+  });
+
+  it("says that a press is over while the service puts the question off", async () => {
+    const f = follow();
+    f.service(100);
+    await f.say(counts());
+    f.press();
+    await f.say(counts({ repairing: true }), { press: "doing" });
+    f.pressed[0].end();
+    await f.settled();
+    await f.say({ kind: "later" }, { press: "failed" });
+    expect(f.tell.mock.lastCall?.[0]).toMatchObject({
+      said: { kind: "counts" },
+      press: "failed",
+    });
   });
 
   it("follows a press that was made before the store was shown again", async () => {
