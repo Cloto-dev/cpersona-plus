@@ -282,6 +282,27 @@ fn a_switch_is_not_undone_while_the_plugin_that_goes_with_it_is_there() {
 }
 
 #[test]
+fn a_switch_is_not_undone_while_the_plugin_settings_cannot_be_read() {
+    let d = with_uvx(Desk::with_package("switch-plugin-unreadable"));
+    let before = d.written("code");
+    d.switch("code").unwrap();
+    d.with(|c| c.connect("code", Some(Plugin::Absent))).unwrap();
+    let plugins = d.places.home.join(".claude/settings.json");
+    let readable = fs::read_to_string(&plugins).unwrap();
+    let switched = d.now("code");
+    fs::write(&plugins, format!("// mine\n{readable}")).unwrap();
+    let row = d.row("code");
+    assert_eq!((row.plugin, row.undo), (None, Some(Undo::Changed)));
+    assert_eq!(d.undo("code"), Err(Reason::Changed));
+    assert_eq!(d.now("code"), switched, "nothing is written");
+    // A file that is not there holds no plugin.
+    fs::remove_file(&plugins).unwrap();
+    assert_eq!(d.row("code").undo, Some(Undo::Ready));
+    assert!(d.undo("code").is_ok());
+    assert_eq!(d.now("code"), before);
+}
+
+#[test]
 fn a_switch_is_undone_only_where_the_places_were_confirmed() {
     let mut d = desk("undo-unconfirmed");
     d.written("cursor");

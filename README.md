@@ -254,8 +254,9 @@ the file has changed since. Claude Code keeps more than settings in its file and
 often, so there the switch can usually not be undone this way; the copy stays for you to look
 into. **Undoing brings back the CPersona you had, and an older one may misread a store that a
 newer one has used.** It is not offered either once the app's plugin was added to that AI
-app, whose hooks would stay behind. Disconnecting removes a switched entry like one the app added, with its
-settings.
+app, whose hooks would stay behind, nor while Claude Code's settings of its plugins cannot be
+read, as they may hold it. Disconnecting removes a switched entry like one the app added,
+with its settings.
 
 ## The `cpersona` command in a terminal
 

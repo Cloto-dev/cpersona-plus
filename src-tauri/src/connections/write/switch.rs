@@ -116,7 +116,8 @@ pub struct Plan {
 pub enum Undo {
     Ready,
     /// The settings file was changed after the switch. The copy is of the whole file, so
-    /// putting it back would undo that change too.
+    /// putting it back would undo that change too. Or CPersona+'s plugin was added since, or
+    /// the settings that would tell cannot be read.
     Changed,
 }
 
@@ -705,11 +706,11 @@ impl Connector<'_> {
     }
 
     /// Whether an entry of ours was switched, and can be put back. It cannot once our plugin
-    /// is there: its hooks would go on without the entry they belong to.
+    /// is there, or may be: its hooks would go on without the entry they belong to.
     pub(super) fn undoable(&self, app: &App) -> Option<Undo> {
         let (_, after) = self.switched_from(app)?;
         match fs::read_to_string(&app.file) {
-            Ok(now) if now == after && !self.has_our_plugin(app) => Some(Undo::Ready),
+            Ok(now) if now == after && !self.may_have_our_plugin(app) => Some(Undo::Ready),
             _ => Some(Undo::Changed),
         }
     }
@@ -723,7 +724,7 @@ impl Connector<'_> {
             return Err(Reason::Unsupported.into());
         }
         app.own_entries().ok_or(Reason::Unreadable)?;
-        if self.has_our_plugin(app) {
+        if self.may_have_our_plugin(app) {
             return Err(Reason::Changed.into());
         }
         let (before, after) = self.switched_from(app).ok_or(Reason::Changed)?;
