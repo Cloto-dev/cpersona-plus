@@ -14,9 +14,12 @@ import "./settings.css";
 export function Settings({
   section,
   shown,
+  unset,
 }: {
   section: SettingsSection;
   shown: boolean;
+  /** The first setup is not done. */
+  unset: boolean;
 }) {
   const title = SETTINGS_SECTIONS.find(([id]) => id === section)?.[1] ?? "";
   return (
@@ -26,7 +29,8 @@ export function Settings({
         <>
           <General />
           <ToolList />
-          <CommandLine />
+          {/* Asked anew once the setup, which can go on behind it, is done. */}
+          <CommandLine key={unset ? "unset" : "set"} />
         </>
       )}
       {shown && section === "model" && <EmbeddingModel />}

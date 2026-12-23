@@ -279,6 +279,50 @@ describe("the heading of the step that runs", () => {
     const later = play(at("service"), { type: "absent", job: "service" });
     expect(runHead(later).lead).toContain("再起動すると");
   });
+
+  it("does not speak of a connected app where there is none", () => {
+    // Another install's app has the service running, or will start it.
+    const nobody = { ...at("service"), connected: [] };
+    const app = (ours: boolean) => [{ ours }] as Setup["apps"];
+    for (const run of [
+      play(nobody, { type: "done", job: "service" }),
+      play(nobody, {
+        type: "absent",
+        job: "service",
+        why: "starts_on_use",
+      }),
+    ]) {
+      expect(runHead(run, app(false)).lead).toContain("「接続」画面");
+      // One that was connected before the run is there.
+      expect(runHead(run, app(true)).lead).toContain("再起動すると");
+      const connected: Run = { ...run, connected: ["code"] };
+      expect(runHead(connected, app(false)).lead).toContain("再起動すると");
+    }
+  });
+
+  it("leaves a service that the user keeps stopped as it is, and says so", () => {
+    const run = play(at("service"), {
+      type: "absent",
+      job: "service",
+      why: "held",
+    });
+    expect(rowView("service", run, knew)).toMatchObject({
+      status: "停止中",
+      ok: false,
+      note: { text: expect.stringContaining("「プロセス」画面で起動") },
+    });
+  });
+
+  it("shows what was left to do after a restart, with no app left to connect", () => {
+    const run: Run = {
+      ...at("service"),
+      plan: { apps: [], agreed: false },
+      connected: ["code"],
+      still: [{ app: "code", left: "plugin" }],
+    };
+    expect(rowsOf(run)).toContain("apps");
+    expect(rowView("apps", run, knew).note?.text).toContain("Claude Code");
+  });
 });
 
 describe("the step for the model", () => {

@@ -33,6 +33,7 @@ const app = (id: AppStatus["id"], more: Partial<AppStatus> = {}) => ({
   undo: null,
   plugin: null,
   through: null,
+  new_store: false,
   ...more,
 });
 const FACTS: Facts = {

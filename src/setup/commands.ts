@@ -76,7 +76,7 @@ export interface StoreInUse {
 
 /** How the store's service stands after the setup asked for it: it runs, it starts when
  *  an AI app next uses memory, or no AI app is connected that would start it. */
-export type ServiceStart = "running" | "starts_on_use" | "no_app";
+export type ServiceStart = "running" | "starts_on_use" | "no_app" | "held";
 
 export interface Commands {
   runtimeState(): Promise<RuntimeAnswer>;

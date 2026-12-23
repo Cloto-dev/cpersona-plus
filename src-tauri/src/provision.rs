@@ -761,7 +761,8 @@ fn launcher_check(launcher: &Path, inherited: &Env, home: &Path) -> Call {
     }
 }
 
-/// The two folder settings the app itself follows to find the services and the stores.
+/// The two folder settings the app itself follows to find the services and the stores, so
+/// that CPersona looks in the same place when the environment moves them.
 const FOLDER_SETTINGS: [&str; 2] = ["CPERSONA_SERVICE_DIR", "CPERSONA_DASHBOARD_STORES_PATH"];
 
 /// `launcher` with `words`, for a command that acts on the user's services. A service it

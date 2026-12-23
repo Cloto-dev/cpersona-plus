@@ -15,6 +15,7 @@ use serde::Serialize;
 use serde_json::Value as Json;
 
 use crate::processes::same_file;
+use crate::provision::terminal::leads_to_launcher;
 use crate::service::Settings;
 
 /// One AI app, as the connections screen needs to know it.
@@ -328,7 +329,7 @@ enum Kind {
 /// way, or something else.
 fn classify(e: &Entry, launcher: Option<&Path>) -> Option<Kind> {
     if let (Some(command), Some(launcher)) = (&e.command, launcher)
-        && Path::new(command) == launcher
+        && starts_launcher(command, launcher)
     {
         return Some(Kind::Ours);
     }
@@ -336,6 +337,16 @@ fn classify(e: &Entry, launcher: Option<&Path>) -> Option<Kind> {
         return Some(Kind::Other);
     }
     None
+}
+
+/// Whether a command is CPersona+'s launcher, by its own path or by that of a link to it,
+/// as the one the app makes for a terminal is. Links are followed only for a command that
+/// can be such a one, as every server of every AI app is asked about. A name without a path
+/// is none: which program it starts is for the AI app's own `PATH` to tell.
+fn starts_launcher(command: &str, launcher: &Path) -> bool {
+    let path = Path::new(command);
+    path == launcher
+        || path.is_absolute() && is_cpersona_command(command) && leads_to_launcher(path, launcher)
 }
 
 /// The forms CPersona's own instructions register it with: the name cpersona,
@@ -915,6 +926,46 @@ mod tests {
         assert_eq!(h.status(&places, "codex"), is("codex", true, false, true));
         places.launcher = Some(launcher);
         assert_eq!(h.status(&places, "codex"), is("codex", true, true, false));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_command_that_is_a_link_to_the_launcher_is_ours_by_its_whole_path_alone() {
+        use std::os::unix::fs::symlink;
+        let h = Home::new("ours-by-link");
+        let launcher = h.write("home/app/bin/cpersona", "");
+        let theirs = h.write("home/venv/bin/cpersona", "");
+        for (link, to) in [
+            ("home/.local/bin", &launcher),
+            ("home/bin", &h.root.join("home/.local/bin/cpersona")),
+            ("bin", &theirs),
+            ("nowhere", &h.root.join("gone")),
+        ] {
+            fs::create_dir_all(h.root.join(link)).unwrap();
+            symlink(to, h.root.join(link).join("cpersona")).unwrap();
+        }
+        let places = Places {
+            launcher: Some(launcher),
+            ..h.places()
+        };
+        let at = |rel: &str| h.root.join(rel).to_str().unwrap().to_owned();
+        for (command, ours) in [
+            (at("home/.local/bin/cpersona"), true),
+            // Through another link, and with a folder spelled another way.
+            (at("home/bin/cpersona"), true),
+            (at("home/bin/../bin/cpersona"), true),
+            (at("bin/cpersona"), false),
+            (at("nowhere/cpersona"), false),
+            // Which one it starts is not told here.
+            ("cpersona".into(), false),
+        ] {
+            h.write(
+                "home/.cursor/mcp.json",
+                &mcp(serde_json::json!({ "memory": {"command": command} })),
+            );
+            let wanted = is("cursor", true, ours, !ours);
+            assert_eq!(h.status(&places, "cursor"), wanted, "{command}");
+        }
     }
 
     #[test]

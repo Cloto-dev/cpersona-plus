@@ -3,7 +3,7 @@
 
 use std::collections::BTreeMap;
 
-use super::super::plugin::Plugin;
+use super::super::plugin::{Plugin, marketplace_turn};
 use super::*;
 
 const WITH_PLUGIN: [&str; 2] = ["code", "codex"];
@@ -928,6 +928,34 @@ fn disconnecting_goes_on_without_the_plugin_settings_only_where_no_plugin_can_be
     d.connect_all("codex").unwrap();
     d.write("home/.codex/config.toml", "[");
     assert_eq!(d.disconnect_all("codex"), Err(Reason::Unreadable));
+}
+
+/// A command about the plugin that hangs holds the marketplace until it is stopped.
+#[test]
+fn only_an_app_that_takes_a_plugin_waits_for_the_marketplace_to_be_disconnected() {
+    let turn = marketplace_turn();
+    let disconnected = |id: &'static str| {
+        let (tell, told) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let d = Desk::with_package(&format!("plugin-turn-{id}"));
+            d.connect(id).unwrap();
+            let _ = tell.send(d.disconnect_all(id).map(|row| row.app.ours));
+        });
+        told
+    };
+    for id in ALL.into_iter().filter(|id| !WITH_PLUGIN.contains(id)) {
+        let done = disconnected(id).recv_timeout(Duration::from_secs(10));
+        assert_eq!(done, Ok(Ok(false)), "{id}");
+    }
+    let waits = WITH_PLUGIN.map(disconnected);
+    std::thread::sleep(Duration::from_millis(500));
+    for told in &waits {
+        assert!(told.try_recv().is_err());
+    }
+    drop(turn);
+    for told in waits {
+        assert_eq!(told.recv_timeout(Duration::from_secs(60)), Ok(Ok(false)));
+    }
 }
 
 #[test]

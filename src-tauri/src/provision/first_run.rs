@@ -8,12 +8,14 @@
 //! CPersona refuses the clients of a store whose settings differ. The AI apps the setup
 //! connects give a store [`settings`] and nothing else, and two rules follow from that:
 //!
-//! - What the setup says of a store is read from [`settings`], unless another install, or
-//!   the service that runs for it, already gives it more.
+//! - What the setup says of a store is read from [`settings`], unless an entry the app did
+//!   not add, or the service that runs for it, already gives it more. Such an entry is
+//!   another install's, or one that was switched from it and kept its settings.
 //! - A service is started here only when it is sure to run with [`settings`]. CPersona's
 //!   own `service start` prefers the settings the store's last service ran with, so it is
 //!   not used for a store that ran with more either. The start is then left to the first
-//!   AI app that uses the store, as it is with a CPersona that has no such command.
+//!   AI app that uses the store, as it is with a CPersona that has no such command. For a
+//!   store the user keeps stopped it is left to them, as that command would lift the hold.
 
 use std::path::{Path, PathBuf};
 use std::time::Duration;
@@ -22,10 +24,10 @@ use serde::Serialize;
 use tauri::Manager;
 
 use super::runner::System;
-use super::{Call, Env, Host, dropped, redacted, this_app, with};
+use super::{Call, Env, Host, cpersona_call, redacted, this_app, with};
 use crate::connections::{self, Places};
 use crate::processes::{self, Noted, same_file};
-use crate::service::{Record, Settings};
+use crate::service::{self, Record};
 
 /// How a store's records are found, as far as the setup decides it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
@@ -53,8 +55,9 @@ pub struct StoreInUse {
     pub search: Search,
 }
 
-/// The settings the app gives `store`: its path, and CPersona's defaults for the rest.
-fn settings(store: &str) -> Vec<(&'static str, String)> {
+/// The settings the app gives `store`: its path, and CPersona's defaults for the rest. An
+/// AI app's entry carries these, and a service the setup starts is given them.
+pub fn settings(store: &str) -> Vec<(&'static str, String)> {
     vec![("CPERSONA_DB_PATH", store.to_owned())]
 }
 
@@ -77,6 +80,8 @@ pub enum Service {
     StartsOnUse,
     /// It was not started, and no AI app uses the store: one has to be connected first.
     NoApp,
+    /// It was not started, as the user keeps the store stopped until they start it.
+    Held,
 }
 
 /// What is on this computer that tells the store and what may start its service.
@@ -86,10 +91,12 @@ struct Here {
     last_used: Option<String>,
     /// The store's service runs.
     runs: bool,
+    /// The user keeps the store stopped.
+    held: bool,
     /// An AI app's settings name the store.
     used: bool,
     /// Neither an AI app's settings nor the service that runs give the store other settings
-    /// than the app does.
+    /// than the app does, or may.
     ours: bool,
     /// The store's last service ran with more settings than the app gives.
     ran_with_more: bool,
@@ -97,20 +104,20 @@ struct Here {
 
 impl Here {
     /// `places` has the app's launcher: without it the app's own entries read as another
-    /// install's. `running` has the service the memory screens read from first.
-    fn of(places: &Places, running: &[Record], noted: &[Noted]) -> Here {
+    /// install's. `running` has the service the memory screens read from first, and `held`
+    /// the stores kept stopped.
+    fn of(places: &Places, running: &[Record], noted: &[Noted], held: &[String]) -> Here {
         let configured = connections::configured_stores(places);
         let store = connections::write::store_in_use(places, running, noted);
         let is_it = |path: &str| same_file(path, &store);
-        let mut services = running.iter().filter(|r| r.store().is_some_and(is_it));
         let mut notes = noted.iter().filter(|n| is_it(&n.path));
         Here {
             home: places.home.clone(),
             last_used: notes.clone().next().and_then(|n| n.last_used.clone()),
-            runs: services.clone().next().is_some(),
+            runs: running.iter().filter_map(Record::store).any(is_it),
+            held: held.iter().any(|h| is_it(h)),
             used: configured.iter().any(|c| is_it(c)),
-            ours: !connections::others_open(places, &store)
-                && !services.any(|r| r.differs(&Settings::default())),
+            ours: connections::write::opened_with_its_path_alone(places, running, &store),
             // As CPersona looks: the first of the store's notes that has settings.
             ran_with_more: notes
                 .find_map(|n| n.settings.as_ref())
@@ -126,7 +133,8 @@ impl Here {
         let noted = processes::noted(&processes::stores_path(&home));
         let mut places = Places::of_this_computer(home);
         places.launcher = Some(launcher.clone());
-        let here = Here::of(&places, &crate::running_services(app), &noted);
+        let held = processes::held(&service::service_dir(&places.home));
+        let here = Here::of(&places, &crate::running_services(app), &noted, &held);
         Ok((here, launcher))
     }
 
@@ -147,10 +155,12 @@ impl Here {
     }
 
     /// Has the store's service running with `launcher`'s CPersona, unless that has to be
-    /// left to the first AI app that uses it.
+    /// left to the user, who keeps it stopped, or to the first AI app that uses it.
     fn start(&self, sys: &dyn System, launcher: &Path, env: &Env) -> Result<Service, String> {
         let with_the_apps_settings = self.ours && !self.ran_with_more;
-        if self.runs
+        if self.held && !self.runs {
+            Ok(Service::Held)
+        } else if self.runs
             || (with_the_apps_settings && start(sys, &start_call(launcher, env, &self.store))?)
         {
             Ok(Service::Running)
@@ -176,27 +186,15 @@ pub async fn setup_store(app: tauri::AppHandle) -> Result<StoreInUse, String> {
 /// hangs.
 const START_LIMIT: Duration = Duration::from_secs(15 * 60);
 
-/// Where CPersona keeps what this app reads too, so both look in the same place when the
-/// environment moves them.
-const SHARED: [&str; 2] = ["CPERSONA_SERVICE_DIR", "CPERSONA_DASHBOARD_STORES_PATH"];
-
 /// Starts `store`'s service with the settings the app gives it, which CPersona takes from
 /// the environment, as it takes a client's, when it noted none for the store.
 fn start_call(launcher: &Path, inherited: &Env, store: &str) -> Call {
-    let mut env: Vec<_> = inherited
-        .iter()
-        .filter(|(n, _)| !dropped(n) || SHARED.iter().any(|shared| n == shared))
-        .cloned()
-        .collect();
+    let words = ["service", "start", store];
+    let mut call = cpersona_call(launcher, inherited, &words, START_LIMIT);
     for (name, value) in settings(store) {
-        env = with(env, &[(name, value.as_ref())]);
+        call.env = with(call.env, &[(name, value.as_ref())]);
     }
-    Call {
-        program: launcher.to_path_buf(),
-        args: ["service", "start", store].map(Into::into).to_vec(),
-        env,
-        limit: Some(START_LIMIT),
-    }
+    call
 }
 
 /// Runs `call`; whether the service runs now. A CPersona without the command answers with
@@ -220,7 +218,7 @@ fn start(sys: &dyn System, call: &Call) -> Result<bool, String> {
 }
 
 /// Has the service of the store the app uses running, unless that has to be left to the
-/// first AI app that uses it.
+/// user or to the first AI app that uses it.
 #[tauri::command]
 pub async fn setup_service(app: tauri::AppHandle) -> Result<Service, String> {
     tauri::async_runtime::spawn_blocking(move || {
@@ -272,13 +270,24 @@ mod tests {
 
         /// Writes Cursor's settings, with an entry for `store` that starts `command`.
         fn entry(&self, command: &str, store: &str) {
+            self.entry_with(command, store, serde_json::json!({}));
+        }
+
+        /// As [`Home::entry`], for an entry that gives these environment variables too.
+        fn entry_with(&self, command: &str, store: &str, mut env: serde_json::Value) {
+            env[DB_PATH] = store.into();
             let entry = serde_json::json!({"mcpServers": {"cpersona": {
-                "command": command, "args": ["cpersona"], "env": {DB_PATH: store},
+                "command": command, "args": ["cpersona"], "env": env,
             }}});
             std::fs::write(self.0.join(".cursor/mcp.json"), entry.to_string()).unwrap();
         }
 
         fn here(&self, running: &[Record], noted: &[Noted]) -> Here {
+            self.here_holding(running, noted, &[])
+        }
+
+        /// As [`Home::here`], where the user keeps the stores `held` stopped.
+        fn here_holding(&self, running: &[Record], noted: &[Noted], held: &[String]) -> Here {
             let places = Places {
                 home: self.0.clone(),
                 app_dirs: Vec::new(),
@@ -287,7 +296,7 @@ mod tests {
                 launcher: Some(LAUNCHER.into()),
                 protected: Vec::new(),
             };
-            Here::of(&places, running, noted)
+            Here::of(&places, running, noted, held)
         }
     }
 
@@ -436,6 +445,43 @@ mod tests {
     }
 
     #[test]
+    fn an_entry_that_was_switched_gives_the_store_the_settings_it_kept() {
+        let home = Home::new("switched");
+        let store = home.store("s.db");
+        let mode = serde_json::json!({"EMBEDDING_MODE": "http"});
+        home.entry_with(LAUNCHER, &store, mode);
+        // Its service never ran, or ran before the setting was given.
+        for noted in [vec![], vec![noted(&store, Some(false))]] {
+            let here = home.here(&[], &noted);
+            assert_eq!(here.in_use().search, Search::Others);
+            assert_eq!(started(&here), (Service::StartsOnUse, None));
+        }
+        // What describes the connection alone is no setting of the store.
+        let surface = serde_json::json!({"CPERSONA_TOOL_SURFACE": "full"});
+        home.entry_with(LAUNCHER, &store, surface);
+        let here = home.here(&[], &[]);
+        assert_eq!(here.in_use().search, Search::Words);
+        assert_eq!(started(&here), with_ours(&store));
+    }
+
+    #[test]
+    fn settings_that_cannot_be_read_or_do_not_tell_their_store_may_give_it_others() {
+        let home = Home::new("may");
+        let store = home.store("s.db");
+        home.entry(LAUNCHER, &store);
+        std::fs::create_dir_all(home.0.join(".codex")).unwrap();
+        for (codex, ours) in [
+            ("[mcp_servers.notes]\ncommand = \"npx\"\n", true),
+            ("[mcp_servers.cpersona\n", false),
+            ("[mcp_servers.cpersona]\ncommand = \"uvx\"\n", false),
+        ] {
+            std::fs::write(home.0.join(".codex/config.toml"), codex).unwrap();
+            let here = home.here(&[], &[]);
+            assert_eq!((here.store.as_str(), here.ours), (&*store, ours), "{codex}");
+        }
+    }
+
+    #[test]
     fn another_installs_settings_for_another_store_do_not_keep_this_one_from_starting() {
         let home = Home::new("elsewhere");
         let (mine, theirs) = (home.store("mine.db"), home.path("theirs.db"));
@@ -458,6 +504,30 @@ mod tests {
             let here = home.here(&[service(&home.path("r.db"), settings)], &[]);
             assert_eq!(started(&here), (Service::Running, None));
         }
+    }
+
+    #[test]
+    fn a_store_the_user_keeps_stopped_is_not_started() {
+        let home = Home::new("held");
+        let (store, other) = (home.store("s.db"), home.store("t.db"));
+        let held = [store.clone()];
+        // Whether an AI app names the store, or only its last use tells of it.
+        for used in [false, true] {
+            if used {
+                home.entry(LAUNCHER, &store);
+            }
+            let noted = [noted(&store, Some(false))];
+            let here = home.here_holding(&[], &noted, &held);
+            assert_eq!(here.store, store);
+            assert_eq!(started(&here), (Service::Held, None), "{used}");
+            // Another store's hold is not this one's.
+            let here = home.here_holding(&[], &noted, std::slice::from_ref(&other));
+            assert_eq!(started(&here), with_ours(&store), "{used}");
+        }
+        // One that runs all the same, started by an AI app that does not know the hold.
+        let here = home.here_holding(&[service(&store, &[DB_PATH])], &[], &held);
+        assert_eq!(started(&here), (Service::Running, None));
+        assert_eq!(serde_json::to_value(Service::Held).unwrap(), "held");
     }
 
     #[test]

@@ -263,6 +263,72 @@ fn only_an_entry_that_was_switched_is_said_to_have_been() {
 }
 
 #[test]
+fn a_row_says_that_connecting_leaves_a_store_with_other_settings_for_a_new_one() {
+    for id in ALL {
+        let mut d = desk(&format!("new-store-{id}"));
+        d.store = d.write("theirs.db", "").to_str().unwrap().into();
+        let theirs = d.theirs(serde_json::json!({"EMBEDDING_MODE": "http"}));
+        d.settings(id, serde_json::json!({NAME: theirs}));
+        d.noted = vec![note(&d.store, Some(true))];
+        assert!(!d.row(id).new_store, "{id}: it is blocked");
+        assert!(!d.switch(id).unwrap().new_store, "{id}: it is connected");
+        d.disconnect(id).unwrap();
+        // Its service has stopped and no app names it any more.
+        d.store = d.store_to_name();
+        let row = d.row(id);
+        assert!(row.blocked.is_none() && row.new_store, "{id}: {row:?}");
+
+        // The new one is there already, or was given to the app.
+        let new = d.store.clone();
+        fs::create_dir_all(Path::new(&new).parent().unwrap()).unwrap();
+        fs::write(&new, "").unwrap();
+        assert!(!d.row(id).new_store, "{id}");
+        fs::remove_file(&new).unwrap();
+        assert!(!d.connect(id).unwrap().new_store, "{id}");
+        d.disconnect(id).unwrap();
+        // The one with other settings is gone too, or none is noted with any.
+        let noted = std::mem::take(&mut d.noted);
+        for (path, configured) in [
+            ("/gone.db", Some(true)),
+            (&*noted[0].path, Some(false)),
+            (&*noted[0].path, None),
+        ] {
+            d.noted = vec![note(path, configured)];
+            assert!(!d.row(id).new_store, "{id}: {path} {configured:?}");
+        }
+        d.noted = noted;
+        assert!(d.row(id).new_store, "{id}");
+    }
+    // Someone who never used CPersona.
+    let d = Desk::new("new-store-first");
+    for id in ALL {
+        let row = d.row(id);
+        assert!(row.blocked.is_none() && !row.new_store, "{id}");
+    }
+}
+
+#[test]
+fn an_entry_added_after_the_settings_file_was_deleted_was_not_switched() {
+    for id in ALL {
+        let d = desk(&format!("undo-anew-{id}"));
+        let theirs = d.theirs(serde_json::json!({"EMBEDDING_API_KEY": KEY}));
+        d.settings(id, serde_json::json!({NAME: theirs}));
+        d.switch(id).unwrap();
+        // Another server that was added since leaves the entry a switched one.
+        d.settings(id, serde_json::json!({"more": {"command": "npx"}}));
+        assert_eq!(d.row(id).undo, Some(Undo::Changed), "{id}");
+
+        fs::remove_file(d.file(id)).unwrap();
+        let row = d.connect(id).unwrap();
+        assert!(row.app.ours, "{id}");
+        // The copy of the switch is still there, of an entry of the same name.
+        assert!(!d.kept().is_empty(), "{id}");
+        assert_eq!(row.undo, None, "{id}");
+        assert_eq!(d.undo(id), Err(Reason::Changed), "{id}");
+    }
+}
+
+#[test]
 fn a_switch_is_not_undone_while_the_plugin_that_goes_with_it_is_there() {
     for id in ["code", "codex"] {
         let d = with_uvx(Desk::with_package(&format!("switch-plugin-{id}")));
@@ -279,6 +345,27 @@ fn a_switch_is_not_undone_while_the_plugin_that_goes_with_it_is_there() {
         assert_eq!(d.undo(id), Err(Reason::Changed), "{id}");
         assert_eq!(d.now(id), now, "{id}: nothing is written");
     }
+}
+
+#[test]
+fn a_switch_is_not_undone_while_the_plugin_settings_cannot_be_read() {
+    let d = with_uvx(Desk::with_package("switch-plugin-unreadable"));
+    let before = d.written("code");
+    d.switch("code").unwrap();
+    d.with(|c| c.connect("code", Some(Plugin::Absent))).unwrap();
+    let plugins = d.places.home.join(".claude/settings.json");
+    let readable = fs::read_to_string(&plugins).unwrap();
+    let switched = d.now("code");
+    fs::write(&plugins, format!("// mine\n{readable}")).unwrap();
+    let row = d.row("code");
+    assert_eq!((row.plugin, row.undo), (None, Some(Undo::Changed)));
+    assert_eq!(d.undo("code"), Err(Reason::Changed));
+    assert_eq!(d.now("code"), switched, "nothing is written");
+    // A file that is not there holds no plugin.
+    fs::remove_file(&plugins).unwrap();
+    assert_eq!(d.row("code").undo, Some(Undo::Ready));
+    assert!(d.undo("code").is_ok());
+    assert_eq!(d.now("code"), before);
 }
 
 #[test]
@@ -640,7 +727,7 @@ fn a_client_that_does_not_tell_all_keeps_the_others_of_its_store_from_a_switch()
 
 /// The record of a service of the store: its version, and settings as CPersona 2.7.0b1's
 /// own `settings_digest` hashes them.
-fn serving(d: &Desk, version: &str, settings: &[(&str, &str)]) -> Record {
+pub fn serving(d: &Desk, version: &str, settings: &[(&str, &str)]) -> Record {
     let settings: serde_json::Map<_, _> = settings
         .iter()
         .map(|(name, hash)| (name.to_string(), (*hash).into()))
@@ -994,6 +1081,38 @@ fn the_install_is_asked_as_the_ai_app_starts_it() {
     d.fake.calls.borrow_mut().clear();
     d.plan("cursor").unwrap();
     assert_eq!(d.fake.calls.borrow()[0].program, d.root.join("theirs/uvx"));
+}
+
+#[cfg(unix)]
+#[test]
+fn a_command_that_leads_to_the_launcher_is_switched_as_the_version_the_launcher_starts() {
+    for id in ALL {
+        let d = desk(&format!("leads-{id}"));
+        let link = d.link_to_launcher("bin");
+        let mut entry = d.theirs(serde_json::json!({}));
+        entry["command"] = "cpersona".into();
+        entry["args"] = Json::Array(Vec::new());
+        d.settings(id, serde_json::json!({"memory": entry}));
+        // Which `cpersona` the AI app finds depends on its own PATH.
+        let row = d.row(id);
+        assert!(row.app.other && !row.app.ours, "{id}: {row:?}");
+        let before = d.now(id);
+        let plan = d.plan(id).unwrap();
+        assert_eq!((plan.starts, &*plan.from), (Start::Command, OURS), "{id}");
+        assert!(d.commands().is_empty(), "{id}: nothing is asked");
+        let row = d.agree(id, &plan).unwrap();
+        assert!(row.app.ours && !row.app.other, "{id}: {row:?}");
+        assert_eq!(d.servers(id)["memory"]["command"], d.launcher(), "{id}");
+        assert_eq!(d.undo(id).unwrap().undo, None, "{id}");
+        assert_eq!(d.now(id), before, "{id}");
+
+        // One that names the link itself is CPersona+'s, and stays on no other install.
+        let mut ours = d.theirs(serde_json::json!({}));
+        ours["command"] = link.to_str().unwrap().into();
+        ours["args"] = Json::Array(Vec::new());
+        d.settings(beside(id), serde_json::json!({"memory": ours}));
+        assert!(d.plan(id).unwrap().others.is_empty(), "{id}");
+    }
 }
 
 #[test]

@@ -37,8 +37,9 @@ export const change = (id: AppId, dir: Way, seen: Seen = {}) =>
     ...(dir === "switch" && { plan: seen.plan }),
   });
 
-/** Looks again each time the screen is shown (`shown` turns true). */
-export function useConnections(shown: boolean): Found {
+/** Looks again each time the screen is shown (`shown` turns true), and when the setup, which
+ * can go on behind it, ends or begins to be needed (`needed`): it connects AI apps too. */
+export function useConnections(shown: boolean, needed: boolean): Found {
   const [known, setKnown] = useState<Known>({ state: "loading" });
   const [board] = useState(() =>
     connectionBoard(
@@ -48,11 +49,12 @@ export function useConnections(shown: boolean): Found {
       (id) => invoke<Plan>("plan_switch", { id }),
     ),
   );
+  // biome-ignore lint/correctness/useExhaustiveDependencies: `needed` only has it look again
   useEffect(() => {
     if (!inApp || !shown) return;
     board.read();
     return board.leave;
-  }, [shown, board]);
+  }, [shown, needed, board]);
   if (!inApp) return { state: "outside" };
   return known.state === "ready"
     ? {

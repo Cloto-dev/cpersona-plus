@@ -64,6 +64,7 @@ export function connectionBoard(
         failed: failed.get(id)?.why,
         asked: failed.get(id)?.dir,
         through: row?.through,
+        newStore: row?.new_store,
         plugin: row?.plugin,
         other: row?.other,
         switchBlocked: row?.switch_blocked,

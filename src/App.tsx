@@ -35,7 +35,7 @@ import {
 import { ranker } from "./search/ranker";
 import { useSearch } from "./search/useSearch";
 import { Settings } from "./settings/Settings";
-import { offered } from "./setup/machine";
+import { damaged, offered, unfinished } from "./setup/machine";
 import { Setup } from "./setup/Setup";
 import { useSetup } from "./setup/useSetup";
 import { useShown } from "./useShown";
@@ -80,7 +80,10 @@ export default function App() {
   const setup = useSetup(opened);
   // The setup's screens cover the app's, which then do not run behind them either.
   const shown = opened && !setup.state.open;
-  const found = useConnections(shown && view === "conn");
+  const found = useConnections(
+    shown && view === "conn",
+    unfinished(setup.state),
+  );
   const connectionCounts = filterCounts(found);
   // The agent the graph view's card sends to the profile screen.
   const [profileFocus, setProfileFocus] = useState<string | null>(null);
@@ -106,11 +109,24 @@ export default function App() {
   );
 
   const main = () => {
-    if (view === "set") return <Settings section={section} shown={shown} />;
+    if (view === "set")
+      return (
+        <Settings
+          section={section}
+          shown={shown}
+          unset={unfinished(setup.state)}
+        />
+      );
     // The process screen draws its own side list and main pane.
     if (view === "proc") return null;
     if (view === "conn")
-      return <Connections found={found} filter={connectionFilter} />;
+      return (
+        <Connections
+          found={found}
+          filter={connectionFilter}
+          damaged={damaged(setup.state)}
+        />
+      );
     if (view !== "mem")
       return <Placeholder title={screenTitle(view, memoryScreen, section)} />;
     if (loaded.state === "loading") return <main />;

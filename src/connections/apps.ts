@@ -56,7 +56,9 @@ export type Reason =
   | "newer"
   | "unversioned"
   | "folder_only"
-  | "turned_off";
+  | "turned_off"
+  /** CPersona+'s own CPersona is set up and does not start. */
+  | "damaged";
 
 /** What switching an entry of another install to the app's own CPersona does, as the
  * app works it out. It names the settings the entry keeps and holds no value. */
@@ -97,6 +99,9 @@ export interface AppStatus {
   /** The MCP line is one that was switched, and whether it can be put back: not once
    * the settings file was changed after the switch. */
   undo: "ready" | "changed" | null;
+  /** Connecting would have the AI app begin a new store, although one that was used with
+   * settings the line does not give is there. */
+  new_store: boolean;
   /**
    * The other app whose settings hold the MCP line and whose servers this app may
    * load too, so that it can use CPersona without a line of its own.
@@ -194,12 +199,25 @@ export interface Note {
   asked?: Way;
   through?: AppId | null;
   plugin?: Plugin | null;
+  /** Connecting would begin a store although one that was used is there. */
+  newStore?: boolean;
   /** An entry of another install is there. */
   other?: boolean;
   switchBlocked?: Reason | null;
   undo?: AppStatus["undo"];
   /** What a switch would do, for the user to agree to; "asking" until it is known. */
   plan?: Plan | "asking";
+}
+
+/** A row while CPersona+'s own CPersona does not start: nothing is offered that would have an
+ * AI app start it. */
+export function stalled(c: Conn, note: Note): Note {
+  const free = c.state === "off" && !note.blocked;
+  return {
+    ...note,
+    ...(free && { blocked: "damaged" as const }),
+    ...(note.switchBlocked === null && { switchBlocked: "damaged" as const }),
+  };
 }
 
 /** Whether a row offers to switch the entry of another install, in the way of the MCP line
@@ -255,6 +273,9 @@ export function removable(conns: Conn[], notes: Note[]): AppId[] {
 const NOT_CHANGED =
   "設定を変更できませんでした。再試行すると成功する場合があります。";
 
+const NO_WAY_BACK =
+  "切り替え後に設定ファイルが変更されたため、元の設定には戻せません。";
+
 function why(app: AiApp, reason: Reason, note: Note): string {
   switch (reason) {
     case "missing":
@@ -268,13 +289,15 @@ function why(app: AiApp, reason: Reason, note: Note): string {
     case "not_set_up":
       return "CPersona+の初回セットアップが完了していません。";
     case "store_settings":
-      return "記録先がCPersona+と異なる設定で使用されているため、CPersonaが一方の接続を拒否します。";
+      return "別のAIアプリや動作中のサービスが追加設定(埋め込みの設定など)付きで記録先を使用しています。設定が一致しない接続はCPersonaに拒否されるため接続できません。";
     case "remote":
       return "ネットワーク上のCPersonaに接続する設定のため、切り替えの対象外です。";
     case "not_told":
       return "この設定や同じ記録先を使う別の設定に、記録先・起動方法・設定内容を確認できないものがあるため切り替えの対象外です。";
     case "newer":
-      return "CPersona+に付属するものより新しいCPersonaがこの記録先を使用しているため、切り替えられません。";
+      return "CPersona+付属のものより新しいバージョンのCPersonaが記録先を使用しているため、接続できません。";
+    case "damaged":
+      return "CPersona+で導入したCPersonaが正常に起動しません。左メニューの「セットアップ」で修復できます。";
     case "unversioned":
       return "設定されているCPersonaのバージョンを確認できないため、切り替えられません。";
     case "folder_only":
@@ -294,8 +317,9 @@ function why(app: AiApp, reason: Reason, note: Note): string {
         : NOT_CHANGED;
     case "plugin_settings":
       return "設定ファイル(~/.claude/settings.json)を読み取れないため、変更しませんでした。";
-    case "busy":
     case "changed":
+      return note.asked === "undo" ? NO_WAY_BACK : NOT_CHANGED;
+    case "busy":
     case "failed":
       return NOT_CHANGED;
   }
@@ -334,30 +358,46 @@ export function holds(connected: boolean, note: Note): string {
   return plugin ? PLUGIN_OFF : LINE_OFF;
 }
 
+/** What connecting comes to when the store used until now is one an entry cannot open. */
+const NEW_STORE =
+  "既存の記録先は追加の設定を付けて使用されていたため、接続すると新規の記録先が使用されます。既存の記録先は削除されません。";
+
 /** Why the entry of another install cannot be switched to the app's own CPersona, where
  * that is not what the row says already. */
 function whyNoSwitch(app: AiApp, note: Note): string {
   const reason = note.switchBlocked;
   if (!reason || reason === "other_install") return "";
-  return reason === "store_settings"
-    ? "同じ記録先が別の設定でも使用されているため切り替えられません。切り替えるとCPersonaが一方の接続を拒否します。"
-    : why(app, reason, note);
+  if (reason === "store_settings")
+    return "同じ記録先が別の設定でも使用されているため切り替えられません。切り替えるとCPersonaが一方の接続を拒否します。";
+  if (reason === "newer")
+    return "CPersona+に付属するものより新しいCPersonaがこの記録先を使用しているため、切り替えられません。";
+  return why(app, reason, note);
 }
 
 const SWITCHED = "CPersona+に付属するCPersonaに切り替え済みです。";
+
+const PLUGIN_ENDS_UNDO =
+  "インストールすると「元に戻す」は使用できなくなります。";
+
+/** What a row says of an entry of another install that is there beside ours. */
+const restText = (app: AiApp, note: Note) =>
+  note.other
+    ? `CPersona+以外で導入されたCPersonaの設定も残っています。${whyNoSwitch(app, note)}`
+    : "";
 
 /** What a connected row says: of its MCP line and plugin, once the line was switched also
  * whether that can be undone, and of an entry of another install that is still there. */
 function onText(app: AiApp, note: Note): string {
   const line = {
     ready: `${SWITCHED}右の「元に戻す」で前のCPersonaに戻せます。前のバージョンによっては記録先を正しく読み取れない場合があります。`,
-    changed: `${SWITCHED}切り替え後に設定ファイルが変更されたため、元の設定には戻せません。`,
+    changed: SWITCHED + NO_WAY_BACK,
   };
-  const rest = `CPersona+以外で導入されたCPersonaの設定も残っています。${whyNoSwitch(app, note)}`;
   const lacks = (note.plugin && LACKS[note.plugin]) ?? "";
+  // Installing the plugin takes the way back away.
+  const ends = note.undo === "ready" && lacks ? PLUGIN_ENDS_UNDO : "";
   return (
-    (note.undo ? line[note.undo] + lacks : holds(true, note)) +
-    (note.other ? rest : "")
+    (note.undo ? line[note.undo] + lacks + ends : holds(true, note)) +
+    restText(app, note)
   );
 }
 
@@ -371,10 +411,10 @@ export function rowView(
   const { plugin } = note;
   const text =
     c.state === "pending" && app.pend
-      ? app.pend
+      ? app.pend + restText(app, note)
       : connected(c)
         ? onText(app, note)
-        : holds(false, note);
+        : holds(false, note) + (note.newStore ? NEW_STORE : "");
   const connect = (more: Partial<Action>): Action => ({
     label: "接続",
     id: `b-cn-${app.id}`,
@@ -445,8 +485,8 @@ export function rowView(
         ? note.undo || c.dir === "undo"
           ? SWITCHED
           : holds(true, note)
-        : c.dir === "switch"
-          ? why(app, "other_install", note)
+        : note.blocked || c.dir === "switch"
+          ? why(app, note.blocked ?? "other_install", note)
           : text;
       return {
         description: leaving,
@@ -459,15 +499,18 @@ export function rowView(
       return {
         ...said,
         warn: true,
-        status: "承認待ち",
-        actions: [
-          {
-            label: helpOpen ? "手順を隠す" : "手順を表示",
-            id: "b-help",
-            does: "help",
-          },
-          disconnect,
-        ],
+        status: note.plan === "asking" ? "確認中" : "承認待ち",
+        actions: note.plan
+          ? []
+          : [
+              {
+                label: helpOpen ? "手順を隠す" : "手順を表示",
+                id: "b-help",
+                does: "help",
+              },
+              ...(offers ? [plan] : []),
+              disconnect,
+            ],
       };
     case "on": {
       // Connecting again adds what is missing.

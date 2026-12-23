@@ -11,6 +11,7 @@ import {
   planLines,
   removable,
   rowView,
+  stalled,
 } from "./apps";
 import type { Found } from "./status";
 import "./connections.css";
@@ -28,9 +29,12 @@ export function filterCounts(found: Found): Record<Filter, number> | null {
 export function Connections({
   found,
   filter,
+  damaged,
 }: {
   found: Found;
   filter: string;
+  /** CPersona+'s own CPersona is set up and does not start. */
+  damaged: boolean;
 }) {
   // Whether the approval steps are shown, and whether the approval was looked for since.
   const [help, setHelp] = useState<boolean | "looked">(false);
@@ -46,7 +50,7 @@ export function Connections({
   const all = APPS.map((app, i) => ({
     app,
     c: found.conns[i],
-    note: found.notes[i],
+    note: damaged ? stalled(found.conns[i], found.notes[i]) : found.notes[i],
   }));
   const rows = all.filter(({ c }) => listed(c, filter));
   const toRemove = removable(found.conns, found.notes);
@@ -184,7 +188,7 @@ export function Connections({
           すべての接続を解除
         </button>
         <span>
-          CPersona+が追加した行と切り替えた行のみ削除されます。設定を書き換える前に、元の設定のバックアップが作成されます。
+          削除されるのはCPersona+が追加したMCPの設定、切り替えたMCPの設定、CPersona+のプラグインのみです。書き換え前に元の設定のバックアップが作成されます。
         </span>
       </div>
     </main>
