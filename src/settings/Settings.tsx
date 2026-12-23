@@ -7,6 +7,7 @@ import { About } from "./About";
 import { CommandLine } from "./CommandLine";
 import { EmbeddingModel } from "./EmbeddingModel";
 import { General } from "./General";
+import { Network } from "./Network";
 import { Report } from "./Report";
 import { ToolList } from "./ToolList";
 import "./settings.css";
@@ -34,6 +35,7 @@ export function Settings({
         </>
       )}
       {shown && section === "model" && <EmbeddingModel />}
+      {shown && section === "network" && <Network />}
       {shown && section === "report" && <Report />}
       {shown && section === "about" && <About />}
     </main>

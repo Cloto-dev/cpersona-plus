@@ -5,7 +5,10 @@ import { Settings } from "./Settings";
 
 vi.mock("../platform", () => ({ inApp: true, onMac: true }));
 
-const drawn = (section: "general" | "report" | "about", shown: boolean) =>
+const drawn = (
+  section: "general" | "network" | "report" | "about",
+  shown: boolean,
+) =>
   renderToStaticMarkup(
     createElement(Settings, { section, shown, unset: false }),
   );
@@ -16,11 +19,39 @@ describe("Settings", () => {
   it("has no section while the window is closed", () => {
     for (const [section, title] of [
       ["general", "一般"],
+      ["network", "外部通信"],
       ["report", "不具合報告"],
       ["about", "このアプリについて"],
     ] as const)
       expect(drawn(section, false)).toBe(`<main><h1>${title}</h1></main>`);
     expect(drawn("report", true)).toContain('id="b-copy"');
     expect(drawn("about", true)).toContain("AGPL-3.0-only");
+  });
+
+  it("lists what communicates with the outside, laid out as the prototype has it", () => {
+    const rows = [
+      [
+        "初回セットアップ",
+        "初回の1度のみ、PythonとCPersonaがダウンロードされます。",
+      ],
+      [
+        "埋め込みモデルのダウンロード",
+        "許可したときのみ、huggingface.coから約590MBがダウンロードされます。",
+      ],
+      [
+        "外部の埋め込みサーバー",
+        "記録先の設定で外部の埋め込みサーバーを指定しているときのみ、記憶の本文と検索語がそのサーバーに送信されます。初期設定では使用されません。",
+      ],
+      [
+        "不具合の報告",
+        "報告ページがブラウザーで開かれるのみで、要約は自動では送信されません。",
+      ],
+    ].map(
+      ([name, text]) =>
+        `<div class="tr"><div class="w">${name}</div><div class="f1 d">${text}</div></div>`,
+    );
+    expect(drawn("network", true)).toBe(
+      `<main><h1>外部通信</h1><p class="sub" style="margin:0">CPersona+が外部と通信するのは、以下の一覧の場合のみです。使用状況およびクラッシュ報告は送信されません。</p><div class="box">${rows.join("")}</div></main>`,
+    );
   });
 });
