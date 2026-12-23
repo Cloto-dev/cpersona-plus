@@ -199,6 +199,8 @@ struct Desk {
     fake: Fake,
     places: Places,
     store: String,
+    /// The store the user chose.
+    chosen: Option<String>,
     running: Vec<Record>,
     noted: Vec<Noted>,
     set_up: bool,
@@ -232,6 +234,7 @@ impl Desk {
                 their_version: RefCell::new(String::new()),
                 calls: RefCell::new(Vec::new()),
             },
+            chosen: None,
             running: Vec::new(),
             noted: Vec::new(),
             set_up: true,
@@ -294,6 +297,7 @@ impl Desk {
             version: OURS,
             confirmed: self.confirmed,
             store: &self.store,
+            chosen: self.chosen.is_some(),
             running: &self.running,
             noted: &self.noted,
             copies: &self.copies(),
@@ -375,7 +379,14 @@ impl Desk {
 
     /// The store a new entry names, from what this home holds and what runs.
     fn store_to_name(&self) -> String {
-        store_in_use(&self.places, &self.running, &self.noted)
+        let chosen = self.chosen.as_deref();
+        store_in_use(&self.places, &self.running, &self.noted, chosen)
+    }
+
+    /// The stores the setup has the user choose between.
+    fn offered(&self) -> Offered {
+        let chosen = self.chosen.as_deref();
+        stores_to_offer(&self.places, &self.running, &self.noted, chosen)
     }
 
     /// An entry that starts the launcher.
@@ -1323,7 +1334,7 @@ fn an_entry_names_the_store_the_ai_apps_share_or_the_one_the_screens_show() {
     let home = Path::new("/home/someone");
     let named = |running: &[&String], used: &[Used], noted: &[Noted]| {
         let running: Vec<&str> = running.iter().map(|s| s.as_str()).collect();
-        store_to_name(&running, used, noted, home)
+        store_to_name(None, &running, used, noted, home)
     };
     let pick = |running: &[&String], configured: &[&String], noted: &[Noted]| {
         named(running, &used(configured, false), noted)
@@ -1353,6 +1364,70 @@ fn an_entry_names_the_store_the_ai_apps_share_or_the_one_the_screens_show() {
     // Nothing is known: a new one.
     let new = home.join(".cpersona").join("memory.db");
     assert_eq!(pick(&[], &[], &noted(&[&gone])), new.to_str().unwrap());
+}
+
+#[test]
+fn a_store_the_user_chose_is_named_whatever_else_there_is() {
+    let mut d = Desk::new("chosen");
+    let store = |name: &str| d.write(name, "").to_str().unwrap().to_owned();
+    let (there, shown) = (store("there.db"), store("shown.db"));
+    let own = |name: &str| {
+        let path = d.places.home.join(".cpersona").join(name);
+        path.to_str().unwrap().to_owned()
+    };
+    let (first, second, third) = (own("memory.db"), own("memory-2.db"), own("memory-3.db"));
+    let offers = |existing: &str, new: &str| Offered {
+        existing: Some(existing)
+            .filter(|path| !path.is_empty())
+            .map(str::to_owned),
+        new: new.to_owned(),
+    };
+    // With no store there is nothing to choose between.
+    assert_eq!(d.offered(), offers("", &first));
+
+    // Another install's app uses one, and CPersona+ connected another app to it.
+    d.settings(
+        "code",
+        serde_json::json!({NAME: uvx(serde_json::json!({DB_PATH: there}))}),
+    );
+    let ours = serde_json::json!({"command": d.launcher(), "env": {DB_PATH: there}});
+    d.settings("cursor", serde_json::json!({NAME: ours}));
+    d.running = vec![service(&shown, &[DB_PATH])];
+    d.noted = vec![note(&there, Some(false))];
+    assert_eq!(d.offered(), offers(&there, &first));
+    // A new one takes no path a file is at, nor one a link that leads nowhere is at.
+    d.write("home/.cpersona/memory.db", "");
+    assert_eq!(d.offered(), offers(&there, &second));
+    #[cfg(unix)]
+    {
+        std::os::unix::fs::symlink(own("gone.db"), &second).unwrap();
+        assert_eq!(d.offered(), offers(&there, &third));
+        fs::remove_file(&second).unwrap();
+    }
+
+    // The new one is chosen: every later entry names it, before its file is there.
+    let before = (d.servers("code"), d.servers("cursor"));
+    d.chosen = Some(second.clone());
+    d.store = d.store_to_name();
+    assert_eq!(d.store, second);
+    assert!(d.connect("codex").unwrap().app.ours);
+    assert_eq!(d.servers("codex")[NAME]["env"][DB_PATH], second.as_str());
+    // The apps that are connected already keep their store.
+    assert_eq!((d.servers("code"), d.servers("cursor")), before);
+    // It is still the new one, though an app names it now, and the other is still there to
+    // go back to.
+    fs::remove_file(d.file("code")).unwrap();
+    d.noted = vec![note(&second, None)];
+    assert_eq!(d.offered(), offers(&there, &second));
+    // Nor does it move when another name is free again.
+    fs::remove_file(&first).unwrap();
+    assert_eq!(d.offered(), offers(&there, &second));
+    d.write("home/.cpersona/memory.db", "");
+
+    // The other way round, the one that is there is named though another one is used.
+    d.chosen = Some(there.clone());
+    assert_eq!(d.store_to_name(), there);
+    assert_eq!(d.offered(), offers(&there, &second));
 }
 
 #[test]
@@ -1473,7 +1548,7 @@ fn an_entry_spells_the_store_as_the_other_apps_settings_do() {
         path: link.clone(),
         ours: false,
     }];
-    assert_eq!(store_to_name(&running, &used, &[], home), link);
+    assert_eq!(store_to_name(None, &running, &used, &[], home), link);
 }
 
 #[test]

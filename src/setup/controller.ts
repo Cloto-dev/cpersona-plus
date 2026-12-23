@@ -6,6 +6,7 @@ import {
   isMissing,
   type ModelAnswer,
   type RuntimeAnswer,
+  type StoreInUse,
 } from "./commands";
 import {
   due,
@@ -91,11 +92,40 @@ export function controller(
     return answer;
   }
 
-  async function askStore() {
-    const found = await c.store();
-    tell({ type: "store", found });
-    return found;
+  // One question or choice of the store at a time, in the order they were made. Only what
+  // came of the last one is told: an earlier one is of the store before a choice, and would
+  // let the setup go on before the choice is kept.
+  let storeTurn: Promise<unknown> = Promise.resolve();
+  let storeAsked = 0;
+  function inStoreTurn(work: () => Promise<StoreInUse>, failed: () => void) {
+    const mine = ++storeAsked;
+    const done = storeTurn.then(work).then(
+      (found) => {
+        if (mine === storeAsked) tell({ type: "store", found });
+        return found;
+      },
+      (error) => {
+        if (mine === storeAsked) failed();
+        throw error;
+      },
+    );
+    storeTurn = done.catch(() => {});
+    return done;
   }
+
+  const askStore = () =>
+    inStoreTurn(c.store, () => tell({ type: "store", found: "failed" }));
+
+  /** Has the choice kept. One that is not kept takes the user back to it, and what there is
+   *  to choose is asked for again. */
+  const keepStore = (path: string) =>
+    inStoreTurn(
+      () => c.chooseStore(path),
+      () => {
+        tell({ type: "unkept" });
+        ask();
+      },
+    );
 
   // Each job looks first at what is there, so that it can be done again after a
   // failure, a restart of the app, or a page the system ended while its window was
@@ -239,9 +269,9 @@ export function controller(
 
   /** What the step that shows needs to know. */
   function ask() {
+    if (state.keeping) keepStore(state.keeping);
     // Asked anew each time its own step shows, which is where it is told.
-    if (state.step === 1 || typeof state.store === "string")
-      askStore().catch(() => tell({ type: "store", found: "failed" }));
+    else if (state.step === 1 || typeof state.store === "string") askStore();
     if (state.step <= 2)
       c.modelStatus(false).then(
         (found) => tell({ type: "asked-model", found }),

@@ -6,6 +6,7 @@ import type {
   ModelProgress,
   RuntimeAnswer,
   RuntimeProgress,
+  StoreInUse,
 } from "./commands";
 import { controller } from "./controller";
 import { due, finished, type Kept, kept, type Plan } from "./machine";
@@ -83,7 +84,10 @@ function computer(over: Partial<Commands> = {}) {
       exists: false,
       last_used: null,
       search: "vectors",
+      existing: null,
+      new: "/h/s.db",
     }),
+    chooseStore: () => Promise.reject("nothing to choose"),
     startService: async () => {
       calls.push("service");
       return "running";
@@ -662,6 +666,187 @@ describe("the store", () => {
     setup.send({ type: "enter" });
     await settle();
     expect(setup.get().store).toMatchObject({ path: "/h/t.db" });
+  });
+});
+
+describe("the choice of the store", () => {
+  /** A computer with a store there, whose app's process keeps a choice until told not to. */
+  const choosing = () => {
+    const there = { chosen: "/h/old.db", keeps: true };
+    const answer = (): StoreInUse => ({
+      home: "/h",
+      path: there.chosen,
+      exists: there.chosen === "/h/old.db",
+      last_used: null,
+      search: there.chosen === "/h/old.db" ? "others" : "vectors",
+      existing: { path: "/h/old.db", last_used: null, apps: ["cursor"] },
+      new: "/h/new.db",
+    });
+    const pc = computer({
+      store: async () => answer(),
+      chooseStore: async (path) => {
+        pc.calls.push(`choose ${path}`);
+        if (!there.keeps) throw "no";
+        there.chosen = path;
+        return answer();
+      },
+    });
+    const { apps } = pc.commands;
+    pc.commands.apps = async () => {
+      pc.calls.push(`rows for ${there.chosen}`);
+      return apps();
+    };
+    return { pc, there };
+  };
+  const next = { type: "next", agreed: false } as const;
+
+  it("is kept before the next step says anything, and the apps are asked for after it", async () => {
+    const { pc } = choosing();
+    const setup = pc.start();
+    setup.shown();
+    await settle();
+    pc.calls.length = 0;
+    setup.send({ type: "pick-store", store: "new" });
+    // Picking alone keeps nothing: the user can still leave.
+    await settle();
+    expect(pc.calls).toEqual([]);
+    setup.send(next);
+    expect(setup.get()).toMatchObject({ step: 2, keeping: "/h/new.db" });
+    await settle();
+    expect(setup.get()).toMatchObject({
+      step: 2,
+      keeping: null,
+      store: { path: "/h/new.db", search: "vectors" },
+    });
+    setup.send(next);
+    await settle();
+    expect(pc.calls).toEqual(["choose /h/new.db", "rows for /h/new.db"]);
+  });
+
+  it("is kept for the store that is there too, and can be changed until the run", async () => {
+    const { pc, there } = choosing();
+    const setup = pc.start();
+    setup.shown();
+    await settle();
+    setup.send(next);
+    await settle();
+    setup.send({ type: "back" });
+    setup.send({ type: "pick-store", store: "new" });
+    setup.send(next);
+    // Not waited for: the answers come in the order they were asked, and the last counts.
+    setup.send({ type: "back" });
+    setup.send({ type: "pick-store", store: "existing" });
+    setup.send(next);
+    await settle();
+    // The one that is there was kept as well, though it was chosen at first.
+    expect(pc.calls.find((c) => c.startsWith("choose"))).toBe(
+      "choose /h/old.db",
+    );
+    expect(there.chosen).toBe("/h/old.db");
+    expect(setup.get()).toMatchObject({
+      step: 2,
+      keeping: null,
+      store: { path: "/h/old.db", search: "others" },
+    });
+  });
+
+  it("shows only the last one's answer", async () => {
+    const { pc } = choosing();
+    const { chooseStore } = pc.commands;
+    const waiting: (() => void)[] = [];
+    pc.commands.chooseStore = async (path) => {
+      await new Promise<void>((r) => waiting.push(r));
+      return chooseStore(path);
+    };
+    const setup = pc.start();
+    setup.shown();
+    await settle();
+    setup.send({ type: "pick-store", store: "new" });
+    setup.send(next);
+    setup.send({ type: "back" });
+    setup.send({ type: "pick-store", store: "existing" });
+    setup.send(next);
+    for (const last of [false, false, true]) {
+      await settle();
+      expect(setup.get().keeping).toBe("/h/old.db");
+      expect(waiting).toHaveLength(1);
+      waiting.pop()?.();
+      if (last) await settle();
+    }
+    expect(setup.get()).toMatchObject({ keeping: null, step: 2 });
+  });
+
+  it("is waited for although a question asked before it fails", async () => {
+    const { pc } = choosing();
+    const { store } = pc.commands;
+    const setup = pc.start();
+    setup.shown();
+    await settle();
+    // The window is shown again, and the store asked for once more.
+    let fail = () => {};
+    pc.commands.store = () =>
+      new Promise((_, reject) => {
+        fail = () => reject("no");
+      });
+    setup.shown();
+    await settle();
+    pc.commands.store = store;
+    setup.send({ type: "pick-store", store: "new" });
+    let keep = () => {};
+    const { chooseStore } = pc.commands;
+    pc.commands.chooseStore = async (path) => {
+      await new Promise<void>((r) => {
+        keep = r;
+      });
+      return chooseStore(path);
+    };
+    setup.send(next);
+    fail();
+    await settle();
+    expect(setup.get()).toMatchObject({ step: 2, keeping: "/h/new.db" });
+    keep();
+    await settle();
+    expect(setup.get()).toMatchObject({
+      keeping: null,
+      store: { path: "/h/new.db" },
+    });
+  });
+
+  it("goes back to the choice, and says so, when it could not be kept", async () => {
+    const { pc, there } = choosing();
+    there.keeps = false;
+    const setup = pc.start();
+    setup.shown();
+    await settle();
+    setup.send({ type: "pick-store", store: "new" });
+    setup.send(next);
+    await settle();
+    expect(setup.get()).toMatchObject({
+      step: 1,
+      keeping: null,
+      unkept: true,
+      pickedStore: "new",
+      store: { path: "/h/old.db" },
+    });
+    there.keeps = true;
+    setup.send(next);
+    expect(setup.get().unkept).toBe(false);
+    await settle();
+    expect(setup.get()).toMatchObject({
+      step: 2,
+      store: { path: "/h/new.db" },
+    });
+  });
+
+  it("is not made where there is nothing to choose between", async () => {
+    const pc = computer();
+    const setup = pc.start();
+    setup.shown();
+    await settle();
+    setup.send(next);
+    await settle();
+    // `chooseStore` would have failed.
+    expect(setup.get()).toMatchObject({ step: 2, unkept: false });
   });
 });
 

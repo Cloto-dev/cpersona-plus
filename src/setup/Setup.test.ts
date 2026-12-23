@@ -1,7 +1,14 @@
-import type { ReactElement } from "react";
+import {
+  createElement,
+  isValidElement,
+  type ReactElement,
+  type ReactNode,
+} from "react";
+import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it, vi } from "vitest";
+import type { StoreInUse } from "./commands";
 import { initial, reduce } from "./machine";
-import { Buttons } from "./Setup";
+import { Buttons, StoreStep } from "./Setup";
 
 // The AI apps' marks look at the system's appearance as they load.
 vi.hoisted(() => vi.stubGlobal("matchMedia", () => ({ matches: false })));
@@ -31,5 +38,89 @@ describe("the setup's button to go on", () => {
     expect([press(1), press(2)]).toEqual([2, 2]);
     // The keyboard presses it without a count.
     expect(press(0)).toBe(3);
+  });
+});
+
+describe("the step for the store", () => {
+  const found: StoreInUse = {
+    home: "/Users/someone",
+    path: "/Users/someone/.claude/cpersona.db",
+    exists: true,
+    last_used: "2026-12-20T20:00:00+00:00",
+    search: "words",
+    existing: {
+      path: "/Users/someone/.claude/cpersona.db",
+      last_used: "2026-12-20T20:00:00+00:00",
+      apps: ["cursor"],
+    },
+    new: "/Users/someone/.cpersona/memory.db",
+  };
+  const showing = (store: StoreInUse) => ({ ...initial(null), store });
+  const drawn = (state: ReturnType<typeof showing>) =>
+    renderToStaticMarkup(createElement(StoreStep, { state, send: () => {} }));
+
+  /** The radios of the step, whose components hold no state. */
+  function radios(node: ReactNode): ReactElement<{
+    id: string;
+    name: string;
+    onChange: () => void;
+  }>[] {
+    if (Array.isArray(node)) return node.flatMap(radios);
+    if (!isValidElement<{ children?: ReactNode }>(node)) return [];
+    if (typeof node.type === "function")
+      return radios((node.type as (p: unknown) => ReactNode)(node.props));
+    return node.type === "input"
+      ? [node as never]
+      : radios(node.props.children);
+  }
+
+  it("offers no choice where no store is there", () => {
+    const none = { ...found, path: found.new, exists: false, existing: null };
+    const html = drawn(showing(none));
+    expect(html).toContain("<h2>記録先</h2>");
+    expect(html).toContain("空の記録先を新規作成します。");
+    expect(html).toContain("~/.cpersona/memory.db");
+    expect(html).not.toMatch(/<input|<label|class="opt on"|引き続き/);
+  });
+
+  it("offers the store that is there, chosen, and a new one", () => {
+    const html = drawn(showing(found));
+    expect(html).toContain("<h2>記録先の選択</h2>");
+    const [, there, made] = html.split("<label");
+    expect(there).toMatch(/class="opt on" data-id="existing".*checked=""/);
+    expect(there).toContain(
+      "既存の記録先が検出されました。最終使用日は2026-12-21です。",
+    );
+    expect(there).toContain("~/.claude/cpersona.db");
+    expect(made).toMatch(/class="opt" data-id="new"/);
+    expect(made).not.toContain("checked");
+    expect(made).toContain("~/.cpersona/memory.db");
+    expect(html).not.toContain("引き続き");
+  });
+
+  it("is one group of radios, and warns under a new store that is picked", () => {
+    let state: ReturnType<typeof initial> = showing(found);
+    const step = () =>
+      radios(
+        StoreStep({
+          state,
+          send: (event) => {
+            state = reduce(state, event);
+          },
+        }),
+      );
+    // The system's own radios of one name: the arrow keys move between them.
+    expect(step().map((r) => [r.props.name, r.props.id])).toEqual([
+      ["store", "st-existing"],
+      ["store", "st-new"],
+    ]);
+    step()[1].props.onChange();
+    const html = drawn(state as ReturnType<typeof showing>);
+    const [, there, made] = html.split("<label");
+    expect(there).not.toContain("checked");
+    expect(made).toMatch(/class="opt on" data-id="new".*checked=""/);
+    expect(made).toContain("(Cursor)とは、記憶が共有されません。");
+    step()[0].props.onChange();
+    expect(state.pickedStore).toBe("existing");
   });
 });

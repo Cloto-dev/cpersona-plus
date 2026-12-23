@@ -17,6 +17,13 @@
   overflow-wrap: anywhere;
   user-select: text;
 }
+/* The store that is made where there is none to choose is no button. */
+.opt:not(:has(input)) {
+  cursor: default;
+}
+.oc .d.w {
+  color: var(--warn);
+}
 /* Beside a button the status takes only its own width. */
 .task .st:has(+ .btn) {
   width: auto;

@@ -15,6 +15,7 @@ import {
   lastUsed,
   modelStep,
   noModel,
+  notShared,
   offerText,
   problemText,
   rowsOf,
@@ -48,6 +49,8 @@ const store = {
   exists: true,
   last_used: null,
   search: "vectors" as const,
+  existing: { path: "/s.db", last_used: null, apps: [] },
+  new: "/new.db",
 };
 const knew = {
   versions: { python: "3.13.18", cpersona: "2.7.0b1" },
@@ -376,6 +379,10 @@ describe("the step for the model", () => {
     // Until the store is known, nothing is said either way.
     expect(modelStep(knows({ store: "asking", model })).state).toBe("asking");
     expect(modelStep(knows({ store: "failed", model })).state).toBe("offer");
+    // Nor of the store before, while the choice of another one is being kept.
+    expect(modelStep(knows({ keeping: "/new.db", model })).state).toBe(
+      "asking",
+    );
   });
 
   it("says how the store that is used is searched, a new one or one that is there", () => {
@@ -403,13 +410,37 @@ describe("the step for the model", () => {
 
 describe("the other steps", () => {
   it("name the store that is used, and only what is known of it", () => {
-    const sub = (exists: boolean) =>
-      steps(knows({ store: { ...store, exists } }))[0].sub;
-    expect([sub(true), sub(false)]).toEqual(["既存の記録先を使用", "新規作成"]);
+    const first = (more: Partial<Setup>) => {
+      const { label, sub } = steps(knows(more))[0];
+      return [label, sub];
+    };
+    expect(first({})).toEqual(["記録先の選択", "既存の記録先を使用"]);
+    expect(first({ pickedStore: "new" })).toEqual(["記録先の選択", "新規作成"]);
+    // The new one was chosen before the app was started again.
+    const chosen = { ...store, path: "/new.db", exists: false };
+    expect(first({ store: chosen })).toEqual(["記録先の選択", "新規作成"]);
+    // With none there is nothing to choose.
+    const none = { ...chosen, existing: null };
+    expect(first({ store: none, pickedStore: "existing" })).toEqual([
+      "記録先",
+      "新規作成",
+    ]);
+    expect(first({ store: "failed" })).toEqual(["記録先", ""]);
     expect(lastUsed("2026-12-20T20:00:00+00:00")).toBe(
       "最終使用日は2026-12-21です。",
     );
     expect(lastUsed(null)).toBe("");
+  });
+
+  it("name the AI apps that keep the store that is there, where they are known", () => {
+    const said = (apps: AppRow["id"][]) =>
+      notShared({ path: "/s.db", last_used: null, apps });
+    expect(said(["cursor", "code"])).toBe(
+      "既存の記録先を引き続き使用するAIアプリ(Claude Code、Cursor)とは、記憶が共有されません。",
+    );
+    expect(said([])).toBe(
+      "既存の記録先を引き続き使用するAIアプリとは、記憶が共有されません。",
+    );
   });
 
   it("say why an AI app cannot be connected", () => {

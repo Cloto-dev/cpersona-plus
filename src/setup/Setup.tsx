@@ -15,6 +15,8 @@ import {
   type Run,
   type SetupEvent,
   type Setup as State,
+  type StoreChoice,
+  storeChoice,
 } from "./machine";
 import {
   appNote,
@@ -22,11 +24,14 @@ import {
   type ModelStep,
   modelStep,
   noModel,
+  notShared,
   offerText,
   rowsOf,
   rowView,
   runHead,
+  STORES,
   steps,
+  storeTitle,
 } from "./view";
 import "./setup.css";
 
@@ -42,7 +47,7 @@ export function Setup({ state, send }: { state: State; send: Send }) {
           ステップ{state.step}/4
         </div>
         <div id="sc" className="in" key={state.step}>
-          {state.step === 1 && <StoreStep state={state} />}
+          {state.step === 1 && <StoreStep state={state} send={send} />}
           {state.step === 2 && (
             <EmbeddingStep model={model} store={state.store} />
           )}
@@ -123,33 +128,89 @@ function Steps({ state }: { state: State }) {
   );
 }
 
-// Nothing keeps a choice of store yet, so the step shows the one that is used.
-function StoreStep({ state: { store } }: { state: State }) {
+const EMPTY = "空の記録先を新規作成します。";
+
+// With no store there yet the step only shows the one that is made: there is nothing to
+// choose.
+export function StoreStep({ state, send }: { state: State; send: Send }) {
+  const { store, unkept } = state;
+  const choice = storeChoice(state);
+  const known = typeof store === "string" ? null : store;
   return (
     <>
-      <h2>記録先の選択</h2>
+      <h2>{storeTitle(state)}</h2>
       <p className="lead">記憶はこのPC内のファイルに保存されます。</p>
       {store === "asking" && <p className="small">確認しています…</p>}
       {store === "failed" && (
         <p className="d w">記録先の情報を読み込めませんでした。</p>
       )}
-      {typeof store !== "string" && (
+      {unkept && <p className="d w">記録先の選択を保存できませんでした。</p>}
+      {known && (
         <div className="opts">
-          <label className="opt on">
-            <input type="radio" name="store" id="st-store" checked readOnly />
-            <span className="oc">
-              <b>{store.exists ? "既存の記録先を使用" : "新規作成"}</b>
-              <span className="d">
-                {store.exists
-                  ? `既存の記録先が検出されました。${lastUsed(store.last_used)}`
-                  : "空の記録先を新規作成します。"}
+          {known.existing && choice ? (
+            <>
+              <StoreOption id="existing" chosen={choice} send={send}>
+                <StoreText
+                  title={STORES.existing}
+                  text={`既存の記録先が検出されました。${lastUsed(known.existing.last_used)}`}
+                  path={shortPath(known.existing.path, known.home)}
+                />
+              </StoreOption>
+              <StoreOption id="new" chosen={choice} send={send}>
+                <StoreText
+                  title={STORES.new}
+                  text={EMPTY}
+                  path={shortPath(known.new, known.home)}
+                />
+                {choice === "new" && (
+                  <span className="d w">{notShared(known.existing)}</span>
+                )}
+              </StoreOption>
+            </>
+          ) : (
+            <div className="opt">
+              <span className="oc">
+                <StoreText
+                  title={STORES.new}
+                  text={EMPTY}
+                  path={shortPath(known.path, known.home)}
+                />
               </span>
-              <span className="mono">{shortPath(store.path, store.home)}</span>
-            </span>
-          </label>
+            </div>
+          )}
         </div>
       )}
     </>
+  );
+}
+
+const StoreText = (props: { title: string; text: string; path: string }) => (
+  <>
+    <b>{props.title}</b>
+    <span className="d">{props.text}</span>
+    <span className="mono">{props.path}</span>
+  </>
+);
+
+function StoreOption(props: {
+  id: StoreChoice;
+  chosen: StoreChoice;
+  send: Send;
+  children: React.ReactNode;
+}) {
+  const { id, chosen, send, children } = props;
+  return (
+    <label className={id === chosen ? "opt on" : "opt"} data-id={id}>
+      <input
+        type="radio"
+        name="store"
+        value={id}
+        id={`st-${id}`}
+        checked={id === chosen}
+        onChange={() => send({ type: "pick-store", store: id })}
+      />
+      <span className="oc">{children}</span>
+    </label>
   );
 }
 

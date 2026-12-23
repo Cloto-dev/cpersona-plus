@@ -10,7 +10,7 @@ import {
 } from "../connections/apps";
 import { parseStored, ymd } from "../format";
 import { SWORD, shortPath } from "../process/data";
-import type { AppRow, ModelAnswer } from "./commands";
+import type { AppRow, ModelAnswer, StoreInUse } from "./commands";
 import { answersForModel, fetchable } from "./controller";
 import {
   type Amount,
@@ -22,6 +22,8 @@ import {
   type RowId,
   type Run,
   type Setup,
+  type StoreChoice,
+  storeChoice,
 } from "./machine";
 
 const mb = (bytes: number) => Math.floor(bytes / 1e6);
@@ -303,8 +305,8 @@ export type ModelStep =
    *  is asked, and the user before a download, once it is installed. */
   | { state: "later" };
 
-export function modelStep({ store, model }: Setup): ModelStep {
-  if (store === "asking") return { state: "asking" };
+export function modelStep({ store, keeping, model }: Setup): ModelStep {
+  if (store === "asking" || keeping) return { state: "asking" };
   if (store !== "failed" && store.search !== "vectors")
     return { state: "absent" };
   if (model === "asking") return { state: "asking" };
@@ -342,21 +344,29 @@ export function offerText(model: ModelAnswer, store: Setup["store"]): string {
     : what;
 }
 
+/** What the first step is named: a choice only where there is one. */
+export const storeTitle = (state: Setup) =>
+  storeChoice(state) ? "記録先の選択" : "記録先";
+
+/** What is said under a new store that is chosen while another one is there. */
+export function notShared(
+  existing: NonNullable<StoreInUse["existing"]>,
+): string {
+  const names = APPS.filter((a) => existing.apps.includes(a.id));
+  const list = names.map((a) => a.name).join("、");
+  return `既存の記録先を引き続き使用するAIアプリ${list && `(${list})`}とは、記憶が共有されません。`;
+}
+
 /** What the setup's steps are named, and the line under each in the list of them. */
 export function steps(state: Setup): { label: string; sub: string }[] {
   const { store, model } = state;
   const known = typeof model === "string" ? null : model;
   const none = modelStep(state).state === "absent";
+  // Where there is nothing to choose, a new store is made.
+  const choice =
+    storeChoice(state) ?? (typeof store === "string" ? null : "new");
   return [
-    {
-      label: "記録先の選択",
-      sub:
-        typeof store === "string"
-          ? ""
-          : store.exists
-            ? "既存の記録先を使用"
-            : "新規作成",
-    },
+    { label: storeTitle(state), sub: choice ? STORES[choice] : "" },
     {
       label: "埋め込みモデル",
       sub: none ? UNAVAILABLE : ((known && sizeOf(known)) ?? "bge-m3 (int8)"),
@@ -368,6 +378,12 @@ export function steps(state: Setup): { label: string; sub: string }[] {
     },
   ];
 }
+
+/** The two stores to choose between. */
+export const STORES: Record<StoreChoice, string> = {
+  existing: "既存の記録先を使用",
+  new: "新規作成",
+};
 
 /** The day a store was last used, for the sentence that says so. */
 export function lastUsed(at: string | null): string {

@@ -9,6 +9,8 @@
 //! - The icon is kept in `settings.json` in the app's data folder, and is shown unless
 //!   that says otherwise.
 //!
+//! The same file keeps the store the user chose in the setup, which no switch here shows.
+//!
 //! One rule for every failure: a change that cannot be made whole is taken back, and the
 //! answer to a change is what then holds, read again, so a switch never shows what is not
 //! so. The screen says when that is not what was asked.
@@ -55,6 +57,8 @@ struct Kept {
     /// The copy of the app the login entry was last written for. An app that is moved, or
     /// whose file has another name with each version, leaves an entry that starts nothing.
     login: Option<PathBuf>,
+    /// The path of the store the user chose in the setup, None until they had a choice.
+    store: Option<String>,
 }
 
 impl Default for Kept {
@@ -62,6 +66,7 @@ impl Default for Kept {
         Kept {
             icon: true,
             login: None,
+            store: None,
         }
     }
 }
@@ -197,6 +202,29 @@ fn settings_file(app: &AppHandle) -> Result<PathBuf, String> {
         .app_local_data_dir()
         .map_err(|_| "the app's data folder could not be found".to_string())?;
     Ok(folder.join("settings.json"))
+}
+
+/// The store the user chose in the setup; None when there was no choice to make.
+pub fn chosen_store(app: &AppHandle) -> Option<String> {
+    chosen(&settings_file(app).ok()?)
+}
+
+fn chosen(file: &Path) -> Option<String> {
+    let store = Kept::read(file).store;
+    store.filter(|path| Path::new(path).is_absolute())
+}
+
+/// Keep the store the user chose.
+pub fn choose_store(app: &AppHandle, path: &str) -> Result<(), String> {
+    choose(&settings_file(app)?, path).map_err(|e| e.to_string())
+}
+
+fn choose(file: &Path, path: &str) -> io::Result<()> {
+    let kept = Kept {
+        store: Some(path.to_owned()),
+        ..Kept::read(file)
+    };
+    kept.write(file)
 }
 
 pub fn start(app: &AppHandle) {
@@ -472,6 +500,23 @@ mod tests {
             fs::write(app.file(), bytes).unwrap();
             assert_eq!(app.begin(), (OFF, ON), "{bytes:?}");
         }
+    }
+
+    #[test]
+    fn the_chosen_store_is_kept_beside_the_other_settings() {
+        let app = Fake::new("store");
+        app.begin();
+        assert_eq!(chosen(&app.file()), None);
+        app.set(Setting::Icon, false);
+        for path in ["/s/one.db", "/s/two.db"] {
+            choose(&app.file(), path).unwrap();
+            app.set(Setting::Login, true);
+            assert_eq!(app.begin(), (ON, OFF));
+            assert_eq!(chosen(&app.file()).as_deref(), Some(path));
+        }
+        // Which store another path is depends on the folder the app runs in.
+        choose(&app.file(), "two.db").unwrap();
+        assert_eq!(chosen(&app.file()), None);
     }
 
     #[test]

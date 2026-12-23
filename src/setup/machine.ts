@@ -264,6 +264,9 @@ export type Asked<T> = "asking" | "failed" | T;
 
 export type Step = 1 | 2 | 3 | 4;
 
+/** What the first step has the user choose between, where a store is there already. */
+export type StoreChoice = "existing" | "new";
+
 export interface Setup {
   /** The setup's screens show in place of the app's. */
   open: boolean;
@@ -277,6 +280,13 @@ export interface Setup {
   /** The versions there are once a run has ended. */
   versions: { python: string; cpersona: string } | null;
   store: Asked<StoreInUse>;
+  /** The store the user picked where there is a choice; null before they picked one. */
+  pickedStore: StoreChoice | null;
+  /** The path of the chosen store while the app's process is asked to keep the choice. The
+   *  setup goes no further before it did, as all that follows is done for that store. */
+  keeping: string | null;
+  /** The last choice could not be kept. */
+  unkept: boolean;
   /** "missing": this build has no command for the model. */
   model: Asked<ModelAnswer> | "missing";
   apps: Asked<AppRow[]>;
@@ -297,6 +307,9 @@ export type SetupEvent =
   | { type: "looked"; missing: boolean; damaged: boolean; elsewhere: boolean }
   | { type: "versions"; python: string; cpersona: string }
   | { type: "store"; found: Asked<StoreInUse> }
+  | { type: "pick-store"; store: StoreChoice }
+  /** The choice of store could not be kept. */
+  | { type: "unkept" }
   | { type: "asked-model"; found: Setup["model"] }
   | { type: "apps"; found: Asked<AppRow[]> }
   | { type: "pick"; app: AppId; on: boolean }
@@ -364,6 +377,9 @@ export function initial(kept: Kept | null): Setup {
     before: run ? 4 : 1,
     versions: null,
     store: "asking",
+    pickedStore: null,
+    keeping: null,
+    unkept: false,
     model: "asking",
     apps: "asking",
     pick: {
@@ -378,6 +394,17 @@ export function initial(kept: Kept | null): Setup {
     run,
     left,
   };
+}
+
+/** The option that is chosen at the first step: the one the user picked, else the store in
+ *  use. Null where there is nothing to choose, or that is not known. */
+export function storeChoice(
+  state: Pick<Setup, "store" | "pickedStore">,
+): StoreChoice | null {
+  const { store, pickedStore } = state;
+  if (typeof store === "string" || !store.existing) return null;
+  const inUse = store.path === store.existing.path ? "existing" : "new";
+  return pickedStore ?? inUse;
 }
 
 /** Whether the setup can connect `app`. It is asked before CPersona is set up, so
@@ -476,8 +503,19 @@ const go = (state: Setup, step: Step): Setup => ({
 
 function next(state: Setup, agreed: boolean): Setup {
   switch (state.step) {
-    case 1:
-      return go(state, 2);
+    case 1: {
+      const { store } = state;
+      const choice = storeChoice(state);
+      if (typeof store === "string" || !store.existing || !choice)
+        return go(state, 2);
+      // The AI apps' rows are told for a store, so those of another are not shown.
+      return {
+        ...go(state, 2),
+        keeping: choice === "existing" ? store.existing.path : store.new,
+        unkept: false,
+        apps: "asking",
+      };
+    }
     case 2:
       return { ...go(state, 3), agreed };
     case 3: {
@@ -507,6 +545,7 @@ const closed = (state: Setup): Setup => ({
   before: 1,
   run: null,
   left: false,
+  pickedStore: null,
 });
 
 export function reduce(state: Setup, event: SetupEvent): Setup {
@@ -531,7 +570,15 @@ export function reduce(state: Setup, event: SetupEvent): Setup {
         versions: { python: event.python, cpersona: event.cpersona },
       };
     case "store":
-      return { ...state, store: event.found };
+      return { ...state, store: event.found, keeping: null };
+    case "pick-store":
+      return { ...state, pickedStore: event.store, unkept: false };
+    case "unkept":
+      return {
+        ...(state.step === 2 ? go(state, 1) : state),
+        keeping: null,
+        unkept: true,
+      };
     case "asked-model":
       return { ...state, model: event.found };
     case "apps":

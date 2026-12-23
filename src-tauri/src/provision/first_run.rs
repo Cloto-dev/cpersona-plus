@@ -1,9 +1,10 @@
 //! What the first-run screens ask besides the setup itself: which store the app's
 //! connections use, how its records are searched, and its service.
 //!
-//! No setting of the app names a store: [`connections::write::store_in_use`] tells it from what
-//! is on this computer, and all the rest here is asked of the store it names. So the setup
-//! shows the store that is used, and offers no choice that nothing would keep.
+//! One place names that store, [`connections::write::store_in_use`]: from the user's choice,
+//! which `settings.json` keeps, else from what is on this computer. All the rest here is
+//! asked of the store it names. The choice is written before the setup goes on, so the AI
+//! apps' rows, the entries, the service and a setup that is resumed all follow it.
 //!
 //! CPersona refuses the clients of a store whose settings differ. The AI apps the setup
 //! connects give a store [`settings`] and nothing else, and two rules follow from that:
@@ -25,7 +26,8 @@ use tauri::Manager;
 
 use super::runner::System;
 use super::{Call, Env, Host, cpersona_call, redacted, this_app, with};
-use crate::connections::{self, Places};
+use crate::connections::{self, Places, write::Offered};
+use crate::general;
 use crate::processes::{self, Noted, same_file};
 use crate::service::{self, Record};
 
@@ -53,6 +55,20 @@ pub struct StoreInUse {
     /// When a server last opened it, from CPersona's list of stores.
     pub last_used: Option<String>,
     pub search: Search,
+    /// The store that is there already; None when none is, and there is nothing to choose.
+    pub existing: Option<Existing>,
+    /// The path a new store gets, or has when one was chosen.
+    pub new: String,
+}
+
+/// A store that was found, as the choice shows it.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct Existing {
+    pub path: String,
+    pub last_used: Option<String>,
+    /// The AI apps whose settings name it, by their ids. They go on using it when the user
+    /// chooses a new one.
+    pub apps: Vec<&'static str>,
 }
 
 /// The settings the app gives `store`: its path, and CPersona's defaults for the rest. An
@@ -89,6 +105,8 @@ struct Here {
     home: PathBuf,
     store: String,
     last_used: Option<String>,
+    existing: Option<Existing>,
+    new: String,
     /// The store's service runs.
     runs: bool,
     /// The user keeps the store stopped.
@@ -105,15 +123,33 @@ struct Here {
 impl Here {
     /// `places` has the app's launcher: without it the app's own entries read as another
     /// install's. `running` has the service the memory screens read from first, and `held`
-    /// the stores kept stopped.
-    fn of(places: &Places, running: &[Record], noted: &[Noted], held: &[String]) -> Here {
+    /// the stores kept stopped. `chosen` is the store the user chose.
+    fn of(
+        places: &Places,
+        running: &[Record],
+        noted: &[Noted],
+        held: &[String],
+        chosen: Option<&str>,
+    ) -> Here {
         let configured = connections::configured_stores(places);
-        let store = connections::write::store_in_use(places, running, noted);
+        let store = connections::write::store_in_use(places, running, noted, chosen);
+        let Offered { existing, new } =
+            connections::write::stores_to_offer(places, running, noted, chosen);
+        let last_used = |path: &str| {
+            let mut notes = noted.iter().filter(|n| same_file(&n.path, path));
+            notes.next().and_then(|n| n.last_used.clone())
+        };
         let is_it = |path: &str| same_file(path, &store);
         let mut notes = noted.iter().filter(|n| is_it(&n.path));
         Here {
             home: places.home.clone(),
-            last_used: notes.clone().next().and_then(|n| n.last_used.clone()),
+            last_used: last_used(&store),
+            existing: existing.map(|path| Existing {
+                last_used: last_used(&path),
+                apps: connections::apps_using(places, &path),
+                path,
+            }),
+            new,
             runs: running.iter().filter_map(Record::store).any(is_it),
             held: held.iter().any(|h| is_it(h)),
             used: configured.iter().any(|c| is_it(c)),
@@ -134,24 +170,35 @@ impl Here {
         let mut places = Places::of_this_computer(home);
         places.launcher = Some(launcher.clone());
         let held = processes::held(&service::service_dir(&places.home));
-        let here = Here::of(&places, &crate::running_services(app), &noted, &held);
+        let chosen = general::chosen_store(app);
+        let running = crate::running_services(app);
+        let here = Here::of(&places, &running, &noted, &held, chosen.as_deref());
         Ok((here, launcher))
     }
 
     fn in_use(&self) -> StoreInUse {
+        let search = if !self.ours {
+            Search::Others
+        } else if embeds(&settings(&self.store)) {
+            Search::Vectors
+        } else {
+            Search::Words
+        };
         StoreInUse {
             home: self.home.to_string_lossy().into_owned(),
-            path: self.store.clone(),
             exists: Path::new(&self.store).is_file(),
+            path: self.store.clone(),
             last_used: self.last_used.clone(),
-            search: if !self.ours {
-                Search::Others
-            } else if embeds(&settings(&self.store)) {
-                Search::Vectors
-            } else {
-                Search::Words
-            },
+            search,
+            existing: self.existing.clone(),
+            new: self.new.clone(),
         }
+    }
+
+    /// Whether `path` is one of the stores to choose between, where there is a choice.
+    fn offers(&self, path: &str) -> bool {
+        let there = self.existing.as_ref();
+        there.is_some_and(|there| there.path == path || self.new == path)
     }
 
     /// Has the store's service running with `launcher`'s CPersona, unless that has to be
@@ -178,6 +225,27 @@ pub async fn setup_store(app: tauri::AppHandle) -> Result<StoreInUse, String> {
     tauri::async_runtime::spawn_blocking(move || Ok(Here::look(&app)?.0.in_use()))
         .await
         .map_err(|e| e.to_string())?
+}
+
+/// Keeps the user's choice of the store at `path`, and answers as [`setup_store`] then does.
+/// Only a store that is offered now is taken: a file can have come to the path of the new one
+/// since the screen showed it.
+#[tauri::command]
+pub async fn setup_choose_store(app: tauri::AppHandle, path: String) -> Result<StoreInUse, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        if !Here::look(&app)?.0.offers(&path) {
+            return Err("the store is not offered any more".into());
+        }
+        general::choose_store(&app, &path)?;
+        let now = Here::look(&app)?.0.in_use();
+        if now.path == path {
+            Ok(now)
+        } else {
+            Err("the choice could not be kept".into())
+        }
+    })
+    .await
+    .map_err(|e| e.to_string())?
 }
 
 /// How long `cpersona service start` may run. It ends by itself: it waits up to two
@@ -243,7 +311,8 @@ mod tests {
     const DB_PATH: &str = "CPERSONA_DB_PATH";
 
     /// A temporary home folder, removed when the test ends.
-    struct Home(PathBuf);
+    /// The second is the store the user chose.
+    struct Home(PathBuf, RefCell<Option<String>>);
 
     impl Home {
         fn new(name: &str) -> Home {
@@ -251,7 +320,7 @@ mod tests {
                 std::env::temp_dir().join(format!("cpp-first-run-{name}-{}", std::process::id()));
             let _ = std::fs::remove_dir_all(&dir);
             std::fs::create_dir_all(dir.join(".cursor")).unwrap();
-            Home(dir)
+            Home(dir, RefCell::default())
         }
 
         /// `name` in the home folder, spelled as the system does.
@@ -296,7 +365,13 @@ mod tests {
                 launcher: Some(LAUNCHER.into()),
                 protected: Vec::new(),
             };
-            Here::of(&places, running, noted, held)
+            Here::of(&places, running, noted, held, self.1.borrow().as_deref())
+        }
+
+        /// The user chooses the store at `path`, which has to be offered.
+        fn choose(&self, path: &str, noted: &[Noted]) {
+            assert!(self.here(&[], noted).offers(path), "{path}");
+            *self.1.borrow_mut() = Some(path.to_owned());
         }
     }
 
@@ -411,6 +486,55 @@ mod tests {
         let here = home.here(&[runs, service(&connected, &[DB_PATH])], &[]);
         assert_eq!(here.in_use().path, connected);
         assert_eq!(started(&here), (Service::Running, None));
+    }
+
+    #[test]
+    fn the_store_that_was_chosen_is_the_one_that_is_shown_and_started() {
+        let home = Home::new("choice");
+        let there = home.store("there.db");
+        let notes = [noted(&there, Some(false))];
+        // Nothing to choose, as no store is there.
+        assert_eq!(home.here(&[], &[]).in_use().existing, None);
+        home.entry(LAUNCHER, &there);
+        std::fs::create_dir_all(home.0.join(".codex")).unwrap();
+        let codex = |more: &str| {
+            let text = format!(
+                "[mcp_servers.cpersona]\ncommand = \"uvx\"\nargs = [\"cpersona\"]\n\
+                 env = {{ {DB_PATH} = {there:?} }}\n{more}"
+            );
+            std::fs::write(home.0.join(".codex/config.toml"), text).unwrap();
+        };
+        codex("");
+        let new = home.path(".cpersona/memory.db");
+        let shown = home.here(&[], &notes).in_use();
+        assert_eq!((&shown.path, &shown.new), (&there, &new));
+        let existing = |apps: &[&'static str]| Existing {
+            path: there.clone(),
+            last_used: noted("", None).last_used,
+            apps: apps.to_vec(),
+        };
+        assert_eq!(shown.existing, Some(existing(&["codex", "cursor"])));
+        // An entry that is turned off uses nothing.
+        codex("enabled = false\n");
+        let off = home.here(&[], &notes).in_use();
+        assert_eq!(off.existing, Some(existing(&["cursor"])));
+
+        // The new one: it has its own service, and no last use.
+        home.choose(&new, &notes);
+        let here = home.here(&[service(&there, &[DB_PATH])], &notes);
+        let shown = here.in_use();
+        assert_eq!(
+            (&shown.path, shown.exists, shown.last_used),
+            (&new, false, None)
+        );
+        assert_eq!(shown.existing.map(|e| e.path), Some(there.clone()));
+        assert_eq!(started(&here), with_ours(&new));
+        // Back to the one that is there.
+        home.choose(&there, &notes);
+        let shown = home.here(&[], &notes).in_use();
+        assert_eq!((shown.path, shown.new), (there, new));
+        // No other path is taken.
+        assert!(!home.here(&[], &notes).offers(&home.path("other.db")));
     }
 
     #[test]

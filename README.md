@@ -49,11 +49,23 @@ The setup connects the AI apps as the app's own screen does, with
 [CPersona's plugin](#cpersonas-plugin) where one belongs to it. When only the plugin
 cannot be installed, the setup goes on and says so.
 
-The store is not a choice yet: the step shows the one the app's connections use. It is
-one the AI apps' settings name, the one whose service runs or else the last used of
-them; with none, the store of the service that runs; else the last one CPersona noted,
-if it was used with no settings besides its path; else a new file. Nor is a model set up
-yet. CPersona gives records vectors only once the store's settings name an embedding
+Where a store is there already, the first step lets you choose between it and a new, empty
+one, and has the one that is there chosen at first. That is one the AI apps' settings name,
+the one whose service runs or else the last used of them; with none, the store of the
+service that runs; else the last one CPersona noted, if it was used with no settings
+besides its path. A new store never takes the path of a file that exists: it is
+`~/.cpersona/memory.db`, or the next free name, `memory-2.db` and so on. Where no store is
+found, there is nothing to choose, and the step shows the new one's path.
+
+Your choice is kept in `settings.json` in the app's data folder as you go on from that
+step, and comes before everything the app would tell from the computer: the setup, also one
+that goes on after a restart, the service it starts and the AI apps connected later all use
+the store you chose. You can go back and choose the other one until the setup runs. An AI app
+that is connected already is not moved, whether CPersona+ connected it or it starts another
+install: it goes on using the store its settings name. When you choose a new store, the step
+names those apps, as they do not share memories with it.
+
+A model is not set up yet. CPersona gives records vectors only once the store's settings name an embedding
 mode, all clients of a store have to share its settings, and the app gives a store only
 its path. So a store the app connects is searched by keyword, whether it is new or was
 there before, unless another install, an entry
@@ -134,9 +146,10 @@ nothing else. Every entry names a store, because without one CPersona opens a fi
 whatever folder the AI app starts it in. Claude Code and Codex also get
 [CPersona's plugin](#cpersonas-plugin).
 
-The app chooses the store without asking. So that the AI apps share one memory, it takes
-one that is in use or was used before, and names one of its own in `~/.cpersona` only when
-it finds none to take. The comment on `store_to_name` in
+The store is the one you [chose in the setup](#how-the-app-sets-cpersona-up). When there
+was nothing to choose, the app takes one that is in use or was used before, so that the AI
+apps share one memory, and names one of its own in `~/.cpersona` only when it finds none to
+take. The comment on `store_to_name` in
 [`write.rs`](src-tauri/src/connections/write.rs) gives the exact order. The process
 screen lists the store once the app is connected. Look there when an AI app's settings
 name a store whose file is gone, on a drive that is not connected for instance: the new

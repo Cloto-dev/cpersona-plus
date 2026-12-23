@@ -690,6 +690,19 @@ pub fn configured_stores(p: &Places) -> Vec<String> {
     stores
 }
 
+/// The AI apps, by their ids, whose settings have CPersona open the store at `path`, whichever
+/// CPersona that is. One whose settings do not tell its store is not among them.
+pub fn apps_using(p: &Places, path: &str) -> Vec<&'static str> {
+    let launcher = p.launcher.as_deref();
+    let uses = |e: &Entry| !e.off && store_of(e, launcher).is_some_and(|s| same_file(s, path));
+    let apps = apps(p);
+    let using = apps.iter().filter(|app| {
+        let mut reads = app.reads.iter();
+        reads.any(|read| matches!(read, Read::Entries(entries) if entries.iter().any(uses)))
+    });
+    using.map(|app| app.id).collect()
+}
+
 /// Whether an AI app has settings of its own for `store`: an entry of another CPersona
 /// install opens it, or may, as its settings do not always tell which store it opens
 /// here. So may one in a settings file that cannot be read. An entry with no command (a
@@ -1480,7 +1493,7 @@ mod tests {
                 true => rules(&path),
                 false => {
                     let text = fs::read_to_string(path).unwrap_or_default();
-                    text.matches(concat!("store_to_", "name(running: &"))
+                    text.matches(concat!("store_to_", "name(\n    chosen: "))
                         .count()
                 }
             };

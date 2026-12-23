@@ -34,6 +34,7 @@ use serde_json::value::RawValue;
 use tauri::Manager;
 
 use super::*;
+use crate::general;
 use crate::processes::{self, Noted, same_file};
 use crate::provision::first_run::settings;
 use crate::provision::terminal::{SHELL_LIMIT, SYSTEM_PATH, shell_path, user_env};
@@ -154,6 +155,8 @@ pub struct Connector<'a> {
     pub confirmed: bool,
     /// The store the entry names.
     pub store: &'a str,
+    /// The user chose that store in the setup.
+    pub chosen: bool,
     /// The services that run now.
     pub running: &'a [Record],
     /// The stores CPersona noted, the last used first.
@@ -199,7 +202,8 @@ impl Connector<'_> {
             undo: self.undoable(app),
             through: lenders.find(|lender| lender.ours).map(|lender| lender.id),
             plugin: self.plugin(app),
-            new_store: adds && self.passes_over_a_store(),
+            // One who chose the store knows that it is another.
+            new_store: adds && !self.chosen && self.passes_over_a_store(),
         }
     }
 
@@ -822,8 +826,12 @@ fn is_there(path: &str) -> bool {
 /// The store a new entry names. The launcher opens `data/cpersona.db` in whatever folder
 /// an AI app starts it in when it is told none, so an entry always names one.
 ///
-/// It is a store in use where there is one, so that the AI apps share one memory. The
-/// first of these that there is:
+/// The one the user chose in the setup (`chosen`) comes before all others, whether or not
+/// its file is there: a new one is made when it is first used, and until then nothing else
+/// here tells of it. Someone who had no choice to make, as there was no store yet, chose none.
+///
+/// Without a choice it is a store in use where there is one, so that the AI apps share one
+/// memory. The first of these that there is:
 ///
 /// 1. One the AI apps open (`used`): the one whose service runs, else the last used of
 ///    them, else the first listed. Its file is there, or CPersona+'s own entry names it:
@@ -836,7 +844,16 @@ fn is_there(path: &str) -> bool {
 ///    but its path. A program not read here may still open one used with more, and would be
 ///    refused once an entry without those settings came first.
 /// 5. One of CPersona+'s own (`own_store`).
-fn store_to_name(running: &[&str], used: &[Used], noted: &[Noted], home: &Path) -> String {
+fn store_to_name(
+    chosen: Option<&str>,
+    running: &[&str],
+    used: &[Used],
+    noted: &[Noted],
+    home: &Path,
+) -> String {
+    if let Some(chosen) = chosen {
+        return chosen.to_owned();
+    }
     let (open, not_there): (Vec<_>, Vec<_>) =
         used.iter().partition(|u| u.ours || is_there(&u.path));
     let last_used = || noted.iter().map(|n| n.path.as_str());
@@ -853,26 +870,75 @@ fn store_to_name(running: &[&str], used: &[Used], noted: &[Noted], home: &Path) 
             let alone = |path: &str| noted_settings(noted, path).is_some_and(Settings::is_empty);
             last_used().find(|path| is_there(path) && alone(path))
         })
-        .map_or_else(|| own_store(noted, home), str::to_owned)
+        .map_or_else(|| own_store(noted, home, |_| true), str::to_owned)
 }
 
 /// CPersona+'s own store, in CPersona's folder: `memory.db`, or the next name when that
-/// one is noted with settings an entry does not carry.
-fn own_store(noted: &[Noted], home: &Path) -> String {
+/// one is noted with settings an entry does not carry, or is not `free`.
+fn own_store(noted: &[Noted], home: &Path, free: impl Fn(&str) -> bool) -> String {
     let folder = home.join(".cpersona");
     let names = (2..).map(|n| format!("memory-{n}.db"));
     std::iter::once("memory.db".to_owned())
         .chain(names)
         .map(|name| folder.join(name).to_string_lossy().into_owned())
-        .find(|path| noted_settings(noted, path).is_none_or(Settings::is_empty))
+        .find(|path| free(path) && noted_settings(noted, path).is_none_or(Settings::is_empty))
         .expect("the names do not end")
 }
 
 /// The store the app's connections use, by [`store_to_name`]. `running` has the service
 /// the memory screens read from first.
-pub fn store_in_use(places: &Places, running: &[Record], noted: &[Noted]) -> String {
+pub fn store_in_use(
+    places: &Places,
+    running: &[Record],
+    noted: &[Noted],
+    chosen: Option<&str>,
+) -> String {
     let running: Vec<_> = running.iter().filter_map(Record::store).collect();
-    store_to_name(&running, &stores_in_use(places), noted, &places.home)
+    store_to_name(
+        chosen,
+        &running,
+        &stores_in_use(places),
+        noted,
+        &places.home,
+    )
+}
+
+/// The stores the setup has the user choose between.
+#[derive(Debug, PartialEq)]
+pub struct Offered {
+    /// The one that is there; None when none is, and there is no choice then.
+    pub existing: Option<String>,
+    /// The path a new one gets. No file is there.
+    pub new: String,
+}
+
+/// The stores to choose between, with `chosen` the choice made before. One that is there is
+/// the existing one. One that is not is the new one, which waits for its first use, so what
+/// the app connected to it meanwhile does not make it a store that was there before.
+pub fn stores_to_offer(
+    places: &Places,
+    running: &[Record],
+    noted: &[Noted],
+    chosen: Option<&str>,
+) -> Offered {
+    let (made, waits) = match chosen {
+        Some(path) if is_there(path) => (chosen, None),
+        _ => (None, chosen),
+    };
+    let another = |path: &str| waits.is_none_or(|waits| !same_file(path, waits));
+    let running: Vec<_> = running.iter().filter_map(Record::store).collect();
+    let running: Vec<_> = running.into_iter().filter(|path| another(path)).collect();
+    let mut used = stores_in_use(places);
+    used.retain(|u| another(&u.path));
+    let mut others = noted.to_vec();
+    others.retain(|n| another(&n.path));
+    let found = store_to_name(made, &running, &used, &others, &places.home);
+    // A link that leads nowhere is in the way of a new file too.
+    let free = |path: &str| fs::symlink_metadata(path).is_err();
+    Offered {
+        existing: Some(found).filter(|path| is_there(path)),
+        new: waits.map_or_else(|| own_store(noted, &places.home, free), str::to_owned),
+    }
 }
 
 /// The AI apps whose settings are being changed.
@@ -922,7 +988,8 @@ fn on_this_computer<T>(
     places.launcher = Some(launcher);
     let running = crate::running_services(app);
     let noted = processes::noted(&processes::stores_path(&home));
-    let store = store_in_use(&places, &running, &noted);
+    let chosen = general::chosen_store(app);
+    let store = store_in_use(&places, &running, &noted, chosen.as_deref());
     let env: Vec<_> = std::env::vars_os().collect();
     let shell = std::env::var_os("SHELL")
         .filter(|s| !s.is_empty())
@@ -934,6 +1001,7 @@ fn on_this_computer<T>(
         version: &installed.unwrap_or_else(|| Wanted::shipped().cpersona),
         confirmed: cfg!(target_os = "macos"),
         store: &store,
+        chosen: chosen.is_some(),
         running: &running,
         noted: &noted,
         copies: &data.join("settings-copies"),

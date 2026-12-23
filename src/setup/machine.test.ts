@@ -349,6 +349,37 @@ describe("the steps", () => {
     expect(readKept(text)?.plan).toEqual(plan);
   });
 
+  it("show the AI apps' rows only for the store that is chosen", () => {
+    const store = {
+      home: "/h",
+      path: "/h/old.db",
+      exists: true,
+      last_used: null,
+      search: "words" as const,
+      existing: { path: "/h/old.db", last_used: null, apps: [] },
+      new: "/h/new.db",
+    };
+    const s = act(
+      initial(null),
+      { type: "store", found: store },
+      { type: "apps", found: [row("code", { blocked: "store_settings" })] },
+      { type: "pick-store", store: "new" },
+      next,
+    );
+    expect([s.step, s.keeping, s.apps]).toEqual([2, "/h/new.db", "asking"]);
+    const kept = { ...store, path: "/h/new.db", exists: false };
+    const over = act(
+      s,
+      { type: "store", found: kept },
+      next,
+      next,
+      ...JOBS.flatMap(does),
+      { type: "finish" },
+    );
+    // The next setup asks again, by the store that is used then.
+    expect([over.open, over.pickedStore]).toEqual([false, null]);
+  });
+
   it("connect no app whose settings are not known", () => {
     expect(picked(initial(null))).toEqual([]);
     expect(picked({ ...initial(null), apps: "failed" })).toEqual([]);
