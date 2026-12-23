@@ -8,9 +8,12 @@ import {
   type AppStatus,
   type Conn,
   connsOf,
+  type Held,
   type Note,
   type Plan,
   type Reason,
+  type Seen,
+  stateOf,
   type Way,
 } from "./apps";
 
@@ -21,9 +24,8 @@ export type Known =
   | { state: "failed" };
 
 interface Change {
-  dir: Way;
-  /** The row was connected when it began. */
-  on: boolean;
+  /** Which way, and what the settings held when it began. */
+  way: { dir: Way; from?: Held };
   /** Why it did not happen; null when it did. Not there while it runs. */
   end?: Reason | null;
 }
@@ -36,13 +38,13 @@ function reasonOf(e: unknown): Reason {
 
 export function connectionBoard(
   look: () => Promise<AppStatus[]>,
-  change: (id: AppId, dir: Way, agreed?: Plan) => Promise<unknown>,
+  change: (id: AppId, dir: Way, seen: Seen) => Promise<unknown>,
   tell: (known: Known) => void,
   plan: (id: AppId) => Promise<Plan>,
 ) {
   const tickets = latest();
   const changes = new Map<AppId, Change>();
-  const failed = new Map<AppId, Reason>();
+  const failed = new Map<AppId, { why: Reason; dir: Way }>();
   // What a switch of a row would do, once asked for: the plan, or null until it comes. It
   // rests on the settings of every app, so it is asked for again when a change of any ends.
   const plans = new Map<AppId, { plan: Plan | null }>();
@@ -53,14 +55,16 @@ export function connectionBoard(
     const list = found;
     const conns = connsOf(list).map((c, i): Conn => {
       const running = changes.get(APPS[i].id);
-      return running ? { state: "busy", dir: running.dir, on: running.on } : c;
+      return running ? { state: "busy", ...running.way } : c;
     });
     const notes = APPS.map(({ id }): Note => {
       const row = list.find((f) => f.id === id);
       return {
         blocked: row?.blocked ?? null,
-        failed: failed.get(id),
+        failed: failed.get(id)?.why,
+        asked: failed.get(id)?.dir,
         through: row?.through,
+        plugin: row?.plugin,
         other: row?.other,
         switchBlocked: row?.switch_blocked,
         undo: row?.undo,
@@ -70,21 +74,21 @@ export function connectionBoard(
     tell({ state: "ready", conns, notes });
   };
 
-  /** Reads the settings. Only the last read counts, so one that began before a change
-   * ended is never taken for what came of it. */
+  /** Reads the settings, and ends when they were read. Only the last read counts, so
+   * one that began before a change ended is never taken for what came of it. */
   const read = () => {
     const ticket = tickets.next();
-    look()
+    return look()
       .catch(() => null)
       .then((list) => {
         if (!tickets.isLatest(ticket)) return;
         found = list;
         let ended = false;
-        for (const [id, { end }] of changes) {
+        for (const [id, { way, end }] of changes) {
           if (end === undefined) continue;
           ended = true;
           changes.delete(id);
-          if (end) failed.set(id, end);
+          if (end) failed.set(id, { why: end, dir: way.dir });
         }
         if (ended) for (const id of plans.keys()) work(id);
         show();
@@ -104,7 +108,7 @@ export function connectionBoard(
       (e) => {
         if (plans.get(id) !== asked) return;
         plans.delete(id);
-        failed.set(id, reasonOf(e));
+        failed.set(id, { why: reasonOf(e), dir: "switch" });
         // The settings may be others than the row shows.
         read();
       },
@@ -132,18 +136,21 @@ export function connectionBoard(
       plans.delete(id);
       show();
     },
-    /** Changes one row, unless a change of it is under way. A switch is made only as the
-     * plan shown says. */
+    /** Changes one row, unless a change of it is under way. The change is told what the
+     * row showed: a switch is made only as its plan says, and no plugin is removed that the
+     * user does not know of. */
     set: (id: AppId, dir: Way) => {
       const agreed = plans.get(id)?.plan ?? undefined;
       if (changes.has(id) || (dir === "switch" && !agreed)) return;
-      const on = !!found?.find((f) => f.id === id)?.ours;
-      const running: Change = { dir, on };
+      const row = found?.find((f) => f.id === id);
+      const app = APPS.find((a) => a.id === id);
+      const from = app && stateOf(app, row).state;
+      const running: Change = { way: { dir, from } };
       changes.set(id, running);
       plans.delete(id);
       failed.delete(id);
       show();
-      change(id, dir, dir === "switch" ? agreed : undefined)
+      change(id, dir, { plugin: row?.plugin, plan: agreed })
         .then(() => null, reasonOf)
         .then((end) => {
           running.end = end;

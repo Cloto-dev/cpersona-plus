@@ -676,7 +676,7 @@ impl Connector<'_> {
         let own = app.own_entries()?.iter();
         let own = own.filter(|e| is(e, Kind::Ours));
         let switch = |ours: &Entry| {
-            let copies = self.copies_of(app).ok()?;
+            let copies = self.copies_of(app.id).ok()?;
             let texts = copies.iter().rev().filter_map(|(_, copy)| {
                 let text = fs::read_to_string(copy).ok()?;
                 let mut there = entries_in(&app.file, &text)?.into_iter();
@@ -698,11 +698,12 @@ impl Connector<'_> {
         (last < switches.len()).then(|| switches.swap_remove(last))
     }
 
-    /// Whether an entry of ours was switched, and can be put back.
+    /// Whether an entry of ours was switched, and can be put back. It cannot once our plugin
+    /// is there: its hooks would go on without the entry they belong to.
     pub(super) fn undoable(&self, app: &App) -> Option<Undo> {
         let (_, after) = self.switched_from(app)?;
         match fs::read_to_string(&app.file) {
-            Ok(now) if now == after => Some(Undo::Ready),
+            Ok(now) if now == after && !self.has_our_plugin(app) => Some(Undo::Ready),
             _ => Some(Undo::Changed),
         }
     }
@@ -716,6 +717,9 @@ impl Connector<'_> {
             return Err(Reason::Unsupported.into());
         }
         app.own_entries().ok_or(Reason::Unreadable)?;
+        if self.has_our_plugin(app) {
+            return Err(Reason::Changed.into());
+        }
         let (before, after) = self.switched_from(app).ok_or(Reason::Changed)?;
         let wanted = entries_in(&app.file, &before);
         self.rewrite(app, |text| match text == after {

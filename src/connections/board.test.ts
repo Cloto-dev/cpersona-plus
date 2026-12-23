@@ -1,5 +1,13 @@
 import { describe, expect, it } from "vitest";
-import { APPS, type AppId, type AppStatus, type Plan, type Way } from "./apps";
+import {
+  APPS,
+  type AppId,
+  type AppStatus,
+  connected,
+  type Plan,
+  type Seen,
+  type Way,
+} from "./apps";
 import { connectionBoard, type Known } from "./board";
 
 /** Every app found, with an entry of ours in those named. */
@@ -14,6 +22,7 @@ const rows = (...ours: AppId[]): AppStatus[] =>
     switch_blocked: null,
     undo: null,
     through: null,
+    plugin: null,
   }));
 
 /** A board whose reads and changes are answered by hand, and what it last told. */
@@ -23,7 +32,7 @@ function board() {
   const changes: {
     id: AppId;
     dir: Way;
-    agreed?: Plan;
+    seen: Seen;
     end: (refused?: unknown) => void;
   }[] = [];
   const asked: { id: AppId; end: (plan: Plan | Error) => void }[] = [];
@@ -32,12 +41,12 @@ function board() {
       new Promise((answer, refuse) =>
         reads.push((list) => (list ? answer(list) : refuse("no"))),
       ),
-    (id, dir, agreed) =>
+    (id, dir, seen) =>
       new Promise((answer, refuse) =>
         changes.push({
           id,
           dir,
-          agreed,
+          seen,
           end: (refused) => (refused ? refuse(refused) : answer(null)),
         }),
       ),
@@ -87,6 +96,12 @@ function board() {
       );
     },
     known: () => last,
+    /** One row's note, and whether it counts as connected. */
+    at: (id: AppId) => {
+      if (last.state !== "ready") throw new Error(last.state);
+      const i = APPS.findIndex((a) => a.id === id);
+      return { ...last.notes[i], connected: connected(last.conns[i]) };
+    },
   };
 }
 
@@ -106,6 +121,7 @@ describe("connectionBoard", () => {
     const found = rows("code");
     found[3].blocked = "other_install";
     found[5].through = "code";
+    found[1].plugin = "other";
     await b.answer(0, found);
     expect(b.row("code")).toBe("on");
     const known = b.known();
@@ -115,6 +131,20 @@ describe("connectionBoard", () => {
     expect(
       known.state === "ready" && known.notes.map((n) => n.through),
     ).toEqual([null, null, null, null, null, "code"]);
+    expect(known.state === "ready" && known.notes.map((n) => n.plugin)).toEqual(
+      [null, "other", null, null, null, null],
+    );
+  });
+
+  it("ends a read once what it found is shown", async () => {
+    const b = await ready();
+    let shown = "";
+    const read = b.read().then(() => {
+      shown = b.row("code");
+    });
+    await b.answer(1, rows("code"));
+    await read;
+    expect(shown).toBe("on");
   });
 
   it("says so when the apps could not be looked for", async () => {
@@ -188,6 +218,42 @@ describe("connectionBoard", () => {
     expect(b.row("codex")).toBe("off");
   });
 
+  it("keeps which way a change that did not happen was to go", async () => {
+    const b = await ready("code");
+    b.set("code", "off");
+    b.set("codex", "on");
+    await b.end(0, { reason: "plugin" });
+    await b.end(1, { reason: "plugin" });
+    await b.answer(2, rows("code", "codex"));
+    expect([b.at("code").asked, b.at("codex").asked]).toEqual(["off", "on"]);
+    expect(b.at("cursor").asked).toBeUndefined();
+  });
+
+  it("tells a change the plugin its row shows", async () => {
+    const b = board();
+    b.read();
+    const found = rows("code");
+    found[0].plugin = "other";
+    found[1].plugin = "absent";
+    await b.answer(0, found);
+    for (const id of ["code", "codex", "cursor"] as const) b.set(id, "on");
+    expect(b.changes.map((c) => [c.id, c.seen.plugin])).toEqual([
+      ["code", "other"],
+      ["codex", "absent"],
+      ["cursor", null],
+    ]);
+  });
+
+  it("leaves a row connected or not, as it is, while it changes", async () => {
+    const b = await ready("code");
+    b.set("code", "on");
+    b.set("codex", "off");
+    expect([b.at("code").connected, b.at("codex").connected]).toEqual([
+      true,
+      false,
+    ]);
+  });
+
   it("runs one change of a row at a time", async () => {
     const b = await ready();
     b.set("code", "on");
@@ -256,13 +322,13 @@ describe("connectionBoard", () => {
       await b.told(ask, PLAN);
       b.set(id, "switch");
     }
-    expect(busy(0)).toEqual({ state: "busy", dir: "switch", on: true });
-    expect(busy(3)).toEqual({ state: "busy", dir: "switch", on: false });
+    expect(busy(0)).toEqual({ state: "busy", dir: "switch", from: "on" });
+    expect(busy(3)).toEqual({ state: "busy", dir: "switch", from: "off" });
     // Whatever a read finds before the change ended.
     b.read();
     await b.answer(1, rows("cursor"));
-    expect(busy(0)).toEqual({ state: "busy", dir: "switch", on: true });
-    expect(busy(3)).toEqual({ state: "busy", dir: "switch", on: false });
+    expect(busy(0)).toEqual({ state: "busy", dir: "switch", from: "on" });
+    expect(busy(3)).toEqual({ state: "busy", dir: "switch", from: "off" });
   });
 
   it("switches a row only as the plan it showed says", async () => {
@@ -281,7 +347,7 @@ describe("connectionBoard", () => {
 
     b.set("cursor", "switch");
     expect(b.changes[0]).toMatchObject({ id: "cursor", dir: "switch" });
-    expect(b.changes[0].agreed).toEqual(PLAN);
+    expect(b.changes[0].seen.plan).toEqual(PLAN);
     expect(b.row("cursor")).toBe("busy:switch");
     expect(b.plan("cursor")).toBeUndefined();
     b.ask("cursor");
@@ -361,7 +427,7 @@ describe("connectionBoard", () => {
     await b.told(3, { ...PLAN, others: ["cursor"] });
     expect(b.plan("code")).toEqual({ ...PLAN, others: ["cursor"] });
     b.set("code", "switch");
-    expect(b.changes[1].agreed).toEqual({ ...PLAN, others: ["cursor"] });
+    expect(b.changes[1].seen.plan).toEqual({ ...PLAN, others: ["cursor"] });
     // What the change left can be in the way of a switch.
     await b.told(4, refusal("store_settings"));
     await b.answer(2, rows("codex"));
@@ -394,7 +460,8 @@ describe("connectionBoard", () => {
   it("undoes a switch as any other change, without a plan", async () => {
     const b = await ready("cursor");
     b.set("cursor", "undo");
-    expect(b.changes[0]).toMatchObject({ dir: "undo", agreed: undefined });
+    expect(b.changes[0]).toMatchObject({ dir: "undo" });
+    expect(b.changes[0].seen.plan).toBe(undefined);
     expect(b.row("cursor")).toBe("busy:undo");
     await b.end(0);
     await b.answer(1, rows());

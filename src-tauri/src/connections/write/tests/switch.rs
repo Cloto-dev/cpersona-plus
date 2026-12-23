@@ -1,5 +1,6 @@
 //! Switches of entries of another install, in each AI app's own form of settings.
 
+use super::super::plugin::Plugin;
 use super::super::switch::{Plan, Start, Undo};
 use super::*;
 
@@ -45,7 +46,10 @@ theme = "x"
 
 /// A desk where uvx is, with a CPersona older than ours.
 fn desk(name: &str) -> Desk {
-    let d = Desk::new(&format!("switch-{name}"));
+    with_uvx(Desk::new(&format!("switch-{name}")))
+}
+
+fn with_uvx(d: Desk) -> Desk {
     d.program("bin/uvx");
     *d.fake.their_version.borrow_mut() = "2.6.7".into();
     d
@@ -255,6 +259,25 @@ fn only_an_entry_that_was_switched_is_said_to_have_been() {
             all.insert("notes".into(), ours);
         });
         assert_eq!(d.row(id).undo, None, "{id}");
+    }
+}
+
+#[test]
+fn a_switch_is_not_undone_while_the_plugin_that_goes_with_it_is_there() {
+    for id in ["code", "codex"] {
+        let d = with_uvx(Desk::with_package(&format!("switch-plugin-{id}")));
+        d.written(id);
+        d.switch(id).unwrap();
+        assert_eq!(d.row(id).undo, Some(Undo::Ready), "{id}");
+        let connected = d.with(|c| c.connect(id, Some(Plugin::Absent))).unwrap();
+        assert!(matches!(
+            connected.plugin,
+            Some(Plugin::Installed | Plugin::Unapproved)
+        ));
+        let now = d.now(id);
+        assert_eq!(connected.undo, Some(Undo::Changed), "{id}");
+        assert_eq!(d.undo(id), Err(Reason::Changed), "{id}");
+        assert_eq!(d.now(id), now, "{id}: nothing is written");
     }
 }
 

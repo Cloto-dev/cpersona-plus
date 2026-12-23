@@ -4,6 +4,7 @@
 // shows when the window opens.
 import { SETTINGS_SECTIONS, type SettingsSection } from "../screens";
 import { About } from "./About";
+import { CommandLine } from "./CommandLine";
 import { EmbeddingModel } from "./EmbeddingModel";
 import { General } from "./General";
 import { Report } from "./Report";
@@ -25,6 +26,7 @@ export function Settings({
         <>
           <General />
           <ToolList />
+          <CommandLine />
         </>
       )}
       {shown && section === "model" && <EmbeddingModel />}

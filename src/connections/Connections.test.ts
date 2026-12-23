@@ -13,12 +13,12 @@ import type { Found } from "./status";
 
 // The screen is one function without effects, so it is called as one here and its
 // buttons are pressed by their handlers; its one state is held for it.
-const state = vi.hoisted(() => ({ help: false }));
+const state = vi.hoisted(() => ({ help: false as boolean | "looked" }));
 vi.mock("react", async (original) => ({
   ...(await original<typeof import("react")>()),
   useState: () => [
     state.help,
-    (next: (now: boolean) => boolean) => {
+    (next: (now: typeof state.help) => typeof state.help) => {
       state.help = next(state.help);
     },
   ],
@@ -46,13 +46,18 @@ function words(node: ReactNode): string {
 }
 
 /** The screen's buttons in these states, and what pressing them asked for. */
-function screen(conns: Conn[], notes: Note[] = APPS.map(() => FREE)) {
+function screen(
+  conns: Conn[],
+  notes: Note[] = APPS.map(() => FREE),
+  look = async () => {},
+) {
   const asked: [AppId, Way | "ask" | "cancel"][] = [];
   const found: Found = {
     state: "ready",
     conns,
     notes,
     set: (id, dir) => asked.push([id, dir]),
+    look,
     ask: (id) => asked.push([id, "ask"]),
     cancel: (id) => asked.push([id, "cancel"]),
   };
@@ -67,6 +72,7 @@ function screen(conns: Conn[], notes: Note[] = APPS.map(() => FREE)) {
     asked,
     button,
     ids: all.map((b) => b.props.id),
+    text: JSON.stringify(drawn),
     says: words(drawn),
   };
 }
@@ -185,5 +191,28 @@ describe("Connections", () => {
     screen(waiting).button("b-help").onClick?.();
     expect(screen(waiting).ids).not.toContain("b-approve");
     expect(s.asked).toEqual([]);
+  });
+
+  it("reads the settings for the approval, and says when it is not there yet", async () => {
+    const waiting = conns();
+    waiting[1] = { state: "pending" };
+    const notYet = "Codexのフックは未承認です。";
+    const looks: (() => void)[] = [];
+    const look = () => new Promise<void>((done) => looks.push(done));
+    const shown = () => screen(waiting, undefined, look);
+    shown().button("b-help").onClick?.();
+    shown().button("b-approve").onClick?.();
+    expect(looks).toHaveLength(1);
+    // It says nothing before the settings were read.
+    expect(shown().text).not.toContain(notYet);
+    looks[0]();
+    await Promise.resolve();
+    expect(shown().text).toContain(notYet);
+    // Once the row waits no more, neither the steps nor the note are there.
+    waiting[1] = { state: "on" };
+    expect(shown().text).not.toContain(notYet);
+    waiting[1] = { state: "pending" };
+    shown().button("b-help").onClick?.();
+    expect(shown().ids).not.toContain("b-approve");
   });
 });

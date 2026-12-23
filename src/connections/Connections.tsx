@@ -32,7 +32,8 @@ export function Connections({
   found: Found;
   filter: string;
 }) {
-  const [help, setHelp] = useState(false);
+  // Whether the approval steps are shown, and whether the approval was looked for since.
+  const [help, setHelp] = useState<boolean | "looked">(false);
   if (found.state === "loading") return <main />;
   // Outside the desktop app, or when the apps could not be looked for, only
   // the title is shown.
@@ -60,7 +61,7 @@ export function Connections({
       <div className="box">
         {rows.length ? (
           rows.map(({ app, c, note }) => {
-            const v = rowView(app, c, help, note);
+            const v = rowView(app, c, !!help, note);
             const plan =
               c.state !== "busy" && note.plan !== "asking" ? note.plan : null;
             const others = plan && othersText(plan);
@@ -103,11 +104,18 @@ export function Connections({
                       type="button"
                       className="btn"
                       id="b-approve"
-                      disabled
+                      onClick={() => {
+                        found.look().then(() => setHelp((h) => h && "looked"));
+                      }}
                     >
                       承認を確認
                     </button>
                   </div>
+                  {help === "looked" && (
+                    <div className="d w" role="status">
+                      Codexのフックは未承認です。
+                    </div>
+                  )}
                 </div>
               ),
               plan && (
