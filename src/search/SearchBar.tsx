@@ -6,6 +6,8 @@ import { ReturnIcon } from "../icons";
 import { type Hit, PAUSE } from "./search";
 import "./search.css";
 
+/** The service refuses a longer query. */
+const LONGEST = 500;
 /** How long the bar takes to fade out before it is hidden, in milliseconds. */
 const FADE = 170;
 
@@ -92,6 +94,7 @@ export function SearchBar(props: {
           placeholder="記憶を想起する"
           aria-label="記憶を想起する"
           autoComplete="off"
+          maxLength={LONGEST}
           ref={input}
           onInput={(e) => {
             const typed = e.currentTarget.value;
