@@ -80,7 +80,7 @@ export function Overview({ data }: { data: Data }) {
               <MemoryItem key={r.id} row={r} prefix="rp-" recalls />
             ))
           ) : (
-            <p className="none">まだありません。</p>
+            <p className="none">想起された記憶はありません。</p>
           )}
         </Card>
       </div>

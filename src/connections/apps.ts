@@ -250,9 +250,9 @@ export function planLines(
     { label: "設定名", value: plan.entry, id: true },
     {
       label: "現在のCPersona",
-      value: `${plan.from}（${STARTS[plan.starts]}）`,
+      value: `${plan.from}(${STARTS[plan.starts]})`,
     },
-    { label: "切り替え後のCPersona", value: `${plan.to}（CPersona+付属）` },
+    { label: "切り替え後のCPersona", value: `${plan.to}(CPersona+付属)` },
     { label: "記録先", value: plan.store, id: true },
     plan.keeps.length
       ? { label: "そのまま残る設定", value: plan.keeps.join("、"), id: true }
@@ -264,7 +264,7 @@ export function planLines(
 export function othersText(plan: Plan): string | null {
   const names = APPS.filter((a) => plan.others.includes(a.id));
   return names.length
-    ? `同じ記録先を使用する別の設定（${names.map((a) => a.name).join("、")}）は、切り替え後も現在のCPersonaを起動します。CPersonaのバージョンが異なると記録先を正しく読み取れない場合があるため、あわせて切り替えることを推奨します。`
+    ? `同じ記録先を使用する別の設定(${names.map((a) => a.name).join("、")})は、切り替え後も現在のCPersonaを起動します。CPersonaのバージョンが異なると記録先を正しく読み取れない場合があるため、あわせて切り替えることを推奨します。`
     : null;
 }
 
@@ -287,11 +287,11 @@ function why(app: AiApp, reason: Reason, note: Note): string {
     case "missing":
       return "このPCでは検出されませんでした。";
     case "unsupported":
-      return "このOSでは接続機能に未対応です。";
+      return "このOSでは接続機能に非対応です。";
     case "unreadable":
       return "設定ファイルを読み取れません。";
     case "other_install":
-      return "CPersona+以外で導入されたCPersonaが設定済みです。";
+      return "CPersona+以外でインストールされたCPersonaが設定済みです。";
     case "not_set_up":
       return "CPersona+の初回セットアップが完了していません。";
     case "store_settings":
@@ -299,11 +299,11 @@ function why(app: AiApp, reason: Reason, note: Note): string {
     case "remote":
       return "ネットワーク上のCPersonaに接続する設定のため、切り替えの対象外です。";
     case "not_told":
-      return "この設定や同じ記録先を使う別の設定に、記録先・起動方法・設定内容を確認できないものがあるため切り替えの対象外です。";
+      return "この設定や同じ記録先を使用する別の設定に、記録先・起動方法・設定内容を確認できないものがあるため切り替えの対象外です。";
     case "newer":
       return "CPersona+付属のものより新しいバージョンのCPersonaが記録先を使用しているため、接続できません。";
     case "damaged":
-      return "CPersona+で導入したCPersonaが正常に起動しません。左メニューの「セットアップ」で修復できます。";
+      return "CPersona+でインストールしたCPersonaが正常に起動しません。左メニューの「セットアップ」で修復できます。";
     case "unversioned":
       return "設定されているCPersonaのバージョンを確認できないため、切り替えられません。";
     case "folder_only":
@@ -356,7 +356,7 @@ export function holds(connected: boolean, note: Note): string {
     return plugin ? PLUGIN_ON : LINE_ON;
   }
   if (lender)
-    return `未接続でも、${lender.name}の設定を読み込んでCPersonaを利用できる場合があります。`;
+    return `未接続でも、${lender.name}の設定を読み込んでCPersonaを使用できる場合があります。`;
   if (hasPlugin(note))
     return "MCPの設定はなく、CPersona+のプラグインのみインストール済みです。";
   if (plugin === "other")
@@ -388,7 +388,7 @@ const PLUGIN_ENDS_UNDO =
 /** What a row says of an entry of another install that is there beside ours. */
 const restText = (app: AiApp, note: Note) =>
   note.other
-    ? `CPersona+以外で導入されたCPersonaの設定も残っています。${whyNoSwitch(app, note)}`
+    ? `CPersona+以外でインストールされたCPersonaの設定も残っています。${whyNoSwitch(app, note)}`
     : "";
 
 /** What a connected row says: of its MCP line and plugin, once the line was switched also
@@ -510,7 +510,7 @@ export function rowView(
           ? []
           : [
               {
-                label: helpOpen ? "手順を隠す" : "手順を表示",
+                label: helpOpen ? "手順を非表示" : "手順を表示",
                 id: "b-help",
                 does: "help",
               },

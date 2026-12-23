@@ -82,7 +82,7 @@ describe("rowView", () => {
 
   it("names the approval steps' button by whether they are shown", () => {
     expect(drawn("codex", { state: "pending" }, true)).toBe(
-      "!フックが承認待ちです。Codexで/hooksを開いて承認してください。 | 承認待ち | 手順を隠す#b-help | 解除#b-dc-codex",
+      "!フックが承認待ちです。Codexで/hooksを開いて承認してください。 | 承認待ち | 手順を非表示#b-help | 解除#b-dc-codex",
     );
   });
 
@@ -193,7 +193,7 @@ describe("rowView", () => {
         blocked: "unsupported",
         plugin: "absent",
       }),
-    ).toBe("このOSでは接続機能に未対応です。 | 接続済み | 解除#b-dc-code-");
+    ).toBe("このOSでは接続機能に非対応です。 | 接続済み | 解除#b-dc-code-");
   });
 
   it("tells a removal that stopped after the plugin was gone as no failed install", () => {
@@ -227,7 +227,7 @@ describe("rowView", () => {
       drawn("code", { state: "off" }, false, { blocked, plugin: "installed" });
     const alone = "CPersona+のプラグインはインストール済みです。";
     expect(row("other_install")).toBe(
-      `CPersona+以外で導入されたCPersonaが設定済みです。${alone} | 未接続 | 接続#b-cn-code- | 解除#b-dc-code`,
+      `CPersona+以外でインストールされたCPersonaが設定済みです。${alone} | 未接続 | 接続#b-cn-code- | 解除#b-dc-code`,
     );
     for (const blocked of [
       "store_settings",
@@ -246,7 +246,7 @@ describe("rowView", () => {
         plugin: "absent",
       }),
     ).toBe(
-      "CPersona+以外で導入されたCPersonaが設定済みです。 | 未接続 | 接続#b-cn-code-",
+      "CPersona+以外でインストールされたCPersonaが設定済みです。 | 未接続 | 接続#b-cn-code-",
     );
   });
 
@@ -270,7 +270,7 @@ describe("rowView", () => {
     const row = (blocked: Reason) =>
       drawn("cursor", { state: "off" }, false, { blocked });
     expect(row("other_install")).toBe(
-      "CPersona+以外で導入されたCPersonaが設定済みです。 | 未接続 | 接続#b-cn-cursor-",
+      "CPersona+以外でインストールされたCPersonaが設定済みです。 | 未接続 | 接続#b-cn-cursor-",
     );
     expect(row("not_set_up")).toBe(
       "CPersona+の初回セットアップが完了していません。 | 未接続 | 接続#b-cn-cursor-",
@@ -279,7 +279,7 @@ describe("rowView", () => {
       "別のAIアプリや動作中のサービスが追加設定(埋め込みの設定など)付きで記録先を使用しています。設定が一致しない接続はCPersonaに拒否されるため接続できません。 | 未接続 | 接続#b-cn-cursor-",
     );
     expect(row("unsupported")).toBe(
-      "このOSでは接続機能に未対応です。 | 未接続 | 接続#b-cn-cursor-",
+      "このOSでは接続機能に非対応です。 | 未接続 | 接続#b-cn-cursor-",
     );
     // A file that cannot be read is something wrong, so that one is a warning.
     expect(row("unreadable")).toBe(
@@ -287,7 +287,7 @@ describe("rowView", () => {
     );
     expect(
       drawn("cursor", { state: "on" }, false, { blocked: "unsupported" }),
-    ).toBe("このOSでは接続機能に未対応です。 | 接続済み | 解除#b-dc-cursor-");
+    ).toBe("このOSでは接続機能に非対応です。 | 接続済み | 解除#b-dc-cursor-");
   });
 
   it("warns of a change that did not happen, and offers it again", () => {
@@ -310,13 +310,13 @@ describe("rowView", () => {
         failed: "failed",
       }),
     ).toBe(
-      "CPersona+以外で導入されたCPersonaが設定済みです。 | 未接続 | 接続#b-cn-codex-",
+      "CPersona+以外でインストールされたCPersonaが設定済みです。 | 未接続 | 接続#b-cn-codex-",
     );
   });
 });
 
 describe("an entry of another install", () => {
-  const THERE = "CPersona+以外で導入されたCPersonaが設定済みです。";
+  const THERE = "CPersona+以外でインストールされたCPersonaが設定済みです。";
   const row = (note: Partial<Note>) =>
     drawn("cursor", { state: "off" }, false, {
       blocked: "other_install",
@@ -398,7 +398,7 @@ describe("an entry of another install", () => {
       `${DONE}切り替え後に設定ファイルが変更されたため、元の設定には戻せません。 | 接続済み | 解除#b-dc-cursor`,
     );
     expect(on("ready", { blocked: "unsupported" })).toBe(
-      "このOSでは接続機能に未対応です。 | 接続済み | 解除#b-dc-cursor-",
+      "このOSでは接続機能に非対応です。 | 接続済み | 解除#b-dc-cursor-",
     );
     expect(on(null)).toMatch(/^MCPの設定を1行追加済みです。/);
   });
@@ -412,7 +412,8 @@ describe("an entry of another install", () => {
         ...more,
       });
     const LINE = "MCPの設定を1行追加済みです。";
-    const REST = "CPersona+以外で導入されたCPersonaの設定も残っています。";
+    const REST =
+      "CPersona+以外でインストールされたCPersonaの設定も残っています。";
     expect(beside({})).toBe(
       `${LINE}${REST} | 接続済み | 切り替え#b-sw-cursor* | 解除#b-dc-cursor`,
     );
@@ -562,14 +563,14 @@ describe("planLines", () => {
   it("says what changes and what stays, by name", () => {
     expect(lines({})).toEqual([
       "設定名: memory",
-      "現在のCPersona: 2.6.7（uvxで起動）",
-      "切り替え後のCPersona: 2.7.0b1（CPersona+付属）",
+      "現在のCPersona: 2.6.7(uvxで起動)",
+      "切り替え後のCPersona: 2.7.0b1(CPersona+付属)",
       "記録先: /Users/someone/memory.db",
       "そのまま残る設定: EMBEDDING_API_KEY、timeout",
     ]);
     expect(lines({ keeps: [] })[4]).toBe("そのまま残る設定: なし");
     expect(lines({ starts: "checkout" })[1]).toBe(
-      "現在のCPersona: 2.6.7（ソースコードから起動）",
+      "現在のCPersona: 2.6.7(ソースコードから起動)",
     );
   });
 });
@@ -579,7 +580,7 @@ describe("othersText", () => {
     expect(othersText(PLAN)).toBe(null);
     const said = othersText({ ...PLAN, others: ["grok", "code"] });
     expect(said).toMatch(
-      /^同じ記録先を使用する別の設定（Claude Code、Grok Build）は/,
+      /^同じ記録先を使用する別の設定\(Claude Code、Grok Build\)は/,
     );
     expect(said).toMatch(/あわせて切り替えることを推奨します。$/);
   });
@@ -595,10 +596,10 @@ describe("an app that may load CPersona through another's settings", () => {
 
   it("says so while it is not connected itself, and may still be connected", () => {
     expect(through("off")).toBe(
-      "未接続でも、Claude Codeの設定を読み込んでCPersonaを利用できる場合があります。 | 未接続 | 接続#b-cn-grok*",
+      "未接続でも、Claude Codeの設定を読み込んでCPersonaを使用できる場合があります。 | 未接続 | 接続#b-cn-grok*",
     );
     expect(through("off", { through: "cursor" })).toMatch(
-      /^未接続でも、Cursorの設定を読み込んでCPersonaを利用できる場合があります。 /,
+      /^未接続でも、Cursorの設定を読み込んでCPersonaを使用できる場合があります。 /,
     );
     expect(through("on")).toBe(
       "MCPの設定を1行追加済みです。 | 接続済み | 解除#b-dc-grok",
@@ -726,7 +727,7 @@ describe("stateOf", () => {
 
 describe("a CPersona that does not start", () => {
   const SAID =
-    "CPersona+で導入したCPersonaが正常に起動しません。左メニューの「セットアップ」で修復できます。";
+    "CPersona+でインストールしたCPersonaが正常に起動しません。左メニューの「セットアップ」で修復できます。";
   const row = (state: "off" | "on", note: Note) =>
     drawn("cursor", { state }, false, stalled({ state }, note));
 
@@ -736,7 +737,7 @@ describe("a CPersona that does not start", () => {
     );
     const other = { blocked: "other_install" as const, switchBlocked: null };
     expect(row("off", other)).toBe(
-      `CPersona+以外で導入されたCPersonaが設定済みです。${SAID} | 未接続 | 接続#b-cn-cursor-`,
+      `CPersona+以外でインストールされたCPersonaが設定済みです。${SAID} | 未接続 | 接続#b-cn-cursor-`,
     );
   });
 

@@ -83,7 +83,7 @@ export function checkText(
     case "ready": {
       // CPersona calls a model ready by its files' sizes. They matched when it was
       // installed, but a file can have been damaged since.
-      if (s.verified_at === null) return plain("サイズ一致・SHA-256未照合");
+      if (s.verified_at === null) return plain("サイズ一致・SHA-256未検証");
       const at = new Date(s.verified_at * 1000);
       const day = ymd(at) === ymd(now) ? `今日${hm(at)}` : when(at);
       return plain(`SHA-256一致(${day})`);
@@ -135,7 +135,7 @@ export function consentText(
     offer.host !== null && offer.total !== null
       ? `${offer.host}から${sizeText(offer.total)}の埋め込みモデルをダウンロードします。`
       : `${offer.statement} `;
-  return `${what}途中で中断しても、続きから再開できます。`;
+  return `${what}中断しても再開できます。`;
 }
 
 /** Why a download stopped, and what helps. */
@@ -144,7 +144,7 @@ export function failureText(reason: string): string {
     case "network":
       return "ネットワークの問題によりダウンロードが中断しました。ダウンロード済みのデータは保持されています。";
     case "hash_mismatch":
-      return "ダウンロードしたファイルのSHA-256が一致しなかったため、ファイルを削除しました。再度ダウンロードしてください。";
+      return "ダウンロードしたファイルのSHA-256が一致しなかったため、ファイルは削除されました。再度ダウンロードしてください。";
     case "disk_full":
       return "ディスクの空き容量が不足しているため、ダウンロードできませんでした。";
     case "permission":

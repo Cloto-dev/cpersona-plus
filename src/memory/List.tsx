@@ -70,7 +70,7 @@ export function List({
             ))
           ) : (
             <div className="lr none">
-              {search ? "一致する記憶はありません。" : "記憶はまだありません。"}
+              {search ? "一致する記憶はありません。" : "記憶はありません。"}
             </div>
           )}
         </div>

@@ -128,8 +128,8 @@ export const isPath = (name: string) => name.includes("/");
  * `all` is null while the store's own count is unknown: nothing is said then, rather
  * than the matches given for all. */
 export function countText(query: string, matched: number, all: number | null) {
-  if (!query.trim()) return `${count(matched)} 件`;
-  return all === null ? "" : `${count(matched)} / ${count(all)} 件`;
+  if (!query.trim()) return `${count(matched)}件`;
+  return all === null ? "" : `${count(matched)}/${count(all)}件`;
 }
 
 /** Who wrote each memory and when, read from the memories that mention an entity. */
@@ -165,7 +165,7 @@ export function relationView(r: Relation, self: number) {
     objectSelf,
     target,
     label:
-      target === null ? said : `${said}。一覧で${endName(other)}の位置を示す`,
+      target === null ? said : `${said}。一覧で${endName(other)}の位置を表示`,
   };
 }
 

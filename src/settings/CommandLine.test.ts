@@ -163,7 +163,7 @@ it("adds with the command the screen showed, and looks and removes without one",
 
 it("says that it is looking until the app has answered, and offers a browser nothing", () => {
   const drawn = () => renderToStaticMarkup(createElement(CommandLine));
-  expect(drawn()).toContain("確認しています…");
+  expect(drawn()).toContain("確認中…");
   expect(drawn()).not.toContain("<button");
   platform.inApp = false;
   expect(drawn()).toBe("");
@@ -243,7 +243,7 @@ it("drops an answer that comes after it was taken away", async () => {
   const leave = show();
   leave();
   await calls[0].answer(NOTHING);
-  expect(box().html).toContain("確認しています…");
+  expect(box().html).toContain("確認中…");
 });
 
 it("copies the line it shows, and says so for a while", async () => {
@@ -260,7 +260,7 @@ it("copies the line it shows, and says so for a while", async () => {
   box().press("b-cmd-copy");
   await settle();
   expect(copied).toEqual([line.text]);
-  expect(box().html).toContain("コピーしました");
+  expect(box().html).toContain("コピー済み");
   waits[0]();
-  expect(box().html).not.toContain("コピーしました");
+  expect(box().html).not.toContain("コピー済み");
 });

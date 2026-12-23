@@ -55,7 +55,7 @@ describe("commandView", () => {
 
   it("leaves another one that comes first to the user, with how to remove it when known", () => {
     const end =
-      "が使用されます。CPersona+のcpersonaを使うには、先に別のcpersonaを削除してください。";
+      "が使用されます。CPersona+のcpersonaを使用するには、先に別のcpersonaを削除してください。";
     const start = "ターミナルでは別のcpersona(~/.local/bin/cpersona";
     expect(box({ ...OTHER, by: "uv" })).toBe(
       `${start}、uv tool)${end} | uv tool uninstall cpersona | 再確認#look`,
@@ -68,7 +68,7 @@ describe("commandView", () => {
 
   it("does not let removing the app's own read as removing the other", () => {
     expect(box({ ...OTHER, added: true })).toBe(
-      "ターミナルでは別のcpersona(~/.local/bin/cpersona)が使用されます。CPersona+が追加したコマンドはターミナルで使用されていません。CPersona+のcpersonaを使うには、先に別のcpersonaを削除してください。 | 再確認#look | 削除#remove",
+      "ターミナルでは別のcpersona(~/.local/bin/cpersona)が使用されます。CPersona+が追加したコマンドはターミナルで使用されていません。CPersona+のcpersonaを使用するには、先に別のcpersonaを削除してください。 | 再確認#look | 削除#remove",
     );
   });
 

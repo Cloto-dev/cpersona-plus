@@ -99,9 +99,9 @@ export function Connections({
               c.state === "pending" && help && (
                 <div className="help arrive" data-k="cr-help" key="cr-help">
                   <ol>
-                    <li>Codexを開き、/hooks を入力します。</li>
-                    <li>CPersonaのフックを選んで承認します。</li>
-                    <li>承認したら、下のボタンを押します。</li>
+                    <li>Codexを開き、/hooksを入力します。</li>
+                    <li>CPersonaのフックを選択して承認します。</li>
+                    <li>承認後、下のボタンを押します。</li>
                   </ol>
                   <div>
                     <button
@@ -140,12 +140,12 @@ export function Connections({
                     ))}
                   </div>
                   <p>
-                    設定ファイルのバックアップを作成してから、この設定の起動方法のみを書き換えます。記録先は変更されず、現在のCPersonaと保存済みの記憶は削除されません。
+                    設定ファイルのバックアップが作成され、この設定の起動方法のみが書き換えられます。記録先は変更されず、現在のCPersonaと保存済みの記憶は削除されません。
                     {app.name}を再起動すると、切り替えが有効になります。
                   </p>
                   {others && <p>{others}</p>}
                   <p>
-                    アプリが確認できない設定やプログラムが同じ記録先を別の設定で使用している場合、切り替え後にCPersonaがどちらか一方の接続を拒否することがあります。
+                    アプリが確認できない設定やプログラムが同じ記録先を別の設定で使用している場合、切り替え後にCPersonaがどちらか一方の接続を拒否する場合があります。
                   </p>
                   <div className="acts">
                     <button

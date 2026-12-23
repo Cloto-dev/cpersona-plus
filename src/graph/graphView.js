@@ -14,26 +14,26 @@ import { getIcon, iconImage, paintIcon } from "../agentIconStore";
 
   const TXT = {
     graph: "グラフビュー",
-    networkLead: "記憶を点にして、エージェントのまわりに集めています。線は、内容が似ている記憶どうしを結んでいます。",
+    networkLead: "点は記憶(エージェントごとに配置)、線は内容が類似する記憶のつながりです。",
     nGraph: (shown, total, pick) => shown < total
       ? pick === "recall"
-        ? `${total.toLocaleString()} 件のうち、よく想起される記憶を優先して ${shown.toLocaleString()} 件を表示しています`
-        : `${total.toLocaleString()} 件のうち、新しい ${shown.toLocaleString()} 件を表示しています`
-      : `${total.toLocaleString()} 件の記憶`,
-    nBudget: (total, n, prio) => `${total.toLocaleString()} 件の記憶のうち、画面には${prio ? "よく想起される記憶" : "新しい記憶"}から ${n.toLocaleString()} 件まで表示しています。拡大すると、ほかの記憶も表示されます`,
+        ? `${total.toLocaleString()}件中${shown.toLocaleString()}件を表示(よく想起される記憶を優先)`
+        : `${total.toLocaleString()}件中${shown.toLocaleString()}件を表示(新しい記憶から)`
+      : `${total.toLocaleString()}件の記憶`,
+    nBudget: (total, n, prio) => `${total.toLocaleString()}件中、${prio ? "よく想起される記憶" : "新しい記憶"}から${n.toLocaleString()}件まで表示(拡大で残りも表示)`,
 
     layer: {
-      declared: "宣言した関係",
-      similar: "内容が似ている (自動)",
-      structure: "エージェントごとのまとまり"
+      declared: "宣言された関係",
+      similar: "内容の類似(自動)",
+      structure: "エージェントごとのグループ"
     },
-    linesN: n => `${n} 本`,
+    linesN: n => `${n}本`,
     colourByAgent: "エージェントで色分け",
     display: "表示",
-    layerNote: "「内容が似ている」線は、保存された埋め込みから計算したつながりです。エージェントが宣言した関係ではありません。",
-    graphHint: "背景をドラッグで移動 · ホイールで拡大縮小 · 点をクリックで内容を表示 · 選んだ点をドラッグで動かす",
-    similarN: n => `内容が似ている記憶: ${n} 件`,
-    recalled: n => `想起 ${n} 回`,
+    layerNote: "「内容の類似」の線は保存された埋め込みから計算されており、エージェントが宣言した関係ではありません。",
+    graphHint: "背景をドラッグで移動 · ホイールで拡大縮小 · 点をクリックで内容を表示 · 選択した点をドラッグで移動",
+    similarN: n => `類似する記憶: ${n}件`,
+    recalled: n => `想起${n}回`,
     openMemory: "詳細を開く",
     centerHere: "この記憶を中心にする"
   };
@@ -1186,7 +1186,7 @@ import { getIcon, iconImage, paintIcon } from "../agentIconStore";
         ${buildSettingsDrawerHtml(network)}
         <div class="ag-tiles" aria-hidden="true"></div>
         <div class="ag-roster" role="group" aria-label="エージェント"></div>
-        <div class="gs-chip" hidden><span></span><button type="button" aria-label="検索を解除"><svg width="10" height="10" viewBox="0 0 10 10" aria-hidden="true"><path d="M1.5 1.5l7 7M8.5 1.5l-7 7" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/></svg></button></div>
+        <div class="gs-chip" hidden><span></span><button type="button" aria-label="検索をクリア"><svg width="10" height="10" viewBox="0 0 10 10" aria-hidden="true"><path d="M1.5 1.5l7 7M8.5 1.5l-7 7" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/></svg></button></div>
         <div class="d1-callout"></div>
         <div class="d1-hint">${hintHtml}</div>
       </div>`;
@@ -1289,7 +1289,7 @@ import { getIcon, iconImage, paintIcon } from "../agentIconStore";
         const more = v === "a" ? cppIcons.pickerHtml(n.agent)
           : `<div class="mn-acts"><button type="button" class="mn-lk" data-agact="${v === "b" ? "win" : "prof"}">${v === "b" ? "アイコンを変更" : "プロフィールでアイコンを変更"}${CHEV_SVG}</button></div>`;
         calloutEl.innerHTML = `<div class="mn-in"><div class="ag-head"><i class="agm" data-ag="${esc(n.agent)}" data-px="36"></i>
-          <div class="ag-hd"><p class="mn-tx">${esc(n.agent)}</p><div class="mn-mt"><span>記憶 ${st.c} 件</span>${st.last ? `<span>最新 ${esc(day(st.last))}</span>` : ""}</div></div></div>${more}</div>`;
+          <div class="ag-hd"><p class="mn-tx">${esc(n.agent)}</p><div class="mn-mt"><span>記憶${st.c}件</span>${st.last ? `<span>最新: ${esc(day(st.last))}</span>` : ""}</div></div></div>${more}</div>`;
         cppIcons.paintAll(false);
         calloutEl.classList.add("open");
         ui.boxW = calloutEl.offsetWidth || 296;
@@ -1302,7 +1302,7 @@ import { getIcon, iconImage, paintIcon } from "../agentIconStore";
       }
       function openAgWin(agent) {
         agWin.innerHTML = `<div class="nd-set-head"><strong>アイコン</strong><span class="ag-wn"><span>${esc(agent)}</span><button type="button" class="ag-x" aria-label="閉じる" title="閉じる"><svg viewBox="0 0 16 16" width="12" height="12" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M4 4l8 8M12 4l-8 8"/></svg></button></span></div>
-          <div class="ag-big"><i class="agm" data-ag="${esc(agent)}" data-px="48"></i><p class="nd-lead">模様を選ぶか、画像を入れます。</p></div>
+          <div class="ag-big"><i class="agm" data-ag="${esc(agent)}" data-px="48"></i><p class="nd-lead">模様を選択するか、画像を指定します。</p></div>
           ${cppIcons.pickerHtml(agent, false)}`;
         agWin.dataset.ag = agent;
         if (setEl.classList.contains("open")) { setEl.classList.remove("open"); gear.setAttribute("aria-expanded", "false"); }
@@ -1330,7 +1330,7 @@ import { getIcon, iconImage, paintIcon } from "../agentIconStore";
         const vio = isRecalled(n);
         calloutEl.classList.toggle("is-vio", vio);
         calloutEl.classList.toggle("is-drag", !!s.drag);
-        const simExtra = n.deg > 0 ? ` · 最大 ${n.maxSim.toFixed(2)}` : "";
+        const simExtra = n.deg > 0 ? ` · 最大${n.maxSim.toFixed(2)}` : "";
         const mv = "M1s";
         calloutEl.classList.remove("mn", "mn-1", "mn-2", "mn-3", "mn-bg", "mn-bg-e", "mn-bg-s", "mn-bg-h");
         if (mv !== "now") {
@@ -1339,7 +1339,7 @@ import { getIcon, iconImage, paintIcon } from "../agentIconStore";
           if (bgv) calloutEl.classList.add("mn-bg", "mn-bg-" + bgv);
           const dot = `<i class="agm mn-agm" data-ag="${esc(n.agent)}" data-px="14"></i>`;
           calloutEl.innerHTML = `<div class="mn-in"><p class="mn-tx"></p>
-            <div class="mn-mt"><span>${dot}${esc(n.agent)}</span><span>${esc(day(n.timestamp))}</span><span>想起 ${esc(String(n.recallCount))} 回</span><span>${n.deg > 0 ? `似ている記憶 ${n.deg} 件` : "似ている記憶なし"}</span></div>
+            <div class="mn-mt"><span>${dot}${esc(n.agent)}</span><span>${esc(day(n.timestamp))}</span><span>想起${esc(String(n.recallCount))}回</span><span>${n.deg > 0 ? `類似する記憶${n.deg}件` : "類似する記憶なし"}</span></div>
             <div class="mn-acts"><button type="button" class="mn-lk">${TXT.openMemory}${CHEV_SVG}</button><button type="button" class="mn-lk">${TXT.centerHere}${CHEV_SVG}</button></div></div>`;
           const ad = calloutEl.querySelector(".mn-adot");
           if (ad) ad.style.background = s.pal.agentColor(n.agent);
@@ -1999,9 +1999,9 @@ import { getIcon, iconImage, paintIcon } from "../agentIconStore";
     function pickerInner(agent) {
       const cur = get(agent), a = escH(agent);
       const opt = (v, label, inner, on, cls = "") => `<button type="button" class="ag-opt${cls}" data-icv="${v}" aria-pressed="${on}" aria-label="${label}" title="${label}">${inner}</button>`;
-      let h = opt("auto", "名前から決める", "自動", cur.kind === "auto", " ag-auto");
+      let h = opt("auto", "名前から自動設定", "自動", cur.kind === "auto", " ag-auto");
       for (const f of FIGS) h += opt("fig:" + f, FIG_NAMES[f], `<i class="agm" data-ag="${a}" data-px="22" data-icon="fig:${f}"></i>`, cur.kind === "fig" && cur.fig === f);
-      h += opt("img", cur.kind === "img" ? "画像を変更" : "画像を選ぶ", cur.kind === "img" ? `<i class="agm" data-ag="${a}" data-px="22"></i>` : PICTURE_SVG, cur.kind === "img");
+      h += opt("img", cur.kind === "img" ? "画像を変更" : "画像を選択", cur.kind === "img" ? `<i class="agm" data-ag="${a}" data-px="22"></i>` : PICTURE_SVG, cur.kind === "img");
       return h;
     }
     function pickerHtml(agent, label = true) {
@@ -2037,7 +2037,7 @@ export function mountGraph(pane, network, memory, opts = {}) {
     if (!q) { core.search = null; chip.hidden = true; core.redraw(); return; }
     const hits = ids.map(id => byMem.get(id)).filter(Boolean).slice(0, 30);
     core.search = new Set(hits.map(n => n.id)); core.sel = null; core.hover = null;
-    chip.hidden = false; chip.firstElementChild.textContent = `「${q}」の想起の結果 ${hits.length}件`;
+    chip.hidden = false; chip.firstElementChild.textContent = `「${q}」の想起結果: ${hits.length}件`;
     if (notes.length) { const el = document.createElement("small"); el.className = "fsn"; el.textContent = notes.join("\n"); chip.firstElementChild.append(el); }
     if (hits.length) {
       let x0 = 1e9, y0 = 1e9, x1 = -1e9, y1 = -1e9;

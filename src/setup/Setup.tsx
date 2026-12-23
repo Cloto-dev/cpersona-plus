@@ -142,7 +142,7 @@ export function StoreStep({ state, send }: { state: State; send: Send }) {
     <>
       <h2>{storeTitle(state)}</h2>
       <p className="lead">記憶はこのPC内のファイルに保存されます。</p>
-      {store === "asking" && <p className="small">確認しています…</p>}
+      {store === "asking" && <p className="small">確認中…</p>}
       {store === "failed" && (
         <p className="d w">記録先の情報を読み込めませんでした。</p>
       )}
@@ -274,10 +274,10 @@ function EmbeddingStep(props: { model: ModelStep; store: State["store"] }) {
           </Pair>
         )}
       </div>
-      {model.state === "asking" && <p className="small">確認しています…</p>}
+      {model.state === "asking" && <p className="small">確認中…</p>}
       {model.state === "later" && (
         <p className="small">
-          埋め込みモデルのサイズとダウンロード元は、CPersonaの導入後に表示されます。許可するまでダウンロードは開始されません。
+          埋め込みモデルのサイズとダウンロード元は、CPersonaのインストール後に表示されます。許可するまでダウンロードは開始されません。
         </p>
       )}
       {model.state === "offer" && model.said && (

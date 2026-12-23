@@ -30,7 +30,7 @@ const mb = (bytes: number) => Math.floor(bytes / 1e6);
 
 /** An amount in words, as far as it is known. */
 function amount({ done, total, unit }: Amount): string {
-  if (unit === "packages") return `${done} / ${total}個`;
+  if (unit === "packages") return `${done}/${total}個`;
   return total === null ? `${mb(done)} MB` : `${mb(done)} / ${mb(total)} MB`;
 }
 
@@ -43,7 +43,7 @@ const modelName = (model?: string | null) =>
 /** Why something could not be done. */
 const REASONS: Record<string, string> = {
   installer_missing:
-    "このCPersona+にはPythonの導入に必要なuvが同梱されていません。",
+    "このCPersona+にはPythonのインストールに必要なuvが同梱されていません。",
   busy: "別のセットアップが実行中のため開始できません。",
   network: "ネットワークの問題によりダウンロードできませんでした。",
   hash_mismatch:
@@ -52,16 +52,16 @@ const REASONS: Record<string, string> = {
   permission: "ファイルまたはフォルダーへのアクセスが許可されていません。",
   does_not_start: "インストールしたCPersonaが起動しません。",
   newer_installed:
-    "CPersona+の対応バージョンより新しいCPersonaが導入済みです。",
+    "CPersona+の対応バージョンより新しいCPersonaがインストール済みです。",
 };
 
 /** Why an AI app could not be connected, or cannot be: the words of the screen that
  *  connects the apps. */
 const APP_REASONS: Record<string, string> = {
   missing: "このPCでは検出されませんでした。",
-  unsupported: "このOSでは接続機能に未対応です。",
+  unsupported: "このOSでは接続機能に非対応です。",
   unreadable: "設定ファイルを読み取れません。",
-  other_install: "CPersona+以外で導入されたCPersonaが設定済みです。",
+  other_install: "CPersona+以外でインストールされたCPersonaが設定済みです。",
   store_settings:
     "別のAIアプリや動作中のサービスが追加設定(埋め込みの設定など)付きで記録先を使用しています。設定が一致しない接続はCPersonaに拒否されるため接続できません。",
   newer:
@@ -103,12 +103,12 @@ const NOT_PART = "対象外";
 export function noModel(store: Setup["store"]): string {
   // This CPersona can use the model, and it is this store that is set otherwise.
   if (typeof store !== "string" && store.search === "others" && store.embeds)
-    return "選択中の記録先の検索方法は、別のAIアプリまたは動作中のサービスの設定で決まります。そのため、このセットアップでは埋め込みモデルをダウンロードしません。";
+    return "選択中の記録先の検索方法は、別のAIアプリまたは動作中のサービスの設定に従います。そのため、このセットアップでは埋め込みモデルをダウンロードしません。";
   const about =
     typeof store === "string" || store.search === "others" || !store.exists
       ? "新規の記録先"
       : "選択中の既存の記録先";
-  return `現在のCPersonaは初回セットアップで埋め込みモデルを用意できません。${about}の記憶はキーワード検索のみとなります。`;
+  return `現在のCPersonaでは、初回セットアップで埋め込みモデルをインストールできません。${about}の記憶はキーワード検索のみです。`;
 }
 
 /** What a row says that this build or the installed CPersona cannot do: its status, and
@@ -129,7 +129,7 @@ function absent(
       if (why === "held")
         return [
           SWORD.paused,
-          "この記録先のサービスは停止したままのため起動していません。左メニューの「プロセス」画面で起動できます。",
+          "この記録先のサービスは停止されているため、起動していません。左メニューの「プロセス」画面で起動できます。",
         ];
       return why === "no_app"
         ? [
@@ -232,12 +232,12 @@ export const rowsOf = (run: Run): RowId[] =>
   );
 
 const NOW: Record<RowId, string> = {
-  python: "Pythonを準備しています",
-  cpersona: "CPersonaをインストールしています",
-  model: "埋め込みモデルをダウンロードしています",
-  check: "ダウンロードしたモデルを検証しています",
-  apps: "AIアプリの設定にCPersonaを追加しています",
-  service: "サービスを起動しています",
+  python: "Pythonを準備中",
+  cpersona: "CPersonaをインストール中",
+  model: "埋め込みモデルをダウンロード中",
+  check: "ダウンロードしたモデルを検証中",
+  apps: "AIアプリの設定にCPersonaを追加中",
+  service: "サービスを起動中",
 };
 
 /** The heading of the step that runs, and the line under it. `apps` is what was found before
@@ -246,8 +246,7 @@ export function runHead(
   run: Run,
   apps: Setup["apps"] = "asking",
 ): { title: string; lead: string } {
-  const again =
-    "この画面を閉じても、次回CPersona+を開いたときに途中から再開できます。";
+  const again = "この画面を閉じても、次回CPersona+を開いたときに再開できます。";
   if (finished(run)) {
     const { service } = run.rows;
     // Another install can have the service run, or start it, without an app of ours.
@@ -281,7 +280,7 @@ export function statusLine(run: Run): {
   const id = currentRow(run);
   if (!id) return quiet("セットアップが完了しました");
   if (failed(run)) return quiet("セットアップに失敗しました");
-  if (run.offer) return quiet("埋め込みモデルのダウンロード許可を待っています");
+  if (run.offer) return quiet("埋め込みモデルのダウンロード許可を待機中");
   const row = run.rows[id];
   if (id === "check") return { text: NOW[id], meta: "SHA-256", violet: true };
   if (id === "apps" && run.app)
@@ -381,9 +380,9 @@ export function notShared(choice: StoreChoice, apart: AppId[]): string {
   const names = APPS.filter((a) => apart.includes(a.id));
   const list = names.map((a) => a.name).join("、");
   if (list)
-    return `${list}は別の記録先を使用する設定になっており、設定は変更されません。引き続き別の記録先を使用するため、選択した記録先の記憶とは共有されません。`;
+    return `${list}は引き続き別の記録先を使用し、設定は変更されません。選択した記録先とは記憶が共有されません。`;
   return choice === "new"
-    ? "別の記録先を使用し続けるAIアプリがある場合、選択した記録先の記憶とは共有されません。"
+    ? "別の記録先を使用するAIアプリは設定が変更されず、引き続きその記録先を使用します。選択した記録先とは記憶が共有されません。"
     : "";
 }
 

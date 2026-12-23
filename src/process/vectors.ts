@@ -180,9 +180,9 @@ export interface VectorsRow {
 function problem(press: Answer["press"]): string | null {
   switch (press) {
     case "failed":
-      return "埋め込みの追加を完了できませんでした。完了した分は保存されています。";
+      return "埋め込みの追加を完了できませんでした。追加済みの埋め込みは保存されています。";
     case "busy":
-      return "ほかの修復が実行中のため、追加を開始できませんでした。後ほど再度お試しください。";
+      return "別の修復が実行中のため、追加を開始できませんでした。後ほど再試行してください。";
     default:
       return null;
   }
@@ -220,7 +220,7 @@ function state(
     default:
       return {
         mark: "paused",
-        word: "読取不可",
+        word: "読み取り不可",
         description:
           "CPersonaサービスは実行中ですが、状態を読み取れませんでした。",
       };

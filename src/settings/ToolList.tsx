@@ -130,9 +130,9 @@ export function ToolList() {
     <div className="box">
       <div className="srow">
         <div className="f1">
-          <div>ツールの一覧を短縮する</div>
+          <div>ツールの一覧を短縮</div>
           <div className="d">
-            AIアプリが最初に読み込むツールの説明の量が約3分の1になります。一覧にないツールもCPersonaの別の経路から使用できます。変更はAIアプリの次のセッションから反映されます。
+            AIアプリが最初に読み込むツールの説明量が約3分の1になり、次のセッションから反映されます。一覧にないツールもCPersonaの別の経路から使用できます。
           </div>
         </div>
         {inApp && (
@@ -142,7 +142,7 @@ export function ToolList() {
             role="switch"
             id="sw-tools"
             aria-checked={short}
-            aria-label="ツールの一覧を短縮する"
+            aria-label="ツールの一覧を短縮"
             disabled={!mine || choosing || picked !== null}
             onClick={() => pick(otherList(list))}
           >
@@ -230,7 +230,7 @@ function Found({ said, picked }: { said: Said | null; picked: Picked | null }) {
           {said && (
             <>
               <div className="d" style={{ marginTop: 8 }}>
-                短い一覧に含まれないツールを名前で直接呼び出す指示は、短い一覧では動作しません。該当する指示がある場合は、CPersonaのread_ops、write_ops、destructive_opsのいずれかを使用する指示に書き換えてください。
+                短い一覧では、一覧外のツールを名前で直接呼び出す指示は動作しません。該当する指示は、CPersonaのread_ops、write_ops、destructive_opsのいずれかを使用するように書き換えてください。
               </div>
               {said.about && <div className="d">{said.about}</div>}
             </>

@@ -114,7 +114,7 @@ export function EmbeddingModel() {
             id="b-model-again"
             onClick={() => ask()}
           >
-            もう一度読み込む
+            再読み込み
           </button>
         )}
       </div>
@@ -152,8 +152,8 @@ function Running({ progress }: { progress: EmbeddingProgress }) {
         <div className="f1">
           <div>
             {progress.stage === "verify"
-              ? "ファイルを照合中"
-              : "埋め込みモデルをダウンロードしています"}
+              ? "ファイルを検証中"
+              : "埋め込みモデルをダウンロード中"}
           </div>
           <div className="d">
             {amountText(progress.received, progress.total)}
@@ -242,7 +242,7 @@ function MissingVectors({ shown, home }: { shown: boolean; home: string }) {
       live = false;
     };
   }, [shown]);
-  if (counted.state === "loading") return <span>確認しています…</span>;
+  if (counted.state === "loading") return <span>確認中…</span>;
   if (counted.state === "failed")
     return (
       <span className="d">

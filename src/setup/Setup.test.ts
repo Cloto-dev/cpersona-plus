@@ -240,7 +240,7 @@ describe("the step for the store", () => {
     const [, there, made] = html.split("<label");
     expect(there).not.toContain("checked");
     expect(made).toMatch(/class="opt on" data-id="new".*checked=""/);
-    expect(made).toContain("Cursorは別の記録先を使用する設定になっており、");
+    expect(made).toContain("Cursorは引き続き別の記録先を使用し、");
     step()[0].props.onChange();
     expect(state.pickedStore).toBe("existing");
   });
@@ -257,7 +257,7 @@ describe("the step for the store", () => {
     const apart = existing && { ...existing, apart: ["cursor" as const] };
     const html = drawn(showing({ ...found, existing: apart }));
     const [, there, made] = html.split("<label");
-    expect(there).toContain("Cursorは別の記録先を使用する設定になっており、");
+    expect(there).toContain("Cursorは引き続き別の記録先を使用し、");
     expect(made).not.toContain("引き続き");
   });
 });

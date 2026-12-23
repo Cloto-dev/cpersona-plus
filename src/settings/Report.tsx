@@ -72,7 +72,7 @@ export function Report() {
           )}
           {copied === "failed" && (
             <p className="d w" role="alert">
-              要約をコピーできませんでした。要約は選択されているため、キーボード操作でコピーしてください。
+              要約をコピーできませんでした。要約は選択されているため、ショートカットキー(⌘CまたはCtrl+C)でコピーしてください。
             </p>
           )}
         </>
@@ -86,7 +86,7 @@ export function Report() {
             disabled={!text}
             onClick={copy}
           >
-            {copied === "done" ? "コピーしました" : "要約をコピー"}
+            {copied === "done" ? "コピー済み" : "要約をコピー"}
           </button>
         )}
         <a className="btn" href={ISSUES_URL} target="_blank" rel="noopener">

@@ -61,12 +61,12 @@ const knew = {
 /** What is said of a store that gets no model. */
 const SAID = {
   words:
-    "現在のCPersonaは初回セットアップで埋め込みモデルを用意できません。選択中の既存の記録先の記憶はキーワード検索のみとなります。",
+    "現在のCPersonaでは、初回セットアップで埋め込みモデルをインストールできません。選択中の既存の記録先の記憶はキーワード検索のみです。",
   others:
-    "現在のCPersonaは初回セットアップで埋め込みモデルを用意できません。新規の記録先の記憶はキーワード検索のみとなります。",
+    "現在のCPersonaでは、初回セットアップで埋め込みモデルをインストールできません。新規の記録先の記憶はキーワード検索のみです。",
   /** Where a new store would be searched by meaning. */
   elsewhere:
-    "選択中の記録先の検索方法は、別のAIアプリまたは動作中のサービスの設定で決まります。そのため、このセットアップでは埋め込みモデルをダウンロードしません。",
+    "選択中の記録先の検索方法は、別のAIアプリまたは動作中のサービスの設定に従います。そのため、このセットアップでは埋め込みモデルをダウンロードしません。",
 };
 const knows = (more: Partial<Setup>): Setup => ({
   ...initial(null),
@@ -111,7 +111,7 @@ describe("a row", () => {
     });
     expect(rowView("cpersona", packages, knew)).toMatchObject({
       label: "CPersona 2.7.0b1",
-      status: "13 / 39個",
+      status: "13/39個",
       bar: 13 / 39,
     });
   });
@@ -218,11 +218,11 @@ describe("a row", () => {
 describe("the line under the table", () => {
   it("follows the run to its end", () => {
     expect(statusLine(at("runtime"))).toMatchObject({
-      text: "Pythonを準備しています",
+      text: "Pythonを準備中",
       meta: "",
     });
     expect(statusLine(at("check"))).toEqual({
-      text: "ダウンロードしたモデルを検証しています",
+      text: "ダウンロードしたモデルを検証中",
       meta: "SHA-256",
       violet: true,
     });
@@ -242,7 +242,7 @@ describe("the line under the table", () => {
     expect(statusLine(stopped).text).toBe("セットアップに失敗しました");
     const waiting = play(at("model"), { type: "offer", offer: model });
     expect(statusLine(waiting).text).toBe(
-      "埋め込みモデルのダウンロード許可を待っています",
+      "埋め込みモデルのダウンロード許可を待機中",
     );
     expect(rowView("model", waiting, knew).status).toBe("許可待ち");
   });
@@ -257,7 +257,7 @@ describe("the heading of the step that runs", () => {
     const waiting = play(at("model"), { type: "offer", offer: model });
     expect(runHead(waiting)).toEqual({
       title: "セットアップ中",
-      lead: expect.stringContaining("途中から再開できます"),
+      lead: expect.stringContaining("次回CPersona+を開いたときに再開できます"),
     });
     const problem = { reason: "network", detail: "" };
     const stopped = play(at("model"), {
@@ -268,7 +268,7 @@ describe("the heading of the step that runs", () => {
     });
     expect(runHead(stopped)).toEqual({
       title: "セットアップ失敗",
-      lead: expect.stringContaining("途中から再開できます"),
+      lead: expect.stringContaining("次回CPersona+を開いたときに再開できます"),
     });
   });
 
@@ -459,10 +459,10 @@ describe("the other steps", () => {
   it("name the AI apps that keep another store, where they are known", () => {
     for (const choice of ["existing", "new"] as const)
       expect(notShared(choice, ["cursor", "code"])).toBe(
-        "Claude Code、Cursorは別の記録先を使用する設定になっており、設定は変更されません。引き続き別の記録先を使用するため、選択した記録先の記憶とは共有されません。",
+        "Claude Code、Cursorは引き続き別の記録先を使用し、設定は変更されません。選択した記録先とは記憶が共有されません。",
       );
     expect(notShared("new", [])).toBe(
-      "別の記録先を使用し続けるAIアプリがある場合、選択した記録先の記憶とは共有されません。",
+      "別の記録先を使用するAIアプリは設定が変更されず、引き続きその記録先を使用します。選択した記録先とは記憶が共有されません。",
     );
     // With the store that is there, memories are shared unless an app is known to be apart.
     expect(notShared("existing", [])).toBe("");

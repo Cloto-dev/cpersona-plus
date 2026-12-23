@@ -114,7 +114,7 @@ const FAILED: Record<Verb, string> = {
  *  what holds now, as it stays until the next one. */
 export function failure(act: Act | null): string | null {
   if (act?.stage === "busy")
-    return "記憶をベクトルに変換中のため、埋め込みサーバーを一時停止できませんでした。";
+    return "記憶の埋め込みを計算中のため、埋め込みサーバーを一時停止できませんでした。";
   return act?.stage === "failed" ? FAILED[act.verb] : null;
 }
 

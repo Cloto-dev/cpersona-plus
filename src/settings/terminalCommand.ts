@@ -82,7 +82,7 @@ export function commandView(look: Look): CommandView {
       actions.push(ADD);
     } else if (look.finds === "another") {
       sentences.push(
-        "CPersona+のcpersonaを使うには、先に別のcpersonaを削除してください。",
+        "CPersona+のcpersonaを使用するには、先に別のcpersonaを削除してください。",
       );
       if (look.by) code = TOOLS[look.by].uninstall;
       actions.push(LOOK);

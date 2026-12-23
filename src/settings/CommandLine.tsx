@@ -72,9 +72,7 @@ export function CommandLine() {
       <div className="srow">
         <div className="f1">
           <div>cpersonaコマンド</div>
-          <div className="d">
-            {view ? view.sentences.join("") : "確認しています…"}
-          </div>
+          <div className="d">{view ? view.sentences.join("") : "確認中…"}</div>
           {failed && (
             <div className="d w" role="alert">
               変更できませんでした。
@@ -107,7 +105,7 @@ export function CommandLine() {
             id="b-cmd-copy"
             onClick={() => view.code && copy(view.code)}
           >
-            {copied ? "コピーしました" : "コピー"}
+            {copied ? "コピー済み" : "コピー"}
           </button>
         </div>
       )}

@@ -72,7 +72,7 @@ export function Episodes({
             <div className="lr none">
               {search
                 ? "一致するエピソードはありません。"
-                : "エピソードはまだありません。"}
+                : "エピソードはありません。"}
             </div>
           )}
         </div>

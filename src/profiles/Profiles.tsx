@@ -176,9 +176,9 @@ export function Profiles({
       <div>
         <h1>プロフィール</h1>
         <p className="sub pf-sub">
-          <span>{`エージェント ${rows.length} 人`}</span>
+          <span>{`エージェント${rows.length}件`}</span>
           <span>
-            アイコンの画像 (PNG・JPEG・WebP) はこの端末にだけ保存されます
+            アイコンの画像(PNG・JPEG・WebP)はこのPCのみに保存されます。
           </span>
         </p>
       </div>
@@ -193,8 +193,8 @@ export function Profiles({
             <div>
               <h2>{r.agent}</h2>
               <p className="mt">
-                <span>{`記憶 ${r.count} 件`}</span>
-                {r.latest !== null && <span>{`最新 ${r.latest}`}</span>}
+                <span>{`記憶${r.count}件`}</span>
+                {r.latest !== null && <span>{`最新: ${r.latest}`}</span>}
               </p>
             </div>
             <div className="pf-icon">

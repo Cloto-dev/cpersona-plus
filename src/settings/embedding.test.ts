@@ -47,7 +47,7 @@ describe("the model's state in words", () => {
     );
     // Since the app started only the sizes were compared, so no match is claimed.
     expect(text({})).toEqual({
-      text: "サイズ一致・SHA-256未照合",
+      text: "サイズ一致・SHA-256未検証",
       warn: false,
     });
   });
@@ -125,12 +125,12 @@ describe("amounts", () => {
 describe("what is offered", () => {
   it("asks to agree to a host, a size and that it can continue", () => {
     expect(consentText(OFFER)).toBe(
-      "huggingface.coから約590MBの埋め込みモデルをダウンロードします。途中で中断しても、続きから再開できます。",
+      "huggingface.coから約590MBの埋め込みモデルをダウンロードします。中断しても再開できます。",
     );
     // What the app cannot read, it does not make up: the user reads the sentence itself.
     for (const missing of [{ host: null }, { total: null }])
       expect(consentText({ ...OFFER, ...missing })).toBe(
-        "This fetches the embedding model bge-m3-int8. 途中で中断しても、続きから再開できます。",
+        "This fetches the embedding model bge-m3-int8. 中断しても再開できます。",
       );
   });
 

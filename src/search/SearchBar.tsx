@@ -91,8 +91,8 @@ export function SearchBar(props: {
         <input
           id="fsq"
           type="text"
-          placeholder="記憶を想起する"
-          aria-label="記憶を想起する"
+          placeholder="記憶を想起"
+          aria-label="記憶を想起"
           autoComplete="off"
           maxLength={LONGEST}
           ref={input}
@@ -136,7 +136,7 @@ export function SearchBar(props: {
           type="button"
           className="fsgo"
           id="fsgo"
-          aria-label="検索する"
+          aria-label="検索"
           onClick={() => {
             clearTimeout(timer.current);
             props.onApply(input.current?.value ?? "");

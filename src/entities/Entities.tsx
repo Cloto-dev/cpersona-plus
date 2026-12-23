@@ -50,7 +50,7 @@ function localTime(ts: string) {
 }
 
 const LEAD =
-  "エージェントが宣言した名前 (人・プロジェクト・場所など) です。言及の多い順に並びます。";
+  "エージェントが宣言した名前(人・プロジェクト・場所など)です。言及の多い順に並びます。";
 
 const reduced = () => matchMedia("(prefers-reduced-motion: reduce)").matches;
 
@@ -300,7 +300,7 @@ export function Entities({ onConnect }: { onConnect: () => void }) {
   function copy(name: string) {
     const done = () => {
       setCopied(true);
-      setStatus(`${name} をコピーしました`);
+      setStatus(`${name}をコピーしました`);
       clearTimeout(copyTimer.current);
       copyTimer.current = window.setTimeout(() => {
         setCopied(false);
@@ -476,7 +476,7 @@ export function Entities({ onConnect }: { onConnect: () => void }) {
                 ))
               ) : (
                 <div className="en-nomatch">
-                  <h2>その名前のエンティティはありません</h2>
+                  <h2>一致するエンティティはありません</h2>
                   <p>検索語を短くしてください。</p>
                   <button
                     type="button"
@@ -490,7 +490,7 @@ export function Entities({ onConnect }: { onConnect: () => void }) {
               )}
             </div>
           </div>
-          <section className="cd en-card" aria-label="選んだエンティティ">
+          <section className="cd en-card" aria-label="選択したエンティティ">
             <div className="en-chead">
               {card && (
                 <div className="en-title">
@@ -503,7 +503,7 @@ export function Entities({ onConnect }: { onConnect: () => void }) {
                     data-en-copy=""
                     onClick={() => copy(card.name)}
                   >
-                    {copied ? "コピーしました" : "名前をコピー"}
+                    {copied ? "コピー済み" : "名前をコピー"}
                   </button>
                 </div>
               )}
@@ -516,7 +516,7 @@ export function Entities({ onConnect }: { onConnect: () => void }) {
                     data-en-clear=""
                     onClick={() => clearSearch(true)}
                   >
-                    検索を解除
+                    検索をクリア
                   </button>
                 </div>
               ) : null}
@@ -545,17 +545,13 @@ export function Entities({ onConnect }: { onConnect: () => void }) {
                         <span>{card.aliases.join(", ")}</span>
                       </>
                     ) : null}
-                    <span className="k2">エージェント (宣言元)</span>
+                    <span className="k2">エージェント(宣言元)</span>
                     <span>{card.agent_id}</span>
                     <span className="k2">宣言日時</span>
                     <span>{localTime(card.created_at)}</span>
                   </div>
                   {/* biome-ignore lint/a11y/useSemanticElements: the prototype's markup, kept as it is; a fieldset would draw differently */}
-                  <div
-                    className="en-tabs"
-                    role="group"
-                    aria-label="表示する内容"
-                  >
+                  <div className="en-tabs" role="group" aria-label="表示内容">
                     <button
                       type="button"
                       data-en-tab="mentions"
@@ -653,8 +649,8 @@ function EntityButton(props: {
         ) : null}
       </span>
       <span className="mt">
-        <span>{`言及 ${e.mentions.toLocaleString("en-US")} 件`}</span>
-        <span>{`関係 ${e.relations.toLocaleString("en-US")} 件`}</span>
+        <span>{`言及${e.mentions.toLocaleString("en-US")}件`}</span>
+        <span>{`関係${e.relations.toLocaleString("en-US")}件`}</span>
         <span>{e.agent_id}</span>
       </span>
     </button>

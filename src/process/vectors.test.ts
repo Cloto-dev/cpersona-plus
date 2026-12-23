@@ -124,7 +124,7 @@ describe("the row of the embeddings", () => {
       false,
     ]);
     expect(read({ kind: "unreadable" })).toEqual([
-      "読取不可",
+      "読み取り不可",
       "CPersonaサービスは実行中ですが、状態を読み取れませんでした。",
       false,
     ]);
@@ -153,11 +153,11 @@ describe("the row of the embeddings", () => {
     const said = (press: Answer["press"], of: Said = counts()) =>
       vectorsRow(answer(of, { press }))?.problem;
     const failed =
-      "埋め込みの追加を完了できませんでした。完了した分は保存されています。";
+      "埋め込みの追加を完了できませんでした。追加済みの埋め込みは保存されています。";
     expect(said("failed")).toBe(failed);
     expect(said("failed", { kind: "stopped" })).toBe(failed);
     expect(said("busy")).toBe(
-      "ほかの修復が実行中のため、追加を開始できませんでした。後ほど再度お試しください。",
+      "別の修復が実行中のため、追加を開始できませんでした。後ほど再試行してください。",
     );
     expect(said("doing")).toBeNull();
     expect(said(null)).toBeNull();
@@ -378,7 +378,7 @@ describe("followVectors", () => {
       expect(f.asks()).toBe(2 + i);
     }
     await f.say({ kind: "later" });
-    expect(f.word()).toBe("読取不可");
+    expect(f.word()).toBe("読み取り不可");
     await vi.advanceTimersByTimeAsync(LONG);
     expect(f.asks()).toBe(1 + PUT_OFF_MAX);
     // One answer in between, and it counts anew.

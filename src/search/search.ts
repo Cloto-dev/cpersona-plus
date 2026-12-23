@@ -80,7 +80,7 @@ export function notes({ vector, agents }: Ranking<unknown>): string[] {
     );
   if (vector && vector !== "used")
     said.push(
-      "埋め込みモデルを使用せずに検索された結果が含まれています。意味が近く表現が異なる内容は見つからないことがあります。",
+      "埋め込みモデルを使用せずに検索された結果が含まれています。意味が近く表現が異なる内容は見つからない場合があります。",
     );
   return said;
 }

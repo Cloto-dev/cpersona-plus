@@ -3,7 +3,7 @@
 // change that adds something belongs in one of the two.
 const REASONS = [
   [
-    "CPersonaの導入",
+    "CPersonaのインストール",
     "初回セットアップのとき、およびCPersonaを修復または更新するときに、PythonとCPersonaがダウンロードされます。",
   ],
   [
@@ -16,7 +16,7 @@ const REASONS = [
   ],
   [
     "不具合報告・ソースコードへのリンク",
-    "押すとブラウザでページが開かれます。不具合報告の要約は自動では送信されません。",
+    "押すとブラウザでページが開きます。不具合報告の要約は自動では送信されません。",
   ],
 ];
 

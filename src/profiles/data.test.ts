@@ -47,13 +47,13 @@ describe("iconChoices", () => {
 
   it("offers automatic, the five patterns and a picture, in the prototype's order", () => {
     expect(values({ kind: "auto" })).toEqual([
-      ["auto", "名前から決める"],
+      ["auto", "名前から自動設定"],
       ["fig:stripes", "縞"],
       ["fig:crescent", "三日月"],
       ["fig:ring", "輪"],
       ["fig:diamond", "菱形"],
       ["fig:quarters", "四分割"],
-      ["img", "画像を選ぶ"],
+      ["img", "画像を選択"],
     ]);
   });
   it("presses the mark in use, and only it", () => {
@@ -103,10 +103,10 @@ describe("noteOf and withNote", () => {
 describe("pictureError", () => {
   it("says why the picture was refused", () => {
     expect(pictureError("type")).toBe(
-      "この形式の画像は使えません。PNG・JPEG・WebP の画像を選んでください。",
+      "この形式の画像は使用できません。PNG・JPEG・WebPの画像を選択してください。",
     );
     expect(pictureError("size")).toBe(
-      "画像が大きすぎます。10 MB 以下の画像を選んでください。",
+      "画像が大きすぎます。10MB以下の画像を選択してください。",
     );
     expect(pictureError("read")).toBe("画像を読み込めませんでした。");
   });

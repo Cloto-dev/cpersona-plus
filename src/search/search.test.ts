@@ -132,7 +132,7 @@ describe("barText", () => {
 
 describe("notes", () => {
   const WORDS =
-    "埋め込みモデルを使用せずに検索された結果が含まれています。意味が近く表現が異なる内容は見つからないことがあります。";
+    "埋め込みモデルを使用せずに検索された結果が含まれています。意味が近く表現が異なる内容は見つからない場合があります。";
   const all = { searched: 3, readable: 3 };
 
   it("says nothing of a ranking that lacks nothing, or ranked nothing", () => {
