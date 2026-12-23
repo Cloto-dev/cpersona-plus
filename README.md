@@ -348,6 +348,15 @@ lists for that release, copy its `LICENSE-MIT` to `src-tauri/licenses/uv/`, and
 run the real setup above: the progress the app shows is read from uv's messages
 and cache, and shows no amount when those change.
 
+Intel Macs get CPersona without cryptography. That package publishes no Intel Mac wheels
+after 48.0.1, whose published advisories
+([GHSA-jwv3-5hgf-82ww](https://github.com/advisories/GHSA-jwv3-5hgf-82ww),
+[GHSA-g6cj-pr64-35w5](https://github.com/advisories/GHSA-g6cj-pr64-35w5),
+[GHSA-m2h6-j472-rp4c](https://github.com/advisories/GHSA-m2h6-j472-rp4c)) are fixed only
+in 49.0.0 and 50.0.0. CPersona uses it only to check the sign-in tokens of a server that
+others reach over a network with OAuth. On an Intel Mac the CPersona this app sets up
+refuses every such token, so run a server like that from an install of its own.
+
 Not decided yet:
 
 - CPersona checks PyPI for updates by default and suggests a `pip` or `uv pip`
@@ -356,13 +365,6 @@ Not decided yet:
   and replaces it. The entries the app adds do not turn the check off: that is a
   setting of the store, which every client of one store has to give alike, so an
   app connected to CPersona in another way would then be refused.
-- Intel Macs: cryptography publishes no Intel Mac wheels after 48.0.1, which
-  has published advisories fixed only in 49.0.0 and 50.0.0
-  ([GHSA-jwv3-5hgf-82ww](https://github.com/advisories/GHSA-jwv3-5hgf-82ww),
-  [GHSA-g6cj-pr64-35w5](https://github.com/advisories/GHSA-g6cj-pr64-35w5),
-  [GHSA-m2h6-j472-rp4c](https://github.com/advisories/GHSA-m2h6-j472-rp4c)). The
-  lock keeps 48.0.1 there so that a build for Intel Macs installs; whether the
-  app supports Intel Macs is open.
 - On Windows the launcher is a copy of uv's own `cpersona.exe` for the release,
   which cannot drop `PYTHONHOME` and `PYTHONPATH` as the macOS and Linux script
   does. When such a setting stops it, the setup's start check reports that

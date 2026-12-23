@@ -1,9 +1,10 @@
 name: Setup
 
-# Installs Python and CPersona for real with the bundled uv, on Windows and Linux.
-# The main CI builds on Linux only, so without this the Windows side of the setup
-# would not even be compiled. It downloads Python and every package, so it runs
-# only when the setup changes, or when started by hand.
+# Installs Python and CPersona for real with the bundled uv, and uses memory with them, on
+# Windows, Linux and an Intel Mac. The main CI builds on Linux only, so without this the
+# Windows side of the setup would not even be compiled, and Intel Macs, which get other
+# packages than the rest, would go untried. It downloads Python and every package, so it
+# runs only when the setup changes, or when started by hand.
 on:
   pull_request:
     paths:
@@ -27,8 +28,9 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, windows-latest]
+        os: [ubuntu-latest, windows-latest, macos-26-intel]
     runs-on: ${{ matrix.os }}
+    timeout-minutes: 40
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4

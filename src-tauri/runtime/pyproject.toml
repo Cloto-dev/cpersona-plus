@@ -32,9 +32,10 @@ required-environments = [
   "sys_platform == 'win32' and platform_machine == 'AMD64'",
   "sys_platform == 'linux' and platform_machine == 'x86_64'",
 ]
-# cryptography publishes no Intel Mac wheels after 48.0.1, and the app never
-# builds a package from source, so Intel Macs keep the last version that has
-# one. Its published advisories are listed in the README.
-constraint-dependencies = [
-  "cryptography<49; sys_platform == 'darwin' and platform_machine == 'x86_64'",
+# Intel Macs go without cryptography: it publishes no Intel Mac wheels after 48.0.1,
+# which has published advisories, and the app never builds a package from source.
+# CPersona needs it only to check the sign-in tokens of a server that others reach over
+# a network with OAuth, which the app does not run; without it such a token is refused.
+override-dependencies = [
+  "cryptography; sys_platform != 'darwin' or platform_machine != 'x86_64'",
 ]

@@ -363,6 +363,25 @@ fn every_computer_the_app_is_built_for_gets_a_wheel_for_every_package_it_install
     }
 }
 
+/// The last cryptography with an Intel Mac wheel has published advisories, so Intel Macs
+/// get none, and every other computer one that is past them.
+#[test]
+fn intel_macs_get_no_cryptography_and_the_others_a_fixed_one() {
+    let lock = lock();
+    for computer in computers() {
+        let installed = installed_on(&lock, &computer);
+        let version = installed
+            .iter()
+            .find(|p| s(p, "name") == Some("cryptography"))
+            .map(|p| s(p, "version").unwrap());
+        let major = version.map(|v| v.split('.').next().unwrap().parse::<u32>().unwrap());
+        match computer.name {
+            "macOS x64" => assert_eq!(version, None),
+            name => assert!(major >= Some(50), "{name}: {version:?}"),
+        }
+    }
+}
+
 #[test]
 fn the_wheel_reader_tells_a_wheel_for_another_computer_or_python() {
     let computers = computers();
@@ -409,9 +428,9 @@ fn the_shipped_files_name_exact_versions_and_a_change_to_what_they_say_is_anothe
     assert_eq!(moved.cpersona, "9.9.9");
     assert_ne!(moved.fingerprint, wanted.fingerprint);
     // A setting uv reads changes it too.
-    let constrained = replaced(PYPROJECT, "\"cryptography<49", "\"cryptography<48");
+    let overridden = replaced(PYPROJECT, "\"cryptography; ", "\"cryptography<51; ");
     assert_ne!(
-        Wanted::parse(&constrained, LOCK).unwrap().fingerprint,
+        Wanted::parse(&overridden, LOCK).unwrap().fingerprint,
         wanted.fingerprint
     );
     // Comments and spacing are not what is installed.

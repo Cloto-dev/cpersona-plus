@@ -3,6 +3,7 @@
 
 use std::cell::{Cell, RefCell};
 use std::collections::BTreeMap;
+use std::io::Write as _;
 use std::panic::{AssertUnwindSafe, catch_unwind, resume_unwind};
 
 use super::*;
@@ -1607,6 +1608,8 @@ fn live() {
         "No local services recorded."
     );
 
+    remembers(&layout.launcher(), &env, &root.join("memory"));
+
     // Ready: a second run asks nothing of uv.
     let calls = sys.0.get();
     assert_eq!(setup.run(false, &mut |_| {}), Ok(ready(&wanted.cpersona)));
@@ -1649,6 +1652,89 @@ fn live() {
     top.sort();
     assert_eq!(top, ["app"]);
     let _ = fs::remove_dir_all(&root);
+}
+
+/// Uses memory as an AI app does, through the launcher: keeps a record and finds it again,
+/// in a home folder of its own under `dir`. Then stops the service that was started for it.
+fn remembers(launcher: &Path, env: &Env, dir: &Path) {
+    const LIMIT: Duration = Duration::from_secs(120);
+    fs::create_dir_all(dir).unwrap();
+    let start = |args: &[&str]| {
+        let mut command = Command::new(launcher);
+        command
+            .args(args)
+            .env_clear()
+            .envs(env.iter().cloned())
+            .env("HOME", dir)
+            .env("USERPROFILE", dir)
+            .env("CPERSONA_SERVICE_DIR", dir.join("services"))
+            .env("CPERSONA_DB_PATH", dir.join("memory.db"))
+            .env("CPERSONA_UPDATE_CHECK", "0");
+        command
+    };
+    let mut relay = start(&[])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut to = relay.stdin.take().unwrap();
+    let from = BufReader::new(relay.stdout.take().unwrap());
+    let (tell, told) = mpsc::channel();
+    std::thread::spawn(move || {
+        for line in from.lines().map_while(Result::ok) {
+            let _ = tell.send(line);
+        }
+    });
+    let mut send = |message: serde_json::Value| writeln!(to, "{message}").unwrap();
+    let answer = |id: u64| -> serde_json::Value {
+        loop {
+            let line = told.recv_timeout(LIMIT).expect("CPersona answers");
+            let message: serde_json::Value = serde_json::from_str(&line).unwrap();
+            if message["id"] == id {
+                return message["result"].clone();
+            }
+        }
+    };
+    let call = |id: u64, name: &str, arguments: serde_json::Value| {
+        serde_json::json!({"jsonrpc": "2.0", "id": id, "method": "tools/call",
+            "params": {"name": name, "arguments": arguments}})
+    };
+    send(
+        serde_json::json!({"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {
+            "protocolVersion": "2025-06-18", "capabilities": {},
+            "clientInfo": {"name": "live-test", "version": "0"},
+        }}),
+    );
+    answer(1);
+    send(serde_json::json!({"jsonrpc": "2.0", "method": "notifications/initialized"}));
+    let note = "The lighthouse keeper waters the fern on Tuesdays.";
+    send(call(
+        2,
+        "store",
+        serde_json::json!({"agent_id": "live", "content": note}),
+    ));
+    let stored = answer(2).to_string();
+    assert!(stored.contains("stored"), "{stored}");
+    send(call(
+        3,
+        "reconstruct",
+        serde_json::json!({"agent_id": "live", "query": "lighthouse fern"}),
+    ));
+    let found = answer(3).to_string();
+    assert!(found.contains(note), "{found}");
+    drop(to);
+    assert!(relay.wait().unwrap().success());
+
+    let said = |args: &[&str]| {
+        let out = start(args).output().unwrap();
+        String::from_utf8_lossy(&out.stdout).trim().to_owned()
+    };
+    said(&["service", "stop"]);
+    let asked = Instant::now();
+    while said(&["service", "list"]) != "No local services recorded." {
+        assert!(asked.elapsed() < LIMIT, "the service stops when asked");
+        std::thread::sleep(Duration::from_millis(500));
+    }
 }
 
 /// The first folder named `name` under a `site-packages` below `dir`.
