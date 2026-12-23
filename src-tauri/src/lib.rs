@@ -1,4 +1,6 @@
+mod computer;
 mod connections;
+mod general;
 mod processes;
 mod provision;
 mod service;
@@ -82,9 +84,15 @@ pub fn run() {
     tauri::Builder::default()
         // First, so a second launch ends before it opens anything: the running app
         // opens its window instead.
-        .plugin(tauri_plugin_single_instance::init(|app, _, _| {
-            tray::open_window(app)
+        .plugin(tauri_plugin_single_instance::init(|app, args, _| {
+            tray::launched_again(app, general::at_login(args));
         }))
+        // Starts the app at login while the user has that turned on.
+        .plugin(
+            tauri_plugin_autostart::Builder::new()
+                .arg(general::AT_LOGIN)
+                .build(),
+        )
         // Hands links that open a new window to the system's browser, within the
         // addresses the capability allows.
         .plugin(tauri_plugin_opener::init())
@@ -93,10 +101,10 @@ pub fn run() {
         .manage(tray::Tray::default())
         .manage(connections::write::Changing::default())
         .setup(|app| {
-            // Without its icon the app still works, and ends when its window closes.
-            if let Err(e) = tray::build(app.handle()) {
-                eprintln!("no icon in the menu bar or the tray: {e}");
-            }
+            general::start(app.handle());
+            tray::start(app.handle());
+            // The window is made hidden (tauri.conf.json), so none flashes up at login.
+            tray::begin(app.handle(), general::at_login(std::env::args()));
             Ok(())
         })
         .on_window_event(tray::on_window_event)
@@ -105,6 +113,9 @@ pub fn run() {
             connections_status,
             connections::write::connect_app,
             connections::write::disconnect_app,
+            computer::computer,
+            general::general,
+            general::general_set,
             processes::services,
             provision::provision_state,
             provision::provision_run

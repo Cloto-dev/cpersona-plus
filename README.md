@@ -93,8 +93,19 @@ The app stays in the menu bar (the tray on Windows and Linux) when its window is
 closed. Its icon is faint while no CPersona service runs. A click on it opens a menu with
 the service's state in words and lines to open the window and to quit. On Linux the menu
 opens with a right click, and a left click opens the window where the desktop hands the
-click to the app. Where a Linux desktop shows no tray icons, closing the window ends the
-app. Launching the app again opens the window of the one that runs.
+click to the app. Launching the app again opens the window of the one that runs.
+
+The settings can hide the icon and have the app start at login, which is off at first.
+The app runs without its window only while the desktop shows its icon: started at login
+it opens no window. On macOS it is also in the Dock while it runs, and macOS may bring it
+to the front as it starts, at login too. With the icon hidden, or on a Linux desktop that
+shows no tray icons, closing the window ends the app, and a start at login opens the
+window. Whether the icon is hidden is kept in `settings.json` in the app's data folder;
+starting at login is an entry of the system's own
+(`~/Library/LaunchAgents/CPersona+.plist` on macOS, the registry's `Run` key on Windows,
+`~/.config/autostart/CPersona+.desktop` on Linux). The entry starts the copy of the app
+it was turned on in; when that copy is gone, as after a move, the next copy that is
+started takes its place.
 
 Neither closing the window nor quitting the app stops CPersona's service: AI apps keep
 using memory without the app. The icon asks the service only whether it runs, which the
@@ -178,6 +189,11 @@ The screens read the store through CPersona's local service. To see data while
 developing, have a CPersona 2.7 service running on this machine (an AI app
 connected to CPersona starts one when it uses memory); the app reads from the
 most recently started one.
+
+The search shows results in the order CPersona's recall gives them to an AI, which the
+service answers at `/api/v1/search?sort=relevance`. CPersona 2.7.0b1, the version the app
+installs, does not have that order yet. With a service that lacks it the search button is
+disabled, and it works once the running service has it.
 
 ## License
 
