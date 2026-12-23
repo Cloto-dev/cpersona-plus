@@ -266,6 +266,18 @@ impl Desk {
         path
     }
 
+    /// Puts the launcher where it is, and a link to it in the folder `rel`.
+    #[cfg(unix)]
+    fn link_to_launcher(&self, rel: &str) -> PathBuf {
+        let launcher = self.places.launcher.as_ref().unwrap();
+        let launcher = self.program(launcher.strip_prefix(&self.root).unwrap().to_str().unwrap());
+        fs::write(&launcher, "#!/bin/sh\n").unwrap();
+        let link = self.root.join(rel).join("cpersona");
+        fs::create_dir_all(link.parent().unwrap()).unwrap();
+        std::os::unix::fs::symlink(launcher, &link).unwrap();
+        link
+    }
+
     fn copies(&self) -> PathBuf {
         self.root.join("copies")
     }
@@ -425,6 +437,32 @@ fn connecting_adds_one_entry_with_the_launcher_and_the_store_and_disconnecting_r
             "{id}"
         );
     }
+}
+
+#[test]
+fn an_entry_carries_the_settings_the_app_gives_a_store_and_each_of_them() {
+    // The same ones a service the setup starts is given.
+    for id in ALL {
+        let d = Desk::new(&format!("carries-{id}"));
+        d.connect(id).unwrap();
+        let env = d.servers(id)[NAME]["env"].clone();
+        let given = settings(&d.store).into_iter();
+        let given = given.map(|(name, value)| (name.to_owned(), value.into()));
+        assert_eq!(env, Json::Object(given.collect()), "{id}");
+    }
+    let two = || vec![("ONE", "1".to_owned()), ("TWO", "2".to_owned())];
+    let launcher = Path::new("/bin/cpersona");
+    for id in WITH_COMMAND {
+        let said = adding(id, &two(), launcher);
+        let flag = if id == "code" { "-e" } else { "--env" };
+        let whole = [flag, "ONE=1", flag, "TWO=2"].map(OsString::from);
+        assert!(said.windows(4).any(|w| w == whole), "{id}: {said:?}");
+    }
+    let Ok(node) = entry(launcher, two()) else {
+        panic!("no entry was made")
+    };
+    let entry = serde_json::to_value(node).unwrap();
+    assert_eq!(entry["env"], serde_json::json!({"ONE": "1", "TWO": "2"}));
 }
 
 #[test]
@@ -760,6 +798,33 @@ fn a_running_service_with_settings_the_entry_lacks_blocks_connecting() {
 }
 
 #[test]
+fn a_store_a_newer_cpersona_opens_blocks_connecting() {
+    let entry = |d: &Desk, requirement: &str, store: &str| {
+        let mut entry = uvx(serde_json::json!({DB_PATH: store}));
+        entry["args"] = vec![requirement].into();
+        d.settings("code", serde_json::json!({"memory": entry}));
+    };
+    let mut d = Desk::new("newer");
+    entry(&d, "cpersona@2.8.0", &d.store);
+    for id in ALL.into_iter().filter(|id| !["code", "grok"].contains(id)) {
+        refused(&d, id, Reason::Newer);
+    }
+    for (requirement, store) in [
+        ("cpersona@2.7.0b1", d.store.as_str()),
+        ("cpersona", &d.store),
+        ("cpersona@2.8.0", "/another.db"),
+    ] {
+        entry(&d, requirement, store);
+        assert_eq!(d.row("cursor").blocked, None, "{requirement} {store}");
+    }
+    // The store's service, whoever started it.
+    d.running = vec![switch::serving(&d, "2.8.0", &[(DB_PATH, "0")])];
+    refused(&d, "cursor", Reason::Newer);
+    d.running = vec![switch::serving(&d, OURS, &[(DB_PATH, "0")])];
+    assert_eq!(d.row("cursor").blocked, None);
+}
+
+#[test]
 fn the_settings_decide_whether_a_command_worked_not_what_it_said() {
     for id in WITH_COMMAND {
         let d = Desk::new(&format!("said-{id}"));
@@ -918,6 +983,29 @@ fn only_entries_that_start_the_launcher_are_removed_whatever_their_name() {
         let names: Vec<String> = d.servers(id).keys().cloned().collect();
         assert_eq!(names, [NAME, "files"], "{id}");
         assert_eq!(d.servers(id)[NAME]["command"], "uvx", "{id}");
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn an_entry_that_starts_a_link_to_the_launcher_is_connected_and_can_be_removed() {
+    for id in ALL {
+        let d = Desk::new(&format!("linked-{id}"));
+        let link = d.link_to_launcher("home/.local/bin");
+        let mut entry = d.ours();
+        entry["command"] = link.to_str().unwrap().into();
+        d.settings(id, serde_json::json!({NAME: entry}));
+        let row = d.row(id);
+        assert!(row.app.ours && !row.app.other, "{id}: {row:?}");
+        assert_eq!((row.blocked, row.switch_blocked), (None, None), "{id}");
+        // It is not added a second time.
+        let before = fs::read(d.file(id)).unwrap();
+        assert_eq!(d.connect(id), Ok(row), "{id}");
+        assert_eq!(fs::read(d.file(id)).unwrap(), before, "{id}");
+        assert!(!d.disconnect(id).unwrap().app.ours, "{id}");
+        let names: Vec<String> = d.servers(id).keys().cloned().collect();
+        assert_eq!(names, ["files"], "{id}");
+        assert!(link.exists(), "{id}: the link itself is not the entry's");
     }
 }
 
@@ -1120,7 +1208,7 @@ fn what_is_checked_is_what_the_settings_hold_once_the_command_was_found() {
 /// `edited` with an entry `new` added.
 fn plus(text: &str) -> Result<String, Reason> {
     edited(text, |servers| {
-        servers.push(("new".into(), entry(Path::new("/l"), "/s")?));
+        servers.push(("new".into(), entry(Path::new("/l"), settings("/s"))?));
         Ok(())
     })
 }
@@ -1415,7 +1503,7 @@ fn a_row_carries_no_path_and_no_setting() {
             "id": "cursor", "present": true, "ours": false, "other": true,
             "unreadable": false, "blocked": "other_install", "through": null,
             "plugin": null,
-            "switch_blocked": null, "undo": null
+            "switch_blocked": null, "undo": null, "new_store": false
         })
     );
     assert_eq!(

@@ -14,9 +14,9 @@
 //!   decide whether it worked. Nothing is tried again or put back: the row then shows
 //!   what the settings hold, and the user decides.
 //!
-//! An entry is ours when its command is CPersona+'s launcher, whatever its name, and
-//! only such an entry is ever removed. A file that cannot be read as settings is never
-//! written.
+//! An entry is ours when its command is CPersona+'s launcher, or the path of a link to it,
+//! whatever its name, and only such an entry is ever removed. A file that cannot be read as
+//! settings is never written.
 
 pub mod plugin;
 pub mod switch;
@@ -35,9 +35,11 @@ use tauri::Manager;
 
 use super::*;
 use crate::processes::{self, Noted, same_file};
+use crate::provision::first_run::settings;
 use crate::provision::terminal::{SHELL_LIMIT, SYSTEM_PATH, shell_path, user_env};
-use crate::provision::{self, Call, Env, Host, System, Wanted};
+use crate::provision::{self, Call, Env, Host, System, Wanted, newer};
 use crate::service::{Record, Settings};
+use crate::tray;
 use switch::Undo;
 
 /// The name of the entry CPersona+ adds.
@@ -89,8 +91,9 @@ pub enum Reason {
     /// The entry, or another one of its store, does not tell which store it opens, how
     /// CPersona is started, or all the settings it is given.
     NotTold,
-    /// A CPersona newer than CPersona+'s opens the store. It may have changed the store in
-    /// a way the older one does not read.
+    /// A CPersona newer than CPersona+'s opens the store the entry names or would name: the
+    /// entry itself starts it, another AI app's entry names its version, or it is the store's
+    /// service. It may have changed the store in a way the older one does not read.
     Newer,
     /// The version of the CPersona the entry starts could not be told.
     Unversioned,
@@ -132,6 +135,10 @@ pub struct Row {
     /// CPersona's plugin there; None for an app that takes none, and when its settings do
     /// not tell.
     pub plugin: Option<plugin::Plugin>,
+    /// Whether connecting would give the app a new, empty store though the user has one: that
+    /// one was last used with settings an entry does not carry, so it is not the store an
+    /// entry names ([`store_to_name`]). False where connecting adds no entry.
+    pub new_store: bool,
 }
 
 /// What a change needs of this computer. Everything is passed in, so tests point it
@@ -182,14 +189,26 @@ impl Connector<'_> {
 
     fn row(&self, app: &App, all: &[App]) -> Row {
         let mut lenders = self.lenders(app, all);
+        let status = app.status(self.launcher());
+        let blocked = self.blocked(app, all);
+        let adds = blocked.is_none() && !status.ours;
         Row {
-            app: app.status(self.launcher()),
-            blocked: self.blocked(app, all),
+            app: status,
+            blocked,
             switch_blocked: self.switching(app, all).and_then(Result::err),
             undo: self.undoable(app),
             through: lenders.find(|lender| lender.ours).map(|lender| lender.id),
             plugin: self.plugin(app),
+            new_store: adds && self.passes_over_a_store(),
         }
+    }
+
+    /// Whether the store an entry names is not there yet, and one is that CPersona noted
+    /// with settings an entry does not carry.
+    fn passes_over_a_store(&self) -> bool {
+        let configured = |n: &Noted| n.settings.as_ref().is_some_and(|s| !s.is_empty());
+        let mut noted = self.noted.iter();
+        !is_there(self.store) && noted.any(|n| is_there(&n.path) && configured(n))
     }
 
     /// The apps whose servers `app` starts besides its own: Grok Build reads those of
@@ -216,6 +235,8 @@ impl Connector<'_> {
             Some(Reason::Unreadable)
         } else if status.other || self.lenders(app, all).any(|lender| lender.other) {
             Some(Reason::OtherInstall)
+        } else if self.newer_opens(all, self.store) {
+            Some(Reason::Newer)
         } else if self.store_differs(all, self.store, &Settings::default()) {
             Some(Reason::StoreSettings)
         } else if !self.set_up {
@@ -226,35 +247,22 @@ impl Connector<'_> {
         }
     }
 
+    /// Whether a CPersona newer than CPersona+'s is known to open the store at `path`: an
+    /// entry of the apps read here names its version, or it is the store's service that runs.
+    fn newer_opens(&self, all: &[App], path: &str) -> bool {
+        let mut named = entries_of(path, all).filter_map(switch::pinned_by);
+        let mut serving = services_of(path, self.running).filter_map(Record::version);
+        named.any(|v| newer(&v, self.version)) || serving.any(|v| newer(v, self.version))
+    }
+
     /// Whether the store at `path` is opened with other settings than `mine`. The entries of
     /// the apps read here tell, and so does the store's service, which an app not read here,
     /// or a person, can have started: the one that runs, else the last that ran.
     fn store_differs(&self, all: &[App], path: &str, mine: &Settings) -> bool {
-        let mut services = self.services_of(path).peekable();
-        let by_service = match services.peek() {
-            Some(_) => services.any(|r| r.differs(mine)),
-            None => noted_settings(self.noted, path).is_some_and(|last| last != mine),
-        };
-        let mut entries = self.entries_of(path, all);
-        by_service || entries.any(|e| e.settings(&self.places.home) != *mine)
-    }
-
-    /// The services that run for the store at `path`.
-    fn services_of(&self, path: &str) -> impl Iterator<Item = &Record> {
-        let running = self.running.iter();
-        running.filter(move |r| r.store().is_some_and(|store| same_file(store, path)))
-    }
-
-    /// Every entry of the apps read here that gives a program the whole path of the store at
-    /// `path` to open, though it may not be known to be CPersona. One that is turned off is
-    /// among them: it can be turned on.
-    fn entries_of<'e>(&self, path: &str, all: &'e [App]) -> impl Iterator<Item = &'e Entry> {
-        let reads = all.iter().flat_map(|app| &app.reads);
-        let entries = reads.flat_map(|read| match read {
-            Read::Entries(entries) => entries.as_slice(),
-            Read::Absent | Read::Unreadable => &[],
-        });
-        entries.filter(move |e| opens(e, path))
+        let none_runs = services_of(path, self.running).next().is_none();
+        let last = noted_settings(self.noted, path).filter(|_| none_runs);
+        last.is_some_and(|last| last != mine)
+            || differs_now(all, self.running, path, mine, &self.places.home)
     }
 
     /// Adds CPersona+'s entry to the app's settings. Where one is there already,
@@ -276,16 +284,17 @@ impl Connector<'_> {
         let launcher = self.launcher().ok_or(Reason::NotSetUp)?;
         match command.as_ref().map_err(|reason| *reason)? {
             Some(command) => {
-                let store = format!("{DB_PATH}={}", self.store);
-                self.run(app, command, &[adding(app.id, &store, launcher)])?;
+                let add = adding(app.id, &settings(self.store), launcher);
+                self.run(app, command, &[add])?;
             }
             None => self.add(app, launcher)?,
         }
         self.settled(id, |app| {
             let mut entries = app.own_entries().into_iter().flatten();
             entries.any(|e| {
+                let mut carried = settings(self.store).into_iter();
                 classify(e, Some(launcher)) == Some(Kind::Ours)
-                    && e.var(DB_PATH) == Some(self.store)
+                    && carried.all(|(name, value)| e.var(name) == Some(&value))
             })
         })
     }
@@ -355,7 +364,7 @@ impl Connector<'_> {
             if servers.iter().any(|server| self.kind(server).is_some()) {
                 return Err(Reason::Changed);
             }
-            servers.push((NAME.to_owned(), entry(launcher, self.store)?));
+            servers.push((NAME.to_owned(), entry(launcher, settings(self.store))?));
             Ok(())
         })
     }
@@ -505,21 +514,25 @@ fn named<'a>(all: &'a [App], id: &str) -> Result<&'a App, Reason> {
     all.iter().find(|a| a.id == id).ok_or(Reason::Missing)
 }
 
-/// The arguments with which each app's command adds the entry. They differ in where
-/// the settings of the entry go: Claude Code's `-e` takes every word up to the next
-/// flag, so the name goes before it, and Antigravity's flags go before the name. Claude
-/// Code writes to the folder it runs in unless told `user`.
-fn adding(id: &str, store: &str, launcher: &Path) -> Vec<OsString> {
-    let before: &[&str] = match id {
-        "code" => &["--scope", "user", NAME, "-e", store, "--"],
-        "codex" => &[NAME, "--env", store, "--"],
-        "agy" => &["--env", store, NAME],
-        _ => &["--scope", "user", "--env", store, NAME, "--"],
+/// The arguments with which each app's command adds an entry that carries `settings`. They
+/// differ in where those go: Claude Code's `-e` takes every word up to the next flag, so
+/// the name goes before it, and Antigravity's flags go before the name. Claude Code writes
+/// to the folder it runs in unless told `user`.
+fn adding(id: &str, settings: &[(&str, String)], launcher: &Path) -> Vec<OsString> {
+    let (before, flag, after): (&[&str], &str, &[&str]) = match id {
+        "code" => (&["--scope", "user", NAME], "-e", &["--"]),
+        "codex" => (&[NAME], "--env", &["--"]),
+        "agy" => (&[], "--env", &[NAME]),
+        _ => (&["--scope", "user"], "--env", &[NAME, "--"]),
     };
+    let set = settings.iter();
+    let set = set.flat_map(|(name, value)| [flag.into(), format!("{name}={value}").into()]);
     ["mcp", "add"]
         .iter()
         .chain(before)
         .map(OsString::from)
+        .chain(set)
+        .chain(after.iter().map(OsString::from))
         .chain([launcher.into()])
         .collect()
 }
@@ -644,15 +657,17 @@ fn edited(
     String::from_utf8(out).map_err(|_| Reason::Failed)
 }
 
-/// CPersona+'s entry in a JSON settings file.
-fn entry(launcher: &Path, store: &str) -> Result<Node, Reason> {
+/// CPersona+'s entry in a JSON settings file, which carries `settings`.
+fn entry(launcher: &Path, settings: Vec<(&str, String)>) -> Result<Node, Reason> {
     let raw = |value: Json| {
         serde_json::value::to_raw_value(&value)
             .map(Node::Kept)
             .map_err(|_| Reason::Failed)
     };
     let launcher = launcher.to_str().ok_or(Reason::Failed)?;
-    let env = vec![(DB_PATH.to_owned(), raw(store.into())?)];
+    let env = settings.into_iter();
+    let env = env.map(|(name, value)| Ok((name.to_owned(), raw(value.into())?)));
+    let env = env.collect::<Result<_, Reason>>()?;
     Ok(Node::Object(Members(vec![
         ("type".to_owned(), raw("stdio".into())?),
         ("command".to_owned(), raw(launcher.into())?),
@@ -724,6 +739,40 @@ fn private_folder(path: &Path) -> io::Result<()> {
     Ok(())
 }
 
+/// The services that run for the store at `path`.
+fn services_of<'r>(path: &str, running: &'r [Record]) -> impl Iterator<Item = &'r Record> {
+    let of_store = move |r: &&Record| r.store().is_some_and(|store| same_file(store, path));
+    running.iter().filter(of_store)
+}
+
+/// Every entry of the apps read here that gives a program the whole path of the store at
+/// `path` to open, though it may not be known to be CPersona. One that is turned off is
+/// among them: it can be turned on.
+fn entries_of<'e>(path: &str, all: &'e [App]) -> impl Iterator<Item = &'e Entry> {
+    let reads = all.iter().flat_map(|app| &app.reads);
+    let entries = reads.flat_map(|read| match read {
+        Read::Entries(entries) => entries.as_slice(),
+        Read::Absent | Read::Unreadable => &[],
+    });
+    entries.filter(move |e| opens(e, path))
+}
+
+/// Whether an entry of the apps read here, or a service that runs, gives the store at `path`
+/// other settings than `mine`, with `home` for `~`.
+fn differs_now(all: &[App], running: &[Record], path: &str, mine: &Settings, home: &Path) -> bool {
+    services_of(path, running).any(|r| r.differs(mine))
+        || entries_of(path, all).any(|e| e.settings(home) != *mine)
+}
+
+/// Whether the store at `path` is known to be opened with nothing but its path: nothing
+/// gives it another setting now, by the rule connecting goes by, and no entry of another
+/// install opens it, or may ([`others_open`]). An entry of CPersona+'s own can give it more
+/// too: one that was switched keeps its settings.
+pub fn opened_with_its_path_alone(places: &Places, running: &[Record], path: &str) -> bool {
+    let (all, home) = (apps(places), &places.home);
+    !others_open(places, path) && !differs_now(&all, running, path, &Settings::default(), home)
+}
+
 /// Whether an entry has a program here open the store at `path`: it gives the program that
 /// path as CPersona's store, or has a shell do so. The relay to a server opens none.
 fn opens(e: &Entry, path: &str) -> bool {
@@ -765,6 +814,11 @@ fn stores_in_use(places: &Places) -> Vec<Used> {
     stores
 }
 
+/// Whether a store's file is there.
+fn is_there(path: &str) -> bool {
+    Path::new(path).is_absolute() && Path::new(path).is_file()
+}
+
 /// The store a new entry names. The launcher opens `data/cpersona.db` in whatever folder
 /// an AI app starts it in when it is told none, so an entry always names one.
 ///
@@ -783,8 +837,8 @@ fn stores_in_use(places: &Places) -> Vec<Used> {
 ///    refused once an entry without those settings came first.
 /// 5. One of CPersona+'s own (`own_store`).
 fn store_to_name(running: &[&str], used: &[Used], noted: &[Noted], home: &Path) -> String {
-    let there = |path: &str| Path::new(path).is_absolute() && Path::new(path).is_file();
-    let (open, not_there): (Vec<_>, Vec<_>) = used.iter().partition(|u| u.ours || there(&u.path));
+    let (open, not_there): (Vec<_>, Vec<_>) =
+        used.iter().partition(|u| u.ours || is_there(&u.path));
     let last_used = || noted.iter().map(|n| n.path.as_str());
     running
         .iter()
@@ -797,7 +851,7 @@ fn store_to_name(running: &[&str], used: &[Used], noted: &[Noted], home: &Path) 
         .or(not_there.first().map(|u| u.path.as_str()))
         .or_else(|| {
             let alone = |path: &str| noted_settings(noted, path).is_some_and(Settings::is_empty);
-            last_used().find(|path| there(path) && alone(path))
+            last_used().find(|path| is_there(path) && alone(path))
         })
         .map_or_else(|| own_store(noted, home), str::to_owned)
 }
@@ -897,18 +951,23 @@ pub fn rows(app: &tauri::AppHandle) -> Result<Vec<Row>, String> {
     on_this_computer(app, |c| c.rows())
 }
 
+/// Runs one change of an AI app's settings, and then has the tray read them again.
 async fn change(
     app: tauri::AppHandle,
     id: String,
     work: impl FnOnce(&Connector, &str) -> Result<Row, Failure> + Send + 'static,
 ) -> Result<Row, Failure> {
-    tauri::async_runtime::spawn_blocking(move || {
+    let told = app.clone();
+    let done = tauri::async_runtime::spawn_blocking(move || {
         let changing = app.state::<Changing>();
         let _turn = changing.turn(&id).ok_or(Reason::Busy)?;
         on_this_computer(&app, |c| work(c, &id)).unwrap_or(Err(Reason::Failed.into()))
     })
     .await
-    .unwrap_or(Err(Reason::Failed.into()))
+    .unwrap_or(Err(Reason::Failed.into()));
+    // One that failed can have changed them too.
+    tray::settings_changed(&told);
+    done
 }
 
 /// Adds CPersona+'s entry to one AI app's settings, and the plugin to one that takes it,

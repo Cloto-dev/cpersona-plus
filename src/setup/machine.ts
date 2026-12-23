@@ -269,6 +269,8 @@ export interface Setup {
   open: boolean;
   /** The app's own CPersona is not there or does not start. */
   needed: boolean;
+  /** It is there and does not start. */
+  damaged: boolean;
   step: Step;
   /** The step shown before this one. */
   before: Step;
@@ -319,6 +321,9 @@ export interface Kept {
   /** Null for a run that had not stopped. */
   stop: Stop | null;
   left: boolean;
+  /** What the run connected, and what is left to do in those; absent for nothing. */
+  connected?: AppId[];
+  still?: Run["still"];
 }
 
 const ROW_IDS: readonly RowId[] = JOBS.flatMap((job) => ROWS[job]);
@@ -337,8 +342,8 @@ function stopOf(run: Run): Stop | null {
 }
 
 /** The run `plan` was chosen for, as it stood at `stop`. */
-function resumed(plan: Plan, stop: Stop | null): Run {
-  const run = begun(plan);
+function resumed(plan: Plan, { stop, connected = [], still = [] }: Kept): Run {
+  const run = { ...begun(plan), connected, still };
   if (!stop) return run;
   const rows = { ...run.rows };
   for (const id of ROW_IDS.slice(0, ROW_IDS.indexOf(stop.row)))
@@ -349,11 +354,12 @@ function resumed(plan: Plan, stop: Stop | null): Run {
 
 /** The setup as the app starts, going on with what was `kept` of it. */
 export function initial(kept: Kept | null): Setup {
-  const run = kept?.plan ? resumed(kept.plan, kept.stop) : null;
+  const run = kept?.plan ? resumed(kept.plan, kept) : null;
   const left = kept?.left ?? false;
   return {
     open: run !== null && !left,
     needed: run !== null,
+    damaged: false,
     step: run ? 4 : 1,
     before: run ? 4 : 1,
     versions: null,
@@ -400,9 +406,15 @@ function replaced(state: Setup): AppId[] {
 export function kept({ run, left }: Setup): Kept | null {
   if (!run || finished(run))
     return left ? { plan: null, stop: null, left } : null;
-  const { plan, connected } = run;
+  const { plan, connected, still } = run;
   const apps = plan.apps.filter((app) => !connected.includes(app));
-  return { plan: { ...plan, apps }, stop: stopOf(run), left };
+  return {
+    plan: { ...plan, apps },
+    stop: stopOf(run),
+    left,
+    ...(connected.length && { connected }),
+    ...(still.length && { still }),
+  };
 }
 
 /** What `text` holds of a setup, or null when it holds none. */
@@ -411,7 +423,9 @@ export function readKept(text: string | null): Kept | null {
   const known = (ids: unknown[]) =>
     APPS.map((a) => a.id).filter((id) => ids.includes(id));
   try {
-    const { plan, stop, left } = JSON.parse(text ?? "null") as Kept;
+    const { plan, stop, left, connected, still } = JSON.parse(
+      text ?? "null",
+    ) as Kept;
     if (plan && !list(plan.apps)) return null;
     // One that stopped somewhere unknown must not go on by itself.
     if (
@@ -428,11 +442,28 @@ export function readKept(text: string | null): Kept | null {
       },
       stop: stop ?? null,
       left: left === true,
+      ...(list(connected) && { connected: known(connected) }),
+      ...(list(still) && {
+        still: still.filter(
+          (s) =>
+            known([s?.app]).length > 0 &&
+            (s.left === "plugin" || s.left === "unapproved"),
+        ),
+      }),
     };
   } catch {
     return null;
   }
 }
+
+/** Whether there is still something for the setup to do. A finished run whose last screen
+ *  waits to be seen has nothing. */
+export const unfinished = ({ needed, run }: Setup) =>
+  needed && !(run && finished(run));
+
+/** Whether the app's CPersona is there and does not start. While a run is there, it is the
+ *  run that says how that stands. */
+export const damaged = (state: Setup) => state.damaged && !state.run;
 
 /** Whether the app's screens offer the setup: it is not shown, and not done. */
 export const offered = (state: Setup) => !state.open && state.needed;
@@ -471,6 +502,7 @@ const closed = (state: Setup): Setup => ({
   ...state,
   open: false,
   needed: false,
+  damaged: false,
   step: 1,
   before: 1,
   run: null,
@@ -487,6 +519,7 @@ export function reduce(state: Setup, event: SetupEvent): Setup {
       return {
         ...state,
         needed: event.missing || event.damaged,
+        damaged: event.damaged,
         // Someone whose memory already works through another install, or who had it
         // working until now, is not taken away from it: the app's screens offer the
         // setup instead.
@@ -524,8 +557,10 @@ export function reduce(state: Setup, event: SetupEvent): Setup {
       const run = advance(state.run, event);
       if (run === state.run) return state;
       if (!finished(run)) return { ...state, run };
-      // Finished behind the app's screens: there is nobody to press the last button.
-      return state.open ? { ...state, run, needed: false } : closed(state);
+      if (state.open) return { ...state, run, needed: false };
+      // Finished behind the app's screens: there is nobody to press the last button. What is
+      // left for the user to do is still offered to be read.
+      return run.still.length ? { ...state, run } : closed(state);
     }
   }
 }

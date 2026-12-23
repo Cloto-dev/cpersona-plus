@@ -61,7 +61,9 @@ const APP_REASONS: Record<string, string> = {
   unreadable: "設定ファイルを読み取れません。",
   other_install: "CPersona+以外で導入されたCPersonaが設定済みです。",
   store_settings:
-    "記録先がCPersona+と異なる設定で使用されているため、CPersonaが一方の接続を拒否します。",
+    "別のAIアプリや動作中のサービスが追加設定(埋め込みの設定など)付きで記録先を使用しています。設定が一致しない接続はCPersonaに拒否されるため接続できません。",
+  newer:
+    "CPersona+付属のものより新しいバージョンのCPersonaが記録先を使用しているため、接続できません。",
   no_command: "設定用コマンドが見つかりません。設定は変更されていません。",
   no_copy:
     "設定ファイルのバックアップを作成できませんでした。設定は変更されていません。",
@@ -113,6 +115,11 @@ function absent(
     case "apps":
       return [UNAVAILABLE, "このCPersona+にはAIアプリ接続機能がありません。"];
     case "service":
+      if (why === "held")
+        return [
+          SWORD.paused,
+          "この記録先のサービスは停止したままのため起動していません。左メニューの「プロセス」画面で起動できます。",
+        ];
       return why === "no_app"
         ? [
             "未起動",
@@ -209,7 +216,8 @@ export function rowView(
 /** The rows the table has: the AI apps' only when some are to be connected. */
 export const rowsOf = (run: Run): RowId[] =>
   (["python", "cpersona", "model", "check", "apps", "service"] as const).filter(
-    (id) => id !== "apps" || run.plan.apps.length > 0,
+    (id) =>
+      id !== "apps" || run.plan.apps.length > 0 || run.connected.length > 0,
   );
 
 const NOW: Record<RowId, string> = {
@@ -221,13 +229,21 @@ const NOW: Record<RowId, string> = {
   service: "サービスを起動しています",
 };
 
-/** The heading of the step that runs, and the line under it. */
-export function runHead(run: Run): { title: string; lead: string } {
+/** The heading of the step that runs, and the line under it. `apps` is what was found before
+ *  the run. */
+export function runHead(
+  run: Run,
+  apps: Setup["apps"] = "asking",
+): { title: string; lead: string } {
   const again =
     "この画面を閉じても、次回CPersona+を開いたときに途中から再開できます。";
   if (finished(run)) {
     const { service } = run.rows;
-    const unconnected = service.at === "absent" && service.why === "no_app";
+    // Another install can have the service run, or start it, without an app of ours.
+    const none =
+      !run.connected.length && Array.isArray(apps) && !apps.some((a) => a.ours);
+    const unconnected =
+      none || (service.at === "absent" && service.why === "no_app");
     return {
       title: "セットアップ完了",
       lead: unconnected

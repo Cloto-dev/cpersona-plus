@@ -15,7 +15,9 @@ import {
   type Reason,
   removable,
   rowView,
+  stalled,
   stateOf,
+  type Way,
 } from "./apps";
 
 const byId = (id: string) => {
@@ -38,6 +40,7 @@ const found = (
   undo: null,
   through: null,
   plugin: null,
+  new_store: false,
   ...more,
 });
 
@@ -271,7 +274,7 @@ describe("rowView", () => {
       "CPersona+の初回セットアップが完了していません。 | 未接続 | 接続#b-cn-cursor-",
     );
     expect(row("store_settings")).toBe(
-      "記録先がCPersona+と異なる設定で使用されているため、CPersonaが一方の接続を拒否します。 | 未接続 | 接続#b-cn-cursor-",
+      "別のAIアプリや動作中のサービスが追加設定(埋め込みの設定など)付きで記録先を使用しています。設定が一致しない接続はCPersonaに拒否されるため接続できません。 | 未接続 | 接続#b-cn-cursor-",
     );
     expect(row("unsupported")).toBe(
       "このOSでは接続機能に未対応です。 | 未接続 | 接続#b-cn-cursor-",
@@ -438,10 +441,14 @@ describe("an entry of another install", () => {
         ...more,
       });
     expect(code({ plugin: "absent" })).toMatch(
-      /切り替え済みです。.+プラグインが未インストールです。 \| 接続済み \| 元に戻す#b-un-code \| インストール#b-pl-code \| 解除#b-dc-code$/,
+      /切り替え済みです。.+プラグインが未インストールです。.+「元に戻す」は使用できなくなります。 \| 接続済み \| 元に戻す#b-un-code \| インストール#b-pl-code \| 解除#b-dc-code$/,
     );
     expect(code({ plugin: "other" })).toMatch(
       /切り替え済みです。.+「プラグイン切り替え」で削除し、.+ \| プラグイン切り替え#b-pl-code \| 解除#b-dc-code$/,
+    );
+    // With no way back there is none to lose.
+    expect(code({ plugin: "absent", undo: "changed" })).not.toContain(
+      "使用できなくなります",
     );
     expect(code({ plugin: "installed", undo: "changed" })).not.toContain(
       "プラグイン",
@@ -457,6 +464,58 @@ describe("an entry of another install", () => {
     expect(drawn("code", { state: "off" }, false, left)).toBe(
       `${THERE}CPersona+に付属するCPersonaに切り替えられます。CPersona+のプラグインはインストール済みです。 | 未接続 | 切り替え#b-sw-code* | 解除#b-dc-code`,
     );
+  });
+
+  it("says before connecting when that begins another store", () => {
+    const row = (state: "off" | "on") =>
+      drawn("cursor", { state }, false, { blocked: null, newStore: true });
+    expect(row("off")).toBe(
+      "MCPの設定を1行追加します。既存の記録先は追加の設定を付けて使用されていたため、接続すると新規の記録先が使用されます。既存の記録先は削除されません。 | 未接続 | 接続#b-cn-cursor*",
+    );
+    expect(row("on")).not.toContain("新規の記録先");
+  });
+
+  it("says that a way back that has gone cannot be tried again", () => {
+    const failed = (asked: Way) =>
+      drawn("cursor", { state: "on" }, false, {
+        blocked: null,
+        undo: "changed",
+        failed: "changed",
+        asked,
+      });
+    expect(failed("undo")).toBe(
+      "!切り替え後に設定ファイルが変更されたため、元の設定には戻せません。 | 接続済み | 解除#b-dc-cursor",
+    );
+    expect(failed("off")).toContain("再試行すると");
+  });
+
+  it("is told of and can be switched while Codex waits for the approval", () => {
+    const codex = (more: Partial<Note>) =>
+      drawn("codex", { state: "pending" }, false, {
+        blocked: null,
+        plugin: "unapproved",
+        other: true,
+        ...more,
+      });
+    expect(codex({ switchBlocked: null })).toMatch(
+      /^!.*承認.*設定も残っています。 \| 承認待ち \| 手順を表示#b-help \| 切り替え#b-sw-codex\* \| 解除#b-dc-codex$/,
+    );
+    expect(codex({ switchBlocked: "folder_only" })).toMatch(
+      /特定のフォルダー.+ \| 承認待ち \| 手順を表示#b-help \| 解除#b-dc-codex$/,
+    );
+    // Once it is known what the switch does, the buttons are below that.
+    expect(codex({ switchBlocked: null, plan: "asking" })).toMatch(
+      / \| 確認中$/,
+    );
+  });
+
+  it("is still told of while the plugin beside it is removed", () => {
+    expect(
+      drawn("code", { state: "busy", dir: "off", from: "off" }, false, {
+        blocked: "other_install",
+        plugin: "installed",
+      }),
+    ).toBe(`${THERE} | 処理中`);
   });
 
   it("while it is switched or put back, shows the text of the state it leaves", () => {
@@ -660,5 +719,31 @@ describe("stateOf", () => {
       "miss",
       "miss",
     ]);
+  });
+});
+
+describe("a CPersona that does not start", () => {
+  const SAID =
+    "CPersona+で導入したCPersonaが正常に起動しません。左メニューの「セットアップ」で修復できます。";
+  const row = (state: "off" | "on", note: Note) =>
+    drawn("cursor", { state }, false, stalled({ state }, note));
+
+  it("is not given to an AI app, by connecting or by a switch", () => {
+    expect(row("off", { blocked: null })).toBe(
+      `${SAID} | 未接続 | 接続#b-cn-cursor-`,
+    );
+    const other = { blocked: "other_install" as const, switchBlocked: null };
+    expect(row("off", other)).toBe(
+      `CPersona+以外で導入されたCPersonaが設定済みです。${SAID} | 未接続 | 接続#b-cn-cursor-`,
+    );
+  });
+
+  it("leaves what is in the way already, and lets a connection be removed", () => {
+    expect(row("off", { blocked: "unreadable" })).toContain(
+      "設定ファイルを読み取れません。",
+    );
+    expect(row("on", { blocked: null, undo: "ready" })).toMatch(
+      /^CPersona\+に付属するCPersonaに切り替え済みです。.+接続済み \| 元に戻す#b-un-cursor \| 解除#b-dc-cursor$/,
+    );
   });
 });

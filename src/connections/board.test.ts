@@ -22,6 +22,7 @@ const rows = (...ours: AppId[]): AppStatus[] =>
     switch_blocked: null,
     undo: null,
     through: null,
+    new_store: false,
     plugin: null,
   }));
 
@@ -121,6 +122,7 @@ describe("connectionBoard", () => {
     const found = rows("code");
     found[3].blocked = "other_install";
     found[5].through = "code";
+    found[3].new_store = true;
     found[1].plugin = "other";
     await b.answer(0, found);
     expect(b.row("code")).toBe("on");
@@ -131,6 +133,9 @@ describe("connectionBoard", () => {
     expect(
       known.state === "ready" && known.notes.map((n) => n.through),
     ).toEqual([null, null, null, null, null, "code"]);
+    expect(
+      known.state === "ready" && known.notes.map((n) => n.newStore),
+    ).toEqual([false, false, false, true, false, false]);
     expect(known.state === "ready" && known.notes.map((n) => n.plugin)).toEqual(
       [null, "other", null, null, null, null],
     );
