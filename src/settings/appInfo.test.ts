@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import pkg from "../../package.json";
 import cargo from "../../src-tauri/Cargo.toml?raw";
-import { LICENSE, SOURCE_LABEL, SOURCE_URL } from "./appInfo";
+import { ISSUES_URL, LICENSE, SOURCE_LABEL, SOURCE_URL } from "./appInfo";
 
 /** A `key = "value"` line of Cargo.toml's [package] table. */
 function cargoPackage(key: string): string | undefined {
@@ -17,6 +17,12 @@ describe("app info", () => {
 
   it("links to the repository Cargo.toml declares", () => {
     expect(SOURCE_URL).toBe(cargoPackage("repository"));
+  });
+
+  it("reports problems on the app's own page", () => {
+    expect(ISSUES_URL).toBe(
+      "https://github.com/Cloto-dev/cpersona-plus/issues",
+    );
   });
 
   it("shows the address without its scheme", () => {

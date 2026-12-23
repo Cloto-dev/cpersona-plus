@@ -2,6 +2,11 @@
 //! app running while its window is closed: closing the window hides it, and the app
 //! ends only when it is quit.
 //!
+//! One rule keeps the app within the user's reach: it runs without its window only while
+//! the desktop shows its icon. So without the icon, as the user can choose in the
+//! settings and as some Linux desktops leave no choice, closing the window ends the app
+//! (`hides`), and an app that starts at login opens its window (`begin`).
+//!
 //! A click on the icon opens the system's own menu: the service's state in words, a line
 //! that opens the window and one that quits. On Linux a right click opens it, and a left
 //! click, where the desktop hands it to the app, opens the window.
@@ -13,7 +18,8 @@
 //! works the same with the window closed and with the app quit.
 
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::thread;
+use std::sync::{Mutex, OnceLock};
+use std::thread::{self, Thread};
 use std::time::{Duration, Instant};
 
 use tauri::image::Image;
@@ -35,6 +41,11 @@ const MACOS: bool = cfg!(target_os = "macos");
 const LOOK_EVERY: Duration = Duration::from_secs(30);
 /// How often the AI apps' settings are read again while no service runs.
 const SETTINGS_EVERY: Duration = Duration::from_secs(600);
+
+/// How long, at login, the app waits for the desktop to show its icon: a Linux desktop can
+/// start its panel after the apps.
+const PANEL_WAITS: u32 = 30;
+const PANEL_WAIT: Duration = Duration::from_secs(1);
 
 /// The state of the store the memory screens read, by the names the screens give the
 /// states (`src/process/data.ts`).
@@ -145,11 +156,28 @@ impl Action {
     }
 }
 
+/// Whether the icon can open the window and quit the app.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Icon {
+    /// There is none: it is turned off in the settings, or could not be made.
+    None,
+    /// There is one, but the desktop shows no icons, or not yet.
+    Unseen,
+    Shown,
+}
+
 /// What the app does when asked, apart from who asks, so that a test can note it instead.
-trait Does {
+pub trait Does: Sized {
     fn open_window(&self);
     /// End the app's process.
     fn quit(&self);
+    fn icon(&self) -> Icon;
+    /// What the app keeps about its icon and its window.
+    fn tray(&self) -> &Tray;
+    /// Do `work` beside what the app does now, which it would hold up.
+    fn aside(&self, work: fn(&Self));
+    /// Let a moment pass for the desktop's panel to start.
+    fn wait(&self);
 }
 
 fn act(app: &impl Does, action: Action) {
@@ -187,11 +215,44 @@ fn menu_entries(state: State) -> [Entry; 3] {
     ]
 }
 
-/// Whether closing the window `label` hides it: the app's window is hidden while there is
-/// an icon to open it from and to quit with (`resident`); without one, closing it ends
+/// Whether closing the window `label` hides it: the app's window is hidden while the
+/// desktop shows an icon to open it from and to quit with; without one, closing it ends
 /// the app.
-fn hides(label: &str, resident: impl FnOnce() -> bool) -> bool {
-    label == MAIN && resident()
+fn hides(label: &str, icon: impl FnOnce() -> Icon) -> bool {
+    label == MAIN && icon() == Icon::Shown
+}
+
+/// What the app does with its window as it starts, once its icon is up. The window is
+/// made hidden, so a start by the user has to open it. One at login leaves it closed as
+/// long as the icon can open it.
+pub fn begin(app: &impl Does, at_login: bool) {
+    if at_login {
+        app.tray().set_closed(true);
+        app.aside(keep_reachable);
+    } else {
+        app.open_window();
+    }
+}
+
+/// The app was launched while it runs. A user who does that wants its window.
+pub fn launched_again(app: &impl Does, at_login: bool) {
+    if !at_login {
+        app.open_window();
+    }
+}
+
+/// Open the window if it is closed and the desktop shows no icon to open it from. An icon
+/// that is there but not seen is given a while first.
+fn keep_reachable(app: &impl Does) {
+    for _ in 0..PANEL_WAITS {
+        if !app.tray().is_closed() || app.icon() != Icon::Unseen {
+            break;
+        }
+        app.wait();
+    }
+    if app.tray().is_closed() && app.icon() != Icon::Shown {
+        app.open_window();
+    }
 }
 
 /// How far a point is outside the app's mark, in the units of the 64-unit square the
@@ -244,7 +305,7 @@ fn mark(template: bool, faint: bool) -> (Vec<u8>, u32, u32) {
     (pixels, width, height)
 }
 
-fn icon(state: State) -> Image<'static> {
+fn image(state: State) -> Image<'static> {
     let (pixels, width, height) = mark(MACOS, state != State::Running);
     Image::new_owned(pixels, width, height)
 }
@@ -252,10 +313,13 @@ fn icon(state: State) -> Image<'static> {
 /// What the app keeps about its icon.
 #[derive(Default)]
 pub struct Tray {
-    /// Whether the icon was made.
-    made: AtomicBool,
     /// Whether the app's window was closed, and not opened since.
     closed: AtomicBool,
+    /// The state the icon shows; None when it has yet to be drawn. Held while the icon is
+    /// drawn, made or taken down, so a state is never kept for another icon than its own.
+    drawn: Mutex<Option<State>>,
+    /// The thread that looks at the state.
+    looking: OnceLock<Thread>,
 }
 
 impl Tray {
@@ -264,46 +328,78 @@ impl Tray {
         self.closed.store(closed, Ordering::Relaxed);
     }
 
+    fn is_closed(&self) -> bool {
+        self.closed.load(Ordering::Relaxed)
+    }
+
     /// Hide the app's window with `hide`, unless it was opened again since it was closed.
     fn if_closed(&self, hide: impl FnOnce()) {
-        if self.closed.load(Ordering::Relaxed) {
+        if self.is_closed() {
             hide();
         }
     }
 }
 
-/// Put the icon up and keep its state. On an error there is no icon, and the app goes on
-/// as one that ends with its window.
-pub fn build(app: &AppHandle) -> tauri::Result<()> {
-    put_icon(app)?;
-    app.state::<Tray>().made.store(true, Ordering::Relaxed);
-    let app = app.clone();
-    thread::spawn(move || {
-        let mut drawn = None;
-        let mut settings = Settings::default();
-        loop {
-            let now = look(&app, &mut settings);
-            if drawn != Some(now) && draw(&app, now).is_ok() {
-                drawn = Some(now);
-            }
-            thread::sleep(LOOK_EVERY);
+/// Keep the icon's state, and do what its menu asks. Called once, after the first
+/// `show_icon`.
+pub fn start(app: &AppHandle) {
+    // For the app and not for the icon: an icon's own handler would stay, and act a second
+    // time, after the icon was taken down and put up again.
+    app.on_menu_event(|app, event| {
+        if let Some(action) = Action::of_line(event.id().as_ref()) {
+            act(app, action);
         }
     });
+    let looked = app.clone();
+    let looking = thread::spawn(move || {
+        let mut settings = Settings::default();
+        loop {
+            if looked.tray_by_id(TRAY).is_some() {
+                let now = look(&looked, &mut settings);
+                let tray = looked.state::<Tray>();
+                let mut drawn = tray.drawn.lock().unwrap();
+                if *drawn != Some(now) && draw(&looked, now).is_ok() {
+                    *drawn = Some(now);
+                }
+            }
+            thread::park_timeout(LOOK_EVERY);
+        }
+    });
+    let _ = app.state::<Tray>().looking.set(looking.thread().clone());
+}
+
+/// Put the icon up or take it down. On an error there is no icon, and the app goes on as
+/// one that ends with its window. Drawing needs the main thread and holds the same lock,
+/// so once `start` was called this must not be called on it.
+pub fn show_icon(app: &AppHandle, on: bool) -> tauri::Result<()> {
+    let tray = app.state::<Tray>();
+    {
+        let mut drawn = tray.drawn.lock().unwrap();
+        if on && !has_icon(app) {
+            put_icon(app)?;
+            *drawn = None;
+        } else if !on {
+            drop(app.remove_tray_by_id(TRAY));
+        }
+    }
+    if let Some(looking) = tray.looking.get() {
+        looking.unpark();
+    }
     Ok(())
+}
+
+/// Whether the icon is up, shown by the desktop or not.
+pub fn has_icon(app: &AppHandle) -> bool {
+    app.tray_by_id(TRAY).is_some()
 }
 
 fn put_icon(app: &AppHandle) -> tauri::Result<()> {
     // Nothing is known of the services yet; the first look follows at once.
     let unknown = State::NoStore;
     TrayIconBuilder::with_id(TRAY)
-        .icon_templated(icon(unknown))
+        .icon_templated(image(unknown))
         .tooltip(tooltip(unknown))
         .menu(&menu(app, unknown)?)
-        .on_menu_event(|app, event| {
-            if let Some(action) = Action::of_line(event.id().as_ref()) {
-                act(app, action);
-            }
-        })
         .on_tray_icon_event(|icon, event| {
             if let TrayIconEvent::Click {
                 button,
@@ -361,7 +457,7 @@ fn draw(app: &AppHandle, state: State) -> tauri::Result<()> {
     let Some(tray) = app.tray_by_id(TRAY) else {
         return Ok(());
     };
-    tray.set_icon_templated(Some(icon(state)))?;
+    tray.set_icon_templated(Some(image(state)))?;
     tray.set_tooltip(Some(tooltip(state)))?;
     tray.set_menu(Some(menu(app, state)?))
 }
@@ -409,26 +505,44 @@ impl Does for AppHandle {
         // Only this process: a service is one of its own, and stays.
         self.exit(0);
     }
+
+    fn icon(&self) -> Icon {
+        if !has_icon(self) {
+            Icon::None
+        } else if icons_are_shown() {
+            Icon::Shown
+        } else {
+            Icon::Unseen
+        }
+    }
+
+    fn tray(&self) -> &Tray {
+        self.state::<Tray>().inner()
+    }
+
+    fn aside(&self, work: fn(&Self)) {
+        let app = self.clone();
+        thread::spawn(move || work(&app));
+    }
+
+    fn wait(&self) {
+        thread::sleep(PANEL_WAIT);
+    }
 }
 
 pub fn on_window_event(window: &Window, event: &WindowEvent) {
     if let WindowEvent::CloseRequested { api, .. } = event
-        && hides(window.label(), || resident(window.app_handle()))
+        && hides(window.label(), || window.app_handle().icon())
     {
         api.prevent_close();
         hide_window(window);
     }
 }
 
-/// Whether the app can be reached and quit without its window.
-fn resident(app: &AppHandle) -> bool {
-    app.state::<Tray>().made.load(Ordering::Relaxed) && icons_are_shown()
-}
-
 /// Whether the desktop shows tray icons. Some Linux desktops do not, and then the icon
 /// is made all the same and never seen.
 #[cfg(target_os = "linux")]
-fn icons_are_shown() -> bool {
+pub fn icons_are_shown() -> bool {
     const WATCHER: &str = "org.kde.StatusNotifierWatcher";
     let ask = || -> zbus::Result<bool> {
         let bus = zbus::blocking::Connection::session()?;
@@ -439,12 +553,14 @@ fn icons_are_shown() -> bool {
 }
 
 #[cfg(not(target_os = "linux"))]
-fn icons_are_shown() -> bool {
+pub fn icons_are_shown() -> bool {
     true
 }
 
 #[cfg(test)]
 mod tests {
+    use std::cell::{Cell, RefCell};
+
     use super::*;
 
     const RUNNING: State = State::Running;
@@ -589,25 +705,65 @@ mod tests {
         assert_eq!(Action::of_line("state"), None);
     }
 
-    #[test]
-    fn quitting_ends_the_app_and_nothing_else_does() {
-        #[derive(Default)]
-        struct Noted(std::cell::RefCell<Vec<&'static str>>);
-        impl Does for Noted {
-            fn open_window(&self) {
-                self.0.borrow_mut().push("open the window");
-            }
-            fn quit(&self) {
-                self.0.borrow_mut().push("end the app");
+    /// An app that notes what it does. Its window is `closed`, and each wait moves its icon
+    /// on to the next of `icons`, the last of which stays.
+    struct Noted {
+        did: RefCell<Vec<&'static str>>,
+        tray: Tray,
+        icons: Vec<Icon>,
+        waits: Cell<usize>,
+    }
+
+    impl Noted {
+        fn new(closed: bool, icons: &[Icon]) -> Self {
+            let tray = Tray::default();
+            tray.set_closed(closed);
+            Noted {
+                did: RefCell::default(),
+                tray,
+                icons: icons.to_vec(),
+                waits: Cell::new(0),
             }
         }
+
+        /// What it does to stay within reach, and after how many waits.
+        fn reached(self) -> (Vec<&'static str>, usize) {
+            keep_reachable(&self);
+            (self.did.into_inner(), self.waits.get())
+        }
+    }
+
+    impl Does for Noted {
+        fn open_window(&self) {
+            self.tray.set_closed(false);
+            self.did.borrow_mut().push("open the window");
+        }
+        fn quit(&self) {
+            self.did.borrow_mut().push("end the app");
+        }
+        fn icon(&self) -> Icon {
+            self.icons[self.waits.get().min(self.icons.len() - 1)]
+        }
+        fn tray(&self) -> &Tray {
+            &self.tray
+        }
+        fn aside(&self, work: fn(&Self)) {
+            work(self);
+        }
+        fn wait(&self) {
+            self.waits.set(self.waits.get() + 1);
+        }
+    }
+
+    #[test]
+    fn quitting_ends_the_app_and_nothing_else_does() {
         for (action, does) in [
             (Action::Open, "open the window"),
             (Action::Quit, "end the app"),
         ] {
-            let app = Noted::default();
+            let app = Noted::new(true, &[Icon::Shown]);
             act(&app, action);
-            assert_eq!(app.0.into_inner(), [does], "{action:?}");
+            assert_eq!(app.did.into_inner(), [does], "{action:?}");
         }
     }
 
@@ -623,9 +779,92 @@ mod tests {
 
     #[test]
     fn closing_hides_the_window_only_while_the_icon_can_bring_it_back() {
-        assert!(hides(MAIN, || true));
-        assert!(!hides(MAIN, || false));
-        assert!(!hides("another", || true));
+        assert!(hides(MAIN, || Icon::Shown));
+        assert!(!hides(MAIN, || Icon::Unseen));
+        assert!(!hides(MAIN, || Icon::None));
+        assert!(!hides("another", || Icon::Shown));
+    }
+
+    #[test]
+    fn an_app_without_its_window_opens_it_unless_its_icon_is_shown() {
+        const OPENS: &[&str] = &["open the window"];
+        use Icon::{Shown, Unseen};
+        let of = |closed, icons: &[Icon]| {
+            let (did, waits) = Noted::new(closed, icons).reached();
+            (did == OPENS, waits)
+        };
+        assert_eq!(of(true, &[Shown]), (false, 0));
+        // Turned off, or not made: nothing to wait for.
+        assert_eq!(of(true, &[Icon::None]), (true, 0));
+        // The panel starts a little later than the app, or never.
+        assert_eq!(of(true, &[Unseen, Unseen, Shown]), (false, 2));
+        assert_eq!(of(true, &[Unseen]), (true, PANEL_WAITS as usize));
+        // Turned off while it was waited for.
+        assert_eq!(of(true, &[Unseen, Icon::None]), (true, 1));
+        // An open window is left as it is.
+        for icon in [Shown, Unseen, Icon::None] {
+            assert_eq!(of(false, &[icon]), (false, 0));
+        }
+    }
+
+    /// The states an icon can go through while an app starts, and whether it is shown at
+    /// the end.
+    const STARTS: [(&[Icon], bool); 4] = [
+        (&[Icon::Shown], true),
+        (&[Icon::Unseen, Icon::Shown], true),
+        (&[Icon::Unseen], false),
+        (&[Icon::None], false),
+    ];
+
+    #[test]
+    fn a_start_by_the_user_opens_the_window_and_one_at_login_only_without_an_icon() {
+        for (icons, shown) in STARTS {
+            // As it is when the app starts: nothing was noted of its window yet.
+            let app = Noted::new(false, icons);
+            begin(&app, false);
+            assert_eq!(*app.did.borrow(), ["open the window"], "{icons:?}");
+            assert_eq!(app.waits.get(), 0, "{icons:?}");
+
+            let app = Noted::new(false, icons);
+            begin(&app, true);
+            assert_eq!(app.did.borrow().is_empty(), shown, "{icons:?}");
+            // Within reach either way: by the icon, or by the window.
+            assert_eq!(app.tray.is_closed(), shown, "{icons:?}");
+        }
+    }
+
+    #[test]
+    fn a_second_launch_opens_the_window_unless_it_is_the_login_entrys() {
+        for (icons, _) in STARTS {
+            let app = Noted::new(true, icons);
+            launched_again(&app, true);
+            assert!(app.did.borrow().is_empty());
+            launched_again(&app, false);
+            assert_eq!(*app.did.borrow(), ["open the window"]);
+        }
+    }
+
+    /// What starts the app cannot run in a test, and without one of these lines a launch
+    /// shows no window, or one at login leaves nothing to open it with.
+    #[test]
+    fn the_app_starts_by_these_rules() {
+        let source: String = include_str!("lib.rs")
+            .lines()
+            .filter(|line| !line.trim_start().starts_with("//"))
+            .flat_map(|line| line.split_whitespace())
+            .collect();
+        for call in [
+            // The icon is put up first, as what is shown depends on it.
+            "general::start(app.handle());\
+             tray::start(app.handle());\
+             tray::begin(app.handle(),general::at_login(std::env::args()));",
+            "tauri_plugin_single_instance::init(|app,args,_|{\
+             tray::launched_again(app,general::at_login(args));})",
+            "tauri_plugin_autostart::Builder::new().arg(general::AT_LOGIN).build()",
+            ".on_window_event(tray::on_window_event)",
+        ] {
+            assert_eq!(source.matches(call).count(), 1, "{call}");
+        }
     }
 
     #[test]
@@ -698,7 +937,7 @@ mod tests {
     #[test]
     fn the_icon_is_strong_only_while_a_service_runs() {
         for (now, strongest) in [(RUNNING, 255), (STOPPED, 102), (NO_STORE, 102)] {
-            let icon = icon(now);
+            let icon = image(now);
             let pixels = icon.rgba();
             let alphas = pixels.iter().skip(3).step_by(4);
             assert_eq!(alphas.max(), Some(&strongest), "{now:?}");

@@ -7,5 +7,9 @@ export const LICENSE = "AGPL-3.0-only";
 /** Where the source is, as Cargo.toml declares it. */
 export const SOURCE_URL = "https://github.com/Cloto-dev/cpersona-plus";
 
+/** Where problems are reported. The app's capability lets it open this address
+ *  (src-tauri/tests/opener_scope.rs). */
+export const ISSUES_URL = `${SOURCE_URL}/issues`;
+
 /** The source address as the section shows it: without the scheme. */
 export const SOURCE_LABEL = SOURCE_URL.replace(/^https:\/\//, "");
