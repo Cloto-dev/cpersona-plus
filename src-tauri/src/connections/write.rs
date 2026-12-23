@@ -38,6 +38,7 @@ use crate::processes::{self, Noted, same_file};
 use crate::provision::terminal::{SHELL_LIMIT, SYSTEM_PATH, shell_path, user_env};
 use crate::provision::{self, Call, Env, Host, System, Wanted, newer};
 use crate::service::{Record, Settings};
+use crate::tray;
 use switch::Undo;
 
 /// The name of the entry CPersona+ adds.
@@ -921,18 +922,23 @@ pub fn rows(app: &tauri::AppHandle) -> Result<Vec<Row>, String> {
     on_this_computer(app, |c| c.rows())
 }
 
+/// Runs one change of an AI app's settings, and then has the tray read them again.
 async fn change(
     app: tauri::AppHandle,
     id: String,
     work: impl FnOnce(&Connector, &str) -> Result<Row, Failure> + Send + 'static,
 ) -> Result<Row, Failure> {
-    tauri::async_runtime::spawn_blocking(move || {
+    let told = app.clone();
+    let done = tauri::async_runtime::spawn_blocking(move || {
         let changing = app.state::<Changing>();
         let _turn = changing.turn(&id).ok_or(Reason::Busy)?;
         on_this_computer(&app, |c| work(c, &id)).unwrap_or(Err(Reason::Failed.into()))
     })
     .await
-    .unwrap_or(Err(Reason::Failed.into()))
+    .unwrap_or(Err(Reason::Failed.into()));
+    // One that failed can have changed them too.
+    tray::settings_changed(&told);
+    done
 }
 
 /// Adds CPersona+'s entry to one AI app's settings, and the plugin to one that takes it,
