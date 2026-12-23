@@ -8,8 +8,9 @@
 //! CPersona refuses the clients of a store whose settings differ. The AI apps the setup
 //! connects give a store [`settings`] and nothing else, and two rules follow from that:
 //!
-//! - What the setup says of a store is read from [`settings`], unless another install, or
-//!   the service that runs for it, already gives it more.
+//! - What the setup says of a store is read from [`settings`], unless an entry the app did
+//!   not add, or the service that runs for it, already gives it more. Such an entry is
+//!   another install's, or one that was switched from it and kept its settings.
 //! - A service is started here only when it is sure to run with [`settings`]. CPersona's
 //!   own `service start` prefers the settings the store's last service ran with, so it is
 //!   not used for a store that ran with more either. The start is then left to the first
@@ -25,7 +26,7 @@ use super::runner::System;
 use super::{Call, Env, Host, dropped, redacted, this_app, with};
 use crate::connections::{self, Places};
 use crate::processes::{self, Noted, same_file};
-use crate::service::{Record, Settings};
+use crate::service::Record;
 
 /// How a store's records are found, as far as the setup decides it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
@@ -89,7 +90,7 @@ struct Here {
     /// An AI app's settings name the store.
     used: bool,
     /// Neither an AI app's settings nor the service that runs give the store other settings
-    /// than the app does.
+    /// than the app does, or may.
     ours: bool,
     /// The store's last service ran with more settings than the app gives.
     ran_with_more: bool,
@@ -102,15 +103,13 @@ impl Here {
         let configured = connections::configured_stores(places);
         let store = connections::write::store_in_use(places, running, noted);
         let is_it = |path: &str| same_file(path, &store);
-        let mut services = running.iter().filter(|r| r.store().is_some_and(is_it));
         let mut notes = noted.iter().filter(|n| is_it(&n.path));
         Here {
             home: places.home.clone(),
             last_used: notes.clone().next().and_then(|n| n.last_used.clone()),
-            runs: services.clone().next().is_some(),
+            runs: running.iter().filter_map(Record::store).any(is_it),
             used: configured.iter().any(|c| is_it(c)),
-            ours: !connections::others_open(places, &store)
-                && !services.any(|r| r.differs(&Settings::default())),
+            ours: connections::write::opened_with_its_path_alone(places, running, &store),
             // As CPersona looks: the first of the store's notes that has settings.
             ran_with_more: notes
                 .find_map(|n| n.settings.as_ref())
@@ -272,8 +271,14 @@ mod tests {
 
         /// Writes Cursor's settings, with an entry for `store` that starts `command`.
         fn entry(&self, command: &str, store: &str) {
+            self.entry_with(command, store, serde_json::json!({}));
+        }
+
+        /// As [`Home::entry`], for an entry that gives these environment variables too.
+        fn entry_with(&self, command: &str, store: &str, mut env: serde_json::Value) {
+            env[DB_PATH] = store.into();
             let entry = serde_json::json!({"mcpServers": {"cpersona": {
-                "command": command, "args": ["cpersona"], "env": {DB_PATH: store},
+                "command": command, "args": ["cpersona"], "env": env,
             }}});
             std::fs::write(self.0.join(".cursor/mcp.json"), entry.to_string()).unwrap();
         }
@@ -433,6 +438,43 @@ mod tests {
         home.entry("uvx", &store);
         let here = home.here(&[], &[noted(&store, Some(false))]);
         assert_eq!(started(&here), (Service::StartsOnUse, None));
+    }
+
+    #[test]
+    fn an_entry_that_was_switched_gives_the_store_the_settings_it_kept() {
+        let home = Home::new("switched");
+        let store = home.store("s.db");
+        let mode = serde_json::json!({"EMBEDDING_MODE": "http"});
+        home.entry_with(LAUNCHER, &store, mode);
+        // Its service never ran, or ran before the setting was given.
+        for noted in [vec![], vec![noted(&store, Some(false))]] {
+            let here = home.here(&[], &noted);
+            assert_eq!(here.in_use().search, Search::Others);
+            assert_eq!(started(&here), (Service::StartsOnUse, None));
+        }
+        // What describes the connection alone is no setting of the store.
+        let surface = serde_json::json!({"CPERSONA_TOOL_SURFACE": "full"});
+        home.entry_with(LAUNCHER, &store, surface);
+        let here = home.here(&[], &[]);
+        assert_eq!(here.in_use().search, Search::Words);
+        assert_eq!(started(&here), with_ours(&store));
+    }
+
+    #[test]
+    fn settings_that_cannot_be_read_or_do_not_tell_their_store_may_give_it_others() {
+        let home = Home::new("may");
+        let store = home.store("s.db");
+        home.entry(LAUNCHER, &store);
+        std::fs::create_dir_all(home.0.join(".codex")).unwrap();
+        for (codex, ours) in [
+            ("[mcp_servers.notes]\ncommand = \"npx\"\n", true),
+            ("[mcp_servers.cpersona\n", false),
+            ("[mcp_servers.cpersona]\ncommand = \"uvx\"\n", false),
+        ] {
+            std::fs::write(home.0.join(".codex/config.toml"), codex).unwrap();
+            let here = home.here(&[], &[]);
+            assert_eq!((here.store.as_str(), here.ours), (&*store, ours), "{codex}");
+        }
     }
 
     #[test]

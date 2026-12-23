@@ -232,9 +232,8 @@ impl Connector<'_> {
     /// Whether a CPersona newer than CPersona+'s is known to open the store at `path`: an
     /// entry of the apps read here names its version, or it is the store's service that runs.
     fn newer_opens(&self, all: &[App], path: &str) -> bool {
-        let entries = self.entries_of(path, all);
-        let mut named = entries.filter_map(switch::pinned_by);
-        let mut serving = self.services_of(path).filter_map(Record::version);
+        let mut named = entries_of(path, all).filter_map(switch::pinned_by);
+        let mut serving = services_of(path, self.running).filter_map(Record::version);
         named.any(|v| newer(&v, self.version)) || serving.any(|v| newer(v, self.version))
     }
 
@@ -242,31 +241,10 @@ impl Connector<'_> {
     /// the apps read here tell, and so does the store's service, which an app not read here,
     /// or a person, can have started: the one that runs, else the last that ran.
     fn store_differs(&self, all: &[App], path: &str, mine: &Settings) -> bool {
-        let mut services = self.services_of(path).peekable();
-        let by_service = match services.peek() {
-            Some(_) => services.any(|r| r.differs(mine)),
-            None => noted_settings(self.noted, path).is_some_and(|last| last != mine),
-        };
-        let mut entries = self.entries_of(path, all);
-        by_service || entries.any(|e| e.settings(&self.places.home) != *mine)
-    }
-
-    /// The services that run for the store at `path`.
-    fn services_of(&self, path: &str) -> impl Iterator<Item = &Record> {
-        let running = self.running.iter();
-        running.filter(move |r| r.store().is_some_and(|store| same_file(store, path)))
-    }
-
-    /// Every entry of the apps read here that gives a program the whole path of the store at
-    /// `path` to open, though it may not be known to be CPersona. One that is turned off is
-    /// among them: it can be turned on.
-    fn entries_of<'e>(&self, path: &str, all: &'e [App]) -> impl Iterator<Item = &'e Entry> {
-        let reads = all.iter().flat_map(|app| &app.reads);
-        let entries = reads.flat_map(|read| match read {
-            Read::Entries(entries) => entries.as_slice(),
-            Read::Absent | Read::Unreadable => &[],
-        });
-        entries.filter(move |e| opens(e, path))
+        let none_runs = services_of(path, self.running).next().is_none();
+        let last = noted_settings(self.noted, path).filter(|_| none_runs);
+        last.is_some_and(|last| last != mine)
+            || differs_now(all, self.running, path, mine, &self.places.home)
     }
 
     /// Adds CPersona+'s entry to the app's settings. Where one is there already,
@@ -734,6 +712,40 @@ fn private_folder(path: &Path) -> io::Result<()> {
         fs::set_permissions(path, fs::Permissions::from_mode(0o700))?;
     }
     Ok(())
+}
+
+/// The services that run for the store at `path`.
+fn services_of<'r>(path: &str, running: &'r [Record]) -> impl Iterator<Item = &'r Record> {
+    let of_store = move |r: &&Record| r.store().is_some_and(|store| same_file(store, path));
+    running.iter().filter(of_store)
+}
+
+/// Every entry of the apps read here that gives a program the whole path of the store at
+/// `path` to open, though it may not be known to be CPersona. One that is turned off is
+/// among them: it can be turned on.
+fn entries_of<'e>(path: &str, all: &'e [App]) -> impl Iterator<Item = &'e Entry> {
+    let reads = all.iter().flat_map(|app| &app.reads);
+    let entries = reads.flat_map(|read| match read {
+        Read::Entries(entries) => entries.as_slice(),
+        Read::Absent | Read::Unreadable => &[],
+    });
+    entries.filter(move |e| opens(e, path))
+}
+
+/// Whether an entry of the apps read here, or a service that runs, gives the store at `path`
+/// other settings than `mine`, with `home` for `~`.
+fn differs_now(all: &[App], running: &[Record], path: &str, mine: &Settings, home: &Path) -> bool {
+    services_of(path, running).any(|r| r.differs(mine))
+        || entries_of(path, all).any(|e| e.settings(home) != *mine)
+}
+
+/// Whether the store at `path` is known to be opened with nothing but its path: nothing
+/// gives it another setting now, by the rule connecting goes by, and no entry of another
+/// install opens it, or may ([`others_open`]). An entry of CPersona+'s own can give it more
+/// too: one that was switched keeps its settings.
+pub fn opened_with_its_path_alone(places: &Places, running: &[Record], path: &str) -> bool {
+    let (all, home) = (apps(places), &places.home);
+    !others_open(places, path) && !differs_now(&all, running, path, &Settings::default(), home)
 }
 
 /// Whether an entry has a program here open the store at `path`: it gives the program that

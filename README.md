@@ -56,8 +56,9 @@ if it was used with no settings besides its path; else a new file. Nor is a mode
 yet. CPersona gives records vectors only once the store's settings name an embedding
 mode, all clients of a store have to share its settings, and the app gives a store only
 its path. So a store the app connects is searched by keyword, whether it is new or was
-there before, unless another install or a running service gives it other settings. The
-step says so, and downloads nothing. Once the app's settings name a mode (`settings` in
+there before, unless another install, an entry
+[switched from one](#switching-from-another-install) or a running service gives it other
+settings. The step says so, and downloads nothing. Once the app's settings name a mode (`settings` in
 [`src-tauri/src/provision/first_run.rs`](src-tauri/src/provision/first_run.rs)), the
 step shows what CPersona would download and asks before it does.
 

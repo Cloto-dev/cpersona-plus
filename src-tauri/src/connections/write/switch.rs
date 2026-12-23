@@ -491,7 +491,7 @@ impl Connector<'_> {
             let ours = classify(client, self.launcher()) == Some(Kind::Ours);
             (ours || install(client).is_some()) && tells_its_settings(client, home)
         };
-        if all.iter().any(hides_a_store) || !self.entries_of(store, all).all(tells) {
+        if all.iter().any(hides_a_store) || !entries_of(store, all).all(tells) {
             return Err(Reason::NotTold);
         }
         if self.newer_opens(all, store) {
@@ -520,10 +520,7 @@ impl Connector<'_> {
             let ours = classify(other, self.launcher()) == Some(Kind::Ours);
             !std::ptr::eq(other, e) && !other.off && !ours
         };
-        let one = |app: &&App| {
-            self.entries_of(store, std::slice::from_ref(*app))
-                .any(stays)
-        };
+        let one = |app: &&App| entries_of(store, std::slice::from_ref(*app)).any(stays);
         all.iter()
             .filter(one)
             .map(|app| app.id.to_owned())
