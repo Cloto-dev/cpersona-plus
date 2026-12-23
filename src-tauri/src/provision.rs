@@ -50,8 +50,10 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use tauri::{Emitter, Manager};
 
+#[cfg(test)]
+pub use runner::Output;
 use runner::Setup;
-pub(crate) use runner::{Host, Slot, stop};
+pub(crate) use runner::{Host, Slot, System, stop};
 
 /// The CPersona version and Python this app installs, and the lock that pins the
 /// rest. Both are compiled in, so a checkout needs no resource path to find them.
@@ -1122,18 +1124,28 @@ fn this_app(app: &tauri::AppHandle) -> Result<(Layout, PathBuf), String> {
     Ok((Layout::new(root, Os::HERE), uv))
 }
 
-/// The Python of the CPersona a finished setup left the launcher starting, for the
-/// commands of it this app runs itself; None before one finished.
-pub(crate) fn installed_python(app: &tauri::AppHandle) -> Result<Option<PathBuf>, String> {
+/// What the setup's files tell. No program is run, so a screen can ask this each time it
+/// is shown; whether that CPersona still starts is [`provision_state`]'s to tell.
+fn told<T>(app: &tauri::AppHandle, tell: impl FnOnce(&Setup) -> T) -> Result<T, String> {
     let (layout, uv) = this_app(app)?;
-    let setup = Setup {
+    Ok(tell(&Setup {
         sys: &Host,
         layout: &layout,
         wanted: &Wanted::shipped(),
         uv: &uv,
         env: &[],
-    };
-    Ok(setup.python())
+    }))
+}
+
+/// The launcher AI apps' settings start, and whether it starts a setup that was finished.
+pub fn launcher(app: &tauri::AppHandle) -> Result<(PathBuf, bool), String> {
+    told(app, |setup| (setup.layout.launcher(), setup.finished()))
+}
+
+/// The Python of the CPersona a finished setup left the launcher starting, for the
+/// commands of it this app runs itself; None before one finished.
+pub(crate) fn installed_python(app: &tauri::AppHandle) -> Result<Option<PathBuf>, String> {
+    told(app, |setup| setup.python())
 }
 
 /// The environment a command of the installed CPersona runs in: `inherited`, less what

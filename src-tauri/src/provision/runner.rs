@@ -45,6 +45,17 @@ pub trait System {
 const TICK: Duration = Duration::from_millis(250);
 /// The lines of a program's error output kept for a failure's detail.
 const TAIL: usize = 12;
+/// How long a program's output is still read after its end, while something it started
+/// holds the output open. What the program wrote itself is there by then.
+const LEFT_OPEN: Duration = Duration::from_secs(1);
+/// How often a program that closed its output is looked at for its end.
+const CLOSED_CHECK: Duration = Duration::from_millis(10);
+
+/// A part of what a program said.
+enum Said {
+    Out(Vec<u8>),
+    Line(String),
+}
 
 /// Where a program is kept while it runs, so another thread can stop it ([`stop`]).
 pub(crate) type Slot = Mutex<Option<Child>>;
@@ -85,33 +96,54 @@ impl Host {
             command.creation_flags(CREATE_NO_WINDOW);
         }
         let mut child = command.spawn()?;
-        let mut stdout = child.stdout.take().expect("stdout is piped");
-        let stderr = child.stderr.take().expect("stderr is piped");
-        let out = std::thread::spawn(move || {
-            let mut bytes = Vec::new();
-            let _ = stdout.read_to_end(&mut bytes);
-            bytes
-        });
-        let (send, lines) = mpsc::channel::<String>();
+        let mut out = child.stdout.take().expect("stdout is piped");
+        let err = child.stderr.take().expect("stderr is piped");
         *slot.lock().unwrap() = Some(child);
-        let err = std::thread::spawn(move || {
-            let mut reader = BufReader::new(stderr);
-            let mut buf = Vec::new();
-            while reader.read_until(b'\n', &mut buf).is_ok_and(|n| n > 0) {
-                let text = String::from_utf8_lossy(&buf).trim_end().to_string();
-                buf.clear();
-                if send.send(text).is_err() {
+        // Each reader ends when its pipe closes, and lets go of `said` then.
+        let (said, heard) = mpsc::channel();
+        let to = said.clone();
+        std::thread::spawn(move || {
+            let mut buf = [0; 8192];
+            while let Ok(n @ 1..) = out.read(&mut buf) {
+                if to.send(Said::Out(buf[..n].to_vec())).is_err() {
                     break;
                 }
             }
         });
+        std::thread::spawn(move || {
+            let mut reader = BufReader::new(err);
+            let mut buf = Vec::new();
+            while reader.read_until(b'\n', &mut buf).is_ok_and(|n| n > 0) {
+                let text = String::from_utf8_lossy(&buf).trim_end().to_string();
+                buf.clear();
+                if said.send(Said::Line(text)).is_err() {
+                    break;
+                }
+            }
+        });
+        // The run is over when the program has ended and both pipes are closed. A
+        // program can leave one of its own running that holds the pipes open, or close
+        // them and go on, so neither is waited for alone: a program that runs past its
+        // limit is stopped, and once it ended or was stopped, what it said is waited
+        // for no longer than `LEFT_OPEN`. The readers then end when the pipes do.
         let started = Instant::now();
         let mut ticked = Instant::now();
+        let mut stdout = Vec::new();
         let mut tail = VecDeque::new();
-        let mut stopped = false;
-        loop {
-            match lines.recv_timeout(TICK) {
-                Ok(text) => {
+        let mut open = true;
+        let mut status = None;
+        let mut stopped = None;
+        let mut over: Option<Instant> = None;
+        while open || status.is_none() {
+            let next = if open {
+                heard.recv_timeout(TICK)
+            } else {
+                std::thread::sleep(CLOSED_CHECK);
+                Err(RecvTimeoutError::Timeout)
+            };
+            match next {
+                Ok(Said::Out(bytes)) => stdout.extend(bytes),
+                Ok(Said::Line(text)) => {
                     line(&text);
                     tail.push_back(text);
                     if tail.len() > TAIL {
@@ -119,39 +151,35 @@ impl Host {
                     }
                 }
                 Err(RecvTimeoutError::Timeout) => {}
-                Err(RecvTimeoutError::Disconnected) => break,
+                Err(RecvTimeoutError::Disconnected) => open = false,
             }
             if ticked.elapsed() >= TICK {
                 tick();
                 ticked = Instant::now();
             }
-            if call.limit.is_some_and(|limit| started.elapsed() > limit) {
-                // Only a check has a limit, and this is the process it started.
-                stop(slot);
-                stopped = true;
-                tail.push_back(format!(
-                    "stopped after {} seconds",
-                    started.elapsed().as_secs()
-                ));
+            if status.is_none() {
+                let mut kept = slot.lock().unwrap();
+                status = kept.as_mut().expect("kept until the end").try_wait()?;
+            }
+            if over.is_none() {
+                if status.is_some() {
+                    over = Some(Instant::now());
+                } else if call.limit.is_some_and(|limit| started.elapsed() > limit) {
+                    stop(slot);
+                    stopped = Some(started.elapsed());
+                    over = Some(Instant::now());
+                }
+            }
+            if over.is_some_and(|at| at.elapsed() >= LEFT_OPEN) {
                 break;
             }
         }
-        let mut child = slot
-            .lock()
-            .unwrap()
-            .take()
-            .expect("the program is kept until it is waited for");
-        let status = child.wait()?;
-        // A program of its own that a stopped check left running could hold the
-        // pipes open; their readers are then left to end on their own.
-        let stdout = if stopped {
-            Vec::new()
-        } else {
-            let _ = err.join();
-            out.join().unwrap_or_default()
-        };
+        *slot.lock().unwrap() = None;
+        if let Some(after) = stopped {
+            tail.push_back(format!("stopped after {} seconds", after.as_secs()));
+        }
         Ok(Output {
-            success: status.success(),
+            success: stopped.is_none() && status.is_some_and(|s| s.success()),
             stdout,
             stderr: Vec::from(tail).join("\n"),
         })
@@ -314,6 +342,11 @@ impl Setup<'_> {
             Active::Release { release, .. } if release.finished() => Some(release.python()),
             _ => None,
         }
+    }
+
+    /// Whether the launcher starts a release that was finished, as its files tell.
+    pub fn finished(&self) -> bool {
+        matches!(self.active(), Active::Release { release, .. } if release.ready().is_some())
     }
 
     /// The CPersona version the release's Python reports, after importing the

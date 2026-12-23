@@ -1,0 +1,849 @@
+//! Adding CPersona+'s one MCP entry to an AI app's settings, and removing it.
+//!
+//! The settings belong to another program, which may write them at any time, and are
+//! changed through that program's own command where it has one. So a change can fail
+//! at any point, and what the command said, or that a file was replaced, does not
+//! tell what the settings hold. One rule covers it:
+//!
+//! - Before a change, the settings are read, and [`Connector::blocked`] says whether
+//!   the entry may be added. The screen shows that same answer.
+//! - Nothing is changed before a copy of the file is kept in the app's data folder.
+//! - After a change, whatever came of it, the settings are read again, and they alone
+//!   decide whether it worked. Nothing is tried again or put back: the row then shows
+//!   what the settings hold, and the user decides.
+//!
+//! An entry is ours when its command is CPersona+'s launcher, whatever its name, and
+//! only such an entry is ever removed. A file that cannot be read as settings is never
+//! written.
+
+use std::ffi::{OsStr, OsString};
+use std::fs;
+use std::io::{self, Write};
+use std::path::{Path, PathBuf};
+use std::sync::Mutex;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
+
+use serde::ser::SerializeMap;
+use serde::{Deserialize, Serialize};
+use serde_json::value::RawValue;
+use tauri::Manager;
+
+use super::*;
+use crate::processes::{self, Noted, same_file};
+use crate::provision::{self, Call, Env, Host, System};
+use crate::service::Record;
+
+/// The name of the entry CPersona+ adds.
+const NAME: &str = "cpersona";
+/// How many copies of one app's settings are kept. They can hold other servers'
+/// tokens, so they do not pile up.
+const COPIES: usize = 10;
+/// How long an app's command may take. It only edits a file.
+const COMMAND_LIMIT: Duration = Duration::from_secs(60);
+/// How long the user's shell may take to start.
+const SHELL_LIMIT: Duration = Duration::from_secs(10);
+
+/// Why connecting is not offered, or why a change did not happen.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Reason {
+    /// The app was not found on this computer.
+    Missing,
+    /// Where the app keeps its settings on this system was never confirmed, so
+    /// nothing is written there.
+    Unsupported,
+    /// A settings file is there but cannot be read as one.
+    Unreadable,
+    /// The app already starts a CPersona that is not CPersona+'s.
+    OtherInstall,
+    /// CPersona+ has not finished setting CPersona up.
+    NotSetUp,
+    /// The same store is opened with settings the entry would not carry, by another AI
+    /// app's entry or by the service that runs for it, or ran last. CPersona refuses the
+    /// clients of a store whose settings differ, so connecting would leave one of the two
+    /// without its memory.
+    StoreSettings,
+    /// Another change of this app's settings is under way.
+    Busy,
+    /// The app's own command was not found.
+    NoCommand,
+    /// The settings could not be copied first, so they were not changed.
+    NoCopy,
+    /// The settings file changed while it was being edited, so it was left as it is.
+    Changed,
+    /// The settings, read again, do not hold what they should.
+    Failed,
+}
+
+/// Why a change did not happen, as the screens get it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+pub struct Failure {
+    pub reason: Reason,
+}
+
+impl From<Reason> for Failure {
+    fn from(reason: Reason) -> Failure {
+        Failure { reason }
+    }
+}
+
+/// One AI app's row on the connections screen.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct Row {
+    #[serde(flatten)]
+    pub app: AppStatus,
+    /// Why CPersona+'s entry may not be added; None when it may, and when it is there.
+    /// Only `unsupported` can stand beside an entry of ours, which then cannot be
+    /// removed here either.
+    pub blocked: Option<Reason>,
+    /// The other AI app, by its id, in whose settings CPersona+'s entry is and whose
+    /// servers this app starts too: without an entry of its own it still can use CPersona.
+    pub through: Option<&'static str>,
+}
+
+/// What a change needs of this computer. Everything is passed in, so tests point it
+/// at a temporary folder and a stand-in for the apps' commands.
+pub struct Connector<'a> {
+    pub sys: &'a dyn System,
+    pub places: &'a Places,
+    /// CPersona+'s launcher starts a setup that was finished.
+    pub set_up: bool,
+    /// This is a system the settings' places were confirmed on.
+    pub confirmed: bool,
+    /// The store the entry names.
+    pub store: &'a str,
+    /// The services that run now.
+    pub running: &'a [Record],
+    /// The stores CPersona noted, the last used first.
+    pub noted: &'a [Noted],
+    /// Where copies of settings files are kept.
+    pub copies: &'a Path,
+    /// The user's login shell.
+    pub shell: Option<&'a Path>,
+    /// This app's environment.
+    pub env: &'a Env,
+}
+
+/// An AI app's own command as found, and the environment it runs in.
+struct Command {
+    program: PathBuf,
+    env: Vec<(OsString, OsString)>,
+}
+
+impl Connector<'_> {
+    fn launcher(&self) -> Option<&Path> {
+        self.places.launcher.as_deref()
+    }
+
+    /// Every AI app's row, in the screen's order.
+    pub fn rows(&self) -> Vec<Row> {
+        let all = apps(self.places);
+        all.iter().map(|app| self.row(app, &all)).collect()
+    }
+
+    fn row(&self, app: &App, all: &[App]) -> Row {
+        let mut lenders = self.lenders(app, all);
+        Row {
+            app: app.status(self.launcher()),
+            blocked: self.blocked(app, all),
+            through: lenders.find(|lender| lender.ours).map(|lender| lender.id),
+        }
+    }
+
+    /// The apps whose servers `app` starts besides its own: Grok Build reads those of
+    /// Claude Code's and Cursor's settings too, unless the user turned that off.
+    fn lenders<'a>(&'a self, app: &App, all: &'a [App]) -> impl Iterator<Item = AppStatus> {
+        let lends: &[&str] = match app.id {
+            "grok" => &["code", "cursor"],
+            _ => &[],
+        };
+        let lenders = all.iter().filter(|a| lends.contains(&a.id));
+        lenders.map(|a| a.status(self.launcher()))
+    }
+
+    /// Why CPersona+'s entry may not be added to `app`'s settings, if it may not.
+    fn blocked(&self, app: &App, all: &[App]) -> Option<Reason> {
+        let status = app.status(self.launcher());
+        if !status.present {
+            Some(Reason::Missing)
+        } else if !self.confirmed {
+            Some(Reason::Unsupported)
+        } else if status.ours {
+            None
+        } else if status.unreadable {
+            Some(Reason::Unreadable)
+        } else if status.other || self.lenders(app, all).any(|lender| lender.other) {
+            Some(Reason::OtherInstall)
+        } else if self.store_is_configured(all) {
+            Some(Reason::StoreSettings)
+        } else if !self.set_up {
+            // Last: the setup offers every app that only the setup itself is in the way of.
+            Some(Reason::NotSetUp)
+        } else {
+            None
+        }
+    }
+
+    /// Whether the store is opened with settings besides its path. The entries of the
+    /// apps read here tell, and so does the store's service, which an app not read here,
+    /// or a person, can have started: the one that runs, else the last that ran.
+    fn store_is_configured(&self, all: &[App]) -> bool {
+        let is_the_store = |path: Option<&str>| path.is_some_and(|p| same_file(p, self.store));
+        let by_entry = |read: &Read| match read {
+            Read::Entries(entries) => entries
+                .iter()
+                .any(|e| e.configures && is_the_store(store_of(e, self.launcher()))),
+            Read::Absent | Read::Unreadable => false,
+        };
+        let mut services = self.running.iter().filter(|r| is_the_store(r.store()));
+        let by_service = match services.next() {
+            Some(first) => first.configures_store() || services.any(Record::configures_store),
+            None => noted_settings(self.noted, self.store) == Some(true),
+        };
+        by_service || all.iter().flat_map(|app| &app.reads).any(by_entry)
+    }
+
+    /// Adds CPersona+'s entry to the app's settings. Where one is there already,
+    /// nothing is changed.
+    pub fn connect(&self, id: &str) -> Result<Row, Failure> {
+        let command = self.command(id);
+        let all = apps(self.places);
+        let app = named(&all, id)?;
+        let row = self.row(app, &all);
+        if let Some(reason) = row.blocked {
+            return Err(reason.into());
+        }
+        if row.app.ours {
+            return Ok(row);
+        }
+        let launcher = self.launcher().ok_or(Reason::NotSetUp)?;
+        match command? {
+            Some(command) => {
+                let store = format!("{DB_PATH}={}", self.store);
+                self.run(app, &command, &[adding(app.id, &store, launcher)])?;
+            }
+            None => self.add(app, launcher)?,
+        }
+        self.settled(id, |app| {
+            let mut entries = app.own_entries().into_iter().flatten();
+            entries.any(|e| {
+                classify(e, Some(launcher)) == Some(Kind::Ours)
+                    && e.db_path.as_deref() == Some(self.store)
+            })
+        })
+    }
+
+    /// Removes every entry that starts CPersona+'s launcher from the app's own
+    /// settings file, the one place CPersona+ adds one to. Where none is there,
+    /// nothing is changed.
+    pub fn disconnect(&self, id: &str) -> Result<Row, Failure> {
+        let command = self.command(id);
+        let all = apps(self.places);
+        let app = named(&all, id)?;
+        if !self.confirmed {
+            return Err(Reason::Unsupported.into());
+        }
+        let entries = app.own_entries().ok_or(Reason::Unreadable)?;
+        let ours: Vec<&str> = entries
+            .iter()
+            .filter(|e| classify(e, self.launcher()) == Some(Kind::Ours))
+            .map(|e| e.name.as_str())
+            .collect();
+        if !ours.is_empty() {
+            match command? {
+                Some(command) => {
+                    // A name that starts with a dash would be read as a flag.
+                    let names = ours.iter().filter(|name| !name.starts_with('-'));
+                    let calls: Vec<_> = names.map(|name| removing(app.id, name)).collect();
+                    self.run(app, &command, &calls)?;
+                }
+                None => self.edit(app, |servers| {
+                    servers.retain(|server| self.kind(server) != Some(Kind::Ours));
+                    Ok(())
+                })?,
+            }
+        }
+        self.settled(id, |app| !app.status(self.launcher()).ours)
+    }
+
+    /// The app's row from the settings as they are now, if they hold what they should.
+    fn settled(&self, id: &str, holds: impl Fn(&App) -> bool) -> Result<Row, Failure> {
+        let all = apps(self.places);
+        let app = named(&all, id)?;
+        if holds(app) {
+            Ok(self.row(app, &all))
+        } else {
+            Err(Reason::Failed.into())
+        }
+    }
+
+    /// Whose a server of a JSON settings file being edited is, when it is a CPersona.
+    fn kind(&self, (name, value): &(String, Node)) -> Option<Kind> {
+        let Node::Kept(value) = value else {
+            return None;
+        };
+        let value: Json = serde_json::from_str(value.get()).ok()?;
+        let server = Json::Object([(name.clone(), value)].into_iter().collect());
+        let entries = entries_of_json(Some(&server));
+        entries.iter().find_map(|e| classify(e, self.launcher()))
+    }
+
+    /// Adds the entry to a JSON settings file, unless a CPersona came into it since it
+    /// was checked.
+    fn add(&self, app: &App, launcher: &Path) -> Result<(), Reason> {
+        self.edit(app, |servers| {
+            if servers.iter().any(|server| self.kind(server).is_some()) {
+                return Err(Reason::Changed);
+            }
+            servers.push((NAME.to_owned(), entry(launcher, self.store)?));
+            Ok(())
+        })
+    }
+
+    /// The app's own command, ready to run; None for an app that has none. It is looked
+    /// for before the settings are checked: the user's shell can take seconds to start,
+    /// and what was checked should be what is changed.
+    fn command(&self, id: &str) -> Result<Option<Command>, Reason> {
+        let all = apps(self.places);
+        let Some(cli) = &named(&all, id)?.cli else {
+            return Ok(None);
+        };
+        let path = self.search_path();
+        let on_path = std::env::split_paths(&path).map(|dir| dir.join(cli.name));
+        let program = cli
+            .known
+            .iter()
+            .cloned()
+            .chain(on_path)
+            .find(|c| can_run(c))
+            .ok_or(Reason::NoCommand)?;
+        let mut env = self.env_for_programs(&path);
+        if let Some(dir) = &self.places.codex_home {
+            env.push(("CODEX_HOME".into(), dir.into()));
+        }
+        Ok(Some(Command { program, env }))
+    }
+
+    /// Runs the app's own command on its settings, once for each of `calls`. How it
+    /// ends is not looked at: the caller reads the settings.
+    fn run(&self, app: &App, command: &Command, calls: &[Vec<OsString>]) -> Result<(), Reason> {
+        for (done, args) in calls.iter().enumerate() {
+            match self.keep_copy(app) {
+                // What the calls before this one changed is for the settings to tell.
+                Err(_) if done > 0 => break,
+                copy => copy?,
+            };
+            let call = Call {
+                program: command.program.clone(),
+                args: args.clone(),
+                env: command.env.clone(),
+                limit: Some(COMMAND_LIMIT),
+            };
+            let _ = self.sys.run(&call, &mut |_| {}, &mut || {});
+        }
+        Ok(())
+    }
+
+    /// The environment a program is given: the user, the language and `path`, and
+    /// nothing else of this app's. A setting of an AI app's own would point its command
+    /// at another settings file than the one read here.
+    fn env_for_programs(&self, path: &OsStr) -> Vec<(OsString, OsString)> {
+        const KEPT: [&str; 7] = [
+            "USER", "LOGNAME", "SHELL", "LANG", "LC_ALL", "LC_CTYPE", "TMPDIR",
+        ];
+        let kept = self.env.iter().filter(|(n, _)| KEPT.iter().any(|k| n == k));
+        kept.cloned()
+            .chain([
+                ("HOME".into(), self.places.home.clone().into()),
+                ("PATH".into(), path.to_owned()),
+            ])
+            .collect()
+    }
+
+    /// Where programs are looked for: the folders the user's login shell sets, then the
+    /// shared ones. An app started from the Finder has only the system's own, and an AI
+    /// app's command can be a script that needs another program (Node.js, for one).
+    fn search_path(&self) -> OsString {
+        const MARK: &str = "cpersona-plus-path=";
+        const SYSTEM: &str = "/usr/bin:/bin:/usr/sbin:/sbin";
+        let said = self.shell.and_then(|shell| {
+            let ask = format!("/usr/bin/printenv PATH | /usr/bin/sed 's/^/{MARK}/'");
+            let call = Call {
+                program: shell.to_path_buf(),
+                // Interactive too: many set PATH in a file only such a shell reads.
+                args: ["-l", "-i", "-c", &ask].map(OsString::from).to_vec(),
+                env: self.env_for_programs(SYSTEM.as_ref()),
+                limit: Some(SHELL_LIMIT),
+            };
+            let out = self.sys.run(&call, &mut |_| {}, &mut || {}).ok()?;
+            // The user's shell files can print lines of their own.
+            let out = String::from_utf8(out.stdout).ok()?;
+            out.lines()
+                .rev()
+                .find_map(|line| line.strip_prefix(MARK))
+                .map(str::to_owned)
+        });
+        let dirs: Vec<PathBuf> = std::env::split_paths(said.as_deref().unwrap_or_default())
+            .chain(self.places.bin_dirs.iter().cloned())
+            .chain(std::env::split_paths(SYSTEM))
+            // Any other is a place relative to the folder this app runs in.
+            .filter(|dir| dir.is_absolute())
+            .collect();
+        std::env::join_paths(dirs).unwrap_or_else(|_| SYSTEM.into())
+    }
+
+    /// Keeps a copy of the app's settings file, for a person to look into: it is never
+    /// put back by itself. Returns what was copied; None when there is no file.
+    fn keep_copy(&self, app: &App) -> Result<Option<Vec<u8>>, Reason> {
+        let bytes = match fs::read(&app.file) {
+            Ok(bytes) => bytes,
+            Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(None),
+            Err(_) => return Err(Reason::Unreadable),
+        };
+        let mine = format!("{}-", app.id);
+        let number = |path: &Path| -> Option<u64> {
+            let name = path.file_stem()?.to_str()?;
+            name.strip_prefix(&mine)?.parse().ok()
+        };
+        private_folder(self.copies).map_err(|_| Reason::NoCopy)?;
+        let there = fs::read_dir(self.copies).map_err(|_| Reason::NoCopy)?;
+        let there = there.flatten().map(|e| e.path());
+        let mut kept: Vec<_> = there.filter_map(|p| Some((number(&p)?, p))).collect();
+        kept.sort();
+        // The number is the time, for a person to find a copy by, but always past the
+        // last one's: the clock can be set back, and two copies can come in one tick.
+        let now = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map_or(0, |d| d.as_millis() as u64);
+        let next = kept.last().map_or(now, |(last, _)| now.max(last + 1));
+        let kind = app.file.extension().and_then(OsStr::to_str).unwrap_or("");
+        let copy = self.copies.join(format!("{mine}{next:013}.{kind}"));
+        write_new(&copy, &bytes, 0o600).map_err(|_| Reason::NoCopy)?;
+        for (_, old) in kept.iter().rev().skip(COPIES - 1) {
+            let _ = fs::remove_file(old);
+        }
+        Ok(Some(bytes))
+    }
+
+    /// Changes the app's `mcpServers` in its JSON settings file, and nothing else in it.
+    fn edit(
+        &self,
+        app: &App,
+        change: impl FnOnce(&mut Vec<(String, Node)>) -> Result<(), Reason>,
+    ) -> Result<(), Reason> {
+        let before = self.keep_copy(app)?;
+        let text = std::str::from_utf8(before.as_deref().unwrap_or_default())
+            .map_err(|_| Reason::Unreadable)?;
+        let after = edited(text, change)?;
+        replace(&app.file, before.as_deref(), after.as_bytes())
+    }
+}
+
+fn named<'a>(all: &'a [App], id: &str) -> Result<&'a App, Reason> {
+    all.iter().find(|a| a.id == id).ok_or(Reason::Missing)
+}
+
+/// The arguments with which each app's command adds the entry. They differ in where
+/// the settings of the entry go: Claude Code's `-e` takes every word up to the next
+/// flag, so the name goes before it, and Antigravity's flags go before the name. Claude
+/// Code writes to the folder it runs in unless told `user`.
+fn adding(id: &str, store: &str, launcher: &Path) -> Vec<OsString> {
+    let before: &[&str] = match id {
+        "code" => &["--scope", "user", NAME, "-e", store, "--"],
+        "codex" => &[NAME, "--env", store, "--"],
+        "agy" => &["--env", store, NAME],
+        _ => &["--scope", "user", "--env", store, NAME, "--"],
+    };
+    ["mcp", "add"]
+        .iter()
+        .chain(before)
+        .map(OsString::from)
+        .chain([launcher.into()])
+        .collect()
+}
+
+/// The arguments with which each app's command removes an entry, from the user's own
+/// settings only where it can edit others too.
+fn removing(id: &str, name: &str) -> Vec<OsString> {
+    let scope: &[&str] = match id {
+        "code" | "grok" => &["--scope", "user"],
+        _ => &[],
+    };
+    ["mcp", "remove"]
+        .iter()
+        .chain(scope)
+        .chain([&name])
+        .map(OsString::from)
+        .collect()
+}
+
+/// A program that can be started.
+fn can_run(path: &Path) -> bool {
+    let Ok(meta) = fs::metadata(path) else {
+        return false;
+    };
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        meta.is_file() && meta.permissions().mode() & 0o111 != 0
+    }
+    #[cfg(not(unix))]
+    {
+        meta.is_file()
+    }
+}
+
+/// The members of a JSON object, in the file's order.
+#[derive(Default)]
+struct Members(Vec<(String, Node)>);
+
+/// A value of a JSON settings file: the text it is in the file, whatever it holds, or
+/// an object being edited.
+#[derive(Serialize)]
+#[serde(untagged)]
+enum Node {
+    Kept(Box<RawValue>),
+    Object(Members),
+}
+
+impl<'de> Deserialize<'de> for Members {
+    fn deserialize<D: serde::Deserializer<'de>>(from: D) -> Result<Members, D::Error> {
+        struct Visitor;
+        impl<'de> serde::de::Visitor<'de> for Visitor {
+            type Value = Members;
+            fn expecting(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+                f.write_str("an object")
+            }
+            fn visit_map<A: serde::de::MapAccess<'de>>(
+                self,
+                mut map: A,
+            ) -> Result<Members, A::Error> {
+                let mut members = Vec::new();
+                while let Some((name, value)) = map.next_entry()? {
+                    members.push((name, Node::Kept(value)));
+                }
+                Ok(Members(members))
+            }
+        }
+        from.deserialize_map(Visitor)
+    }
+}
+
+impl Serialize for Members {
+    fn serialize<S: serde::Serializer>(&self, to: S) -> Result<S::Ok, S::Error> {
+        let mut map = to.serialize_map(Some(self.0.len()))?;
+        for (name, value) in &self.0 {
+            map.serialize_entry(name, value)?;
+        }
+        map.end()
+    }
+}
+
+/// `text`, a JSON settings file, with `change` made to its `mcpServers`. Every other
+/// value stays the text it was, in its place. An empty file is an empty object.
+fn edited(
+    text: &str,
+    change: impl FnOnce(&mut Vec<(String, Node)>) -> Result<(), Reason>,
+) -> Result<String, Reason> {
+    let object = |text: &str| -> Result<Members, Reason> {
+        match text.trim() {
+            "" => Ok(Members::default()),
+            text => serde_json::from_str(text).map_err(|_| Reason::Unreadable),
+        }
+    };
+    let Members(mut root) = object(text)?;
+    // Of a name given twice, JSON readers take the last.
+    let at = root.iter().rposition(|(name, _)| name == "mcpServers");
+    let mut servers = match at.map(|i| &root[i].1) {
+        Some(Node::Kept(value)) => object(value.get())?,
+        _ => Members::default(),
+    };
+    change(&mut servers.0)?;
+    let servers = Node::Object(servers);
+    match at {
+        Some(i) => root[i].1 = servers,
+        None => root.push(("mcpServers".to_owned(), servers)),
+    }
+
+    // The file's own indent, from its second line.
+    let second = text.split_once('\n').map_or("", |(_, rest)| rest);
+    let indent = &second[..second.len() - second.trim_start_matches([' ', '\t']).len()];
+    let indent = if indent.is_empty() { "  " } else { indent };
+    let mut out = Vec::new();
+    let format = serde_json::ser::PrettyFormatter::with_indent(indent.as_bytes());
+    Members(root)
+        .serialize(&mut serde_json::Serializer::with_formatter(
+            &mut out, format,
+        ))
+        .map_err(|_| Reason::Failed)?;
+    if text.ends_with('\n') {
+        out.push(b'\n');
+    }
+    String::from_utf8(out).map_err(|_| Reason::Failed)
+}
+
+/// CPersona+'s entry in a JSON settings file.
+fn entry(launcher: &Path, store: &str) -> Result<Node, Reason> {
+    let raw = |value: Json| {
+        serde_json::value::to_raw_value(&value)
+            .map(Node::Kept)
+            .map_err(|_| Reason::Failed)
+    };
+    let launcher = launcher.to_str().ok_or(Reason::Failed)?;
+    let env = vec![(DB_PATH.to_owned(), raw(store.into())?)];
+    Ok(Node::Object(Members(vec![
+        ("type".to_owned(), raw("stdio".into())?),
+        ("command".to_owned(), raw(launcher.into())?),
+        ("args".to_owned(), raw(Json::Array(Vec::new()))?),
+        ("env".to_owned(), Node::Object(Members(env))),
+    ])))
+}
+
+/// Replaces a settings file whole, through a new file beside it, keeping its
+/// permissions. When the file no longer holds `before` (None: is no longer absent), it
+/// is left as it is.
+fn replace(file: &Path, before: Option<&[u8]>, after: &[u8]) -> Result<(), Reason> {
+    // A link is followed, so the file it names is replaced and the link stays.
+    let file = fs::canonicalize(file).unwrap_or_else(|_| file.to_path_buf());
+    let folder = file.parent().ok_or(Reason::Failed)?;
+    fs::create_dir_all(folder).map_err(|_| Reason::Failed)?;
+    let mut new = file.as_os_str().to_os_string();
+    new.push(".cpersona-plus.tmp");
+    let new = PathBuf::from(new);
+    // One left by a change that was cut off.
+    let _ = fs::remove_file(&new);
+    let done = write_new(&new, after, 0o600)
+        .and_then(|()| match fs::metadata(&file) {
+            Ok(meta) => fs::set_permissions(&new, meta.permissions()),
+            Err(_) => Ok(()),
+        })
+        .map_err(|_| Reason::Failed)
+        .and_then(|()| {
+            let now = match fs::read(&file) {
+                Ok(bytes) => Some(bytes),
+                Err(e) if e.kind() == io::ErrorKind::NotFound => None,
+                Err(_) => return Err(Reason::Unreadable),
+            };
+            if now.as_deref() != before {
+                return Err(Reason::Changed);
+            }
+            fs::rename(&new, &file).map_err(|_| Reason::Failed)
+        });
+    if done.is_err() {
+        let _ = fs::remove_file(&new);
+    }
+    done
+}
+
+/// Writes a file that is not there yet, to the disk before this returns.
+fn write_new(path: &Path, bytes: &[u8], mode: u32) -> io::Result<()> {
+    let mut options = fs::OpenOptions::new();
+    options.write(true).create_new(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.mode(mode);
+    }
+    #[cfg(not(unix))]
+    let _ = mode;
+    let mut file = options.open(path)?;
+    file.write_all(bytes)?;
+    file.sync_all()
+}
+
+/// A folder only the user can open.
+fn private_folder(path: &Path) -> io::Result<()> {
+    fs::create_dir_all(path)?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        fs::set_permissions(path, fs::Permissions::from_mode(0o700))?;
+    }
+    Ok(())
+}
+
+/// Whether the last service of the store at `path` had settings of the store besides its
+/// path, as CPersona noted them; None when it noted none.
+fn noted_settings(noted: &[Noted], path: &str) -> Option<bool> {
+    let mut rows = noted.iter().filter(|n| same_file(&n.path, path));
+    rows.find_map(|n| n.configured)
+}
+
+/// A store an AI app opens whatever folder it runs in.
+struct Used {
+    /// As the app's settings spell it.
+    path: String,
+    /// CPersona+'s own entry names it.
+    ours: bool,
+}
+
+/// The stores the AI apps' own settings name, in the order the screen lists the apps. One
+/// that only a folder's settings name is left out: it is for the work in that folder, and
+/// can be left from a trial.
+fn stores_in_use(places: &Places) -> Vec<Used> {
+    let launcher = places.launcher.as_deref();
+    let mut stores = Vec::new();
+    for app in apps(places) {
+        for e in app.own_entries().into_iter().flatten() {
+            stores.extend(store_of(e, launcher).map(|path| Used {
+                path: path.to_owned(),
+                ours: classify(e, launcher) == Some(Kind::Ours),
+            }));
+        }
+    }
+    stores
+}
+
+/// The store a new entry names. The launcher opens `data/cpersona.db` in whatever folder
+/// an AI app starts it in when it is told none, so an entry always names one.
+///
+/// It is a store in use where there is one, so that the AI apps share one memory. The
+/// first of these that there is:
+///
+/// 1. One the AI apps open (`used`): the one whose service runs, else the last used of
+///    them, else the first listed. Its file is there, or CPersona+'s own entry names it:
+///    that one is only waiting for its first use.
+/// 2. The first whose service runs (`running`), the one this app's screens show.
+/// 3. The first the AI apps' settings name though its file is not there. It can be long
+///    gone, so it comes after those that surely are in use.
+/// 4. The last used that CPersona noted (`noted`), which a user who removed every
+///    connection had, if its file is there and it is known to have been used with nothing
+///    but its path. A program not read here may still open one used with more, and would be
+///    refused once an entry without those settings came first.
+/// 5. One of CPersona+'s own (`own_store`).
+fn store_to_name(running: &[&str], used: &[Used], noted: &[Noted], home: &Path) -> String {
+    let there = |path: &str| Path::new(path).is_absolute() && Path::new(path).is_file();
+    let (open, not_there): (Vec<_>, Vec<_>) = used.iter().partition(|u| u.ours || there(&u.path));
+    let last_used = || noted.iter().map(|n| n.path.as_str());
+    running
+        .iter()
+        .copied()
+        .chain(last_used())
+        .find_map(|path| open.iter().find(|u| same_file(&u.path, path)))
+        .or(open.first())
+        .map(|u| u.path.as_str())
+        .or(running.first().copied())
+        .or(not_there.first().map(|u| u.path.as_str()))
+        .or_else(|| {
+            last_used().find(|path| there(path) && noted_settings(noted, path) == Some(false))
+        })
+        .map_or_else(|| own_store(noted, home), str::to_owned)
+}
+
+/// CPersona+'s own store, in CPersona's folder: `memory.db`, or the next name when that
+/// one is noted with settings an entry does not carry.
+fn own_store(noted: &[Noted], home: &Path) -> String {
+    let folder = home.join(".cpersona");
+    let names = (2..).map(|n| format!("memory-{n}.db"));
+    std::iter::once("memory.db".to_owned())
+        .chain(names)
+        .map(|name| folder.join(name).to_string_lossy().into_owned())
+        .find(|path| noted_settings(noted, path) != Some(true))
+        .expect("the names do not end")
+}
+
+/// The AI apps whose settings are being changed.
+#[derive(Default)]
+pub struct Changing(Mutex<Vec<String>>);
+
+/// One app's turn, given up when this is dropped.
+struct Turn<'a> {
+    changing: &'a Changing,
+    id: &'a str,
+}
+
+impl Changing {
+    /// The turn to change `id`'s settings; None while another change of them runs.
+    fn turn<'a>(&'a self, id: &'a str) -> Option<Turn<'a>> {
+        let mut ids = self.0.lock().unwrap();
+        if ids.iter().any(|i| i == id) {
+            return None;
+        }
+        ids.push(id.to_owned());
+        Some(Turn { changing: self, id })
+    }
+}
+
+impl Drop for Turn<'_> {
+    fn drop(&mut self) {
+        self.changing.0.lock().unwrap().retain(|i| i != self.id);
+    }
+}
+
+/// Runs `work` with this computer's own places.
+fn on_this_computer<T>(
+    app: &tauri::AppHandle,
+    work: impl FnOnce(&Connector) -> T,
+) -> Result<T, String> {
+    let home = app
+        .path()
+        .home_dir()
+        .map_err(|_| "the home folder could not be found".to_string())?;
+    let data = app
+        .path()
+        .app_local_data_dir()
+        .map_err(|_| "the app's data folder could not be found".to_string())?;
+    let (launcher, set_up) = provision::launcher(app)?;
+    let mut places = Places::of_this_computer(home.clone());
+    places.launcher = Some(launcher);
+    let running = crate::running_services(app);
+    let noted = processes::noted(&processes::stores_path(&home));
+    let store = store_to_name(
+        &running.iter().filter_map(Record::store).collect::<Vec<_>>(),
+        &stores_in_use(&places),
+        &noted,
+        &home,
+    );
+    let env: Vec<_> = std::env::vars_os().collect();
+    let shell = std::env::var_os("SHELL")
+        .filter(|s| !s.is_empty())
+        .map_or_else(|| PathBuf::from("/bin/zsh"), PathBuf::from);
+    Ok(work(&Connector {
+        sys: &Host,
+        places: &places,
+        set_up,
+        confirmed: cfg!(target_os = "macos"),
+        store: &store,
+        running: &running,
+        noted: &noted,
+        copies: &data.join("settings-copies"),
+        shell: Some(&shell),
+        env: &env,
+    }))
+}
+
+/// Every AI app's row.
+pub fn rows(app: &tauri::AppHandle) -> Result<Vec<Row>, String> {
+    on_this_computer(app, |c| c.rows())
+}
+
+async fn change(
+    app: tauri::AppHandle,
+    id: String,
+    work: fn(&Connector, &str) -> Result<Row, Failure>,
+) -> Result<Row, Failure> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let changing = app.state::<Changing>();
+        let _turn = changing.turn(&id).ok_or(Reason::Busy)?;
+        on_this_computer(&app, |c| work(c, &id)).unwrap_or(Err(Reason::Failed.into()))
+    })
+    .await
+    .unwrap_or(Err(Reason::Failed.into()))
+}
+
+/// Adds CPersona+'s entry to one AI app's settings, and answers with its row as the
+/// settings then read.
+#[tauri::command]
+pub async fn connect_app(app: tauri::AppHandle, id: String) -> Result<Row, Failure> {
+    change(app, id, |c, id| c.connect(id)).await
+}
+
+/// Removes CPersona+'s entry from one AI app's settings, and answers with its row as
+/// the settings then read.
+#[tauri::command]
+pub async fn disconnect_app(app: tauri::AppHandle, id: String) -> Result<Row, Failure> {
+    change(app, id, |c, id| c.disconnect(id)).await
+}
+
+#[cfg(test)]
+mod tests;

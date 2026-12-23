@@ -1,0 +1,491 @@
+//! The settings screen's general part: whether the app starts at login, and whether it
+//! shows its icon in the menu bar or the tray.
+//!
+//! - Starting at login is an entry of the system's own (a launch agent on macOS, the
+//!   user's `Run` key on Windows, an autostart file on Linux). The entry itself is the
+//!   setting: there is none until the user turns it on, and one the user removes in the
+//!   system's settings reads as off. It starts the app with [`AT_LOGIN`], and the app then
+//!   stays without its window (`tray::begin`).
+//! - The icon is kept in `settings.json` in the app's data folder, and is shown unless
+//!   that says otherwise.
+//!
+//! One rule for every failure: a change that cannot be made whole is taken back, and the
+//! answer to a change is what then holds, read again, so a switch never shows what is not
+//! so. The screen says when that is not what was asked.
+
+use std::fs;
+use std::io;
+use std::path::{Path, PathBuf};
+
+use serde::{Deserialize, Serialize};
+use tauri::{AppHandle, Manager};
+use tauri_plugin_autostart::ManagerExt;
+
+use crate::tray;
+
+/// The argument the login entry starts the app with.
+pub const AT_LOGIN: &str = "--at-login";
+
+/// Whether an app given `args` was started by its login entry.
+pub fn at_login(args: impl IntoIterator<Item = String>) -> bool {
+    args.into_iter().any(|arg| arg == AT_LOGIN)
+}
+
+/// The settings as they hold now. None for one the screen cannot offer.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct General {
+    /// None when the system did not say.
+    pub login: Option<bool>,
+    /// None when the icon cannot be shown: the desktop shows none, or it was not made.
+    pub icon: Option<bool>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Setting {
+    Login,
+    Icon,
+}
+
+/// What `settings.json` holds.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+struct Kept {
+    icon: bool,
+    /// The copy of the app the login entry was last written for. An app that is moved, or
+    /// whose file has another name with each version, leaves an entry that starts nothing.
+    login: Option<PathBuf>,
+}
+
+impl Default for Kept {
+    fn default() -> Self {
+        Kept {
+            icon: true,
+            login: None,
+        }
+    }
+}
+
+impl Kept {
+    /// A file that cannot be read says nothing, and the icon is then shown.
+    fn read(file: &Path) -> Kept {
+        fs::read(file)
+            .ok()
+            .and_then(|bytes| serde_json::from_slice(&bytes).ok())
+            .unwrap_or_default()
+    }
+
+    /// Through a temporary file, so the settings are the old ones or the new ones.
+    fn write(&self, file: &Path) -> io::Result<()> {
+        if let Some(folder) = file.parent() {
+            fs::create_dir_all(folder)?;
+        }
+        let temp = file.with_extension("json.tmp");
+        fs::write(&temp, serde_json::to_vec(self)?)?;
+        fs::rename(&temp, file)
+    }
+}
+
+/// What the settings change outside `settings.json`, so that a test can stand in for it.
+trait System {
+    fn login(&self) -> Result<bool, String>;
+    fn set_login(&self, on: bool) -> Result<(), String>;
+    /// This copy of the app, as the login entry would start it.
+    fn this_copy(&self) -> Option<PathBuf>;
+    /// Whether the desktop shows icons at all.
+    fn shows_icons(&self) -> bool;
+    fn has_icon(&self) -> bool;
+    fn show_icon(&self, on: bool) -> Result<(), String>;
+}
+
+fn read(system: &impl System, file: &Path) -> General {
+    let up = system.has_icon();
+    let offered = system.shows_icons() && up == Kept::read(file).icon;
+    General {
+        login: system.login().ok(),
+        icon: offered.then_some(up),
+    }
+}
+
+fn set(system: &impl System, file: &Path, setting: Setting, on: bool) -> Result<(), String> {
+    match setting {
+        Setting::Login if on => write_login(system, file),
+        Setting::Login => system.set_login(false),
+        Setting::Icon => {
+            let before = Kept::read(file);
+            let after = Kept {
+                icon: on,
+                ..before.clone()
+            };
+            after.write(file).map_err(|e| e.to_string())?;
+            system.show_icon(on).inspect_err(|_| {
+                let _ = before.write(file);
+            })
+        }
+    }
+}
+
+/// Write the login entry for this copy of the app.
+fn write_login(system: &impl System, file: &Path) -> Result<(), String> {
+    let kept = Kept {
+        login: system.this_copy(),
+        ..Kept::read(file)
+    };
+    kept.write(file).map_err(|e| e.to_string())?;
+    system.set_login(true).inspect_err(|_| {
+        // Half an entry reads as one, and starts nothing.
+        let _ = system.set_login(false);
+    })
+}
+
+/// As the app starts: put the icon up if it is wanted, and have the login entry, if there
+/// is one, start this copy when the one it was written for is gone. A copy that is still
+/// there keeps the entry: this one can be on a disk image that is soon ejected.
+fn begin(system: &impl System, file: &Path) {
+    let kept = Kept::read(file);
+    if kept.icon
+        && let Err(e) = system.show_icon(true)
+    {
+        // Without its icon the app still works, and ends when its window closes.
+        eprintln!("no icon in the menu bar or the tray: {e}");
+    }
+    if system.login() == Ok(true)
+        && system.this_copy() != kept.login
+        && !kept.login.is_some_and(|copy| copy.exists())
+        && let Err(e) = write_login(system, file)
+    {
+        eprintln!("the app will not start at login: {e}");
+    }
+}
+
+impl System for AppHandle {
+    fn login(&self) -> Result<bool, String> {
+        self.autolaunch().is_enabled().map_err(|e| e.to_string())
+    }
+
+    fn set_login(&self, on: bool) -> Result<(), String> {
+        let entry = self.autolaunch();
+        if on { entry.enable() } else { entry.disable() }.map_err(|e| e.to_string())
+    }
+
+    fn this_copy(&self) -> Option<PathBuf> {
+        // As the plugin finds it: a Linux AppImage runs from a folder that is gone when
+        // it ends, and is started by its own file.
+        #[cfg(target_os = "linux")]
+        if let Some(image) = self.env().appimage {
+            return Some(image.into());
+        }
+        std::env::current_exe().ok()
+    }
+
+    fn shows_icons(&self) -> bool {
+        tray::icons_are_shown()
+    }
+
+    fn has_icon(&self) -> bool {
+        tray::has_icon(self)
+    }
+
+    fn show_icon(&self, on: bool) -> Result<(), String> {
+        tray::show_icon(self, on).map_err(|e| e.to_string())
+    }
+}
+
+fn settings_file(app: &AppHandle) -> Result<PathBuf, String> {
+    let folder = app
+        .path()
+        .app_local_data_dir()
+        .map_err(|_| "the app's data folder could not be found".to_string())?;
+    Ok(folder.join("settings.json"))
+}
+
+pub fn start(app: &AppHandle) {
+    match settings_file(app) {
+        Ok(file) => begin(app, &file),
+        Err(e) => eprintln!("the settings could not be read: {e}"),
+    }
+}
+
+/// The general settings as they hold now.
+#[tauri::command]
+pub async fn general(app: AppHandle) -> Result<General, String> {
+    tauri::async_runtime::spawn_blocking(move || Ok(read(&app, &settings_file(&app)?)))
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+/// Turn a setting on or off, and answer what holds then.
+#[tauri::command]
+pub async fn general_set(app: AppHandle, setting: Setting, on: bool) -> Result<General, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let file = settings_file(&app)?;
+        if let Err(e) = set(&app, &file, setting, on) {
+            eprintln!("a setting could not be changed: {e}");
+        }
+        Ok(read(&app, &file))
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+#[cfg(test)]
+mod tests {
+    use std::cell::{Cell, RefCell};
+
+    use super::*;
+
+    /// A computer that has a login entry or none and shows icons or none, and can be told
+    /// to fail. The entry holds the copy of the app it starts.
+    struct Fake {
+        folder: PathBuf,
+        copy: RefCell<PathBuf>,
+        entry: RefCell<Option<PathBuf>>,
+        written: Cell<u32>,
+        icon: Cell<bool>,
+        shows_icons: bool,
+        entry_fails: Cell<bool>,
+        icon_fails: Cell<bool>,
+        unanswered: Cell<bool>,
+    }
+
+    impl Fake {
+        fn new(name: &str) -> Fake {
+            let folder =
+                std::env::temp_dir().join(format!("cpp-general-{name}-{}", std::process::id()));
+            let _ = fs::remove_dir_all(&folder);
+            Fake {
+                folder,
+                copy: RefCell::new("/apps/one".into()),
+                entry: RefCell::default(),
+                written: Cell::new(0),
+                icon: Cell::new(false),
+                shows_icons: true,
+                entry_fails: Cell::new(false),
+                icon_fails: Cell::new(false),
+                unanswered: Cell::new(false),
+            }
+        }
+
+        fn file(&self) -> PathBuf {
+            self.folder.join("data").join("settings.json")
+        }
+
+        /// The app is started, again if it ran: its icon went with it.
+        fn begin(&self) -> (Option<bool>, Option<bool>) {
+            self.icon.set(false);
+            begin(self, &self.file());
+            self.read()
+        }
+
+        fn read(&self) -> (Option<bool>, Option<bool>) {
+            let General { login, icon } = read(self, &self.file());
+            (login, icon)
+        }
+
+        fn set(&self, setting: Setting, on: bool) -> (Option<bool>, Option<bool>) {
+            let _ = set(self, &self.file(), setting, on);
+            self.read()
+        }
+    }
+
+    impl Drop for Fake {
+        fn drop(&mut self) {
+            let _ = fs::remove_dir_all(&self.folder);
+        }
+    }
+
+    impl System for Fake {
+        fn login(&self) -> Result<bool, String> {
+            if self.unanswered.get() {
+                return Err("no answer".into());
+            }
+            Ok(self.entry.borrow().is_some())
+        }
+        fn set_login(&self, on: bool) -> Result<(), String> {
+            if on {
+                self.written.set(self.written.get() + 1);
+                *self.entry.borrow_mut() = Some(self.copy.borrow().clone());
+                if self.entry_fails.get() {
+                    return Err("the disk is full".into());
+                }
+            } else {
+                *self.entry.borrow_mut() = None;
+            }
+            Ok(())
+        }
+        fn this_copy(&self) -> Option<PathBuf> {
+            Some(self.copy.borrow().clone())
+        }
+        fn shows_icons(&self) -> bool {
+            self.shows_icons
+        }
+        fn has_icon(&self) -> bool {
+            self.icon.get()
+        }
+        fn show_icon(&self, on: bool) -> Result<(), String> {
+            if on && self.icon_fails.get() {
+                return Err("no tray".into());
+            }
+            self.icon.set(on);
+            Ok(())
+        }
+    }
+
+    const ON: Option<bool> = Some(true);
+    const OFF: Option<bool> = Some(false);
+
+    #[test]
+    fn at_first_the_icon_shows_and_nothing_starts_at_login() {
+        let app = Fake::new("first");
+        assert_eq!(app.begin(), (OFF, ON));
+        assert_eq!(app.written.get(), 0);
+        assert!(!app.file().exists());
+    }
+
+    #[test]
+    fn each_switch_changes_its_own_setting_and_stays_after_a_restart() {
+        let app = Fake::new("switch");
+        app.begin();
+        assert_eq!(app.set(Setting::Login, true), (ON, ON));
+        assert_eq!(app.set(Setting::Icon, false), (ON, OFF));
+        assert_eq!(app.begin(), (ON, OFF));
+        assert_eq!(app.set(Setting::Login, false), (OFF, OFF));
+        assert_eq!(app.set(Setting::Icon, true), (OFF, ON));
+        assert_eq!(app.begin(), (OFF, ON));
+    }
+
+    #[test]
+    fn an_entry_removed_in_the_systems_settings_is_off_and_not_written_again() {
+        let app = Fake::new("removed");
+        app.begin();
+        app.set(Setting::Login, true);
+        *app.entry.borrow_mut() = None;
+        *app.copy.borrow_mut() = "/apps/two".into();
+        assert_eq!(app.begin(), (OFF, ON));
+        assert_eq!(app.written.get(), 1);
+    }
+
+    #[test]
+    fn the_entry_follows_the_app_when_it_moves_and_is_else_left_alone() {
+        let app = Fake::new("moved");
+        app.begin();
+        app.set(Setting::Login, true);
+        app.set(Setting::Icon, false);
+        app.set(Setting::Icon, true);
+        app.begin();
+        assert_eq!(app.written.get(), 1);
+        *app.copy.borrow_mut() = "/apps/two".into();
+        for _ in 0..2 {
+            assert_eq!(app.begin(), (ON, ON));
+            assert_eq!(app.written.get(), 2);
+        }
+        assert_eq!(app.entry.borrow().as_deref(), Some(Path::new("/apps/two")));
+    }
+
+    #[test]
+    fn another_copy_takes_the_entry_only_when_the_entrys_own_is_gone() {
+        let app = Fake::new("copies");
+        fs::create_dir_all(&app.folder).unwrap();
+        let [first, second] = ["first", "second"].map(|name| app.folder.join(name));
+        for copy in [&first, &second] {
+            fs::write(copy, b"").unwrap();
+        }
+        let starts = || app.entry.borrow().clone();
+        *app.copy.borrow_mut() = first.clone();
+        app.begin();
+        app.set(Setting::Login, true);
+
+        *app.copy.borrow_mut() = second.clone();
+        assert_eq!(app.begin(), (ON, ON));
+        assert_eq!((starts(), app.written.get()), (Some(first.clone()), 1));
+
+        fs::remove_file(&first).unwrap();
+        assert_eq!(app.begin(), (ON, ON));
+        assert_eq!((starts(), app.written.get()), (Some(second), 2));
+
+        // Turned on by the user, it is for the copy that did it.
+        fs::write(&first, b"").unwrap();
+        *app.copy.borrow_mut() = first.clone();
+        app.set(Setting::Login, false);
+        app.set(Setting::Login, true);
+        assert_eq!(starts(), Some(first));
+    }
+
+    #[test]
+    fn a_change_that_fails_is_taken_back() {
+        let app = Fake::new("fails");
+        app.begin();
+        // The entry was begun and not finished.
+        app.entry_fails.set(true);
+        assert_eq!(app.set(Setting::Login, true), (OFF, ON));
+        assert_eq!(app.entry.borrow().clone(), None);
+
+        app.set(Setting::Icon, false);
+        app.icon_fails.set(true);
+        assert_eq!(app.set(Setting::Icon, true), (OFF, OFF));
+        app.icon_fails.set(false);
+        assert_eq!(app.begin(), (OFF, OFF));
+    }
+
+    #[test]
+    fn a_setting_that_cannot_be_kept_is_not_changed() {
+        let app = Fake::new("unkept");
+        app.begin();
+        // A file where the settings' folder would be.
+        fs::create_dir_all(&app.folder).unwrap();
+        fs::write(app.folder.join("data"), b"").unwrap();
+        assert_eq!(app.set(Setting::Icon, false), (OFF, ON));
+        assert_eq!(app.set(Setting::Login, true), (OFF, ON));
+        assert_eq!(app.written.get(), 0);
+    }
+
+    #[test]
+    fn what_is_not_known_or_cannot_be_shown_is_not_offered() {
+        let app = Fake::new("unknown");
+        app.unanswered.set(true);
+        assert_eq!(app.begin(), (None, ON));
+
+        // The icon could not be made as the app started.
+        let app = Fake::new("unmade");
+        app.icon_fails.set(true);
+        assert_eq!(app.begin(), (OFF, None));
+
+        // A desktop that shows no icons, whichever way the setting is.
+        let mut app = Fake::new("noicons");
+        app.shows_icons = false;
+        assert_eq!(app.begin(), (OFF, None));
+        assert_eq!(app.set(Setting::Icon, false), (OFF, None));
+    }
+
+    #[test]
+    fn settings_that_cannot_be_read_show_the_icon() {
+        let app = Fake::new("unread");
+        app.set(Setting::Icon, false);
+        assert_eq!(app.begin(), (OFF, OFF));
+        for bytes in [
+            &b"{\"icon\": fal"[..],
+            b"",
+            b"[]",
+            b"{\"icon\": \"no\"}",
+            b"{}",
+        ] {
+            fs::write(app.file(), bytes).unwrap();
+            assert_eq!(app.begin(), (OFF, ON), "{bytes:?}");
+        }
+    }
+
+    #[test]
+    fn only_the_login_entrys_argument_means_a_start_at_login() {
+        let args = |list: &[&str]| at_login(list.iter().map(|a| a.to_string()));
+        assert!(args(&["/apps/one", AT_LOGIN]));
+        assert!(!args(&["/apps/one"]));
+        assert!(!args(&["/apps/one", "--at-login-not"]));
+    }
+
+    #[test]
+    fn the_window_is_made_hidden_so_that_none_shows_at_login() {
+        let config: serde_json::Value =
+            serde_json::from_str(include_str!("../tauri.conf.json")).unwrap();
+        assert_eq!(config["app"]["windows"][0]["visible"], false);
+    }
+}

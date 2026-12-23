@@ -51,6 +51,10 @@ pub struct Record {
     store: Option<serde_json::Value>,
     #[serde(default)]
     version: Option<serde_json::Value>,
+    /// The store's settings the service was started with, by name. The values are
+    /// hashes, and only the names are looked at.
+    #[serde(default)]
+    settings: Option<serde_json::Value>,
 }
 
 impl Record {
@@ -64,11 +68,25 @@ impl Record {
         self.version.as_ref().and_then(|v| v.as_str())
     }
 
+    /// Whether the service was started with settings of the store besides its path,
+    /// which each of its clients has to give alike. A record that lists none says
+    /// nothing of them.
+    pub fn configures_store(&self) -> bool {
+        more_than_path(self.settings.as_ref()).unwrap_or(false)
+    }
+
     /// Whether the service answers proofs. A record without the mark comes from a
     /// version that does not, and the app does not send it the token.
     fn proves(&self) -> bool {
         matches!(&self.proof, Some(serde_json::Value::Number(n)) if n.as_i64().is_some_and(|v| v >= PROOF_VERSION))
     }
+}
+
+/// Whether `settings`, the settings of a store by name, hold any besides its path; None
+/// when they are not given. Only the names are looked at: a value can be an API key.
+pub fn more_than_path(settings: Option<&serde_json::Value>) -> Option<bool> {
+    let settings = settings?.as_object()?;
+    Some(settings.keys().any(|name| name != "CPERSONA_DB_PATH"))
 }
 
 /// Why a request got no answer to pass on.
@@ -518,6 +536,7 @@ pub(crate) mod tests {
             proof: Some(serde_json::json!(1)),
             store: None,
             version: None,
+            settings: None,
         }
     }
 
@@ -742,6 +761,34 @@ pub(crate) mod tests {
         served.join().unwrap();
     }
 
+    #[test]
+    fn a_refusal_reaches_the_screens_with_its_status() {
+        // The screens tell a service without a feature by the status, so the names and
+        // the values are the ones src/api.ts reads.
+        let (port, served) = serve_once(
+            "right",
+            400,
+            r#"{"ok":false,"error":"sort is one of new, old, recalled"}"#,
+        );
+        let err = get(&record(port, "right"), "search", &[]).unwrap_err();
+        served.join().unwrap();
+        assert_eq!(
+            serde_json::to_value(&err).unwrap(),
+            serde_json::json!({
+                "kind": "http",
+                "status": 400,
+                "message": "sort is one of new, old, recalled"
+            })
+        );
+        let gone = ApiError::Unreachable {
+            message: "no service".into(),
+        };
+        assert_eq!(
+            serde_json::to_value(&gone).unwrap(),
+            serde_json::json!({ "kind": "unreachable", "message": "no service" })
+        );
+    }
+
     /// What the stand-in was asked after the proof, once it is done; a test fails
     /// rather than waits when the stand-in was never asked at all.
     fn asked_after_proof(served: thread::JoinHandle<String>) -> String {
@@ -792,6 +839,29 @@ pub(crate) mod tests {
             serde_json::from_str(r#"{"store":null,"port":1,"token":"t","version":2,"proof":1}"#)
                 .unwrap();
         assert_eq!((odd.store(), odd.version()), (None, None));
+    }
+
+    #[test]
+    fn a_record_tells_whether_its_service_has_settings_besides_the_stores_path() {
+        let told = |settings: serde_json::Value| {
+            let record = serde_json::json!({
+                "store": "/s.db", "port": 1, "token": "t", "proof": 1, "settings": settings,
+            });
+            serde_json::from_value::<Record>(record)
+                .unwrap()
+                .configures_store()
+        };
+        assert!(told(serde_json::json!({
+            "CPERSONA_DB_PATH": "0123456789abcdef", "EMBEDDING_MODE": "fedcba9876543210",
+        })));
+        // The path alone, as CPersona+'s own entry gives it, and records that list none.
+        assert!(!told(
+            serde_json::json!({"CPERSONA_DB_PATH": "0123456789abcdef"})
+        ));
+        assert!(!told(serde_json::json!({})));
+        assert!(!told(serde_json::Value::Null));
+        assert!(!told(serde_json::json!("EMBEDDING_MODE")));
+        assert!(!record(1, "t").configures_store());
     }
 
     #[test]
@@ -929,5 +999,57 @@ mod live {
                 .iter()
                 .all(|n| n["mem"].is_number() && n["agent"].is_string())
         );
+    }
+
+    /// Asks for a search as the screens do. A service that ranks a search as a recall
+    /// does answers an empty query with no rows, and one from before that refuses it;
+    /// either is told from what it answers.
+    #[test]
+    #[ignore = "needs a running CPersona service"]
+    fn live_search() {
+        let home = PathBuf::from(std::env::var_os("HOME").unwrap());
+        let (record, instance) =
+            first_running(&records(&service_dir(&home))).expect("a running service");
+        // What the screens tell one service from the next by.
+        let (key, version, pid) = (&instance["key"], &instance["version"], &instance["pid"]);
+        println!("instance: key {key} version {version} pid {pid}");
+        assert!(key.is_string() && version.is_string() && pid.is_number());
+        let search = |kind: &str, q: &str, sort: &str| {
+            let query = [("sort", sort), ("kind", kind), ("q", q), ("limit", "50")]
+                .map(|(k, v)| (k.to_string(), v.to_string()));
+            get(&record, "search", &query)
+        };
+        // What the screens are given for a refusal.
+        let refused = |err: ApiError| {
+            let seen = serde_json::to_value(err).unwrap();
+            println!("refused: {seen}");
+            assert_eq!(
+                (&seen["kind"], &seen["status"]),
+                (&"http".into(), &400.into())
+            );
+            assert!(seen["message"].as_str().is_some_and(|m| !m.is_empty()));
+        };
+        refused(search("memories", "", "no-such-order").unwrap_err());
+        let empty = match search("memories", "", "relevance") {
+            Ok(answer) => answer,
+            Err(err) => return refused(err),
+        };
+        println!("empty query: {empty}");
+        assert_eq!(empty["rows"], serde_json::json!([]));
+        assert!(empty["vector"].is_null());
+        for kind in ["memories", "episodes"] {
+            let answer = search(kind, "ログイン login & 設定", "relevance").unwrap();
+            println!("{kind}: {answer}");
+            assert!(
+                answer["rows"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .all(|r| r["snippet"].is_string() && r["id"].is_number())
+            );
+            assert!(answer["vector"].is_string() || answer["vector"].is_null());
+            let agents = &answer["agents"];
+            assert!(agents["searched"].as_u64().unwrap() <= agents["readable"].as_u64().unwrap());
+        }
     }
 }

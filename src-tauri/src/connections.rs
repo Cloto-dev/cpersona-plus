@@ -1,10 +1,12 @@
 //! Which AI apps are on this computer, whether each one's MCP settings already
-//! start CPersona, and which stores those settings have CPersona open. This only
-//! reads: nothing here writes to an app's settings. The settings files hold other
-//! servers' environment values and tokens, and their paths hold the user's name,
-//! so the answers carry nothing more than they need: a classification per app for
-//! the connections screen, and for the process screen the store paths CPersona's
-//! own entries name.
+//! start CPersona, and which stores those settings have CPersona open. This file
+//! only reads; [`write`] adds and removes CPersona+'s own entry. The settings files
+//! hold other servers' environment values and tokens, and their paths hold the
+//! user's name, so the answers carry nothing more than they need: a classification
+//! per app for the connections screen, and for the process screen the store paths
+//! CPersona's own entries name.
+
+pub mod write;
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -101,18 +103,25 @@ impl Places {
             .unwrap_or_else(|| self.home.join(".codex"))
     }
 
-    /// A command in the user's own bin folder or in one of the shared ones.
+    /// Where a command is put: the user's own bin folder, then the shared ones.
+    fn commands(&self, name: &str) -> Vec<PathBuf> {
+        std::iter::once(self.home.join(".local/bin"))
+            .chain(self.bin_dirs.iter().cloned())
+            .map(|dir| dir.join(name))
+            .collect()
+    }
+
     fn command(&self, name: &str) -> bool {
-        self.home.join(".local/bin").join(name).exists()
-            || self.bin_dirs.iter().any(|d| d.join(name).exists())
+        self.commands(name).iter().any(|c| c.exists())
+    }
+
+    /// A path in an application bundle, in each folder that holds bundles.
+    fn in_bundles(&self, path: &str) -> Vec<PathBuf> {
+        self.app_dirs.iter().map(|d| d.join(path)).collect()
     }
 
     fn bundle(&self, name: &str) -> bool {
-        self.app_dirs.iter().any(|d| d.join(name).exists())
-    }
-
-    fn bundle_file(&self, path: &str) -> bool {
-        self.app_dirs.iter().any(|d| d.join(path).exists())
+        self.in_bundles(name).iter().any(|b| b.exists())
     }
 
     /// A project folder, or a file, that can be read without a permission dialog:
@@ -136,31 +145,82 @@ impl Places {
     }
 }
 
+const DB_PATH: &str = "CPERSONA_DB_PATH";
+
+/// The CPersona version the two lists below were read from. A test compares it with the
+/// version the app installs, as the lists change from version to version.
+#[cfg(test)]
+const LISTS_READ_FROM: &str = "2.7.0b1";
+
+/// The settings that describe one client's connection, in which the clients of a store
+/// may differ: `CONNECTION_SETTINGS` of CPersona's `service.py`. Every other `CPERSONA_*`
+/// and `EMBEDDING_*` setting is the store's, and CPersona refuses a client that gives
+/// another one than the store's running service has.
+const OF_A_CONNECTION: [&str; 14] = [
+    "CPERSONA_TRANSPORT",
+    "CPERSONA_REMOTE_URL",
+    "CPERSONA_AUTH_TOKEN",
+    "CPERSONA_PROXY_MAX_INFLIGHT",
+    "CPERSONA_HTTP_HOST",
+    "CPERSONA_HTTP_PORT",
+    "CPERSONA_LOCAL_SERVICE",
+    "CPERSONA_SERVICE_DIR",
+    "CPERSONA_SERVICE_TOKEN",
+    "CPERSONA_SERVICE_KEY",
+    "CPERSONA_SERVICE_SETTINGS",
+    "CPERSONA_SERVICE_SALT",
+    "CPERSONA_SERVICE_OWN",
+    "CPERSONA_TOOL_SURFACE",
+];
+
+/// The settings that say something when they are empty: `EMPTY_IS_A_VALUE` of the same
+/// file. Any other one counts as not set then.
+const EMPTY_IS_A_VALUE: [&str; 2] = ["EMBEDDING_API_URL", "EMBEDDING_MODEL"];
+
+/// Whether an environment variable is a setting that every client of a store has to
+/// give alike, other than the store's path.
+fn configures_store(name: &str, value: &str) -> bool {
+    (name.starts_with("CPERSONA_") || name.starts_with("EMBEDDING_"))
+        && name != DB_PATH
+        && !OF_A_CONNECTION.contains(&name)
+        && (!value.is_empty() || EMPTY_IS_A_VALUE.contains(&name))
+}
+
 /// One MCP server entry, reduced to what tells which program it starts and
-/// which store it opens. Of its environment only CPersona's store path is kept:
-/// other values can be tokens.
+/// which store it opens. Of its environment only CPersona's store path is kept, and
+/// whether it holds more settings of the store: other values can be tokens.
 struct Entry {
     name: String,
     command: Option<String>,
     args: Vec<String>,
     /// CPERSONA_DB_PATH, when it is text.
     db_path: Option<String>,
+    /// It gives settings of the store besides its path.
+    configures: bool,
 }
 
 impl Entry {
-    /// `var` gives one of the entry's environment variables, when it is text.
+    /// `env` is the entry's environment variables whose value is text.
     fn new<'a>(
         name: &str,
         command: Option<&str>,
         args: Vec<String>,
-        var: impl Fn(&str) -> Option<&'a str>,
+        env: impl Iterator<Item = (&'a str, &'a str)>,
     ) -> Entry {
-        Entry {
+        let mut entry = Entry {
             name: name.to_owned(),
             command: command.map(str::to_owned),
             args,
-            db_path: var("CPERSONA_DB_PATH").map(str::to_owned),
+            db_path: None,
+            configures: false,
+        };
+        for (name, value) in env {
+            if name == DB_PATH {
+                entry.db_path = Some(value.to_owned());
+            }
+            entry.configures |= configures_store(name, value);
         }
+        entry
     }
 }
 
@@ -171,15 +231,36 @@ enum Read {
     Entries(Vec<Entry>),
 }
 
+/// An AI app's own command, which edits its settings.
+struct Cli {
+    name: &'static str,
+    /// Where it is put, in the order to look.
+    known: Vec<PathBuf>,
+}
+
 /// An AI app as found: whether it is here, and each settings file its MCP
 /// entries are read from, as read.
 struct App {
     id: &'static str,
     present: bool,
+    /// The user's own settings file, which holds for every folder.
+    file: PathBuf,
+    /// The app's command that edits `file`; None where it has none.
+    cli: Option<Cli>,
+    /// `file` first, when it is there; then the narrower scopes.
     reads: Vec<Read>,
 }
 
 impl App {
+    /// The entries of `file`; None when it cannot be read.
+    fn own_entries(&self) -> Option<&[Entry]> {
+        match self.reads.first() {
+            Some(Read::Entries(entries)) => Some(entries),
+            Some(Read::Absent) | None => Some(&[]),
+            Some(Read::Unreadable) => None,
+        }
+    }
+
     /// The connections screen's answer for this app.
     fn status(&self, launcher: Option<&Path>) -> AppStatus {
         let mut status = AppStatus {
@@ -336,7 +417,10 @@ fn entries_of_json(servers: Option<&Json>) -> Vec<Entry> {
                             .collect()
                     })
                     .unwrap_or_default(),
-                |key| env.and_then(|e| e.get(key)).and_then(Json::as_str),
+                env.and_then(Json::as_object)
+                    .into_iter()
+                    .flatten()
+                    .filter_map(|(k, v)| Some((k.as_str(), v.as_str()?))),
             )
         })
         .collect()
@@ -351,16 +435,12 @@ fn text(path: &Path) -> Result<Option<String>, ()> {
     }
 }
 
-fn parse_json(text: Option<String>) -> Result<Option<Json>, ()> {
-    match text {
+fn read_json(path: &Path) -> Result<Option<Json>, ()> {
+    match text(path)? {
         None => Ok(None),
         Some(t) if t.trim().is_empty() => Ok(Some(Json::Object(Default::default()))),
         Some(t) => serde_json::from_str(&t).map(Some).map_err(|_| ()),
     }
-}
-
-fn read_json(path: &Path) -> Result<Option<Json>, ()> {
-    parse_json(text(path)?)
 }
 
 fn servers_of(json: Result<Option<Json>, ()>) -> Read {
@@ -377,15 +457,11 @@ fn json_servers(path: &Path) -> Read {
     servers_of(read_json(path))
 }
 
-/// A project's .mcp.json. One the system does not let this app read counts as
-/// absent: the project belongs to the user, not to Claude Code's settings.
+/// A project's .mcp.json. One that cannot be read counts as absent, whether the system
+/// refuses it or it is not JSON: the project belongs to the user, and says nothing about
+/// Claude Code's own settings file, the only one this app writes.
 fn project_servers(path: &Path) -> Read {
-    match fs::read_to_string(path) {
-        Ok(t) => servers_of(parse_json(Some(t))),
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Read::Absent,
-        Err(e) if e.kind() == std::io::ErrorKind::PermissionDenied => Read::Absent,
-        Err(_) => Read::Unreadable,
-    }
+    servers_of(read_json(path).or(Ok(None)))
 }
 
 /// The `[mcp_servers.*]` tables of a TOML settings file (Codex, Grok Build).
@@ -418,7 +494,10 @@ fn toml_servers(path: &Path) -> Read {
                                 .collect()
                         })
                         .unwrap_or_default(),
-                    |key| env.and_then(|e| e.get(key)).and_then(toml::Value::as_str),
+                    env.and_then(toml::Value::as_table)
+                        .into_iter()
+                        .flatten()
+                        .filter_map(|(k, v)| Some((k.as_str(), v.as_str()?))),
                 )
             })
             .collect(),
@@ -430,12 +509,12 @@ fn toml_servers(path: &Path) -> Read {
 /// the same file) and project (`<folder>/.mcp.json`). A local or project entry
 /// takes precedence over the user entry in its folder, so all three are read,
 /// except a project's .mcp.json in a protected folder: reading it would make
-/// macOS ask the user for access. A project file that the system refuses to
-/// read is skipped too, as it says nothing about ~/.claude.json.
+/// macOS ask the user for access. A project file that cannot be read is skipped too.
 fn claude_code(p: &Places) -> App {
     let file = p.home.join(".claude.json");
-    let present =
-        file.exists() || p.command("claude") || p.home.join(".claude/local/claude").exists();
+    let mut known = p.commands("claude");
+    known.push(p.home.join(".claude/local/claude"));
+    let present = file.exists() || known.iter().any(|c| c.exists());
     let mut reads = Vec::new();
     match read_json(&file) {
         Ok(None) => {}
@@ -456,19 +535,32 @@ fn claude_code(p: &Places) -> App {
     App {
         id: "code",
         present,
+        file,
+        cli: Some(Cli {
+            name: "claude",
+            known,
+        }),
         reads,
     }
 }
 
+/// The ChatGPT app carries Codex's command: in a folder of its own in later
+/// versions, and as one file in earlier ones.
 fn codex(p: &Places) -> App {
     let dir = p.codex_dir();
-    let present = dir.exists()
-        || p.command("codex")
-        || p.bundle_file("ChatGPT.app/Contents/Resources/codex-cli");
+    let mut known = p.commands("codex");
+    known.extend(p.in_bundles("ChatGPT.app/Contents/Resources/codex-cli/bin/codex"));
+    known.extend(p.in_bundles("ChatGPT.app/Contents/Resources/codex-cli"));
+    let file = dir.join("config.toml");
     App {
         id: "codex",
-        present,
-        reads: vec![toml_servers(&dir.join("config.toml"))],
+        present: dir.exists() || known.iter().any(|c| c.exists()),
+        reads: vec![toml_servers(&file)],
+        file,
+        cli: Some(Cli {
+            name: "codex",
+            known,
+        }),
     }
 }
 
@@ -480,19 +572,24 @@ fn claude_desktop(p: &Places) -> App {
         id: "desktop",
         present: p.bundle("Claude.app") || file.exists(),
         reads: vec![json_servers(&file)],
+        file,
+        cli: None,
     }
 }
 
 /// The editor, its command line tool (`cursor-agent`, which reads the same
-/// settings) or its settings folder.
+/// settings) or its settings folder. Neither of its commands adds an entry.
 fn cursor(p: &Places) -> App {
     let dir = p.home.join(".cursor");
+    let file = dir.join("mcp.json");
     let present =
         p.bundle("Cursor.app") || p.command("cursor") || p.command("cursor-agent") || dir.exists();
     App {
         id: "cursor",
         present,
-        reads: vec![json_servers(&dir.join("mcp.json"))],
+        reads: vec![json_servers(&file)],
+        file,
+        cli: None,
     }
 }
 
@@ -504,16 +601,28 @@ fn antigravity(p: &Places) -> App {
         id: "agy",
         present: p.bundle("Antigravity.app") || p.command("agy") || file.exists(),
         reads: vec![json_servers(&file)],
+        file,
+        cli: Some(Cli {
+            name: "agy",
+            known: p.commands("agy"),
+        }),
     }
 }
 
 fn grok(p: &Places) -> App {
     let dir = p.home.join(".grok");
     let file = dir.join("config.toml");
+    let mut known = vec![dir.join("bin/grok")];
+    known.extend(p.commands("grok"));
     App {
         id: "grok",
-        present: file.exists() || dir.join("bin/grok").exists() || p.command("grok"),
+        present: file.exists() || known.iter().any(|c| c.exists()),
         reads: vec![toml_servers(&file)],
+        file,
+        cli: Some(Cli {
+            name: "grok",
+            known,
+        }),
     }
 }
 
@@ -527,12 +636,6 @@ fn apps(p: &Places) -> [App; 6] {
         antigravity(p),
         grok(p),
     ]
-}
-
-/// Every AI app the screen lists, in the screen's order.
-pub fn status(p: &Places) -> Vec<AppStatus> {
-    let launcher = p.launcher.as_deref();
-    apps(p).iter().map(|app| app.status(launcher)).collect()
 }
 
 /// The stores the AI apps' MCP settings have CPersona open on this computer, each
@@ -563,6 +666,12 @@ pub fn configured_stores(p: &Places) -> Vec<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Every AI app the screen lists, in the screen's order.
+    fn status(p: &Places) -> Vec<AppStatus> {
+        let launcher = p.launcher.as_deref();
+        apps(p).iter().map(|app| app.status(launcher)).collect()
+    }
 
     /// A temporary home with no app in it, and no place outside it.
     struct Home {
@@ -913,6 +1022,30 @@ mod tests {
         h.write("home/.grok/config.toml", "[mcp_servers.cpersona\ncommand=");
         let s = h.status(&h.places(), "grok");
         assert!(s.present && s.unreadable, "{s:?}");
+    }
+
+    #[test]
+    fn a_project_file_that_is_not_json_is_skipped_not_unreadable() {
+        let project = Home::new("broken-project-folder");
+        let h = Home::new("broken-project-file");
+        h.write(
+            "home/.claude.json",
+            &projects(&[(&project.root.join("work"), "{}")]),
+        );
+        for body in ["{\n  // mine\n  \"mcpServers\": {}\n}", "<<<<<<< ours\n{}"] {
+            project.write("work/.mcp.json", body);
+            let s = h.status(&h.places(), "code");
+            assert_eq!(s, is("code", true, false, false), "{body}");
+        }
+    }
+
+    #[test]
+    fn the_lists_of_settings_are_those_of_the_cpersona_the_app_installs() {
+        // When this fails, read CONNECTION_SETTINGS and EMPTY_IS_A_VALUE in the
+        // cpersona/service.py of the version the app installs now, change
+        // OF_A_CONNECTION and EMPTY_IS_A_VALUE to them, and then LISTS_READ_FROM.
+        let installed = crate::provision::Wanted::shipped().cpersona;
+        assert_eq!(installed, LISTS_READ_FROM);
     }
 
     #[test]

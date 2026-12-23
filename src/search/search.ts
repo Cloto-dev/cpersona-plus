@@ -2,7 +2,7 @@
 // results go, what the bar says, which results it lists, and what Enter picks.
 import type { EpisodeRow, MemoryRow } from "../api";
 import type { MemoryScreen, View } from "../screens";
-import type { Ranked } from "./rank";
+import type { Ranked, Ranking } from "./rank";
 
 /** Where the results go: the memory list, the episode list or the graph view. */
 export type Dest = "list" | "eps" | "net";
@@ -53,6 +53,38 @@ export function countText(dest: Dest, n: number | null): string {
   return n === null ? `${PLACE[dest]}に表示` : `${PLACE[dest]}に${n}件`;
 }
 
+/** What the bar says beside the query: that a search runs, that it failed, or where
+ * the results go and how many there are. `answer` is what is held for `dest`, and `n`
+ * the count shown of it. */
+export function barText(
+  dest: Dest,
+  query: string,
+  answer: Answer | null,
+  n: number | null,
+): string {
+  if (!query) return countText(dest, null);
+  // An answer to an earlier query stays on show, and its count is not this query's.
+  if (answer?.ranked.query !== query) return "検索中…";
+  if ("error" in answer.ranked) return "検索エラー";
+  return countText(dest, n);
+}
+
+/** What a ranking lacks beside one with everything at hand, said with its results:
+ * without the embedding model a search finds only the words typed, and one that ran
+ * out of time leaves some agents out. */
+export function notes({ vector, agents }: Ranking<unknown>): string[] {
+  const said: string[] = [];
+  if (agents && agents.searched < agents.readable)
+    said.push(
+      `タイムアウトのため、エージェント${agents.readable}件のうち${agents.searched}件のみを検索しました。`,
+    );
+  if (vector && vector !== "used")
+    said.push(
+      "埋め込みモデルを使用せずに検索された結果が含まれています。意味が近く表現が異なる内容は見つからないことがあります。",
+    );
+  return said;
+}
+
 /** The arrow keys move the selection through the listed results, from the last
  * round to the first and back. */
 export function cycle(sel: number, length: number, down: boolean): number {
@@ -97,9 +129,17 @@ export interface Results {
   top: Hit[];
   /** The graph view's hits, best first; null when it has none to light. */
   graph: number[] | null;
+  /** What the ranking lacks, and how much of it the graph view does not draw. */
+  notes: string[];
 }
 
-const NONE: Results = { query: null, n: null, top: [], graph: null };
+const NONE: Results = {
+  query: null,
+  n: null,
+  top: [],
+  graph: null,
+  notes: [],
+};
 
 const memoryHit = (r: MemoryRow): Hit => ({
   key: `rl-${r.id}`,
@@ -118,6 +158,7 @@ export function results(
   if (!answer || answer.kind !== kindOf(dest) || "error" in answer.ranked)
     return NONE;
   const { query } = answer.ranked;
+  const said = notes(answer.ranked);
   if (answer.kind === "episodes") {
     const { rows } = answer.ranked;
     return {
@@ -130,6 +171,7 @@ export function results(
         agent: e.agent_id,
       })),
       graph: null,
+      notes: said,
     };
   }
   const { rows } = answer.ranked;
@@ -139,14 +181,23 @@ export function results(
       n: rows.length,
       top: rows.slice(0, TOP).map(memoryHit),
       graph: null,
+      notes: said,
     };
   if (!drawn) return { ...NONE, query };
   const hits = graphHits(rows, drawn);
+  // The label counts the points lit. The graph draws only the newest memories of a
+  // large store, so the results that have no point are counted beside them.
+  const undrawn = rows.filter((r) => !drawn.has(r.id)).length;
+  if (undrawn)
+    said.unshift(
+      `グラフビューには新しい記憶のみが表示されるため、検索結果のうち${undrawn}件は表示されていません。`,
+    );
   return {
     query,
     n: hits.length,
     top: hits.slice(0, TOP).map(memoryHit),
     graph: hits.map((r) => r.id),
+    notes: said,
   };
 }
 
