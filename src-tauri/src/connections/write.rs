@@ -36,7 +36,7 @@ use tauri::Manager;
 use super::*;
 use crate::processes::{self, Noted, same_file};
 use crate::provision::terminal::{SHELL_LIMIT, SYSTEM_PATH, shell_path, user_env};
-use crate::provision::{self, Call, Env, Host, System, Wanted};
+use crate::provision::{self, Call, Env, Host, System, Wanted, newer};
 use crate::service::{Record, Settings};
 use switch::Undo;
 
@@ -89,8 +89,9 @@ pub enum Reason {
     /// The entry, or another one of its store, does not tell which store it opens, how
     /// CPersona is started, or all the settings it is given.
     NotTold,
-    /// A CPersona newer than CPersona+'s opens the store. It may have changed the store in
-    /// a way the older one does not read.
+    /// A CPersona newer than CPersona+'s opens the store the entry names or would name: the
+    /// entry itself starts it, another AI app's entry names its version, or it is the store's
+    /// service. It may have changed the store in a way the older one does not read.
     Newer,
     /// The version of the CPersona the entry starts could not be told.
     Unversioned,
@@ -216,6 +217,8 @@ impl Connector<'_> {
             Some(Reason::Unreadable)
         } else if status.other || self.lenders(app, all).any(|lender| lender.other) {
             Some(Reason::OtherInstall)
+        } else if self.newer_opens(all, self.store) {
+            Some(Reason::Newer)
         } else if self.store_differs(all, self.store, &Settings::default()) {
             Some(Reason::StoreSettings)
         } else if !self.set_up {
@@ -224,6 +227,15 @@ impl Connector<'_> {
         } else {
             None
         }
+    }
+
+    /// Whether a CPersona newer than CPersona+'s is known to open the store at `path`: an
+    /// entry of the apps read here names its version, or it is the store's service that runs.
+    fn newer_opens(&self, all: &[App], path: &str) -> bool {
+        let entries = self.entries_of(path, all);
+        let mut named = entries.filter_map(switch::pinned_by);
+        let mut serving = self.services_of(path).filter_map(Record::version);
+        named.any(|v| newer(&v, self.version)) || serving.any(|v| newer(v, self.version))
     }
 
     /// Whether the store at `path` is opened with other settings than `mine`. The entries of

@@ -148,7 +148,8 @@ in the table. An app that already starts a CPersona installed another way is not
 beside it: its row says so, and offers to
 [switch that entry](#switching-from-another-install) instead. Neither is one whose store
 is opened with settings the entry does not carry (`EMBEDDING_MODE`, for one), as CPersona
-refuses the clients of a store whose settings differ. The app knows of those from the
+refuses the clients of a store whose settings differ; nor one whose store a CPersona newer
+than the app's is known to open, as for a switch. The app knows of those from the
 settings files above, from CPersona's running services and from what CPersona noted of the
 last one of each store; it compares the settings inside the app and never shows their
 values. When only a program that is not in the table opened a store with such settings and

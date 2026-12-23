@@ -760,6 +760,33 @@ fn a_running_service_with_settings_the_entry_lacks_blocks_connecting() {
 }
 
 #[test]
+fn a_store_a_newer_cpersona_opens_blocks_connecting() {
+    let entry = |d: &Desk, requirement: &str, store: &str| {
+        let mut entry = uvx(serde_json::json!({DB_PATH: store}));
+        entry["args"] = vec![requirement].into();
+        d.settings("code", serde_json::json!({"memory": entry}));
+    };
+    let mut d = Desk::new("newer");
+    entry(&d, "cpersona@2.8.0", &d.store);
+    for id in ALL.into_iter().filter(|id| !["code", "grok"].contains(id)) {
+        refused(&d, id, Reason::Newer);
+    }
+    for (requirement, store) in [
+        ("cpersona@2.7.0b1", d.store.as_str()),
+        ("cpersona", &d.store),
+        ("cpersona@2.8.0", "/another.db"),
+    ] {
+        entry(&d, requirement, store);
+        assert_eq!(d.row("cursor").blocked, None, "{requirement} {store}");
+    }
+    // The store's service, whoever started it.
+    d.running = vec![switch::serving(&d, "2.8.0", &[(DB_PATH, "0")])];
+    refused(&d, "cursor", Reason::Newer);
+    d.running = vec![switch::serving(&d, OURS, &[(DB_PATH, "0")])];
+    assert_eq!(d.row("cursor").blocked, None);
+}
+
+#[test]
 fn the_settings_decide_whether_a_command_worked_not_what_it_said() {
     for id in WITH_COMMAND {
         let d = Desk::new(&format!("said-{id}"));

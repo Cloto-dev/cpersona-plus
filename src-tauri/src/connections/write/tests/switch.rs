@@ -640,7 +640,7 @@ fn a_client_that_does_not_tell_all_keeps_the_others_of_its_store_from_a_switch()
 
 /// The record of a service of the store: its version, and settings as CPersona 2.7.0b1's
 /// own `settings_digest` hashes them.
-fn serving(d: &Desk, version: &str, settings: &[(&str, &str)]) -> Record {
+pub fn serving(d: &Desk, version: &str, settings: &[(&str, &str)]) -> Record {
     let settings: serde_json::Map<_, _> = settings
         .iter()
         .map(|(name, hash)| (name.to_string(), (*hash).into()))

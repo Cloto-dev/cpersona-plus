@@ -53,7 +53,7 @@ use std::ops::Range;
 use toml::Spanned;
 
 use super::*;
-use crate::provision::{is_version, newer};
+use crate::provision::is_version;
 
 /// The setting that names the server CPersona's relay reaches.
 const REMOTE_URL: &str = "CPERSONA_REMOTE_URL";
@@ -207,6 +207,11 @@ fn asking(options: &[&str], checkout: Option<&str>) -> Vec<String> {
 fn install(e: &Entry) -> Option<Install> {
     let args: Vec<&str> = e.args.iter().map(String::as_str).collect();
     install_of(e.command.as_deref()?, &args)
+}
+
+/// The version of CPersona an entry names itself.
+pub(super) fn pinned_by(e: &Entry) -> Option<String> {
+    install(e)?.pinned
 }
 
 fn install_of(command: &str, args: &[&str]) -> Option<Install> {
@@ -488,10 +493,7 @@ impl Connector<'_> {
         if all.iter().any(hides_a_store) || !self.entries_of(store, all).all(tells) {
             return Err(Reason::NotTold);
         }
-        let clients = self.entries_of(store, all);
-        let mut named = clients.filter_map(|client| install(client)?.pinned);
-        let mut serving = self.services_of(store).filter_map(Record::version);
-        if named.any(|v| newer(&v, self.version)) || serving.any(|v| newer(v, self.version)) {
+        if self.newer_opens(all, store) {
             Err(Reason::Newer)
         } else if self.store_differs(all, store, &e.settings(home)) {
             Err(Reason::StoreSettings)
