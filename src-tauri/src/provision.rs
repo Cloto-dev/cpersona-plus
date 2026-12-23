@@ -441,6 +441,14 @@ impl Release {
         self.venv().join("Scripts").join("cpersona.exe")
     }
 
+    /// The file that tells CPersona a program manages the environment it is in. Its first
+    /// line is that program's name. A CPersona that knows the file leaves updating to the
+    /// program: it asks no server for updates and offers no command to install one. Older
+    /// ones do not look for it.
+    fn managed_by(&self) -> PathBuf {
+        self.venv().join("cpersona-managed-by")
+    }
+
     fn ready_file(&self) -> PathBuf {
         self.dir.join("ready.json")
     }
