@@ -129,7 +129,8 @@ focus again.
 The memory screens read from CPersona's service. When none answers, they say why as far as
 the app can tell, and offer what helps:
 
-- The store is kept stopped or is paused: a button starts its service.
+- The store is kept stopped or is paused: a button starts its service. For one kept stopped
+  while the app's CPersona is not set up or no longer starts, the setup is offered instead.
 - The AI apps start a CPersona of another install whose settings name a version before 2.7,
   which has no local service, or for whose store no service was ever noted: the setup, and
   the screen that [switches the install](#switching-from-another-install).

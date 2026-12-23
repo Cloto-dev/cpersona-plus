@@ -108,7 +108,11 @@ export function reachText(why: Why, needed: boolean): string {
           return " のCPersonaサービスを起動中です。起動後も記憶が表示されない場合は、「もう一度読み込む」を押してください。";
         case "paused":
           return ` のCPersonaサービスは停止中です。起動するまで、AIアプリからも記憶を使用できません。${
-            why.can ? "「起動」を押すと、起動後に記憶が表示されます。" : ""
+            why.can
+              ? "「起動」を押すと、起動後に記憶が表示されます。"
+              : needed
+                ? "起動するには、CPersona+のセットアップが必要です。"
+                : ""
           }`;
         default:
           return " のCPersonaサービスは一時停止中です。AIアプリが次に記憶を使用するときに自動で起動します。「起動」を押すと、すぐに起動して記憶が表示されます。";
@@ -146,10 +150,12 @@ export function Unreachable(props: {
   const { why, home, needed, onRetry, onClear } = props;
   const off = why?.is === "stopped" ? why : null;
   const failed = off && failure(off.store.act);
+  // Only the user starts it, and there is no CPersona to do it with.
+  const stuck = off && !off.can && serviceState(off.store) === "paused";
   const setup =
     why?.is === "unset" ||
     why?.is === "damaged" ||
-    (why?.is === "no-service" && needed);
+    (needed && (why?.is === "no-service" || stuck));
   const connections = why?.is === "no-service";
   const helps = off?.can || setup || connections;
   return (

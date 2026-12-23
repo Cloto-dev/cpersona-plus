@@ -122,6 +122,28 @@ it("offers no start that the app cannot do", async () => {
   expect(s.offers()).toEqual([]);
 });
 
+it("offers the setup for a store kept stopped that nothing here can start", async () => {
+  // Another install's app is there too, which does not start it either.
+  const apps = [{ other: true, local: "other" as const }];
+  for (const damaged of [false, true]) {
+    const on = { stores: [{ held: true }], apps, can: false };
+    const s = await shown(on, true, UNREACHABLE, damaged);
+    expect(s.text).toContain("停止中です。");
+    expect(s.text).toContain("セットアップが必要です。");
+    expect(s.offers()).toEqual(["b-na-setup"]);
+    await end();
+  }
+  // One that is being started waits for nothing else.
+  const act = { verb: "start", stage: "doing" } as const;
+  const starting = await shown({ stores: [{ held: true, act }] }, true);
+  expect(starting.offers()).toEqual([]);
+  await end();
+  // One that the app can start needs no setup for it.
+  const s = await shown({ stores: [{ held: true }] }, true);
+  expect(s.text).not.toContain("セットアップ");
+  expect(s.offers()).toEqual(["b-na-start"]);
+});
+
 it("offers the setup and the switch for another install without a service", async () => {
   const apps = [{ other: true, local: "old" as const }];
   const s = await shown({ apps }, true);
