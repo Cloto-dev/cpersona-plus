@@ -878,7 +878,6 @@ fn is_there(path: &str) -> bool {
 /// The one the user chose in the setup (`chosen`) comes before all others while it counts
 /// ([`general::chosen_store`]): a new one also before its file is there, as nothing else here
 /// tells of it until its first use, and one that was there before only while it still is.
-/// Someone who had no choice to make, as there was no store yet, chose none.
 ///
 /// Without a choice it is a store in use where there is one, so that the AI apps share one
 /// memory. The first of these that there is:
@@ -886,9 +885,11 @@ fn is_there(path: &str) -> bool {
 /// 1. One the AI apps open (`used`): the one whose service runs, else the last used of
 ///    them, else the first listed. Its file is there, or CPersona+'s own entry names it:
 ///    that one is only waiting for its first use.
-/// 2. The first whose service runs (`running`), the one this app's screens show; but when
-///    CPersona noted (`noted`) that another was used after it, the last used, as in 4. A
-///    service that is never to stop runs on long after anyone used its store.
+/// 2. The first whose service runs (`running`) and that a setting of an AI app names, be it
+///    for one folder only (`named`), else the first whose service runs; but when no setting
+///    names that one, and CPersona noted (`noted`) that another was used after it, the last
+///    used, as in 4. A service that is never to stop runs on long after anyone used its
+///    store. The note is of when the service started, so it says nothing against one in use.
 /// 3. The first the AI apps' settings name though its file is not there. It can be long
 ///    gone, so it comes after those that surely are in use.
 /// 4. The last used that CPersona noted, which a user who removed every
@@ -900,6 +901,7 @@ fn store_to_name(
     chosen: Option<&str>,
     running: &[&str],
     used: &[Used],
+    named: &[String],
     noted: &[Noted],
     home: &Path,
 ) -> String {
@@ -911,8 +913,12 @@ fn store_to_name(
     let last_used = || noted.iter().map(|n| n.path.as_str());
     let alone = |path: &str| noted_settings(noted, path).is_some_and(Settings::is_empty);
     let free = |path: &&str| is_there(path) && alone(path);
-    let runs = running.first().copied();
+    let in_use = running
+        .iter()
+        .find(|runs| named.iter().any(|path| same_file(path, runs)));
+    let runs = in_use.or(running.first()).copied();
     let used_since = runs
+        .filter(|_| in_use.is_none())
         .and_then(|runs| last_used().position(|path| same_file(path, runs)))
         .and_then(|before| last_used().take(before).find(free));
     running
@@ -954,6 +960,7 @@ pub fn store_in_use(
         chosen.map(|chosen| chosen.path.as_str()),
         &running,
         &stores_in_use(places),
+        &configured_stores(places),
         noted,
         &places.home,
     )
@@ -989,7 +996,8 @@ pub fn stores_to_offer(
     used.retain(|u| another(&u.path));
     let mut others = noted.to_vec();
     others.retain(|n| another(&n.path));
-    let found = store_to_name(there, &running, &used, &others, &places.home);
+    let named = configured_stores(places);
+    let found = store_to_name(there, &running, &used, &named, &others, &places.home);
     let (existing, new) = match new {
         _ if is_there(&found) && another(&found) => (Some(found), new),
         Some(made) if is_there(made) => (Some(made.to_owned()), None),

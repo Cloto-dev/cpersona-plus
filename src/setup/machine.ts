@@ -408,11 +408,14 @@ export function storeChoice(
   return pickedStore ?? inUse;
 }
 
-/** The path of the store the first step has chosen. */
+/** The path of the store the first step has chosen: the one it shows, where there is none
+ *  to choose from. */
 const chosenPath = (store: StoreInUse, choice: StoreChoice | null) =>
-  choice === "existing" && store.existing
-    ? store.existing.path
-    : store.new.path;
+  !store.existing
+    ? store.path
+    : choice === "existing"
+      ? store.existing.path
+      : store.new.path;
 
 /** Whether the setup can connect `app`. It is asked before CPersona is set up, so
  *  that it is not set up yet is no obstacle. */
@@ -512,13 +515,11 @@ function next(state: Setup, agreed: boolean): Setup {
   switch (state.step) {
     case 1: {
       const { store } = state;
-      const choice = storeChoice(state);
-      if (typeof store === "string" || !store.existing || !choice)
-        return go(state, 2);
+      if (typeof store === "string") return go(state, 2);
       // The AI apps' rows are told for a store, so those of another are not shown.
       return {
         ...go(state, 2),
-        keeping: chosenPath(store, choice),
+        keeping: chosenPath(store, storeChoice(state)),
         unkept: false,
         apps: "asking",
       };

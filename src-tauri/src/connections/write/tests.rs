@@ -1334,7 +1334,7 @@ fn an_entry_names_the_store_the_ai_apps_share_or_the_one_the_screens_show() {
     let home = Path::new("/home/someone");
     let named = |running: &[&String], used: &[Used], noted: &[Noted]| {
         let running: Vec<&str> = running.iter().map(|s| s.as_str()).collect();
-        store_to_name(None, &running, used, noted, home)
+        store_to_name(None, &running, used, &[], noted, home)
     };
     let pick = |running: &[&String], configured: &[&String], noted: &[Noted]| {
         named(running, &used(configured, false), noted)
@@ -1367,6 +1367,24 @@ fn an_entry_names_the_store_the_ai_apps_share_or_the_one_the_screens_show() {
         let since = [note(&a, settings), note(&c, Some(false))];
         assert_eq!(pick(&[&c], &[], &since), c);
     }
+    // But not while an AI app's settings name the one that runs, be it for one folder only:
+    // the note does not tell how long a service was used. Nor before another that runs.
+    let since = noted(&[&a, &b, &c]);
+    let with = |named: &String| {
+        let running = [b.as_str(), c.as_str()];
+        store_to_name(
+            None,
+            &running,
+            &[],
+            std::slice::from_ref(named),
+            &since,
+            home,
+        )
+    };
+    assert_eq!(
+        [with(&c), with(&b), with(&gone)],
+        [&c, &b, &a].map(Clone::clone)
+    );
     // Used last itself, it stays the one, also with settings an entry does not carry.
     let last = [note(&c, Some(true)), note(&a, Some(false))];
     assert_eq!(pick(&[&c], &[], &last), c);
@@ -1597,6 +1615,22 @@ fn a_store_only_one_folders_settings_name_is_not_the_one_the_apps_share() {
     assert_eq!(d.store_to_name(), tried);
 }
 
+#[test]
+fn a_running_store_that_only_a_folders_settings_name_is_the_one_in_use() {
+    let mut d = Desk::new("folder");
+    let store = |name: &str| d.write(name, "").to_str().unwrap().to_owned();
+    let (mine, tried) = (store("mine.db"), store("tried.db"));
+    d.running = vec![service(&mine, &[DB_PATH])];
+    d.noted = vec![note(&tried, Some(false)), note(&mine, Some(false))];
+    assert_eq!(d.store_to_name(), tried);
+    let entry = serde_json::json!({"command": "uvx", "args": ["cpersona"], "env": {DB_PATH: mine}});
+    let folder = serde_json::json!({"mcpServers": {NAME: entry}});
+    let file = serde_json::json!({"projects": {"/work": folder}});
+    fs::write(d.file("code"), file.to_string()).unwrap();
+    assert_eq!(d.store_to_name(), mine);
+    assert_eq!(d.offered().existing, Some(mine));
+}
+
 #[cfg(unix)]
 #[test]
 fn an_entry_spells_the_store_as_the_other_apps_settings_do() {
@@ -1611,7 +1645,7 @@ fn an_entry_spells_the_store_as_the_other_apps_settings_do() {
         path: link.clone(),
         ours: false,
     }];
-    assert_eq!(store_to_name(None, &running, &used, &[], home), link);
+    assert_eq!(store_to_name(None, &running, &used, &[], &[], home), link);
 }
 
 #[test]

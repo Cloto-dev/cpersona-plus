@@ -8,6 +8,7 @@ const HOME = "/Users/hanako";
 
 const store = (path: string, more: Partial<Store> = {}): Store => ({
   path,
+  chosen: false,
   version: null,
   running: false,
   started_at: null,
@@ -166,6 +167,20 @@ describe("the report", () => {
     // One that does not run answers nothing.
     const idle = { home: HOME, stores: [store("/a.db", { version: "2.6.0" })] };
     expect(report({ setup, stores: idle })).toContain("CPersona 2.8.0");
+  });
+
+  it("takes that of the store chosen in the setup before any other that runs", () => {
+    const runs = store("/b.db", { running: true, version: "2.6.0" });
+    const mine = store("/a.db", { chosen: true });
+    const of = (chosen: Store) =>
+      report({
+        setup: { state: "ready", version: "2.7.0b1" },
+        stores: { home: HOME, stores: [runs, chosen] },
+      });
+    expect(of({ ...mine, running: true, version: "2.7.1" })).toContain(
+      "CPersona 2.7.1",
+    );
+    expect(of(mine)).toContain("CPersona 2.7.0b1");
   });
 
   it("does not give the version set up for a running service's", () => {

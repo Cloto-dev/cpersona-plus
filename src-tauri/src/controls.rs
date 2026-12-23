@@ -651,7 +651,7 @@ mod tests {
         let dir = service::service_dir(&home.0);
         let acts = Acts::default();
         let now = || {
-            let stores = processes::look(&home.0, &acts, |_| Vec::new());
+            let stores = processes::look(&home.0, &acts, None, |_| Vec::new());
             stores
                 .into_iter()
                 .map(|s| (s.path.clone(), s.state(), s.act))
@@ -687,7 +687,7 @@ mod tests {
             });
             let acts = Acts::default();
             acts.run("/a.db", Verb::Pause, || {}, || pause(&home.0, "/a.db"));
-            let stores = processes::look(&home.0, &acts, |_| Vec::new());
+            let stores = processes::look(&home.0, &acts, None, |_| Vec::new());
             assert_eq!(stores.len(), 1);
             assert_eq!(stores[0].state(), State::Running);
             assert_eq!(stores[0].act, act(Verb::Pause, FAILED));
@@ -784,7 +784,7 @@ mod live {
 
         let acts = Acts::default();
         let now = || {
-            let mut stores = processes::look(&home, &acts, |_| vec![store.clone()]);
+            let mut stores = processes::look(&home, &acts, None, |_| vec![store.clone()]);
             assert_eq!(stores.len(), 1);
             stores.remove(0)
         };

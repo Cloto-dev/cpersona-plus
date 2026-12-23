@@ -20,6 +20,7 @@ import {
 
 const store = (path: string, more: Partial<Store> = {}): Store => ({
   path,
+  chosen: false,
   version: null,
   running: false,
   started_at: null,
@@ -138,6 +139,15 @@ describe("the service's buttons", () => {
     expect(labels(serviceControls(s, both))).toEqual(["(起動)", "(停止)"]);
     const noted = store("/new.db", { holdable: false });
     expect(labels(serviceControls(noted, both))).toEqual(["起動", "(停止)"]);
+  });
+
+  it("do not offer to stop what could not be started again from here", () => {
+    const of = (more: Partial<Store>) =>
+      labels(
+        serviceControls(store("/a.db", { startable: false, ...more }), both),
+      );
+    expect(of({})).toEqual(["(起動)", "(停止)"]);
+    expect(of({ running: true })).toEqual(["一時停止", "停止"]);
   });
 
   it("wait while the app is at work on the service, and come back after", () => {
@@ -292,6 +302,15 @@ describe("ordered", () => {
       "/new.db",
     ]);
   });
+});
+
+it("lists the store chosen in the setup first, whatever else runs", () => {
+  const list = [
+    store("/runs.db", { running: true, started_at: 200 }),
+    store("/mine.db", { chosen: true }),
+  ];
+  expect(paths(ordered(list))).toEqual(["/mine.db", "/runs.db"]);
+  expect(paths(ordered(list.reverse()))).toEqual(["/mine.db", "/runs.db"]);
 });
 
 describe("chosen", () => {

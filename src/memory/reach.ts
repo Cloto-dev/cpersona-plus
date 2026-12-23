@@ -31,10 +31,17 @@ export type Why =
   /** None of these is known to be so. */
   | { is: "unknown" };
 
+/** The stores that tell why the memory screens have nothing to show: the one chosen in the
+ *  setup alone, as they show no other. */
+function shown(stores: Store[]): Store[] {
+  const chosen = stores.filter((s) => s.chosen);
+  return chosen.length ? chosen : stores;
+}
+
 /** The store to show, by the rule the menu bar's icon has for it: one the app is starting,
  *  then one kept stopped, then the last used that can be started. */
 function stopped(found: Stores): Why | null {
-  const stores = ordered(found.stores);
+  const stores = ordered(shown(found.stores));
   const can = (s: Store) =>
     serviceControls(s, found.verbs).some(
       (c) => c.verb === "start" && !c.disabled,
@@ -49,7 +56,8 @@ function stopped(found: Stores): Why | null {
 /** Whether no CPersona the AI apps start here has a service, as far as that is known: all
  *  are of a version without one, or their store is there and no service was ever noted for
  *  it. A version that is not known is not taken for an old one. */
-function withoutService({ stores: { stores }, apps }: Facts): boolean {
+function withoutService({ stores: found, apps }: Facts): boolean {
+  const stores = shown(found.stores);
   const here = apps.filter((a) => a.local);
   if (!here.length) return false;
   return (
@@ -68,7 +76,7 @@ export interface Own {
 export function whyOf(facts: Facts, { needed, damaged }: Own): Why {
   const { stores, apps } = facts;
   // One that runs now and gave no answer may give one the next time.
-  if (stores.stores.some((s) => s.running)) return { is: "unknown" };
+  if (shown(stores.stores).some((s) => s.running)) return { is: "unknown" };
   const off = stopped(stores);
   if (off) return off;
   if (apps.some((a) => a.unreadable)) return { is: "unknown" };

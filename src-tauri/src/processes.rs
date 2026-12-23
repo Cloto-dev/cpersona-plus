@@ -57,6 +57,8 @@ pub struct Store {
     /// else as its running service does. It does not change when the service starts
     /// or stops.
     pub path: String,
+    /// The user chose it in the setup: it is the one the memory screens show.
+    pub chosen: bool,
     /// The CPersona version its service runs; known only while it runs.
     pub version: Option<String>,
     pub running: bool,
@@ -263,6 +265,7 @@ pub fn gather(
 ) -> Vec<Store> {
     let unlisted = |path: &str| Store {
         path: path.to_string(),
+        chosen: false,
         version: None,
         running: false,
         started_at: None,
@@ -335,12 +338,19 @@ pub fn gather(
 
 /// The stores as they are now, with what the app does to their services (`acts`).
 /// `configured` gives the stores the AI apps' settings name, told whether any service
-/// runs.
-pub fn look(home: &Path, acts: &Acts, configured: impl FnOnce(bool) -> Vec<String>) -> Vec<Store> {
+/// runs. The store the user `chose` is listed too: no AI app's settings have to name it, and
+/// its service could else not be started again from here.
+pub fn look(
+    home: &Path,
+    acts: &Acts,
+    chose: Option<&str>,
+    configured: impl FnOnce(bool) -> Vec<String>,
+) -> Vec<Store> {
     let dir = service::service_dir(home);
     let records = service::records(&dir);
     let running = running(&records);
     let mut named = configured(running.contains(&true));
+    named.extend(chose.map(str::to_owned));
     named.extend(acts.stores());
     let mut stores = gather(
         &records,
@@ -349,6 +359,9 @@ pub fn look(home: &Path, acts: &Acts, configured: impl FnOnce(bool) -> Vec<Strin
         &named,
         &held(&dir),
     );
+    if let Some(i) = chose.and_then(|path| listed(&stores, path)) {
+        stores[i].chosen = true;
+    }
     for store in &mut stores {
         store.act = acts.of(&store.path, |verb| store.reached(verb));
     }
@@ -373,17 +386,18 @@ fn embedding(home: &Path, acts: &Acts) -> Option<Embedding> {
     })
 }
 
-/// The stores whose service runs, those the AI apps' settings name and those kept
-/// stopped, each with the state of its service now; and the embedding server's.
+/// The stores whose service runs, those the AI apps' settings name, those kept stopped and
+/// the one the user chose, each with the state of its service now; and the embedding server's.
 #[tauri::command]
 pub async fn services(app: tauri::AppHandle) -> Result<Stores, String> {
     tauri::async_runtime::spawn_blocking(move || {
         let home = app.path().home_dir().map_err(|e| e.to_string())?;
         let acts = app.state::<Acts>();
+        let chosen = crate::chosen(&app);
         // Both ask over the network, and one that does not answer takes seconds.
         let (stores, embedding) = std::thread::scope(|scope| {
             let embedding = scope.spawn(|| embedding(&home, &acts));
-            let stores = look(&home, &acts, |_| {
+            let stores = look(&home, &acts, chosen.as_deref(), |_| {
                 connections::configured_stores(&connections::Places::of_this_computer(home.clone()))
             });
             (stores, embedding.join())
@@ -498,6 +512,7 @@ mod tests {
             f.gather(&[40001], &[]),
             [Store {
                 path: a,
+                chosen: false,
                 version: Some("2.7.0b1".into()),
                 running: true,
                 started_at: Some(10.0),
@@ -522,6 +537,7 @@ mod tests {
             f.gather(&[], &[&a]),
             [Store {
                 path: a,
+                chosen: false,
                 version: None,
                 running: false,
                 started_at: None,
@@ -574,6 +590,7 @@ mod tests {
             f.gather(&[], &[&a]),
             [Store {
                 path: a,
+                chosen: false,
                 version: None,
                 running: false,
                 started_at: Some(20.0),
@@ -899,6 +916,27 @@ mod tests {
     }
 
     #[test]
+    fn the_store_the_user_chose_is_listed_and_told_when_nothing_else_names_it() {
+        let f = Fixture::new("chose");
+        let (mine, theirs) = (f.store("mine.db"), f.store("theirs.db"));
+        let told = |chose: Option<&str>, configured: &[&String]| {
+            let configured = configured.iter().map(|c| c.to_string()).collect();
+            let stores = look(&f.0, &Acts::default(), chose, |_| configured);
+            let told = stores
+                .into_iter()
+                .map(|s| (s.path.clone(), s.chosen, s.state()));
+            told.collect::<Vec<_>>()
+        };
+        let row = |path: &String, chosen| (path.clone(), chosen, State::Paused);
+        assert_eq!(told(None, &[]), []);
+        assert_eq!(told(Some(&mine), &[]), [row(&mine, true)]);
+        assert_eq!(
+            told(Some(&mine), &[&theirs, &mine]),
+            [row(&theirs, false), row(&mine, true)]
+        );
+    }
+
+    #[test]
     fn a_store_that_is_not_there_cannot_be_held() {
         let f = Fixture::new("holdable");
         let (there, runs, held) = (f.store("a.db"), f.missing("runs.db"), f.missing("held.db"));
@@ -915,6 +953,7 @@ mod tests {
     fn a_start_under_way_is_shown_until_the_service_runs() {
         let store = |running, held, act: Option<(Verb, Stage)>| Store {
             path: "/a.db".into(),
+            chosen: false,
             version: None,
             running,
             started_at: None,
@@ -945,6 +984,7 @@ mod tests {
         ] {
             let store = Store {
                 path: "/a.db".into(),
+                chosen: false,
                 version: None,
                 running,
                 started_at: None,

@@ -124,9 +124,10 @@ struct Control {
 }
 
 /// The one store of `stores` to show, and what the CPersona the app set up (`verbs`) can
-/// do to its service. A store whose service runs comes first, and of those the last
-/// started: the memory screens read one that runs. Then one the app is starting, then one
-/// the user keeps stopped, which only the user can start again, then the last used.
+/// do to its service. The one the user chose in the setup, which the memory screens show.
+/// Without a choice a store whose service runs comes first, and of those the last started:
+/// the memory screens read one that runs. Then one the app is starting, then one the user
+/// keeps stopped, which only the user can start again, then the last used.
 fn shown(stores: &[Store], verbs: Verbs, home: &Path) -> Shown {
     let rank = |s: &Store| match s.state() {
         State::Running => 3,
@@ -135,20 +136,23 @@ fn shown(stores: &[Store], verbs: Verbs, home: &Path) -> Shown {
         State::Paused => 0,
     };
     // Of stores nothing tells apart the last wins, which is to be the first named.
-    let Some(store) = stores.iter().rev().max_by(|a, b| {
+    let first = stores.iter().rev().max_by(|a, b| {
         let started = |s: &Store| s.started_at.unwrap_or(0.0);
         let mut order = rank(a).cmp(&rank(b));
         if !a.running {
             order = order.then_with(|| a.last_used.cmp(&b.last_used));
         }
         order.then_with(|| started(a).total_cmp(&started(b)))
-    }) else {
+    });
+    let Some(store) = stores.iter().find(|s| s.chosen).or(first) else {
         return Shown::default();
     };
     let (verb, can) = if store.state() == State::Held {
         (Verb::Start, verbs.start && store.startable)
     } else {
-        (Verb::Hold, verbs.hold && store.holdable)
+        // One that could not be started again from here is not offered to be stopped.
+        let back = store.running || store.startable;
+        (Verb::Hold, verbs.hold && store.holdable && back)
     };
     Shown {
         state: Some(store.state()),
@@ -626,7 +630,8 @@ fn look(app: &AppHandle, settings: &mut Settings) -> Shown {
     let Ok(home) = app.path().home_dir() else {
         return Shown::default();
     };
-    let stores = processes::look(&home, &app.state::<Acts>(), |running| {
+    let chosen = crate::chosen(app);
+    let stores = processes::look(&home, &app.state::<Acts>(), chosen.as_deref(), |running| {
         settings.stores(running, Instant::now(), || {
             connections::configured_stores(&connections::Places::of_this_computer(home.clone()))
         })
@@ -768,6 +773,7 @@ mod tests {
     fn store(path: &str) -> Store {
         Store {
             path: path.into(),
+            chosen: false,
             version: None,
             running: false,
             started_at: None,
@@ -850,6 +856,33 @@ mod tests {
             }
             stores.retain(|s| s.path != path);
         }
+    }
+
+    #[test]
+    fn the_store_chosen_in_the_setup_is_shown_whatever_else_runs() {
+        let mine = |store: Store| Store {
+            chosen: true,
+            ..store
+        };
+        for (store, state) in [
+            (store("/mine.db"), PAUSED),
+            (held("/mine.db"), HELD),
+            (running("/mine.db"), RUNNING),
+        ] {
+            let stores = [running("/other.db"), mine(store), held("/held.db")];
+            assert_eq!(acts_on(&stores), "/mine.db");
+            assert_eq!(show(&stores).state, state);
+        }
+    }
+
+    #[test]
+    fn a_store_that_could_not_be_started_again_is_not_offered_to_be_stopped() {
+        let unknown = |store: Store| Store {
+            startable: false,
+            ..store
+        };
+        assert_eq!(show(&[unknown(store("/a.db"))]).control, None);
+        assert!(show(&[unknown(running("/a.db"))]).control.is_some());
     }
 
     #[test]

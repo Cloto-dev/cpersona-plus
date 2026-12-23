@@ -53,10 +53,12 @@ cannot be installed, the setup goes on and says so.
 Where a store is there already, the first step lets you choose between it and a new, empty
 one, and has the one that is there chosen at first. That is one the AI apps' settings name,
 the one whose service runs or else the last used of them; with none, the store of the
-service that runs; else the last one CPersona noted, if it was used with no settings
-besides its path. A new store never takes the path of a file that exists: it is
+service that runs, or one that CPersona noted as used after it unless some setting names the
+one that runs; else the last one CPersona noted, if it was used with no settings besides its
+path. A new store never takes the path of a file that exists: it is
 `~/.cpersona/memory.db`, or the next free name, `memory-2.db` and so on. Where no store is
-found, there is nothing to choose, and the step shows the new one's path.
+found, there is nothing to choose, and the step shows the new one's path, which then counts
+as your choice.
 
 Your choice is kept in `settings.json` in the app's data folder as you go on from that
 step, and comes before everything the app would tell from the computer: the setup, also one
@@ -96,13 +98,16 @@ the hold.
 
 ## Stopping and starting the service
 
-The process screen lists the stores whose service runs, those the AI apps' settings
-name and those kept stopped. For each it offers to pause the service, which starts again
+The process screen lists the store you [chose in the setup](#how-the-app-sets-cpersona-up),
+the stores whose service runs, those the AI apps' settings name and those kept stopped. The
+menu bar icon stands for the one you chose. For each it offers to pause the service, which starts again
 when an AI app next uses memory, to stop it until it is started, and to start it. A pause
 is the service's own stop request. Keeping a service stopped and starting it are
 `cpersona service hold` and `cpersona service start`, run with the CPersona the app set
 up; both are disabled while that version does not have the commands, and a service starts
-with the settings noted for its store, never the app's. An AI app that uses an older
+with the settings noted for its store, never the app's. A store without such settings can
+be neither started nor stopped from the app. Where the service cannot be started, the
+screen says why, and opens the setup if that helps. An AI app that uses an older
 CPersona, one that does not know the hold, still starts a stopped service, while the AI
 apps that use a newer one are still refused it. The screen then says so, and starting the
 service from it lifts the hold.
@@ -127,8 +132,8 @@ focus again.
 ## When no service answers
 
 The memory screens read from CPersona's service: that of the store you
-[chose in the setup](#how-the-app-sets-cpersona-up) while it runs, else the one found last.
-When none answers, they say why as far as the app can tell, and offer what helps:
+[chose in the setup](#how-the-app-sets-cpersona-up) and no other, or before a choice the one
+found last. When it does not answer, they say why as far as the app can tell, and offer what helps:
 
 - The store is kept stopped or is paused: a button starts its service. For one kept stopped
   while the app's CPersona is not set up or no longer starts, the setup is offered instead.
@@ -177,12 +182,12 @@ nothing else. Every entry names a store, because without one CPersona opens a fi
 whatever folder the AI app starts it in. Claude Code and Codex also get
 [CPersona's plugin](#cpersonas-plugin).
 
-The store is the one you [chose in the setup](#how-the-app-sets-cpersona-up). When there
-was nothing to choose, or the existing store you chose is gone, the app takes one that is
+The store is the one you [chose in the setup](#how-the-app-sets-cpersona-up). When the
+existing store you chose is gone, the app takes one that is
 in use or was used before, so that the AI apps share one memory, and names one of its own
 in `~/.cpersona` only when it finds none to take. The comment on `store_to_name` in
 [`write.rs`](src-tauri/src/connections/write.rs) gives the exact order. The process screen
-lists the store once the app is connected. Look there when an AI app's settings name a
+lists the store. Look there when an AI app's settings name a
 store whose file is gone, on a drive that is not connected for instance: the new entry can
 name that same path.
 

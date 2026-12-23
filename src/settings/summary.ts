@@ -120,7 +120,8 @@ export function report({ app, computer, setup, stores, apps }: Facts): string {
   // The CPersona whose memories the screens show, else the one the app set up. A
   // running one whose version is not known can be from another install, so the version
   // set up is not given for it.
-  const running = listed?.find((s) => s.running);
+  const shown = listed?.find((s) => s.chosen) ?? listed?.find((s) => s.running);
+  const running = shown?.running ? shown : undefined;
   const cpersona = version(
     running
       ? running.version

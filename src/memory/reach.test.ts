@@ -5,6 +5,7 @@ import { type Facts, followReach, whyOf } from "./reach";
 
 const store = (path: string, more: Partial<Store> = {}): Store => ({
   path,
+  chosen: false,
   version: null,
   running: false,
   started_at: null,
@@ -77,6 +78,38 @@ describe("why no service answers", () => {
     expect(why([held, store("/r.db", { running: true })])).toEqual({
       is: "unknown",
     });
+  });
+
+  it("is told of the store chosen in the setup alone", () => {
+    const mine = store("/mine.db", { chosen: true });
+    const why = (chosen: Store, can = true) =>
+      whyOf(
+        facts(
+          [
+            store("/held.db", { held: true }),
+            store("/runs.db", { running: true }),
+            store("/late.db", { last_used: "2026-12-20" }),
+            chosen,
+          ],
+          { cursor: SERVER },
+          can,
+        ),
+        READY,
+      );
+    expect(why(mine)).toEqual({ is: "stopped", store: mine, can: true });
+    const held = { ...mine, held: true };
+    expect(why(held, false)).toEqual({
+      is: "stopped",
+      store: held,
+      can: false,
+    });
+    // It runs by now, and has only to be read again.
+    expect(why({ ...mine, running: true })).toEqual({ is: "unknown" });
+    // No service was ever noted for it, whatever is known of another store.
+    const plain = facts([{ ...mine, ...PLAIN }, store("/b.db")], {
+      code: OTHER,
+    });
+    expect(whyOf(plain, UNSET).is).toBe("no-service");
   });
 
   it("is another install without a service, where that is known", () => {

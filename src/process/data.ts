@@ -22,6 +22,8 @@ export interface Verbs {
 /** A store as the app's process lists it. */
 export interface Store {
   path: string;
+  /** The user chose it in the setup: it is the one the memory screens show. */
+  chosen: boolean;
   /** The CPersona version its service runs; known only while it runs. */
   version: string | null;
   running: boolean;
@@ -157,7 +159,12 @@ export function serviceControls(store: Store, verbs: Verbs): Control[] {
     verb: "hold",
     label: "停止",
     to: "paused",
-    disabled: working || !verbs.hold || !store.holdable,
+    // One that could not be started again from here is not offered to be stopped.
+    disabled:
+      working ||
+      !verbs.hold ||
+      !store.holdable ||
+      !(store.running || store.startable),
   };
   const start: Control = {
     verb: "start",
@@ -218,13 +225,14 @@ export function shortPath(path: string, home: string): string {
 }
 
 /**
- * The stores in the order the list shows them: those whose service runs first,
- * the last started first (the app's memory screens read the last one found); then
- * the others, the last used first, and last those no server has opened yet.
+ * The stores in the order the list shows them: the one chosen in the setup, which the
+ * memory screens show; then those whose service runs, the last started first; then the
+ * others, the last used first, and last those no server has opened yet.
  */
 export function ordered(stores: Store[]): Store[] {
   const started = (s: Store) => s.started_at ?? 0;
   return [...stores].sort((a, b) => {
+    if (a.chosen !== b.chosen) return a.chosen ? -1 : 1;
     if (a.running !== b.running) return a.running ? -1 : 1;
     if (a.running) return started(b) - started(a);
     const ua = a.last_used ?? "";

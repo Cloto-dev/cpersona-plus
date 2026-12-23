@@ -88,7 +88,7 @@ function computer(over: Partial<Commands> = {}) {
       existing: null,
       new: { path: "/h/s.db", made: false, apart: ["cursor"] },
     }),
-    chooseStore: () => Promise.reject("nothing to choose"),
+    chooseStore: () => commands.store(),
     startService: async () => {
       calls.push("service");
       return "running";
@@ -147,6 +147,7 @@ describe("the whole run", () => {
     await settle();
     expect(setup.get()).toMatchObject({ open: true, step: 1, versions });
     setup.send({ type: "next", agreed: false });
+    await settle();
     setup.send({ type: "next", agreed: false });
     await settle();
     setup.send({ type: "pick", app: "codex", on: false });
@@ -842,14 +843,26 @@ describe("the choice of the store", () => {
     });
   });
 
-  it("is not made where there is nothing to choose between", async () => {
+  it("is kept of the store that is shown where there is nothing to choose between", async () => {
+    const kept: string[] = [];
     const pc = computer();
+    const { store } = pc.commands;
+    // An AI app names one whose file is not there; a new one would get another path.
+    const shown = async (): Promise<StoreInUse> => ({
+      ...(await store()),
+      path: "/h/named.db",
+    });
+    pc.commands.store = shown;
+    pc.commands.chooseStore = async (path) => {
+      kept.push(path);
+      return shown();
+    };
     const setup = pc.start();
     setup.shown();
     await settle();
     setup.send(next);
     await settle();
-    // `chooseStore` would have failed.
+    expect(kept).toEqual(["/h/named.db"]);
     expect(setup.get()).toMatchObject({ step: 2, unkept: false });
   });
 });
@@ -867,20 +880,27 @@ describe("whether the setup is needed", () => {
     expect([s.open, s.needed]).toEqual([false, false]);
   });
 
+  const store = {
+    path: "/s.db",
+    chosen: false,
+    version: null,
+    running: true,
+    started_at: 1,
+    last_used: null,
+    held: false,
+    holdable: false,
+    startable: false,
+    act: null,
+  };
+
   it("does not take someone away from memory that works another way", async () => {
-    const store = {
-      path: "/s.db",
-      version: null,
-      running: true,
-      started_at: 1,
-      last_used: null,
-      held: false,
-      holdable: false,
-      startable: false,
-      act: null,
-    };
     for (const over of [
       { stores: async () => ({ stores: [store] }) },
+      {
+        stores: async () => ({
+          stores: [{ ...store, running: false, held: true }],
+        }),
+      },
       // A remote server, or an install whose settings name no store.
       { apps: async () => [row("codex"), row("cursor", { other: true })] },
       { apps: async () => [row("code", { ours: true })] },
@@ -894,6 +914,12 @@ describe("whether the setup is needed", () => {
       const s = await look(over);
       expect([s.open, s.needed], String(over.apps)).toEqual([false, true]);
     }
+  });
+
+  it("comes back by itself where only the store of a setup that ended early is listed", async () => {
+    const mine = { ...store, chosen: true, running: false };
+    const s = await look({ stores: async () => ({ stores: [mine] }) });
+    expect([s.open, s.needed]).toEqual([true, true]);
   });
 
   it("does not come back at every opening of the window once it was left", async () => {

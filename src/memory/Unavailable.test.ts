@@ -14,6 +14,7 @@ vi.mock("../platform", () => ({ inApp: true }));
 const UNREACHABLE: ApiError = { kind: "unreachable", message: "none" };
 const STORE: Store = {
   path: "/h/.cpersona/memory.db",
+  chosen: false,
   version: null,
   running: false,
   started_at: null,

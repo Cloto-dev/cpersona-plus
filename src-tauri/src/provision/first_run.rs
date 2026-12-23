@@ -241,9 +241,16 @@ impl Here {
         }
     }
 
-    /// The choice of the store at `path`; None unless it is one of those to choose between.
+    /// The choice of the store at `path`; None unless it is one of those to choose between, or
+    /// the one the setup shows where there is none to choose from. That one is kept too: what
+    /// comes to run later would else be taken for the store the setup told the user of.
     fn choice(&self, path: &str) -> Option<Chosen> {
-        let there = self.existing.as_ref()?;
+        let Some(there) = self.existing.as_ref() else {
+            return (path == self.store).then(|| Chosen {
+                path: path.to_owned(),
+                new: Some(path.to_owned()),
+            });
+        };
         // Something came of a new store the user turns from: an AI app the setup connected
         // names it, or made it. It is not taken for one that was there before, nor left for
         // yet another one if they turn back.
@@ -608,6 +615,21 @@ version = 1\n\
         // No other path is taken.
         let other = home.here(&[], &notes).choice(&home.path("other.db"));
         assert_eq!(other, None);
+    }
+
+    #[test]
+    fn the_store_shown_where_there_is_none_to_choose_from_is_kept_too() {
+        let home = Home::new("only");
+        let new = home.path(".cpersona/memory.db");
+        assert_eq!(home.here(&[], &[]).choice(&home.path("other.db")), None);
+        home.choose(&new, &[]);
+        // Another store comes to be, and is used after: the setup's stays the one in use.
+        let other = home.path("other.db");
+        std::fs::write(&other, "").unwrap();
+        let notes = [noted(&other, Some(false))];
+        let here = home.here(&[], &notes);
+        assert_eq!(here.store, new);
+        assert_eq!(here.in_use(PLAIN).existing.map(|e| e.path), Some(other));
     }
 
     #[test]

@@ -21,42 +21,28 @@ use tauri::Manager;
 #[derive(Default)]
 struct Current(Mutex<Option<Record>>);
 
-/// The path of the store the user chose in the setup, which the screens show while its
-/// service runs, whatever else does.
+/// The path of the store the user chose in the setup, which is the one the screens show.
 fn chosen(app: &tauri::AppHandle) -> Option<String> {
     general::chosen_store(app).map(|chosen| chosen.path)
 }
 
-/// `found`, with the services of the `chosen` store first and else in the same order.
-fn chosen_first(mut found: Vec<Record>, chosen: Option<&str>) -> Vec<Record> {
-    found.sort_by_key(|r| !chosen.is_some_and(|store| r.serves(store)));
-    found
-}
-
-/// Whether the screens go on with the service they `read` from: not when it is of another
-/// store than the `chosen` one, and that one's service `runs` too.
-fn goes_on(
-    read: &Record,
-    chosen: Option<&str>,
-    found: impl FnOnce() -> Vec<Record>,
-    runs: impl Fn(&Record) -> bool,
-) -> bool {
-    match chosen {
-        Some(store) if !read.serves(store) => !found().iter().any(|r| r.serves(store) && runs(r)),
-        _ => true,
-    }
+/// Whether the screens may read from the service of `record`: only from the `chosen` store's
+/// where one was chosen, also while that one does not run. Another store's memories would be
+/// taken for the user's own.
+fn may_show(record: &Record, chosen: Option<&str>) -> bool {
+    chosen.is_none_or(|store| record.serves(store))
 }
 
 fn find(app: &tauri::AppHandle) -> Option<Record> {
     let home = app.path().home_dir().ok()?;
-    let found = service::records(&service::service_dir(&home));
-    let found = chosen_first(found, chosen(app).as_deref());
+    let mut found = service::records(&service::service_dir(&home));
+    let store = chosen(app);
+    found.retain(|r| may_show(r, store.as_deref()));
     service::first_running(&found).map(|(r, _)| r)
 }
 
-/// The services that run now, the one the screens read from first: the chosen store's, then
-/// the one found last while it runs, then the newest. Told by the proof alone, as asking which run must not
-/// count as use.
+/// The services that run now, the one found last first while it runs, then the newest. Told by
+/// the proof alone, as asking which run must not count as use.
 fn running_services(app: &tauri::AppHandle) -> Vec<Record> {
     let Ok(home) = app.path().home_dir() else {
         return Vec::new();
@@ -64,15 +50,14 @@ fn running_services(app: &tauri::AppHandle) -> Vec<Record> {
     let known = app.state::<Current>().0.lock().unwrap().clone();
     let mut found = service::records(&service::service_dir(&home));
     found.splice(..0, known);
-    let found = chosen_first(found, chosen(app).as_deref());
     let running = processes::running(&found);
     let told = found.into_iter().zip(running);
     told.filter_map(|(r, runs)| runs.then_some(r)).collect()
 }
 
-/// GET `/api/v1/<route>` from the running service. The service found last is asked first,
-/// unless the user chose another store whose service runs too; when it cannot be reached,
-/// the services are looked for again once.
+/// GET `/api/v1/<route>` from the running service, the chosen store's where one was chosen.
+/// The service found last is asked first; when it cannot be reached, the services are looked
+/// for again once.
 #[tauri::command]
 async fn api_get(
     app: tauri::AppHandle,
@@ -82,16 +67,8 @@ async fn api_get(
     tauri::async_runtime::spawn_blocking(move || {
         let state = app.state::<Current>();
         let known = state.0.lock().unwrap().clone();
-        let records = || {
-            let home = app.path().home_dir();
-            home.map_or_else(
-                |_| Vec::new(),
-                |home| service::records(&service::service_dir(&home)),
-            )
-        };
         let store = chosen(&app);
-        let runs = |r: &Record| processes::running(std::slice::from_ref(r)) == [true];
-        if let Some(record) = known.filter(|r| goes_on(r, store.as_deref(), records, runs)) {
+        if let Some(record) = known.filter(|r| may_show(r, store.as_deref())) {
             match service::get(&record, &route, &query) {
                 Err(ApiError::Unreachable { .. }) => {}
                 answer => return answer,
@@ -208,36 +185,10 @@ mod tests {
     use service::tests::record_of;
 
     #[test]
-    fn the_screens_show_the_chosen_store_while_its_service_runs() {
-        let record = |port, store| record_of(port, "t", store);
-        let found = || {
-            vec![
-                record(1, "/s/old.db"),
-                record(2, "/s/new.db"),
-                record(3, "/s/c.db"),
-            ]
-        };
-        let ports = |chosen| -> Vec<u16> {
-            chosen_first(found(), chosen)
-                .iter()
-                .map(|r| r.port)
-                .collect()
-        };
-        assert_eq!(ports(Some("/s/new.db")), [2, 1, 3]);
-        assert_eq!(ports(Some("/s/none.db")), [1, 2, 3]);
-        assert_eq!(ports(None), [1, 2, 3]);
-
-        let (all, none) = (|_: &Record| true, |_: &Record| false);
-        let old = record(1, "/s/old.db");
-        assert!(!goes_on(&old, Some("/s/new.db"), found, all));
-        // It does not run: what there is to show is shown.
-        assert!(goes_on(&old, Some("/s/new.db"), found, none));
-        // Only another store's service runs.
-        assert!(goes_on(&old, Some("/s/new.db"), found, |r| r.port != 2));
-        assert!(goes_on(&old, Some("/s/none.db"), found, all));
-        // Nothing is looked for when it is the chosen one, or none was chosen.
-        let not_looked = || -> Vec<Record> { panic!("looked for") };
-        assert!(goes_on(&old, Some("/s/old.db"), not_looked, all));
-        assert!(goes_on(&old, None, not_looked, all));
+    fn the_screens_show_the_chosen_store_or_none() {
+        let old = record_of(1, "t", "/s/old.db");
+        assert!(may_show(&old, Some("/s/old.db")));
+        assert!(!may_show(&old, Some("/s/new.db")));
+        assert!(may_show(&old, None));
     }
 }

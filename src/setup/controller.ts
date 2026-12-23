@@ -292,13 +292,14 @@ export function controller(
   }
 
   /** Whether an AI app may be using a CPersona of another install, also one on a server, or a
-   *  service runs. The app's screens are left for the setup only when it is known that there
+   *  service runs or is kept stopped. The store chosen in a setup that was not finished tells
+   *  nothing of that. The app's screens are left for the setup only when it is known that there
    *  is nothing, so a sign of a connector is enough here. */
   async function elsewhere(): Promise<boolean> {
     try {
       const [{ stores }, apps] = await Promise.all([c.stores(), c.apps()]);
       return (
-        stores.length > 0 ||
+        stores.some((s) => s.running || s.held) ||
         apps.some((a) => a.ours || a.other || a.unreadable || a.remote)
       );
     } catch {
