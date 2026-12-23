@@ -24,6 +24,8 @@ const app = (id: AppStatus["id"], more: Partial<AppStatus> = {}) => ({
   ours: false,
   other: false,
   unreadable: false,
+  blocked: null,
+  through: null,
   ...more,
 });
 const FACTS: Facts = {
@@ -58,7 +60,7 @@ describe("the report", () => {
         "CPersona+ 0.1.0 / CPersona 2.7.1 / macOS 26.1 (arm64)",
         "初回セットアップ: 完了",
         "サービス: 実行中(記録先1)",
-        "AIアプリとの接続: Claude Code接続済み、Codex承認待ち(E-HOOK-TRUST)",
+        "AIアプリとの接続: Claude Code接続済み、Codex接続済み",
         "記録先: ~/.cpersona/cpersona.db",
       ].join("\n"),
     );
@@ -76,7 +78,7 @@ describe("the report", () => {
     expect(without("stores")).toEqual([
       "CPersona+ 0.1.0 / CPersona 2.7.0b1 / macOS 26.1 (arm64)",
       "初回セットアップ: 完了",
-      "AIアプリとの接続: Claude Code接続済み、Codex承認待ち(E-HOOK-TRUST)",
+      "AIアプリとの接続: Claude Code接続済み、Codex接続済み",
     ]);
   });
 
