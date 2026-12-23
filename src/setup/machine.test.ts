@@ -358,8 +358,8 @@ describe("the steps", () => {
       last_used: null,
       search: "words" as const,
       embeds: false,
-      existing: { path: "/h/old.db", last_used: null, apps: [] },
-      new: { path: "/h/new.db", made: false },
+      existing: { path: "/h/old.db", last_used: null, apart: [] },
+      new: { path: "/h/new.db", made: false, apart: [] },
     };
     const s = act(
       initial(null),
@@ -382,7 +382,7 @@ describe("the steps", () => {
     const alone = {
       ...kept,
       existing: { ...store.existing, path: "/h/new.db" },
-      new: { path: "/h/other.db", made: false },
+      new: { path: "/h/other.db", made: false, apart: [] },
     };
     const later = act(there, { type: "store", found: alone });
     expect(storeChoice(later)).toBe("existing");

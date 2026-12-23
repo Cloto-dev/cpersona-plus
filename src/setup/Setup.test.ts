@@ -84,7 +84,7 @@ describe("the step for the model", () => {
       search: "vectors",
       embeds: true,
       existing: null,
-      new: { path: "/h/s.db", made: false },
+      new: { path: "/h/s.db", made: false, apart: [] },
       ...more,
     } as StoreInUse;
     const state = { ...initial(null), step: 2 as const, store, model };
@@ -125,9 +125,13 @@ describe("the step for the store", () => {
     existing: {
       path: "/Users/someone/.claude/cpersona.db",
       last_used: "2026-12-20T20:00:00+00:00",
-      apps: ["cursor"],
+      apart: [],
     },
-    new: { path: "/Users/someone/.cpersona/memory.db", made: false },
+    new: {
+      path: "/Users/someone/.cpersona/memory.db",
+      made: false,
+      apart: ["cursor"],
+    },
   };
   const showing = (store: StoreInUse) => ({ ...initial(null), store });
   const drawn = (state: ReturnType<typeof showing>) =>
@@ -178,7 +182,7 @@ describe("the step for the store", () => {
   });
 
   it("still offers both when the new one was made by a run that failed", () => {
-    const made = { path: found.new.path, made: true };
+    const made = { path: found.new.path, made: true, apart: [] };
     const html = drawn(showing({ ...found, path: made.path, new: made }));
     const [, there, again] = html.split("<label");
     expect(there).toContain("~/.claude/cpersona.db");
@@ -214,5 +218,15 @@ describe("the step for the store", () => {
     expect(made).toContain("(Cursor)とは、記憶が共有されません。");
     step()[0].props.onChange();
     expect(state.pickedStore).toBe("existing");
+  });
+
+  it("names the AI apps on another store than the one that is there", () => {
+    // A run that failed had connected Cursor to the new one.
+    const { existing } = found;
+    const apart = existing && { ...existing, apart: ["cursor" as const] };
+    const html = drawn(showing({ ...found, existing: apart }));
+    const [, there, made] = html.split("<label");
+    expect(there).toContain("(Cursor)とは、記憶が共有されません。");
+    expect(made).not.toContain("引き続き");
   });
 });

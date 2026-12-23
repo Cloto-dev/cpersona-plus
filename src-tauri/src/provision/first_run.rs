@@ -69,9 +69,9 @@ pub struct StoreInUse {
 pub struct Existing {
     pub path: String,
     pub last_used: Option<String>,
-    /// The AI apps whose settings name it, by their ids. They go on using it when the user
-    /// chooses a new one.
-    pub apps: Vec<&'static str>,
+    /// The AI apps whose settings name another store, by their ids. They are not moved, so
+    /// they do not share memories with those the setup connects when this one is chosen.
+    pub apart: Vec<&'static str>,
 }
 
 /// The new store, as the choice shows it.
@@ -81,6 +81,8 @@ pub struct New {
     pub path: String,
     /// Its file is there: it was chosen before, and made since.
     pub made: bool,
+    /// As [`Existing::apart`].
+    pub apart: Vec<&'static str>,
 }
 
 /// The settings the app gives `store`: its path, and CPersona's defaults for the rest. An
@@ -182,11 +184,15 @@ impl Here {
             last_used: last_used(&store),
             existing: existing.map(|path| Existing {
                 last_used: last_used(&path),
-                apps: connections::apps_using(places, &path),
+                apart: connections::apps_apart(places, &path),
                 path,
             }),
             new_begun: made || configured.iter().any(|c| same_file(c, &new)),
-            new: New { path: new, made },
+            new: New {
+                apart: connections::apps_apart(places, &new),
+                path: new,
+                made,
+            },
             runs: running.iter().filter_map(Record::store).any(is_it),
             held: held.iter().any(|h| is_it(h)),
             used: configured.iter().any(|c| is_it(c)),
@@ -570,16 +576,20 @@ version = 1\n\
         let new = home.path(".cpersona/memory.db");
         let shown = home.here(&[], &notes).in_use(PLAIN);
         assert_eq!((&shown.path, &shown.new.path), (&there, &new));
-        let existing = |apps: &[&'static str]| Existing {
+        let existing = Existing {
             path: there.clone(),
             last_used: noted("", None).last_used,
-            apps: apps.to_vec(),
+            apart: vec![],
         };
-        assert_eq!(shown.existing, Some(existing(&["codex", "cursor"])));
+        assert_eq!(shown.existing, Some(existing.clone()));
+        assert_eq!(shown.new.apart, ["codex", "cursor"]);
         // An entry that is turned off uses nothing.
         codex("enabled = false\n");
         let off = home.here(&[], &notes).in_use(PLAIN);
-        assert_eq!(off.existing, Some(existing(&["cursor"])));
+        assert_eq!(
+            (off.existing, off.new.apart),
+            (Some(existing), vec!["cursor"])
+        );
 
         // The new one: it has its own service, and no last use.
         home.choose(&new, &notes);
@@ -598,6 +608,42 @@ version = 1\n\
         // No other path is taken.
         let other = home.here(&[], &notes).choice(&home.path("other.db"));
         assert_eq!(other, None);
+    }
+
+    #[test]
+    fn the_apps_on_another_store_are_told_for_each_of_the_two() {
+        let home = Home::new("apart");
+        let there = home.store("there.db");
+        let notes = [noted(&there, Some(false))];
+        let new = home.path(".cpersona/memory.db");
+        let code = |stores: &[&str]| {
+            let entries = stores.iter().enumerate().map(|(i, store)| {
+                let env = serde_json::json!({DB_PATH: store});
+                let entry = serde_json::json!({"command": "uvx", "args": ["cpersona"], "env": env});
+                (format!("cpersona-{i}"), entry)
+            });
+            let servers: serde_json::Map<_, _> = entries.collect();
+            let text = serde_json::json!({"mcpServers": servers}).to_string();
+            std::fs::write(home.0.join(".claude.json"), text).unwrap();
+        };
+        let apart = || {
+            let shown = home.here(&[], &notes).in_use(PLAIN);
+            (shown.existing.unwrap().apart, shown.new.apart)
+        };
+        // Cursor was connected to the new store by a run that failed, and the user goes back.
+        code(&[&there]);
+        home.choose(&new, &notes);
+        home.entry(LAUNCHER, &new);
+        home.choose(&there, &notes);
+        assert_eq!(apart(), (vec!["cursor"], vec!["code"]));
+        // One on a third store shares with neither, and one that has two with one of them.
+        code(&[&home.path("other.db")]);
+        assert_eq!(apart(), (vec!["code", "cursor"], vec!["code"]));
+        code(&[&home.path("other.db"), &there]);
+        assert_eq!(apart(), (vec!["cursor"], vec!["code"]));
+        // Nothing is said of an entry that does not tell its store.
+        code(&["memory.db"]);
+        assert_eq!(apart(), (vec!["cursor"], vec![]));
     }
 
     #[test]

@@ -50,8 +50,8 @@ const store = {
   last_used: null,
   search: "vectors" as const,
   embeds: false,
-  existing: { path: "/s.db", last_used: null, apps: [] },
-  new: { path: "/new.db", made: false },
+  existing: { path: "/s.db", last_used: null, apart: [] },
+  new: { path: "/new.db", made: false, apart: [] },
 };
 const knew = {
   versions: { python: "3.13.18", cpersona: "2.7.0b1" },
@@ -446,15 +446,16 @@ describe("the other steps", () => {
     expect(lastUsed(null)).toBe("");
   });
 
-  it("name the AI apps that keep the store that is there, where they are known", () => {
-    const said = (apps: AppRow["id"][]) =>
-      notShared({ path: "/s.db", last_used: null, apps });
-    expect(said(["cursor", "code"])).toBe(
-      "既存の記録先を引き続き使用するAIアプリ(Claude Code、Cursor)とは、記憶が共有されません。",
+  it("name the AI apps that keep another store, where they are known", () => {
+    for (const choice of ["existing", "new"] as const)
+      expect(notShared(choice, ["cursor", "code"])).toBe(
+        "別の記録先を引き続き使用するAIアプリ(Claude Code、Cursor)とは、記憶が共有されません。",
+      );
+    expect(notShared("new", [])).toBe(
+      "別の記録先を引き続き使用するAIアプリとは、記憶が共有されません。",
     );
-    expect(said([])).toBe(
-      "既存の記録先を引き続き使用するAIアプリとは、記憶が共有されません。",
-    );
+    // With the store that is there, memories are shared unless an app is known to be apart.
+    expect(notShared("existing", [])).toBe("");
   });
 
   it("say why an AI app cannot be connected", () => {

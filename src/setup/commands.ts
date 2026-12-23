@@ -75,12 +75,13 @@ export interface StoreInUse {
   /** Whether a store that is given the app's settings alone, as a new one is, is searched by
    *  meaning too. */
   embeds: boolean;
-  /** The store that is there already, and the AI apps whose settings name it; null when
-   *  there is none, and nothing to choose between. */
-  existing: { path: string; last_used: string | null; apps: AppId[] } | null;
+  /** The store that is there already; null when there is none, and nothing to choose
+   *  between. `apart`: the AI apps whose settings name another store, which they go on
+   *  using. */
+  existing: { path: string; last_used: string | null; apart: AppId[] } | null;
   /** The path a new store gets, or has when it was chosen before; `made`: its file is there
    *  since. */
-  new: { path: string; made: boolean };
+  new: { path: string; made: boolean; apart: AppId[] };
 }
 
 /** How the store's service stands after the setup asked for it: it runs, it starts when

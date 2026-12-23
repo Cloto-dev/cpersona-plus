@@ -66,8 +66,8 @@ once it is moved or deleted, the app goes by the computer again. You can go back
 the other one until the setup runs, and again after it failed: it then offers the same two
 stores, also when an AI app has made the new one meanwhile. An AI app that is connected
 already is not moved, whether CPersona+ connected it or it starts another install: it goes
-on using the store its settings name. When you choose a new store, the step names those
-apps, as they do not share memories with it.
+on using the store its settings name. Under the store you choose, the step names the AI
+apps whose settings name another one, as they do not share memories with it.
 
 Whether the setup offers [the embedding model](#the-embedding-model) follows from what this
 build of the app installs. The app gives a store only its path. CPersona gives the records

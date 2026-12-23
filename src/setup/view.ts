@@ -10,7 +10,7 @@ import {
 } from "../connections/apps";
 import { parseStored, ymd } from "../format";
 import { SWORD, shortPath } from "../process/data";
-import type { AppRow, ModelAnswer, StoreInUse } from "./commands";
+import type { AppRow, ModelAnswer } from "./commands";
 import { answersForModel, fetchable } from "./controller";
 import {
   type Amount,
@@ -357,13 +357,15 @@ export function offerText(model: ModelAnswer, store: Setup["store"]): string {
 export const storeTitle = (state: Setup) =>
   storeChoice(state) ? "記録先の選択" : "記録先";
 
-/** What is said under a new store that is chosen while another one is there. */
-export function notShared(
-  existing: NonNullable<StoreInUse["existing"]>,
-): string {
-  const names = APPS.filter((a) => existing.apps.includes(a.id));
+/** What is said under the store that is chosen where another one is there: that the AI apps
+ *  on another one do not share memories with it. A new store has that said also when no such
+ *  app is known; for the one that is there it is then empty. */
+export function notShared(choice: StoreChoice, apart: AppId[]): string {
+  const names = APPS.filter((a) => apart.includes(a.id));
   const list = names.map((a) => a.name).join("、");
-  return `既存の記録先を引き続き使用するAIアプリ${list && `(${list})`}とは、記憶が共有されません。`;
+  return list || choice === "new"
+    ? `別の記録先を引き続き使用するAIアプリ${list && `(${list})`}とは、記憶が共有されません。`
+    : "";
 }
 
 /** What the setup's steps are named, and the line under each in the list of them. */

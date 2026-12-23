@@ -761,17 +761,21 @@ pub fn configured_stores(p: &Places) -> Vec<String> {
     stores
 }
 
-/// The AI apps, by their ids, whose settings have CPersona open the store at `path`, whichever
-/// CPersona that is. One whose settings do not tell its store is not among them.
-pub fn apps_using(p: &Places, path: &str) -> Vec<&'static str> {
+/// The AI apps, by their ids, whose settings have CPersona open a store, whichever CPersona
+/// that is, but not the one at `path`. One whose settings do not tell its store is not among
+/// them.
+pub fn apps_apart(p: &Places, path: &str) -> Vec<&'static str> {
     let launcher = p.launcher.as_deref();
-    let uses = |e: &Entry| !e.off && store_of(e, launcher).is_some_and(|s| same_file(s, path));
-    let apps = apps(p);
-    let using = apps.iter().filter(|app| {
-        let mut reads = app.reads.iter();
-        reads.any(|read| matches!(read, Read::Entries(entries) if entries.iter().any(uses)))
-    });
-    using.map(|app| app.id).collect()
+    let apart = |app: &&App| {
+        let entries = app.reads.iter().filter_map(|read| match read {
+            Read::Entries(entries) => Some(entries),
+            Read::Absent | Read::Unreadable => None,
+        });
+        let on = entries.flatten().filter(|e| !e.off);
+        let mut stores = on.filter_map(|e| store_of(e, launcher)).peekable();
+        stores.peek().is_some() && !stores.any(|s| same_file(s, path))
+    };
+    apps(p).iter().filter(apart).map(|app| app.id).collect()
 }
 
 /// Whether an AI app has settings of its own for `store`: an entry of another CPersona

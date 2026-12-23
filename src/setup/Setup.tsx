@@ -3,7 +3,7 @@
 import { useEffect, useRef } from "react";
 import { useDark } from "../agentMark";
 import { mountFlutedGallery } from "../background/flutedGallery";
-import { APPS } from "../connections/apps";
+import { APPS, type AppId } from "../connections/apps";
 import { shortPath } from "../process/data";
 import { Loader } from "./Loader";
 import {
@@ -150,22 +150,29 @@ export function StoreStep({ state, send }: { state: State; send: Send }) {
         <div className="opts">
           {known.existing && choice ? (
             <>
-              <StoreOption id="existing" chosen={choice} send={send}>
+              <StoreOption
+                id="existing"
+                chosen={choice}
+                apart={known.existing.apart}
+                send={send}
+              >
                 <StoreText
                   title={STORES.existing}
                   text={`既存の記録先が検出されました。${lastUsed(known.existing.last_used)}`}
                   path={shortPath(known.existing.path, known.home)}
                 />
               </StoreOption>
-              <StoreOption id="new" chosen={choice} send={send}>
+              <StoreOption
+                id="new"
+                chosen={choice}
+                apart={known.new.apart}
+                send={send}
+              >
                 <StoreText
                   title={STORES.new}
                   text={known.new.made ? MADE : EMPTY}
                   path={shortPath(known.new.path, known.home)}
                 />
-                {choice === "new" && (
-                  <span className="d w">{notShared(known.existing)}</span>
-                )}
               </StoreOption>
             </>
           ) : (
@@ -196,10 +203,13 @@ const StoreText = (props: { title: string; text: string; path: string }) => (
 function StoreOption(props: {
   id: StoreChoice;
   chosen: StoreChoice;
+  /** The AI apps on another store. */
+  apart: AppId[];
   send: Send;
   children: React.ReactNode;
 }) {
-  const { id, chosen, send, children } = props;
+  const { id, chosen, apart, send, children } = props;
+  const warning = id === chosen && notShared(id, apart);
   return (
     <label className={id === chosen ? "opt on" : "opt"} data-id={id}>
       <input
@@ -210,7 +220,10 @@ function StoreOption(props: {
         checked={id === chosen}
         onChange={() => send({ type: "pick-store", store: id })}
       />
-      <span className="oc">{children}</span>
+      <span className="oc">
+        {children}
+        {warning && <span className="d w">{warning}</span>}
+      </span>
     </label>
   );
 }
