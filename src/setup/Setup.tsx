@@ -261,7 +261,7 @@ function AppsStep({ state, send }: { state: State; send: Send }) {
 
 function RunStep(props: { state: State; run: Run; send: Send }) {
   const { state, run, send } = props;
-  const { title, lead } = runHead(run);
+  const { title, lead } = runHead(run, state.apps);
   return (
     <>
       <h2>{title}</h2>
@@ -320,7 +320,7 @@ function Task(props: { id: RowId; state: State; run: Run; send: Send }) {
   );
 }
 
-function Buttons(props: { state: State; model: ModelStep; send: Send }) {
+export function Buttons(props: { state: State; model: ModelStep; send: Send }) {
   const { state, model, send } = props;
   const { step, run } = state;
   const done = run !== null && finished(run);
@@ -371,11 +371,14 @@ function Buttons(props: { state: State; model: ModelStep; send: Send }) {
         className="btn p lg"
         id="next"
         disabled={waits}
-        onClick={() =>
+        onClick={({ detail }) => {
+          // The second press of a double click would take the step that has just come,
+          // which nobody has read.
+          if (detail > 1) return;
           send(
             step === 4 ? { type: "finish" } : { type: "next", agreed: agrees },
-          )
-        }
+          );
+        }}
       >
         {next}
       </button>

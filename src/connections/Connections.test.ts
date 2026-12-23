@@ -50,6 +50,7 @@ function screen(
   conns: Conn[],
   notes: Note[] = APPS.map(() => FREE),
   look = async () => {},
+  damaged = false,
 ) {
   const asked: [AppId, Way | "ask" | "cancel"][] = [];
   const found: Found = {
@@ -61,7 +62,7 @@ function screen(
     ask: (id) => asked.push([id, "ask"]),
     cancel: (id) => asked.push([id, "cancel"]),
   };
-  const drawn = Connections({ found, filter: "all" });
+  const drawn = Connections({ found, filter: "all", damaged });
   const all = buttons(drawn);
   const button = (id: string) => {
     const b = all.find((b) => b.props.id === id);
@@ -214,5 +215,14 @@ describe("Connections", () => {
     waiting[1] = { state: "pending" };
     shown().button("b-help").onClick?.();
     expect(shown().ids).not.toContain("b-approve");
+  });
+
+  it("connects nothing to a CPersona that does not start", () => {
+    const row = (damaged: boolean) =>
+      screen(conns(), undefined, undefined, damaged).button("b-cn-cursor");
+    expect([row(false).disabled, row(true).disabled]).toEqual([
+      undefined,
+      true,
+    ]);
   });
 });

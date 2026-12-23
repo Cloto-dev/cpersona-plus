@@ -4,6 +4,7 @@ import {
   advance,
   begun,
   currentRow,
+  damaged,
   due,
   finished,
   initial,
@@ -22,6 +23,7 @@ import {
   reduce,
   type Setup,
   type SetupEvent,
+  unfinished,
 } from "./machine";
 
 const PLAN: Plan = { apps: ["code"], agreed: true };
@@ -507,6 +509,46 @@ describe("a run across restarts", () => {
     expect([s.open, s.run, offered(s)]).toEqual([false, null, false]);
   });
 
+  it("still offers its end when something was left to do in an app", () => {
+    const left: SetupEvent[] = [
+      ...does("runtime"),
+      ...does("model"),
+      ...does("check"),
+      { type: "begin", job: "apps" },
+      { type: "connected", app: "codex", left: "unapproved" },
+      { type: "done", job: "apps" },
+      ...does("service"),
+    ];
+    let s = act(initial(CUT_OFF), { type: "leave" }, ...left);
+    expect([s.open, offered(s), unfinished(s)]).toEqual([false, true, false]);
+    s = act(s, { type: "enter" });
+    expect([s.open, s.step]).toEqual([true, 4]);
+    expect(s.run?.still).toEqual([{ app: "codex", left: "unapproved" }]);
+    s = act(s, { type: "finish" });
+    expect([s.open, s.run, offered(s)]).toEqual([false, null, false]);
+  });
+
+  it("remembers what it connected, and what was left to do there", () => {
+    const s = act(
+      initial(CUT_OFF),
+      ...does("runtime"),
+      ...does("model"),
+      ...does("check"),
+      { type: "begin", job: "apps" },
+      { type: "connected", app: "code", left: "plugin" },
+    );
+    const again = restart(s).run;
+    expect(again?.connected).toEqual(["code"]);
+    expect(again?.still).toEqual([{ app: "code", left: "plugin" }]);
+    // Nothing else is taken for what was left.
+    const text = JSON.stringify({
+      ...CUT_OFF,
+      connected: ["x", "code"],
+      still: [null, { app: "x", left: "plugin" }, { app: "code", left: "x" }],
+    });
+    expect(readKept(text)).toMatchObject({ connected: ["code"], still: [] });
+  });
+
   it("cannot be finished before it is", () => {
     const s = initial(CUT_OFF);
     expect(act(s, { type: "finish" })).toBe(s);
@@ -539,5 +581,26 @@ describe("a run across restarts", () => {
       JSON.stringify({ ...CUT_OFF, stop: { row: "apps", problem } }),
     ])
       expect(readKept(text), String(text)).toBe(null);
+  });
+});
+
+describe("a CPersona that does not start", () => {
+  const looked = { type: "looked", missing: false, elsewhere: false } as const;
+
+  it("is told apart from one that is not set up, until a run mends it", () => {
+    const broken = act(initial(null), { ...looked, damaged: true });
+    expect([damaged(broken), unfinished(broken)]).toEqual([true, true]);
+    const none = act(initial(null), {
+      ...looked,
+      missing: true,
+      damaged: false,
+    });
+    expect([damaged(none), unfinished(none)]).toEqual([false, true]);
+    const run = act(broken, { type: "enter" }, next, next, next);
+    expect([damaged(run), unfinished(run)]).toEqual([false, true]);
+    const over = act(run, ...JOBS.flatMap(does));
+    expect([damaged(over), unfinished(over)]).toEqual([false, false]);
+    const seen = act(over, { type: "finish" });
+    expect([damaged(seen), unfinished(seen)]).toEqual([false, false]);
   });
 });

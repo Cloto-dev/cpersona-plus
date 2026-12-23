@@ -6,7 +6,9 @@ import { Settings } from "./Settings";
 vi.mock("../platform", () => ({ inApp: true, onMac: true }));
 
 const drawn = (section: "general" | "report" | "about", shown: boolean) =>
-  renderToStaticMarkup(createElement(Settings, { section, shown }));
+  renderToStaticMarkup(
+    createElement(Settings, { section, shown, unset: false }),
+  );
 
 describe("Settings", () => {
   // A section that stays while the window is closed shows, and lets the user copy,
