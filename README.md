@@ -58,7 +58,8 @@ mode, all clients of a store have to share its settings, and the app gives a sto
 its path. So a store the app connects is searched by keyword, whether it is new or was
 there before, unless another install, an entry
 [switched from one](#switching-from-another-install) or a running service gives it other
-settings. The step says so, and downloads nothing. Once the app's settings name a mode (`settings` in
+settings. The step says so, and downloads nothing. Once the app's settings name a mode
+(`settings` in
 [`src-tauri/src/provision/first_run.rs`](src-tauri/src/provision/first_run.rs)), the
 step shows what CPersona would download and asks before it does.
 
@@ -67,8 +68,9 @@ the settings its last service had to the ones it is given, and CPersona refuses 
 app whose settings differ from the running service's. So the setup starts one only when
 it is sure to run with nothing but the path, as the apps the setup connects do.
 Otherwise the start is left to the first AI app that uses the store, as it is with a
-CPersona that has no such command. A store you [keep stopped](#stopping-and-starting-the-service)
-is not started: starting it would lift the hold.
+CPersona that has no such command. A store you
+[keep stopped](#stopping-and-starting-the-service) is not started: starting it would lift
+the hold.
 
 ## Stopping and starting the service
 
@@ -146,8 +148,8 @@ cannot read as JSON, comments in it included. After every change the settings ar
 again, and the screen shows what they hold.
 
 Disconnecting removes only entries that start this app's launcher, by its path or by that of
-a link to it, from the settings file in the table. An app that already starts a CPersona installed another way is not connected
-beside it: its row says so, and offers to
+a link to it, from the settings file in the table. An app that already starts a CPersona
+installed another way is not connected beside it: its row says so, and offers to
 [switch that entry](#switching-from-another-install) instead. Neither is one whose store
 is opened with settings the entry does not carry (`EMBEDDING_MODE`, for one), as CPersona
 refuses the clients of a store whose settings differ; nor one whose store a CPersona newer
