@@ -51,7 +51,7 @@ const store = {
   search: "vectors" as const,
   embeds: false,
   existing: { path: "/s.db", last_used: null, apps: [] },
-  new: "/new.db",
+  new: { path: "/new.db", made: false },
 };
 const knew = {
   versions: { python: "3.13.18", cpersona: "2.7.0b1" },

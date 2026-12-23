@@ -28,7 +28,7 @@ use tauri::Manager;
 use super::runner::System;
 use super::{Call, Env, Host, LOCK, cpersona_call, locks, redacted, this_app, with};
 use crate::connections::{self, Places, write::Offered};
-use crate::general;
+use crate::general::{self, Chosen};
 use crate::processes::{self, Noted, same_file};
 use crate::service::{self, Record};
 
@@ -61,8 +61,7 @@ pub struct StoreInUse {
     pub embeds: bool,
     /// The store that is there already; None when none is, and there is nothing to choose.
     pub existing: Option<Existing>,
-    /// The path a new store gets, or has when one was chosen.
-    pub new: String,
+    pub new: New,
 }
 
 /// A store that was found, as the choice shows it.
@@ -73,6 +72,15 @@ pub struct Existing {
     /// The AI apps whose settings name it, by their ids. They go on using it when the user
     /// chooses a new one.
     pub apps: Vec<&'static str>,
+}
+
+/// The new store, as the choice shows it.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct New {
+    /// The path it gets, or has when it was chosen before.
+    pub path: String,
+    /// Its file is there: it was chosen before, and made since.
+    pub made: bool,
 }
 
 /// The settings the app gives `store`: its path, and CPersona's defaults for the rest. An
@@ -131,7 +139,9 @@ struct Here {
     store: String,
     last_used: Option<String>,
     existing: Option<Existing>,
-    new: String,
+    new: New,
+    /// The new store's file is there, or an AI app's settings name it.
+    new_begun: bool,
     /// The store's service runs.
     runs: bool,
     /// The user keeps the store stopped.
@@ -154,7 +164,7 @@ impl Here {
         running: &[Record],
         noted: &[Noted],
         held: &[String],
-        chosen: Option<&str>,
+        chosen: Option<&Chosen>,
     ) -> Here {
         let configured = connections::configured_stores(places);
         let store = connections::write::store_in_use(places, running, noted, chosen);
@@ -164,6 +174,7 @@ impl Here {
             let mut notes = noted.iter().filter(|n| same_file(&n.path, path));
             notes.next().and_then(|n| n.last_used.clone())
         };
+        let made = Path::new(&new).is_file();
         let is_it = |path: &str| same_file(path, &store);
         let mut notes = noted.iter().filter(|n| is_it(&n.path));
         Here {
@@ -174,7 +185,8 @@ impl Here {
                 apps: connections::apps_using(places, &path),
                 path,
             }),
-            new,
+            new_begun: made || configured.iter().any(|c| same_file(c, &new)),
+            new: New { path: new, made },
             runs: running.iter().filter_map(Record::store).any(is_it),
             held: held.iter().any(|h| is_it(h)),
             used: configured.iter().any(|c| is_it(c)),
@@ -197,7 +209,7 @@ impl Here {
         let held = processes::held(&service::service_dir(&places.home));
         let chosen = general::chosen_store(app);
         let running = crate::running_services(app);
-        let here = Here::of(&places, &running, &noted, &held, chosen.as_deref());
+        let here = Here::of(&places, &running, &noted, &held, chosen.as_ref());
         Ok((here, launcher))
     }
 
@@ -223,10 +235,17 @@ impl Here {
         }
     }
 
-    /// Whether `path` is one of the stores to choose between, where there is a choice.
-    fn offers(&self, path: &str) -> bool {
-        let there = self.existing.as_ref();
-        there.is_some_and(|there| there.path == path || self.new == path)
+    /// The choice of the store at `path`; None unless it is one of those to choose between.
+    fn choice(&self, path: &str) -> Option<Chosen> {
+        let there = self.existing.as_ref()?;
+        // Something came of a new store the user turns from: an AI app the setup connected
+        // names it, or made it. It is not taken for one that was there before, nor left for
+        // yet another one if they turn back.
+        let new = path == self.new.path || (path == there.path && self.new_begun);
+        (new || path == there.path).then(|| Chosen {
+            path: path.to_owned(),
+            new: new.then(|| self.new.path.clone()),
+        })
     }
 
     /// Has the store's service running with `launcher`'s CPersona, unless that has to be
@@ -261,10 +280,10 @@ pub async fn setup_store(app: tauri::AppHandle) -> Result<StoreInUse, String> {
 #[tauri::command]
 pub async fn setup_choose_store(app: tauri::AppHandle, path: String) -> Result<StoreInUse, String> {
     tauri::async_runtime::spawn_blocking(move || {
-        if !Here::look(&app)?.0.offers(&path) {
+        let Some(choice) = Here::look(&app)?.0.choice(&path) else {
             return Err("the store is not offered any more".into());
-        }
-        general::choose_store(&app, &path)?;
+        };
+        general::choose_store(&app, choice)?;
         let now = Here::look(&app)?.0.in_use(LOCK);
         if now.path == path {
             Ok(now)
@@ -349,8 +368,7 @@ version = 1\n\
 [[package]]\nname = \"cpersona\"\nversion = \"2.7.0\"\n";
 
     /// A temporary home folder, removed when the test ends.
-    /// The second is the store the user chose.
-    struct Home(PathBuf, RefCell<Option<String>>);
+    struct Home(PathBuf);
 
     impl Home {
         fn new(name: &str) -> Home {
@@ -358,7 +376,7 @@ version = 1\n\
                 std::env::temp_dir().join(format!("cpp-first-run-{name}-{}", std::process::id()));
             let _ = std::fs::remove_dir_all(&dir);
             std::fs::create_dir_all(dir.join(".cursor")).unwrap();
-            Home(dir, RefCell::default())
+            Home(dir)
         }
 
         /// `name` in the home folder, spelled as the system does.
@@ -403,13 +421,19 @@ version = 1\n\
                 launcher: Some(LAUNCHER.into()),
                 protected: Vec::new(),
             };
-            Here::of(&places, running, noted, held, self.1.borrow().as_deref())
+            let chosen = general::chosen(&self.settings());
+            Here::of(&places, running, noted, held, chosen.as_ref())
+        }
+
+        /// The file that keeps the choice.
+        fn settings(&self) -> PathBuf {
+            self.0.join("data/settings.json")
         }
 
         /// The user chooses the store at `path`, which has to be offered.
         fn choose(&self, path: &str, noted: &[Noted]) {
-            assert!(self.here(&[], noted).offers(path), "{path}");
-            *self.1.borrow_mut() = Some(path.to_owned());
+            let choice = self.here(&[], noted).choice(path).expect(path);
+            general::choose(&self.settings(), choice).unwrap();
         }
     }
 
@@ -545,7 +569,7 @@ version = 1\n\
         codex("");
         let new = home.path(".cpersona/memory.db");
         let shown = home.here(&[], &notes).in_use(PLAIN);
-        assert_eq!((&shown.path, &shown.new), (&there, &new));
+        assert_eq!((&shown.path, &shown.new.path), (&there, &new));
         let existing = |apps: &[&'static str]| Existing {
             path: there.clone(),
             last_used: noted("", None).last_used,
@@ -570,9 +594,53 @@ version = 1\n\
         // Back to the one that is there.
         home.choose(&there, &notes);
         let shown = home.here(&[], &notes).in_use(PLAIN);
-        assert_eq!((shown.path, shown.new), (there, new));
+        assert_eq!((shown.path, shown.new.path), (there, new));
         // No other path is taken.
-        assert!(!home.here(&[], &notes).offers(&home.path("other.db")));
+        let other = home.here(&[], &notes).choice(&home.path("other.db"));
+        assert_eq!(other, None);
+    }
+
+    #[test]
+    fn a_new_store_that_was_made_stays_the_new_one_when_the_choice_is_made_again() {
+        let home = Home::new("again");
+        let there = home.store("there.db");
+        let notes = [noted(&there, Some(false))];
+        let own = |name: &str| home.path(&format!(".cpersona/{name}"));
+        let (new, next) = (own("memory.db"), own("memory-2.db"));
+        let offered = || {
+            let shown = home.here(&[], &notes).in_use(PLAIN);
+            let existing = shown.existing.map(|e| e.path);
+            (shown.path, existing, shown.new.path, shown.new.made)
+        };
+        let both = |path: &str, made| (path.to_owned(), Some(there.clone()), new.clone(), made);
+        home.choose(&new, &notes);
+        assert_eq!(offered(), both(&new, false));
+        // The setup connected an app to it before it failed, and the user goes back and forth.
+        home.entry(LAUNCHER, &new);
+        for made in [false, true] {
+            if made {
+                std::fs::create_dir_all(home.0.join(".cpersona")).unwrap();
+                home.store(".cpersona/memory.db");
+            }
+            for path in [&there, &new] {
+                home.choose(path, &notes);
+                assert_eq!(offered(), both(path, made));
+            }
+        }
+        // It is the one that is there once the other is gone.
+        std::fs::remove_file(&there).unwrap();
+        let alone = (new.clone(), Some(new.clone()), next.clone(), false);
+        assert_eq!(offered(), alone);
+        home.store("there.db");
+
+        // Nothing came of one that was only chosen, so what comes to its path is not it.
+        std::fs::remove_file(home.0.join(".cursor/mcp.json")).unwrap();
+        std::fs::remove_file(&new).unwrap();
+        for path in [&new, &there] {
+            home.choose(path, &notes);
+        }
+        home.store(".cpersona/memory.db");
+        assert_eq!(offered(), (there.clone(), Some(there), next, false));
     }
 
     #[test]

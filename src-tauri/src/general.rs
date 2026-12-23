@@ -59,6 +59,18 @@ struct Kept {
     login: Option<PathBuf>,
     /// The path of the store the user chose in the setup, None until they had a choice.
     store: Option<String>,
+    /// The path of [`Chosen::new`].
+    new_store: Option<String>,
+}
+
+/// The store the user chose in the setup.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Chosen {
+    pub path: String,
+    /// The new store of that choice, by which it is still told from the one that was there
+    /// before once its file is there too. It is `path` when it was chosen, and else one that
+    /// was chosen before and that something came of.
+    pub new: Option<String>,
 }
 
 impl Default for Kept {
@@ -67,6 +79,7 @@ impl Default for Kept {
             icon: true,
             login: None,
             store: None,
+            new_store: None,
         }
     }
 }
@@ -205,23 +218,28 @@ fn settings_file(app: &AppHandle) -> Result<PathBuf, String> {
 }
 
 /// The store the user chose in the setup; None when there was no choice to make.
-pub fn chosen_store(app: &AppHandle) -> Option<String> {
+pub fn chosen_store(app: &AppHandle) -> Option<Chosen> {
     chosen(&settings_file(app).ok()?)
 }
 
-fn chosen(file: &Path) -> Option<String> {
-    let store = Kept::read(file).store;
-    store.filter(|path| Path::new(path).is_absolute())
+pub(crate) fn chosen(file: &Path) -> Option<Chosen> {
+    let kept = Kept::read(file);
+    let whole = |path: &String| Path::new(path).is_absolute();
+    Some(Chosen {
+        path: kept.store.filter(whole)?,
+        new: kept.new_store.filter(whole),
+    })
 }
 
 /// Keep the store the user chose.
-pub fn choose_store(app: &AppHandle, path: &str) -> Result<(), String> {
-    choose(&settings_file(app)?, path).map_err(|e| e.to_string())
+pub fn choose_store(app: &AppHandle, choice: Chosen) -> Result<(), String> {
+    choose(&settings_file(app)?, choice).map_err(|e| e.to_string())
 }
 
-fn choose(file: &Path, path: &str) -> io::Result<()> {
+pub(crate) fn choose(file: &Path, choice: Chosen) -> io::Result<()> {
     let kept = Kept {
-        store: Some(path.to_owned()),
+        store: Some(choice.path),
+        new_store: choice.new,
         ..Kept::read(file)
     };
     kept.write(file)
@@ -508,14 +526,18 @@ mod tests {
         app.begin();
         assert_eq!(chosen(&app.file()), None);
         app.set(Setting::Icon, false);
-        for path in ["/s/one.db", "/s/two.db"] {
-            choose(&app.file(), path).unwrap();
+        let choice = |path: &str, new: Option<&str>| Chosen {
+            path: path.into(),
+            new: new.map(str::to_owned),
+        };
+        for (path, new) in [("/s/one.db", "/s/one.db"), ("/s/two.db", "/s/one.db")] {
+            choose(&app.file(), choice(path, Some(new))).unwrap();
             app.set(Setting::Login, true);
             assert_eq!(app.begin(), (ON, OFF));
-            assert_eq!(chosen(&app.file()).as_deref(), Some(path));
+            assert_eq!(chosen(&app.file()), Some(choice(path, Some(new))));
         }
         // Which store another path is depends on the folder the app runs in.
-        choose(&app.file(), "two.db").unwrap();
+        choose(&app.file(), choice("two.db", Some("/s/one.db"))).unwrap();
         assert_eq!(chosen(&app.file()), None);
     }
 

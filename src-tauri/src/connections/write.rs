@@ -34,7 +34,7 @@ use serde_json::value::RawValue;
 use tauri::Manager;
 
 use super::*;
-use crate::general;
+use crate::general::{self, Chosen};
 use crate::processes::{self, Noted, same_file};
 use crate::provision::first_run::settings;
 use crate::provision::terminal::{SHELL_LIMIT, SYSTEM_PATH, shell_path, user_env};
@@ -939,11 +939,11 @@ pub fn store_in_use(
     places: &Places,
     running: &[Record],
     noted: &[Noted],
-    chosen: Option<&str>,
+    chosen: Option<&Chosen>,
 ) -> String {
     let running: Vec<_> = running.iter().filter_map(Record::store).collect();
     store_to_name(
-        chosen,
+        chosen.map(|chosen| chosen.path.as_str()),
         &running,
         &stores_in_use(places),
         noted,
@@ -956,36 +956,42 @@ pub fn store_in_use(
 pub struct Offered {
     /// The one that is there; None when none is, and there is no choice then.
     pub existing: Option<String>,
-    /// The path a new one gets. No file is there.
+    /// The path a new one gets. A file is there only when this one was chosen before and has
+    /// been made since.
     pub new: String,
 }
 
-/// The stores to choose between, with `chosen` the choice made before. One that is there is
-/// the existing one. One that is not is the new one, which waits for its first use, so what
-/// the app connected to it meanwhile does not make it a store that was there before.
+/// The stores to choose between, with `chosen` the choice made before. The new store of that
+/// choice stays the new one, whether it waits for its first use or was made meanwhile: a
+/// setup that goes back after it failed offers the same two, so that the one that was there
+/// before can still be chosen. Where no other store is left, it is the one that is there.
 pub fn stores_to_offer(
     places: &Places,
     running: &[Record],
     noted: &[Noted],
-    chosen: Option<&str>,
+    chosen: Option<&Chosen>,
 ) -> Offered {
-    let (made, waits) = match chosen {
-        Some(path) if is_there(path) => (chosen, None),
-        _ => (None, chosen),
-    };
-    let another = |path: &str| waits.is_none_or(|waits| !same_file(path, waits));
+    let new = chosen.and_then(|chosen| chosen.new.as_deref());
+    let there = chosen.map(|chosen| chosen.path.as_str());
+    let there = there.filter(|path| Some(*path) != new);
+    let another = |path: &str| new.is_none_or(|new| !same_file(path, new));
     let running: Vec<_> = running.iter().filter_map(Record::store).collect();
     let running: Vec<_> = running.into_iter().filter(|path| another(path)).collect();
     let mut used = stores_in_use(places);
     used.retain(|u| another(&u.path));
     let mut others = noted.to_vec();
     others.retain(|n| another(&n.path));
-    let found = store_to_name(made, &running, &used, &others, &places.home);
+    let found = store_to_name(there, &running, &used, &others, &places.home);
+    let (existing, new) = match new {
+        _ if is_there(&found) && another(&found) => (Some(found), new),
+        Some(made) if is_there(made) => (Some(made.to_owned()), None),
+        _ => (None, new),
+    };
     // A link that leads nowhere is in the way of a new file too.
     let free = |path: &str| fs::symlink_metadata(path).is_err();
     Offered {
-        existing: Some(found).filter(|path| is_there(path)),
-        new: waits.map_or_else(|| own_store(noted, &places.home, free), str::to_owned),
+        existing,
+        new: new.map_or_else(|| own_store(noted, &places.home, free), str::to_owned),
     }
 }
 
@@ -1037,7 +1043,7 @@ fn on_this_computer<T>(
     let running = crate::running_services(app);
     let noted = processes::noted(&processes::stores_path(&home));
     let chosen = general::chosen_store(app);
-    let store = store_in_use(&places, &running, &noted, chosen.as_deref());
+    let store = store_in_use(&places, &running, &noted, chosen.as_ref());
     let env: Vec<_> = std::env::vars_os().collect();
     let shell = std::env::var_os("SHELL")
         .filter(|s| !s.is_empty())

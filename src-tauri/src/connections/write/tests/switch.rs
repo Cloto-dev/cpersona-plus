@@ -299,7 +299,7 @@ fn a_row_says_that_connecting_leaves_a_store_with_other_settings_for_a_new_one()
         d.noted = noted;
         assert!(d.row(id).new_store, "{id}");
         // The user chose the new one, and the row gives another reason for it.
-        d.chosen = Some(d.store.clone());
+        d.chosen = Some(new_one(&d.store));
         assert!(!d.row(id).new_store, "{id}");
         d.chosen = None;
     }

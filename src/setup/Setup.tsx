@@ -129,6 +129,7 @@ function Steps({ state }: { state: State }) {
 }
 
 const EMPTY = "空の記録先を新規作成します。";
+const MADE = "新規作成した記録先です。";
 
 // With no store there yet the step only shows the one that is made: there is nothing to
 // choose.
@@ -159,8 +160,8 @@ export function StoreStep({ state, send }: { state: State; send: Send }) {
               <StoreOption id="new" chosen={choice} send={send}>
                 <StoreText
                   title={STORES.new}
-                  text={EMPTY}
-                  path={shortPath(known.new, known.home)}
+                  text={known.new.made ? MADE : EMPTY}
+                  path={shortPath(known.new.path, known.home)}
                 />
                 {choice === "new" && (
                   <span className="d w">{notShared(known.existing)}</span>

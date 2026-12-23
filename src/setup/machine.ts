@@ -280,7 +280,8 @@ export interface Setup {
   /** The versions there are once a run has ended. */
   versions: { python: string; cpersona: string } | null;
   store: Asked<StoreInUse>;
-  /** The store the user picked where there is a choice; null before they picked one. */
+  /** The store the user picked where there is a choice; null before they picked one, and
+   *  once the pick is kept: the store in use tells it then. */
   pickedStore: StoreChoice | null;
   /** The path of the chosen store while the app's process is asked to keep the choice. The
    *  setup goes no further before it did, as all that follows is done for that store. */
@@ -407,6 +408,12 @@ export function storeChoice(
   return pickedStore ?? inUse;
 }
 
+/** The path of the store the first step has chosen. */
+const chosenPath = (store: StoreInUse, choice: StoreChoice | null) =>
+  choice === "existing" && store.existing
+    ? store.existing.path
+    : store.new.path;
+
 /** Whether the setup can connect `app`. It is asked before CPersona is set up, so
  *  that it is not set up yet is no obstacle. */
 export function connectable(app: AppRow): boolean {
@@ -511,7 +518,7 @@ function next(state: Setup, agreed: boolean): Setup {
       // The AI apps' rows are told for a store, so those of another are not shown.
       return {
         ...go(state, 2),
-        keeping: choice === "existing" ? store.existing.path : store.new,
+        keeping: chosenPath(store, choice),
         unkept: false,
         apps: "asking",
       };
@@ -569,8 +576,19 @@ export function reduce(state: Setup, event: SetupEvent): Setup {
         ...state,
         versions: { python: event.python, cpersona: event.cpersona },
       };
-    case "store":
-      return { ...state, store: event.found, keeping: null };
+    case "store": {
+      const { store, keeping, pickedStore } = state;
+      // Back at the first step, the user can have picked the other one meanwhile.
+      const kept =
+        typeof store !== "string" &&
+        keeping === chosenPath(store, storeChoice(state));
+      return {
+        ...state,
+        store: event.found,
+        keeping: null,
+        pickedStore: kept ? null : pickedStore,
+      };
+    }
     case "pick-store":
       return { ...state, pickedStore: event.store, unkept: false };
     case "unkept":

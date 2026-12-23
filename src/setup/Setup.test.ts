@@ -84,7 +84,7 @@ describe("the step for the model", () => {
       search: "vectors",
       embeds: true,
       existing: null,
-      new: "/h/s.db",
+      new: { path: "/h/s.db", made: false },
       ...more,
     } as StoreInUse;
     const state = { ...initial(null), step: 2 as const, store, model };
@@ -127,7 +127,7 @@ describe("the step for the store", () => {
       last_used: "2026-12-20T20:00:00+00:00",
       apps: ["cursor"],
     },
-    new: "/Users/someone/.cpersona/memory.db",
+    new: { path: "/Users/someone/.cpersona/memory.db", made: false },
   };
   const showing = (store: StoreInUse) => ({ ...initial(null), store });
   const drawn = (state: ReturnType<typeof showing>) =>
@@ -149,7 +149,12 @@ describe("the step for the store", () => {
   }
 
   it("offers no choice where no store is there", () => {
-    const none = { ...found, path: found.new, exists: false, existing: null };
+    const none = {
+      ...found,
+      path: found.new.path,
+      exists: false,
+      existing: null,
+    };
     const html = drawn(showing(none));
     expect(html).toContain("<h2>記録先</h2>");
     expect(html).toContain("空の記録先を新規作成します。");
@@ -170,6 +175,19 @@ describe("the step for the store", () => {
     expect(made).not.toContain("checked");
     expect(made).toContain("~/.cpersona/memory.db");
     expect(html).not.toContain("引き続き");
+  });
+
+  it("still offers both when the new one was made by a run that failed", () => {
+    const made = { path: found.new.path, made: true };
+    const html = drawn(showing({ ...found, path: made.path, new: made }));
+    const [, there, again] = html.split("<label");
+    expect(there).toContain("~/.claude/cpersona.db");
+    expect(there).not.toContain("checked");
+    expect(again).toMatch(/class="opt on" data-id="new".*checked=""/);
+    expect(again).toContain("~/.cpersona/memory.db");
+    // It can hold memories by now.
+    expect(again).toContain("新規作成した記録先です。");
+    expect(html).not.toContain("空の記録先");
   });
 
   it("is one group of radios, and warns under a new store that is picked", () => {

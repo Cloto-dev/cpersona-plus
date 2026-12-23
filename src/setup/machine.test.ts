@@ -23,6 +23,7 @@ import {
   reduce,
   type Setup,
   type SetupEvent,
+  storeChoice,
   unfinished,
 } from "./machine";
 
@@ -358,7 +359,7 @@ describe("the steps", () => {
       search: "words" as const,
       embeds: false,
       existing: { path: "/h/old.db", last_used: null, apps: [] },
-      new: "/h/new.db",
+      new: { path: "/h/new.db", made: false },
     };
     const s = act(
       initial(null),
@@ -369,16 +370,30 @@ describe("the steps", () => {
     );
     expect([s.step, s.keeping, s.apps]).toEqual([2, "/h/new.db", "asking"]);
     const kept = { ...store, path: "/h/new.db", exists: false };
-    const over = act(
-      s,
-      { type: "store", found: kept },
-      next,
-      next,
-      ...JOBS.flatMap(does),
-      { type: "finish" },
-    );
+    const there = act(s, { type: "store", found: kept });
+    const over = act(there, next, next, ...JOBS.flatMap(does), {
+      type: "finish",
+    });
     // The next setup asks again, by the store that is used then.
     expect([over.open, over.pickedStore]).toEqual([false, null]);
+
+    // Once it is kept, the store in use tells the choice, whatever is found later.
+    expect([there.pickedStore, storeChoice(there)]).toEqual([null, "new"]);
+    const alone = {
+      ...kept,
+      existing: { ...store.existing, path: "/h/new.db" },
+      new: { path: "/h/other.db", made: false },
+    };
+    const later = act(there, { type: "store", found: alone });
+    expect(storeChoice(later)).toBe("existing");
+    // A pick made while another one was being kept stays.
+    const turned = act(
+      s,
+      { type: "back" },
+      { type: "pick-store", store: "existing" },
+      { type: "store", found: kept },
+    );
+    expect(storeChoice(turned)).toBe("existing");
   });
 
   it("connect no app whose settings are not known", () => {

@@ -86,7 +86,7 @@ function computer(over: Partial<Commands> = {}) {
       search: "vectors",
       embeds: true,
       existing: null,
-      new: "/h/s.db",
+      new: { path: "/h/s.db", made: false },
     }),
     chooseStore: () => Promise.reject("nothing to choose"),
     startService: async () => {
@@ -682,7 +682,7 @@ describe("the choice of the store", () => {
       search: there.chosen === "/h/old.db" ? "others" : "vectors",
       embeds: true,
       existing: { path: "/h/old.db", last_used: null, apps: ["cursor"] },
-      new: "/h/new.db",
+      new: { path: "/h/new.db", made: false },
     });
     const pc = computer({
       store: async () => answer(),

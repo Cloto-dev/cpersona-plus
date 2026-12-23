@@ -200,7 +200,7 @@ struct Desk {
     places: Places,
     store: String,
     /// The store the user chose.
-    chosen: Option<String>,
+    chosen: Option<Chosen>,
     running: Vec<Record>,
     noted: Vec<Noted>,
     set_up: bool,
@@ -379,13 +379,13 @@ impl Desk {
 
     /// The store a new entry names, from what this home holds and what runs.
     fn store_to_name(&self) -> String {
-        let chosen = self.chosen.as_deref();
+        let chosen = self.chosen.as_ref();
         store_in_use(&self.places, &self.running, &self.noted, chosen)
     }
 
     /// The stores the setup has the user choose between.
     fn offered(&self) -> Offered {
-        let chosen = self.chosen.as_deref();
+        let chosen = self.chosen.as_ref();
         stores_to_offer(&self.places, &self.running, &self.noted, chosen)
     }
 
@@ -1366,6 +1366,14 @@ fn an_entry_names_the_store_the_ai_apps_share_or_the_one_the_screens_show() {
     assert_eq!(pick(&[], &[], &noted(&[&gone])), new.to_str().unwrap());
 }
 
+/// The choice of a new store at `path`.
+fn new_one(path: &str) -> Chosen {
+    Chosen {
+        path: path.to_owned(),
+        new: Some(path.to_owned()),
+    }
+}
+
 #[test]
 fn a_store_the_user_chose_is_named_whatever_else_there_is() {
     let mut d = Desk::new("chosen");
@@ -1407,7 +1415,7 @@ fn a_store_the_user_chose_is_named_whatever_else_there_is() {
 
     // The new one is chosen: every later entry names it, before its file is there.
     let before = (d.servers("code"), d.servers("cursor"));
-    d.chosen = Some(second.clone());
+    d.chosen = Some(new_one(&second));
     d.store = d.store_to_name();
     assert_eq!(d.store, second);
     assert!(d.connect("codex").unwrap().app.ours);
@@ -1425,7 +1433,10 @@ fn a_store_the_user_chose_is_named_whatever_else_there_is() {
     d.write("home/.cpersona/memory.db", "");
 
     // The other way round, the one that is there is named though another one is used.
-    d.chosen = Some(there.clone());
+    d.chosen = Some(Chosen {
+        path: there.clone(),
+        new: None,
+    });
     assert_eq!(d.store_to_name(), there);
     assert_eq!(d.offered(), offers(&there, &second));
 }

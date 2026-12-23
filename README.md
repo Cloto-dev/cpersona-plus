@@ -61,10 +61,12 @@ found, there is nothing to choose, and the step shows the new one's path.
 Your choice is kept in `settings.json` in the app's data folder as you go on from that
 step, and comes before everything the app would tell from the computer: the setup, also one
 that goes on after a restart, the service it starts and the AI apps connected later all use
-the store you chose. You can go back and choose the other one until the setup runs. An AI app
-that is connected already is not moved, whether CPersona+ connected it or it starts another
-install: it goes on using the store its settings name. When you choose a new store, the step
-names those apps, as they do not share memories with it.
+the store you chose. You can go back and choose the other one until the setup runs, and
+again after it failed: it then offers the same two stores, also when an AI app has made the
+new one meanwhile. An AI app that is connected already is not moved, whether CPersona+
+connected it or it starts another install: it goes on using the store its settings name.
+When you choose a new store, the step names those apps, as they do not share memories with
+it.
 
 Whether the setup offers [the embedding model](#the-embedding-model) follows from what this
 build of the app installs. The app gives a store only its path. CPersona gives the records
