@@ -8,6 +8,12 @@
   gap: 12px;
   font-size: 13.5px;
 }
+.fsn {
+  display: block;
+  margin-top: 2px;
+  font-size: 12px;
+  color: var(--muted);
+}
 :root {
   --fs-edge: rgba(255, 255, 255, 0.85);
   --fs-glow: rgba(255, 255, 255, 0.7);

@@ -35,6 +35,48 @@ A setup does not replace a newer CPersona, set up by a newer copy of the app,
 unless it is asked to move CPersona back: the newer version may have changed
 the store in a way the older one does not read.
 
+## Stopping and starting the service
+
+The process screen lists the stores whose service runs, those the AI apps' settings
+name and those kept stopped. For each it offers to pause the service, which starts again
+when an AI app next uses memory, to stop it until it is started, and to start it. A pause
+is the service's own stop request. Keeping a service stopped and starting it are
+`cpersona service hold` and `cpersona service start`, run with the CPersona the app set
+up; both are disabled while that version does not have the commands, and a service starts
+with the settings noted for its store, never the app's. An AI app that uses an older
+CPersona, one that does not know the hold, still starts a stopped service, while the AI
+apps that use a newer one are still refused it. The screen then says so, and starting the
+service from it lifts the hold.
+
+The local embedding server, one for all of the user's stores, has a row of its own once
+one has run. The app can pause it, but does not start it: the next client that needs
+embeddings is meant to, which CPersona 2.7.0b1 does not do yet. It is not paused while a
+service is having vectors made, or runs and does not say whether it is.
+
+## The embedding model
+
+CPersona searches memories by meaning with an embedding model of about 0.6 GB. Neither
+CPersona nor the app downloads it until you agree to it in the app, which names the host
+and the size first. The app runs CPersona's own command for this, `cpersona embedding`:
+the command knows the files, where they come from and their hashes, and keeps them in one
+folder for the user, whatever the store. A download that stops, as it does when the app
+quits, continues from there the next time. The settings show whether the files are in
+place and can check them whole again. When the installed CPersona does not have the
+command, they say so and offer nothing.
+
+## The tools AI apps are shown
+
+CPersona can show AI apps a short list of its tools instead of all of them, and the
+settings let you choose for a store. An AI app whose own settings name a list
+(`CPERSONA_TOOL_SURFACE`) gets that one instead. An AI app can call by name only what the list shows,
+so instructions you wrote for it that call another tool by name stop working with the short
+list. Before that change, and while the short list is in use, the app looks for such names
+in the instructions that Claude Code, Codex, Antigravity and Grok Build load in every
+project, and says in which app's file they are. It takes the names from CPersona itself.
+It reads those files on this computer only and keeps and sends nothing of them. It does not
+look at files they import, at further rules files, or at a project's own instructions, and
+says so.
+
 ## How the app connects AI apps
 
 Connecting an AI app adds one MCP server entry, `cpersona`, to that app's own settings.
@@ -60,29 +102,31 @@ entry can name that same path.
 | Claude Desktop | the file itself | `~/Library/Application Support/Claude/claude_desktop_config.json` |
 | Cursor | the file itself | `~/.cursor/mcp.json` |
 
-An AI app that has a command for this is changed only through it. The command is looked
-for where it is usually installed and on the `PATH` of your login shell; when it is not
-found, nothing is changed and the row says so. A file the app edits itself keeps every
-other value as it is written and its permissions, and is replaced whole. The app gives up
-when another program changed the file meanwhile, and never writes a file it cannot read as
-JSON, comments in it included. After every change the settings are read again, and the
-screen shows what they hold.
+The entry is added and removed only through the AI app's own command where it has one. The
+command is looked for where it is usually installed and on the `PATH` of your login shell;
+when it is not found, nothing is changed and the row says so. A file the app edits itself
+keeps every other value as it is written and its permissions, and is replaced whole. The
+app gives up when another program changed the file meanwhile, and never writes a file it
+cannot read as JSON, comments in it included. After every change the settings are read
+again, and the screen shows what they hold.
 
 Disconnecting removes only entries that start this app's launcher, from the settings file
 in the table. An app that already starts a CPersona installed another way is not connected
-beside it: its row says so. Neither is one whose store is opened with settings the entry
-does not carry (`EMBEDDING_MODE`, for one), as CPersona refuses the clients of a store
-whose settings differ. The app knows of those from the settings files above, from
-CPersona's running services and from what CPersona noted of the last one of each store; it
-looks only at the settings' names. When only a program that is not in the table opened a
-store with such settings and its service has ended, the store is left to that program: an
-entry then names another one, and the memories in the two are not shared.
+beside it: its row says so, and offers to
+[switch that entry](#switching-from-another-install) instead. Neither is one whose store
+is opened with settings the entry does not carry (`EMBEDDING_MODE`, for one), as CPersona
+refuses the clients of a store whose settings differ. The app knows of those from the
+settings files above, from CPersona's running services and from what CPersona noted of the
+last one of each store; it compares the settings inside the app and never shows their
+values. When only a program that is not in the table opened a store with such settings and
+its service has ended, the store is left to that program: an entry then names another one,
+and the memories in the two are not shared.
 
 Before every change the settings file is copied to `settings-copies` in the app's data
 folder, which only you can open. **A copy holds everything the file held, so it can hold
 other servers' tokens.** `~/.claude/settings.json`, where Claude Code notes its plugins, is
 copied too before the plugin is added or removed. The last ten of each file are kept. They
-are for you to look into; the app never puts one back.
+are for you to look into; the app puts one back only when you undo a switch.
 
 This works on macOS only so far. On Windows and Linux the rows show what was found and
 connect nothing, until the settings' places there have been checked. Grok Build may also
@@ -124,6 +168,59 @@ not carry that command.
   them, the new plugin gets none. The app does not know of a plugin you used in between and
   removed or turned off again, and then uses the noted `agent_id` all the same.
 
+### Switching from another install
+
+An AI app can already start a CPersona from `uvx`, `pipx`, `pip` or a source checkout. Its
+row then offers to have that entry start the app's own CPersona. It first shows what will
+change: the entry's name, the CPersona version before and after, the store, and the names of
+the settings the entry keeps. Nothing is written until you agree, and restarting the AI app
+makes it take effect. An AI app with several such entries is offered one after the other.
+
+Only that AI app is switched. Others that use the same store go on starting the CPersona they
+have, and the app names them before you agree: switch them too, because two versions of
+CPersona may not read the store in the same way.
+
+A switch replaces the command and the arguments of that one entry. Its name, its store, its
+settings and every other byte of the file stay as they are. The other CPersona stays
+installed and is not stopped: a service of it that runs is replaced by CPersona's own rule
+when the AI app next starts it. The settings file itself is edited here, also for the AI apps
+that have a command, because such a command writes a whole entry: it would have to be given
+your API keys as arguments, which other programs can read, and would drop the rest of the
+entry.
+
+A switch is not offered, and the row says why, when
+
+- the entry reaches a server over a network, is turned off (`enabled = false` or
+  `"disabled": true`), or is held only by a folder's own settings;
+- the entry does not tell the store, all of its settings or how CPersona is started: one
+  that goes through `ssh`, `docker` or a script, names a path relative to a folder, gives a
+  setting as a variable (`${MY_KEY}`), or takes settings from another file;
+- another entry that gives the path of the same store does not tell its settings, or a
+  settings file in the table above names a store and cannot be read: the clients of the store
+  cannot be compared then;
+- another client of the store gives CPersona other settings than the entry does, by the same
+  signs as for connecting, as CPersona would refuse one of the two;
+- a CPersona newer than the app's is known to open the store, as it may have changed the
+  store in a way the older one does not read. When the entry does not name its version, the
+  app asks that install's own Python once you press the button. `uvx` is asked without the
+  network. When there is no answer, nothing is switched.
+
+**The app cannot compare every client of the store, and says so before you agree.** It
+compares the entries that give the store's whole path. It does not see a client that gives
+the path with a `~` or a variable such as `$HOME`, or leaves it to a script. Nor does it see
+one in a project's `.mcp.json` that cannot be read, or that is in a folder macOS guards, such
+as Desktop or Documents: the app does not read those, so that macOS does not ask you for
+access. The app knows of such a client only when CPersona's service ran for it. If you have
+one, give it the same settings as the entry you switch, or CPersona can refuse one of the two.
+
+Undoing a switch puts back the copy of the whole file, so it is offered only while nothing in
+the file has changed since. Claude Code keeps more than settings in its file and changes it
+often, so there the switch can usually not be undone this way; the copy stays for you to look
+into. **Undoing brings back the CPersona you had, and an older one may misread a store that a
+newer one has used.** It is not offered either once the app's plugin was added to that AI
+app, whose hooks would stay behind. Disconnecting removes a switched entry like one the app added, with its
+settings.
+
 ## The `cpersona` command in a terminal
 
 The general settings say which `cpersona` a terminal opened now would find, by asking your
@@ -143,12 +240,25 @@ first.
 
 ## In the menu bar
 
-The app stays in the menu bar (the tray on Windows and Linux) when its window is
-closed. Its icon is faint while no CPersona service runs. A click on it opens a menu with
-the service's state in words and lines to open the window and to quit. On Linux the menu
-opens with a right click, and a left click opens the window where the desktop hands the
-click to the app. Where a Linux desktop shows no tray icons, closing the window ends the
-app. Launching the app again opens the window of the one that runs.
+The app stays in the menu bar (the tray on Windows and Linux) when its window is closed.
+Its icon is faint while no CPersona service runs, and crossed out too while the store it
+stands for is kept stopped. A click on it opens a menu with the service's state in words
+and lines to open the window and to quit, and, where the CPersona the app set up can do
+it, one that stops the service or starts it again. On Linux the menu opens with a right
+click, and a left click opens the window where the desktop hands the click to the app.
+Launching the app again opens the window of the one that runs.
+
+The settings can hide the icon and have the app start at login, which is off at first.
+The app runs without its window only while the desktop shows its icon: started at login
+it opens no window. On macOS it is also in the Dock while it runs, and macOS may bring it
+to the front as it starts, at login too. With the icon hidden, or on a Linux desktop that
+shows no tray icons, closing the window ends the app, and a start at login opens the
+window. Whether the icon is hidden is kept in `settings.json` in the app's data folder;
+starting at login is an entry of the system's own
+(`~/Library/LaunchAgents/CPersona+.plist` on macOS, the registry's `Run` key on Windows,
+`~/.config/autostart/CPersona+.desktop` on Linux). The entry starts the copy of the app
+it was turned on in; when that copy is gone, as after a move, the next copy that is
+started takes its place.
 
 Neither closing the window nor quitting the app stops CPersona's service: AI apps keep
 using memory without the app. The icon asks the service only whether it runs, which the
@@ -229,6 +339,11 @@ The screens read the store through CPersona's local service. To see data while
 developing, have a CPersona 2.7 service running on this machine (an AI app
 connected to CPersona starts one when it uses memory); the app reads from the
 most recently started one.
+
+The search shows results in the order CPersona's recall gives them to an AI, which the
+service answers at `/api/v1/search?sort=relevance`. CPersona 2.7.0b1, the version the app
+installs, does not have that order yet. With a service that lacks it the search button is
+disabled, and it works once the running service has it.
 
 ## License
 

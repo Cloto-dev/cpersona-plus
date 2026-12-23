@@ -184,6 +184,11 @@ impl Connector<'_> {
         })
     }
 
+    /// Whether the app's settings hold CPersona+'s own plugin, turned on or not.
+    pub(super) fn has_our_plugin(&self, app: &App) -> bool {
+        self.said(app).is_some_and(|said| said.ours().is_some())
+    }
+
     /// Whether the settings name this marketplace's folder. Codex writes a folder with
     /// every link on the way to it followed.
     fn has_marketplace(&self, said: &Said) -> bool {

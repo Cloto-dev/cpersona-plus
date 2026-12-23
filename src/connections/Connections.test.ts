@@ -1,6 +1,13 @@
 import { isValidElement, type ReactElement, type ReactNode } from "react";
 import { describe, expect, it, vi } from "vitest";
-import { APPS, type AppId, type Conn, type Note, type Way } from "./apps";
+import {
+  APPS,
+  type AppId,
+  type Conn,
+  type Note,
+  type Plan,
+  type Way,
+} from "./apps";
 import { Connections } from "./Connections";
 import type { Found } from "./status";
 
@@ -30,19 +37,29 @@ function buttons(node: ReactNode): Button[] {
   return buttons(node.props.children);
 }
 
+/** What a part of the screen says. */
+function words(node: ReactNode): string {
+  if (Array.isArray(node)) return node.map(words).join("");
+  if (isValidElement<{ children?: ReactNode }>(node))
+    return words(node.props.children);
+  return typeof node === "string" ? node : "";
+}
+
 /** The screen's buttons in these states, and what pressing them asked for. */
 function screen(
   conns: Conn[],
   notes: Note[] = APPS.map(() => FREE),
   look = async () => {},
 ) {
-  const asked: [AppId, Way][] = [];
+  const asked: [AppId, Way | "ask" | "cancel"][] = [];
   const found: Found = {
     state: "ready",
     conns,
     notes,
     set: (id, dir) => asked.push([id, dir]),
     look,
+    ask: (id) => asked.push([id, "ask"]),
+    cancel: (id) => asked.push([id, "cancel"]),
   };
   const drawn = Connections({ found, filter: "all" });
   const all = buttons(drawn);
@@ -56,6 +73,7 @@ function screen(
     button,
     ids: all.map((b) => b.props.id),
     text: JSON.stringify(drawn),
+    says: words(drawn),
   };
 }
 
@@ -95,6 +113,72 @@ describe("Connections", () => {
       ["desktop", "off"],
     ]);
     expect(screen(conns("agy"), notes).button("b-dcall").disabled).toBe(true);
+  });
+
+  it("asks before a switch, and makes it only when the user agrees", () => {
+    const plan: Plan = {
+      entry: "cpersona",
+      starts: "uvx",
+      from: "2.6.7",
+      to: "2.7.0b1",
+      store: "/s.db",
+      keeps: [],
+      others: [],
+    };
+    const noted = (more: Partial<Note>) =>
+      APPS.map(
+        ({ id }): Note =>
+          id === "cursor"
+            ? { blocked: "other_install", switchBlocked: null, ...more }
+            : FREE,
+      );
+    const s = screen(conns(), noted({}));
+    expect(s.ids).toContain("b-sw-cursor");
+    expect(s.ids).not.toContain("b-swok-cursor");
+    s.button("b-sw-cursor").onClick?.();
+    expect(s.asked).toEqual([["cursor", "ask"]]);
+
+    expect(screen(conns(), noted({ plan: "asking" })).ids).not.toContain(
+      "b-swok-cursor",
+    );
+    const shown = screen(conns(), noted({ plan }));
+    expect(shown.ids).not.toContain("b-sw-cursor");
+    shown.button("b-swno-cursor").onClick?.();
+    shown.button("b-swok-cursor").onClick?.();
+    expect(shown.asked).toEqual([
+      ["cursor", "cancel"],
+      ["cursor", "switch"],
+    ]);
+    // Who stays on another install is said before that, where there is one.
+    const OTHERS = "同じ記録先を使用する別の設定（";
+    expect(shown.says).not.toContain(OTHERS);
+    // And always that there can be one the app cannot see.
+    expect(shown.says).toContain("アプリが確認できない設定やプログラム");
+    const others: AppId[] = ["codex"];
+    expect(
+      screen(conns(), noted({ plan: { ...plan, others } })).says,
+    ).toContain(`${OTHERS}Codex）`);
+    // So it is beside the MCP line.
+    const beside = screen(
+      conns("cursor"),
+      noted({ blocked: null, other: true, plan }),
+    );
+    beside.button("b-swok-cursor").onClick?.();
+    expect(beside.asked).toEqual([["cursor", "switch"]]);
+    // While it is made, there is nothing left to agree to.
+    const busy = conns();
+    busy[3] = { state: "busy", dir: "switch" };
+    expect(screen(busy, noted({ plan })).ids).not.toContain("b-swok-cursor");
+  });
+
+  it("puts a switched entry back", () => {
+    const notes = APPS.map(
+      ({ id }): Note =>
+        id === "agy" ? { blocked: null, undo: "ready" } : FREE,
+    );
+    const s = screen(conns("agy"), notes);
+    s.button("b-un-agy").onClick?.();
+    expect(s.asked).toEqual([["agy", "undo"]]);
   });
 
   it("shows and hides the approval steps without changing the row", () => {

@@ -378,7 +378,7 @@ impl Fixture {
     }
 
     fn finished(&self, fake: &Fake, wanted: &Wanted) -> bool {
-        self.setup(fake, wanted).finished()
+        self.setup(fake, wanted).installed().is_some()
     }
 
     fn package(&self, fake: &Fake, wanted: &Wanted) -> Option<(PathBuf, String)> {
@@ -474,6 +474,23 @@ fn a_first_setup_installs_checks_and_points_the_launcher_at_the_new_release() {
     assert_eq!(f.run(&fake, &w), Ok(ready("2.7.0b1")));
     assert_eq!(fake.uv_calls(), 0);
     assert_eq!(f.releases(), ["2.7.0b1-1"]);
+}
+
+#[test]
+fn the_installed_python_is_the_one_a_finished_setup_left_the_launcher_starting() {
+    let f = Fixture::new("python", Os::Unix);
+    let fake = Fake::new("2.7.0b1");
+    let w = wanted("2.7.0b1", "a");
+    let python = |f: &Fixture| f.setup(&fake, &w).python();
+    assert_eq!(python(&f), None);
+    f.run(&fake, &w).unwrap();
+    let release = f.release("2.7.0b1-1");
+    assert_eq!(python(&f), Some(release.join(".venv/bin/python")));
+    fs::remove_file(release.join("ready.json")).unwrap();
+    assert_eq!(python(&f), None, "the release was never finished");
+    fs::write(release.join("ready.json"), b"{}").unwrap();
+    fs::remove_file(f.layout.launcher()).unwrap();
+    assert_eq!(python(&f), None, "AI apps start nothing");
 }
 
 #[test]
@@ -694,7 +711,10 @@ fn a_setup_is_finished_only_while_the_launcher_names_a_finished_release() {
     fake.calls.borrow_mut().clear();
     assert!(f.finished(&fake, &w));
     // Another version set up by another copy of the app is a finished setup too.
-    assert!(f.finished(&fake, &wanted("2.7.0b2", "b")));
+    let another = wanted("2.7.0b2", "b");
+    assert!(f.finished(&fake, &another));
+    let installed = f.setup(&fake, &another).installed();
+    assert_eq!(installed.as_deref(), Some("2.7.0b1"));
 
     let ready_file = f.release("2.7.0b1-1").join("ready.json");
     let kept = fs::read(&ready_file).unwrap();

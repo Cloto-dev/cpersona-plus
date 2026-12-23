@@ -662,6 +662,18 @@ fn uv_runs_in_an_environment_of_the_apps_own_with_the_users_proxy() {
 }
 
 #[test]
+fn a_command_of_cpersona_gets_the_users_home_and_proxy_and_no_other_settings() {
+    let env = command_env(&inherited());
+    let mut names: Vec<_> = env.iter().map(|(k, _)| k.to_str().unwrap()).collect();
+    names.sort_unstable();
+    assert_eq!(
+        names,
+        ["HOME", "HTTPS_PROXY", "PATH", "PYTHONUTF8", "SSL_CERT_FILE"]
+    );
+    assert_eq!(value(&env, "HOME").as_deref(), Some("/home/someone"));
+}
+
+#[test]
 fn each_uv_call_installs_exactly_what_the_lock_names_into_the_release() {
     let (layout, release, wanted) = fixture();
     let uv = Path::new("/app/cpersona-plus-uv");
@@ -749,6 +761,50 @@ fn the_checks_run_with_a_home_of_their_own_and_the_launcher_check_keeps_pythons_
         value(&launch.env, "PYTHONPATH").as_deref(),
         Some("/opt/other/lib")
     );
+}
+
+#[test]
+fn a_command_on_the_users_services_carries_no_store_settings_of_this_process() {
+    let (layout, _, _) = fixture();
+    let mut env = inherited();
+    env.extend(os(&[
+        ("CPERSONA_TRANSPORT", "streamable-http"),
+        (
+            "CPERSONA_DASHBOARD_STORES_PATH",
+            "/home/someone/stores.json",
+        ),
+    ]));
+    let limit = std::time::Duration::from_secs(7);
+    let call = cpersona_call(
+        &layout.launcher(),
+        &env,
+        &["service", "hold", "/a b.db"],
+        limit,
+    );
+    assert_eq!(call.program, layout.launcher());
+    assert_eq!(strings(&call.args), ["service", "hold", "/a b.db"]);
+    assert_eq!(call.limit, Some(limit));
+    for gone in [
+        "CPERSONA_DB_PATH",
+        "CPERSONA_TRANSPORT",
+        "EMBEDDING_API_KEY",
+        "LD_LIBRARY_PATH",
+        "PYTHONHOME",
+    ] {
+        assert_eq!(value(&call.env, gone), None, "{gone}");
+    }
+    // The app looks for services and stores where these say, so the command does too.
+    for (kept, said) in [
+        ("CPERSONA_SERVICE_DIR", "/home/someone/.cpersona/services"),
+        (
+            "CPERSONA_DASHBOARD_STORES_PATH",
+            "/home/someone/stores.json",
+        ),
+        ("HOME", "/home/someone"),
+        ("HTTPS_PROXY", "http://proxy:8080"),
+    ] {
+        assert_eq!(value(&call.env, kept).as_deref(), Some(said), "{kept}");
+    }
 }
 
 #[test]

@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import type { EpisodeRow, MemoryRow } from "../api";
 import {
   type Answer,
+  barText,
   countText,
   cycle,
   destOf,
@@ -9,6 +10,7 @@ import {
   GRAPH_HITS,
   graphHits,
   latest,
+  notes,
   opensList,
   picked,
   results,
@@ -87,6 +89,84 @@ describe("countText", () => {
   it("counts the results, none included", () => {
     expect(countText("list", 12)).toBe("記憶の一覧に12件");
     expect(countText("net", 0)).toBe("グラフビューに0件");
+  });
+});
+
+describe("barText", () => {
+  const failed: Answer = {
+    kind: "memories",
+    ranked: {
+      query: "login",
+      error: { kind: "http", status: 429, message: "busy" },
+    },
+  };
+
+  it("counts the results of the query applied", () => {
+    expect(barText("list", "login", memories("login", [1, 2]), 2)).toBe(
+      "記憶の一覧に2件",
+    );
+  });
+
+  it("says a search runs until the answer to the query applied comes", () => {
+    expect(barText("list", "login", null, null)).toBe("検索中…");
+    expect(barText("list", "login", memories("log", [1, 2]), 2)).toBe(
+      "検索中…",
+    );
+    expect(barText("eps", "signin", failed, null)).toBe("検索中…");
+  });
+
+  it("says that the search failed", () => {
+    expect(barText("list", "login", failed, null)).toBe("検索エラー");
+  });
+
+  it("says where the results go without a query", () => {
+    expect(barText("eps", "", failed, null)).toBe("エピソードに表示");
+  });
+
+  it("gives no count until the graph view is drawn", () => {
+    expect(barText("net", "login", memories("login", [1]), null)).toBe(
+      "グラフビューに表示",
+    );
+  });
+});
+
+describe("notes", () => {
+  const WORDS =
+    "埋め込みモデルを使用せずに検索された結果が含まれています。意味が近く表現が異なる内容は見つからないことがあります。";
+  const all = { searched: 3, readable: 3 };
+
+  it("says nothing of a ranking that lacks nothing, or ranked nothing", () => {
+    expect(notes({ rows: [], vector: "used", agents: all })).toEqual([]);
+    const none = { searched: 0, readable: 0 };
+    expect(notes({ rows: [], vector: null, agents: none })).toEqual([]);
+  });
+
+  it("says that the embedding model was not used, for all agents or some", () => {
+    for (const vector of ["off", "unavailable", "partial"])
+      expect(notes({ rows: [], vector, agents: all })).toEqual([WORDS]);
+  });
+
+  it("says how many agents were searched when some were left out", () => {
+    const agents = { searched: 2, readable: 5 };
+    expect(notes({ rows: [], vector: "used", agents })).toEqual([
+      "タイムアウトのため、エージェント5件のうち2件のみを検索しました。",
+    ]);
+    expect(notes({ rows: [], vector: "off", agents })).toHaveLength(2);
+  });
+
+  it("goes with the results on every screen that shows them", () => {
+    const ranked = { query: "login", vector: "off" };
+    const m: Answer = {
+      kind: "memories",
+      ranked: { ...ranked, rows: [memory(1)] },
+    };
+    const e: Answer = {
+      kind: "episodes",
+      ranked: { ...ranked, rows: [episode(1)] },
+    };
+    expect(results("list", m, null).notes).toEqual([WORDS]);
+    expect(results("net", m, new Set([1])).notes).toEqual([WORDS]);
+    expect(results("eps", e, null).notes).toEqual([WORDS]);
   });
 });
 
@@ -184,6 +264,23 @@ describe("results", () => {
     expect(r.n).toBe(2);
     expect(r.graph).toEqual([8, 10]);
     expect(r.top.map((h) => h.id)).toEqual([8, 10]);
+  });
+
+  it("says how many results the graph view does not draw", () => {
+    const said = (ranked: number[], drawn: number[]) =>
+      results("net", memories("login", ranked), new Set(drawn)).notes;
+    const note = (n: number) => [
+      `グラフビューには新しい記憶のみが表示されるため、検索結果のうち${n}件は表示されていません。`,
+    ];
+    expect(said([7, 8, 9], [8])).toEqual(note(2));
+    expect(said([7, 8, 9], [1])).toEqual(note(3));
+    expect(said([7, 8, 9], [7, 8, 9, 10])).toEqual([]);
+    // The ones drawn past the 30 lit are not counted.
+    expect(said(range(1, 50), range(1, 49))).toEqual(note(1));
+    // The memory list shows them all.
+    expect(
+      results("list", memories("login", [7, 8, 9]), new Set([8])).notes,
+    ).toEqual([]);
   });
 
   it("waits for the graph view to be drawn before it counts", () => {

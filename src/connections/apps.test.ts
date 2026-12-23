@@ -8,7 +8,10 @@ import {
   counts,
   listed,
   type Note,
+  othersText,
+  type Plan,
   type Plugin,
+  planLines,
   type Reason,
   removable,
   rowView,
@@ -31,6 +34,8 @@ const found = (
   other: false,
   unreadable: false,
   blocked: null,
+  switch_blocked: null,
+  undo: null,
   through: null,
   plugin: null,
   ...more,
@@ -302,6 +307,220 @@ describe("rowView", () => {
     ).toBe(
       "CPersona+以外で導入されたCPersonaが設定済みです。 | 未接続 | 接続#b-cn-codex-",
     );
+  });
+});
+
+describe("an entry of another install", () => {
+  const THERE = "CPersona+以外で導入されたCPersonaが設定済みです。";
+  const row = (note: Partial<Note>) =>
+    drawn("cursor", { state: "off" }, false, {
+      blocked: "other_install",
+      switchBlocked: null,
+      ...note,
+    });
+
+  it("can be switched, in place of connecting beside it", () => {
+    expect(row({})).toBe(
+      `${THERE}CPersona+に付属するCPersonaに切り替えられます。 | 未接続 | 切り替え#b-sw-cursor*`,
+    );
+    // While the app works out what that does, and once it is shown below the row.
+    expect(row({ plan: "asking" })).toMatch(/ \| 確認中$/);
+    expect(row({ plan: PLAN })).toMatch(/ \| 未接続$/);
+  });
+
+  it("is offered for such an entry alone", () => {
+    expect(row({ blocked: null })).toBe(
+      "MCPの設定を1行追加します。 | 未接続 | 接続#b-cn-cursor*",
+    );
+    expect(row({ blocked: "not_set_up" })).toMatch(/ \| 接続#b-cn-cursor-$/);
+  });
+
+  it("says why it cannot be, and offers neither", () => {
+    const why = (switchBlocked: Reason) => {
+      const [said, ...rest] = row({ switchBlocked }).split(" | ");
+      expect(rest).toEqual(["未接続", "接続#b-cn-cursor-"]);
+      expect(said.startsWith(THERE)).toBe(true);
+      return said.slice(THERE.length);
+    };
+    const said = (
+      [
+        "remote",
+        "not_told",
+        "newer",
+        "folder_only",
+        "store_settings",
+        "not_set_up",
+        "turned_off",
+      ] as const
+    ).map(why);
+    expect(new Set(said).size).toBe(7);
+    expect(said.every((s) => s.endsWith("。"))).toBe(true);
+    expect(said[4]).toBe(
+      "同じ記録先が別の設定でも使用されているため切り替えられません。切り替えるとCPersonaが一方の接続を拒否します。",
+    );
+    // The entry is another app's, whose servers this one takes: that row says more.
+    expect(why("other_install")).toBe("");
+  });
+
+  it("says why a switch did not happen, and offers it again", () => {
+    for (const failed of [
+      "unversioned",
+      "newer",
+      "changed",
+      "no_copy",
+    ] as const)
+      expect(row({ failed })).toMatch(
+        /^!.+。 \| 未接続 \| 切り替え#b-sw-cursor\*$/,
+      );
+    expect(row({ failed: "unversioned" })).toContain(
+      "バージョンを確認できない",
+    );
+    // Once it cannot be switched any more, that is what counts.
+    expect(row({ failed: "changed", switchBlocked: "newer" })).toMatch(
+      /^CPersona\+以外で/,
+    );
+  });
+
+  it("can be put back once switched, until the file changed", () => {
+    const on = (undo: Note["undo"], more: Partial<Note> = {}) =>
+      drawn("cursor", { state: "on" }, false, { blocked: null, undo, ...more });
+    const DONE = "CPersona+に付属するCPersonaに切り替え済みです。";
+    // What it was switched from may be older than what has used the store since.
+    expect(on("ready")).toBe(
+      `${DONE}右の「元に戻す」で前のCPersonaに戻せます。前のバージョンによっては記録先を正しく読み取れない場合があります。 | 接続済み | 元に戻す#b-un-cursor | 解除#b-dc-cursor`,
+    );
+    expect(on("changed")).toBe(
+      `${DONE}切り替え後に設定ファイルが変更されたため、元の設定には戻せません。 | 接続済み | 解除#b-dc-cursor`,
+    );
+    expect(on("ready", { blocked: "unsupported" })).toBe(
+      "このOSでは接続機能に未対応です。 | 接続済み | 解除#b-dc-cursor-",
+    );
+    expect(on(null)).toMatch(/^MCPの設定を1行追加済みです。/);
+  });
+
+  it("is still offered, or said to be there, beside the MCP line", () => {
+    const beside = (more: Partial<Note>) =>
+      drawn("cursor", { state: "on" }, false, {
+        blocked: null,
+        other: true,
+        switchBlocked: null,
+        ...more,
+      });
+    const LINE = "MCPの設定を1行追加済みです。";
+    const REST = "CPersona+以外で導入されたCPersonaの設定も残っています。";
+    expect(beside({})).toBe(
+      `${LINE}${REST} | 接続済み | 切り替え#b-sw-cursor* | 解除#b-dc-cursor`,
+    );
+    expect(beside({ undo: "ready" })).toMatch(
+      /切り替え済みです。.+も残っています。 \| 接続済み \| 切り替え#b-sw-cursor\* \| 元に戻す#b-un-cursor \| 解除#b-dc-cursor$/,
+    );
+    // Why it cannot be, with nothing to press for it.
+    expect(beside({ switchBlocked: "folder_only" })).toBe(
+      `${LINE}${REST}特定のフォルダーでのみ有効な設定のため、切り替えの対象外です。 | 接続済み | 解除#b-dc-cursor`,
+    );
+    expect(beside({ blocked: "unsupported" })).not.toContain("b-sw-cursor");
+    // Nothing of another install is there.
+    expect(beside({ other: false })).toBe(
+      `${LINE} | 接続済み | 解除#b-dc-cursor`,
+    );
+    expect(beside({ plan: "asking" })).toMatch(/ \| 確認中$/);
+    expect(beside({ plan: PLAN })).toMatch(/ \| 接続済み$/);
+    expect(beside({ failed: "unversioned" })).toMatch(
+      /^!.+バージョンを確認できない.+ \| 切り替え#b-sw-cursor\* \| 解除#b-dc-cursor$/,
+    );
+  });
+
+  it("tells of the plugin too, once switched", () => {
+    const code = (more: Partial<Note>) =>
+      drawn("code", { state: "on" }, false, {
+        blocked: null,
+        undo: "ready",
+        ...more,
+      });
+    expect(code({ plugin: "absent" })).toMatch(
+      /切り替え済みです。.+プラグインが未インストールです。 \| 接続済み \| 元に戻す#b-un-code \| インストール#b-pl-code \| 解除#b-dc-code$/,
+    );
+    expect(code({ plugin: "other" })).toMatch(
+      /切り替え済みです。.+「プラグイン切り替え」で削除し、.+ \| プラグイン切り替え#b-pl-code \| 解除#b-dc-code$/,
+    );
+    expect(code({ plugin: "installed", undo: "changed" })).not.toContain(
+      "プラグイン",
+    );
+  });
+
+  it("is switched where only the app's plugin was left, which can be removed", () => {
+    const left: Note = {
+      blocked: "other_install",
+      switchBlocked: null,
+      plugin: "installed",
+    };
+    expect(drawn("code", { state: "off" }, false, left)).toBe(
+      `${THERE}CPersona+に付属するCPersonaに切り替えられます。CPersona+のプラグインはインストール済みです。 | 未接続 | 切り替え#b-sw-code* | 解除#b-dc-code`,
+    );
+  });
+
+  it("while it is switched or put back, shows the text of the state it leaves", () => {
+    expect(drawn("cursor", { state: "busy", dir: "switch" })).toBe(
+      `${THERE} | 処理中`,
+    );
+    expect(drawn("cursor", { state: "busy", dir: "undo" })).toBe(
+      "CPersona+に付属するCPersonaに切り替え済みです。 | 処理中",
+    );
+    expect(connected({ state: "busy", dir: "switch" })).toBe(false);
+    expect(connected({ state: "busy", dir: "undo" })).toBe(true);
+    // One beside the MCP line: the row stays connected.
+    const beside: Conn = { state: "busy", dir: "switch", from: "on" };
+    expect(connected(beside)).toBe(true);
+    expect(drawn("cursor", beside)).toBe(
+      "MCPの設定を1行追加済みです。 | 処理中",
+    );
+    for (const dir of ["switch", "off"] as const)
+      expect(
+        drawn("cursor", { state: "busy", dir, from: "on" }, false, {
+          blocked: null,
+          undo: "ready",
+        }),
+      ).toBe("CPersona+に付属するCPersonaに切り替え済みです。 | 処理中");
+  });
+});
+
+const PLAN: Plan = {
+  entry: "memory",
+  starts: "uvx",
+  from: "2.6.7",
+  to: "2.7.0b1",
+  store: "/Users/someone/memory.db",
+  keeps: ["EMBEDDING_API_KEY", "timeout"],
+  others: [],
+};
+
+describe("planLines", () => {
+  const lines = (more: Partial<Plan>) =>
+    planLines({ ...PLAN, ...more }).map((l) => `${l.label}: ${l.value}`);
+
+  it("says what changes and what stays, by name", () => {
+    expect(lines({})).toEqual([
+      "設定名: memory",
+      "現在のCPersona: 2.6.7（uvxで起動）",
+      "切り替え後のCPersona: 2.7.0b1（CPersona+付属）",
+      "記録先: /Users/someone/memory.db",
+      "そのまま残る設定: EMBEDDING_API_KEY、timeout",
+    ]);
+    expect(lines({ keeps: [] })[4]).toBe("そのまま残る設定: なし");
+    expect(lines({ starts: "checkout" })[1]).toBe(
+      "現在のCPersona: 2.6.7（ソースコードから起動）",
+    );
+  });
+});
+
+describe("othersText", () => {
+  it("names the AI apps that stay on another install, and says to switch them", () => {
+    expect(othersText(PLAN)).toBe(null);
+    const said = othersText({ ...PLAN, others: ["grok", "code"] });
+    expect(said).toMatch(
+      /^同じ記録先を使用する別の設定（Claude Code、Grok Build）は/,
+    );
+    expect(said).toMatch(/あわせて切り替えることを推奨します。$/);
   });
 });
 

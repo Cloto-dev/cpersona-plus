@@ -2,6 +2,8 @@
 //! app's command that takes only the arguments the real one was seen to take, and
 //! writes what it wrote.
 
+mod switch;
+
 use std::cell::{Cell, RefCell};
 
 mod plugins;
@@ -9,6 +11,8 @@ mod plugins;
 use super::*;
 use crate::provision::Output;
 
+/// The CPersona version the launcher starts.
+const OURS: &str = "2.7.0b1";
 const ALL: [&str; 6] = ["code", "codex", "desktop", "cursor", "agy", "grok"];
 const WITH_COMMAND: [&str; 4] = ["code", "codex", "agy", "grok"];
 
@@ -36,6 +40,8 @@ struct Fake {
     while_shell_starts: RefCell<Option<(PathBuf, Json)>>,
     /// The commands about plugins that fail and write nothing, by how they begin.
     refuses: RefCell<Vec<&'static str>>,
+    /// The version of another install, as its Python says it.
+    their_version: RefCell<String>,
     calls: RefCell<Vec<Call>>,
 }
 
@@ -107,6 +113,11 @@ impl System for Fake {
                 with_servers(&file, |all| all.extend(theirs.as_object().unwrap().clone()));
             }
             return answer(true, &self.shell_says.borrow());
+        }
+        if words(call).contains(&"-c") {
+            let version = self.their_version.borrow();
+            let works = self.behaves.get() != Behaves::Fails && !version.is_empty();
+            return answer(works, &format!("{version}\n"));
         }
         match self.behaves.get() {
             Behaves::Fails => return answer(false, ""),
@@ -218,6 +229,7 @@ impl Desk {
                 shell_says: RefCell::new(String::new()),
                 while_shell_starts: RefCell::new(None),
                 refuses: RefCell::new(Vec::new()),
+                their_version: RefCell::new(String::new()),
                 calls: RefCell::new(Vec::new()),
             },
             running: Vec::new(),
@@ -267,6 +279,7 @@ impl Desk {
             sys: &self.fake,
             places: &self.places,
             set_up: self.set_up,
+            version: OURS,
             confirmed: self.confirmed,
             store: &self.store,
             running: &self.running,
@@ -1196,12 +1209,13 @@ fn a_file_without_servers_gets_them_last_and_an_empty_file_becomes_one() {
     assert_eq!(names, ["new", "used"]);
 }
 
-/// A store as CPersona notes it.
+/// A store as CPersona notes it, its last service `configured` besides its path or not.
 fn note(path: &str, configured: Option<bool>) -> Noted {
+    let more = |more: bool| more.then(|| ("EMBEDDING_MODE".to_owned(), "http".to_owned()));
     Noted {
         path: path.to_owned(),
         last_used: None,
-        configured,
+        settings: configured.map(|c| more(c).into_iter().collect()),
     }
 }
 
@@ -1290,16 +1304,16 @@ fn a_store_a_program_not_read_here_configures_is_left_to_it_when_its_service_end
     // no settings of it: what opens it is not known.
     d.noted.push(note(&old, None));
     assert_eq!(d.store_to_name(), first);
-    d.noted[1].configured = Some(false);
+    d.noted[1].settings = note("", Some(false)).settings;
     assert_eq!(d.store_to_name(), old);
     d.noted.pop();
 
     // CPersona+'s own name is no exception, and one that says nothing is still its own.
     d.noted.push(note(&first, None));
     assert_eq!(d.store_to_name(), first);
-    d.noted[1].configured = Some(false);
+    d.noted[1].settings = note("", Some(false)).settings;
     assert_eq!(d.store_to_name(), first);
-    d.noted[1].configured = Some(true);
+    d.noted[1].settings = note("", Some(true)).settings;
     assert_eq!(d.store_to_name(), second);
     d.noted.push(note(&second, Some(true)));
     assert_eq!(d.store_to_name(), third);
@@ -1322,9 +1336,9 @@ fn a_store_an_app_uses_is_blocked_by_the_settings_its_last_service_had() {
     assert_eq!(d.row("cursor").blocked, Some(Reason::StoreSettings));
     // So does Claude Code when it uses the store: its service is then the last.
     d.running.clear();
-    d.noted[1].configured = Some(false);
+    d.noted[1].settings = note("", Some(false)).settings;
     assert_eq!(d.row("cursor").blocked, None);
-    d.noted[1].configured = None;
+    d.noted[1].settings = note("", None).settings;
     assert_eq!(d.row("cursor").blocked, None);
     // One file can be noted twice, and the first note that tells counts.
     d.noted.push(note(&d.store, Some(true)));
@@ -1402,7 +1416,8 @@ fn a_row_carries_no_path_and_no_setting() {
         serde_json::json!({
             "id": "cursor", "present": true, "ours": false, "other": true,
             "unreadable": false, "blocked": "other_install", "through": null,
-            "plugin": null
+            "plugin": null,
+            "switch_blocked": null, "undo": null
         })
     );
     assert_eq!(

@@ -1,17 +1,37 @@
 // The settings screen: the section chosen in the side list. A section whose
-// workings the app does not have yet shows its heading only.
+// workings the app does not have yet shows its heading only. While the window is
+// closed (`shown` is false) no section is there, so that each reads again what it
+// shows when the window opens.
 import { SETTINGS_SECTIONS, type SettingsSection } from "../screens";
 import { About } from "./About";
 import { CommandLine } from "./CommandLine";
+import { EmbeddingModel } from "./EmbeddingModel";
+import { General } from "./General";
+import { Report } from "./Report";
+import { ToolList } from "./ToolList";
 import "./settings.css";
 
-export function Settings({ section }: { section: SettingsSection }) {
+export function Settings({
+  section,
+  shown,
+}: {
+  section: SettingsSection;
+  shown: boolean;
+}) {
   const title = SETTINGS_SECTIONS.find(([id]) => id === section)?.[1] ?? "";
   return (
     <main>
       <h1>{title}</h1>
-      {section === "general" && <CommandLine />}
-      {section === "about" && <About />}
+      {shown && section === "general" && (
+        <>
+          <General />
+          <ToolList />
+          <CommandLine />
+        </>
+      )}
+      {shown && section === "model" && <EmbeddingModel />}
+      {shown && section === "report" && <Report />}
+      {shown && section === "about" && <About />}
     </main>
   );
 }

@@ -173,7 +173,9 @@ it("is in the general section of the settings, and in no other", () => {
   for (const [section] of SETTINGS_SECTIONS) {
     held.cells = [];
     held.next = 0;
-    const html = renderToStaticMarkup(createElement(Settings, { section }));
+    const html = renderToStaticMarkup(
+      createElement(Settings, { section, shown: true }),
+    );
     expect(html.includes('id="cmdline"'), section).toBe(section === "general");
   }
 });

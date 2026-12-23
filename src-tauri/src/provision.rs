@@ -51,10 +51,9 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use tauri::{Emitter, Manager};
 
-#[cfg(test)]
 pub use runner::Output;
 use runner::Setup;
-pub use runner::{Host, System};
+pub(crate) use runner::{Host, Slot, System, stop};
 
 /// The CPersona version and Python this app installs, and the lock that pins the
 /// rest. Both are compiled in, so a checkout needs no resource path to find them.
@@ -224,6 +223,11 @@ enum Dev {
     Absent,
 }
 
+/// Whether `text` is a CPersona version that can be compared with another.
+pub fn is_version(text: &str) -> bool {
+    Version::parse(text).is_some()
+}
+
 /// The digits at the start of `text`, and what follows them.
 fn leading_number(text: &str) -> Option<(u64, &str)> {
     let end = text
@@ -287,7 +291,7 @@ impl Version {
 /// read counts as newer unless it is the same text: whether a setup would move
 /// CPersona back is then not known, and moving back is the change a store may not
 /// survive.
-fn newer(installed: &str, wanted: &str) -> bool {
+pub fn newer(installed: &str, wanted: &str) -> bool {
     match (Version::parse(installed), Version::parse(wanted)) {
         (Some(installed), Some(wanted)) => installed > wanted,
         _ => installed != wanted,
@@ -756,6 +760,43 @@ fn launcher_check(launcher: &Path, inherited: &Env, home: &Path) -> Call {
     }
 }
 
+/// The two folder settings the app itself follows to find the services and the stores.
+const FOLDER_SETTINGS: [&str; 2] = ["CPERSONA_SERVICE_DIR", "CPERSONA_DASHBOARD_STORES_PATH"];
+
+/// `launcher` with `words`, for a command that acts on the user's services. A service it
+/// starts goes on without the app, so what describes this app's process is left out: the
+/// settings of a store (CPersona notes each store's own), and what a package of this app
+/// or a developer's shell set for other programs.
+fn cpersona_call(
+    launcher: &Path,
+    inherited: &Env,
+    words: &[&str],
+    limit: std::time::Duration,
+) -> Call {
+    let kept = inherited
+        .iter()
+        .filter(|(n, _)| !dropped(n) || FOLDER_SETTINGS.contains(&upper(n).as_str()))
+        .cloned()
+        .collect();
+    Call {
+        program: launcher.to_path_buf(),
+        args: words.iter().map(OsString::from).collect(),
+        env: kept,
+        limit: Some(limit),
+    }
+}
+
+/// Run the CPersona this app set up, through its `launcher`, to its end.
+pub fn run_cpersona(
+    launcher: &Path,
+    words: &[&str],
+    limit: std::time::Duration,
+) -> std::io::Result<Output> {
+    let env: Vec<_> = std::env::vars_os().collect();
+    let call = cpersona_call(launcher, &env, words, limit);
+    Host.run(&call, &mut |_| {}, &mut || {})
+}
+
 /// The stages a setup reports.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
@@ -1014,7 +1055,7 @@ impl Failure {
 
 /// The reason a failed uv run gives, from its error output. The words are uv's
 /// and the system's (Rust's `std::io::Error` text on each OS).
-fn reason_of(text: &str) -> Reason {
+pub(crate) fn reason_of(text: &str) -> Reason {
     let text = text.to_ascii_lowercase();
     let any = |words: &[&str]| words.iter().any(|w| text.contains(w));
     if any(&[
@@ -1052,7 +1093,7 @@ fn reason_of(text: &str) -> Reason {
 
 /// `text` with any password in an address (`scheme://user:password@host`, as a
 /// proxy setting can hold) replaced, so a failure shown on screen carries none.
-fn redacted(text: &str) -> String {
+pub(crate) fn redacted(text: &str) -> String {
     let mut out = String::with_capacity(text.len());
     let mut rest = text;
     while let Some(at) = rest.find("://") {
@@ -1143,33 +1184,43 @@ fn this_app(app: &tauri::AppHandle) -> Result<(Layout, PathBuf), String> {
     Ok((Layout::new(root, Os::HERE), uv))
 }
 
-/// The launcher AI apps' settings start, and whether it starts a setup that was
-/// finished. No program is run, so a screen can ask this each time it is shown;
-/// whether that CPersona still starts is [`provision_state`]'s to tell.
-pub fn launcher(app: &tauri::AppHandle) -> Result<(PathBuf, bool), String> {
+/// What the setup's files tell. No program is run, so a screen can ask this each time it
+/// is shown; whether that CPersona still starts is [`provision_state`]'s to tell.
+fn told<T>(app: &tauri::AppHandle, tell: impl FnOnce(&Setup) -> T) -> Result<T, String> {
     let (layout, uv) = this_app(app)?;
-    let setup = Setup {
+    Ok(tell(&Setup {
         sys: &Host,
         layout: &layout,
         wanted: &Wanted::shipped(),
         uv: &uv,
         env: &[],
-    };
-    Ok((layout.launcher(), setup.finished()))
+    }))
+}
+
+/// The launcher AI apps' settings start, and the CPersona version it starts; None while no
+/// setup was finished.
+pub fn launcher(app: &tauri::AppHandle) -> Result<(PathBuf, Option<String>), String> {
+    told(app, |setup| (setup.layout.launcher(), setup.installed()))
+}
+
+/// The Python of the CPersona a finished setup left the launcher starting, for the
+/// commands of it this app runs itself; None before one finished.
+pub(crate) fn installed_python(app: &tauri::AppHandle) -> Result<Option<PathBuf>, String> {
+    told(app, |setup| setup.python())
+}
+
+/// The environment a command of the installed CPersona runs in: `inherited`, less what
+/// uv is not given either, and with Python's text in UTF-8, as on Windows a path the
+/// console's own encoding cannot write would end the command.
+pub(crate) fn command_env(inherited: &Env) -> Vec<(OsString, OsString)> {
+    let kept = inherited.iter().filter(|(n, _)| !dropped(n));
+    with(kept.cloned().collect(), &[("PYTHONUTF8", OsStr::new("1"))])
 }
 
 /// The package of the CPersona the launcher starts, and its version; None when no setup
 /// was finished.
 pub fn package(app: &tauri::AppHandle) -> Option<(PathBuf, String)> {
-    let (layout, uv) = this_app(app).ok()?;
-    let setup = Setup {
-        sys: &Host,
-        layout: &layout,
-        wanted: &Wanted::shipped(),
-        uv: &uv,
-        env: &[],
-    };
-    setup.package()
+    told(app, |setup| setup.package()).ok()?
 }
 
 /// Whether CPersona is set up. Runs the start check, so it takes about a second.

@@ -40,7 +40,7 @@ use super::{Call, Env, Host, System};
 /// The folders the system's own programs are in, which every shell starts with.
 pub const SYSTEM_PATH: &str = "/usr/bin:/bin:/usr/sbin:/sbin";
 /// How long the user's shell may take to start.
-const SHELL_LIMIT: Duration = Duration::from_secs(10);
+pub const SHELL_LIMIT: Duration = Duration::from_secs(10);
 
 /// What a program the app runs for the user is given of the app's environment: the user
 /// and the language, with `home` and `path`, and nothing else.
@@ -618,7 +618,7 @@ async fn on_this_computer<T: Send + 'static>(
 ) -> Option<T> {
     tauri::async_runtime::spawn_blocking(move || {
         let home = app.path().home_dir().ok()?;
-        let (launcher, set_up) = super::launcher(&app).ok()?;
+        let (launcher, installed) = super::launcher(&app).ok()?;
         let env: Vec<_> = std::env::vars_os().collect();
         let shell = std::env::var_os("SHELL")
             .filter(|s| !s.is_empty())
@@ -627,7 +627,7 @@ async fn on_this_computer<T: Send + 'static>(
             sys: &Host,
             home: &home,
             launcher: &launcher,
-            set_up,
+            set_up: installed.is_some(),
             shell: &shell,
             env: &env,
             shared: &["/usr/local/bin".into(), "/opt/homebrew/bin".into()],
