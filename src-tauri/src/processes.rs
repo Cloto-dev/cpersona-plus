@@ -23,9 +23,9 @@
 //! a server ever opened, test stores and stores no AI app uses among them, the most
 //! recently used first; it only tells when a listed store was last used.
 //!
-//! `stores.json` also holds each store's settings, API keys among them. Only the path,
-//! the time and whether there is a setting besides the path are read from it; nothing
-//! else, and no record's token, leaves here.
+//! `stores.json` also holds each store's settings, API keys among them. They are read
+//! only to be compared with an AI app's ([`Settings`]); of what is read here only paths,
+//! times and versions leave this process, and no record's token.
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -35,7 +35,7 @@ use tauri::Manager;
 
 use crate::connections;
 use crate::controls::{self, Act, Acts, EMBEDDING, Stage, Verb, Verbs};
-use crate::service::{self, Record};
+use crate::service::{self, Record, Settings};
 
 /// The state of a store's service, by the words the process screen and the menu bar menu
 /// have for it.
@@ -152,9 +152,8 @@ pub fn stores_path(home: &Path) -> PathBuf {
 pub struct Noted {
     pub path: String,
     pub last_used: Option<String>,
-    /// Whether its last service ran with settings of the store besides its path; None
-    /// when no service noted its settings.
-    pub configured: Option<bool>,
+    /// The settings its last service ran with; None when no service noted them.
+    pub settings: Option<Settings>,
 }
 
 /// The stores `file` notes, in its order. A list that cannot be read is no list: the
@@ -177,7 +176,7 @@ pub fn noted(file: &Path) -> Vec<Noted> {
                     .get("last_used")
                     .and_then(|t| t.as_str())
                     .map(str::to_string),
-                configured: service::more_than_path(row.get("settings")),
+                settings: Settings::given(row.get("settings")),
             })
         })
         .collect()
@@ -328,7 +327,7 @@ pub fn gather(
             .filter(|n| same_file(&store.path, &n.path))
             .peekable();
         store.last_used = rows.peek().and_then(|n| n.last_used.clone());
-        store.startable = store.held || rows.any(|n| n.configured.is_some());
+        store.startable = store.held || rows.any(|n| n.settings.is_some());
         store.holdable = store.running || store.held || Path::new(&store.path).is_file();
     }
     stores
@@ -801,7 +800,7 @@ mod tests {
             [Noted {
                 path: "/x.db".into(),
                 last_used: None,
-                configured: None,
+                settings: None,
             }]
         );
     }
@@ -968,7 +967,8 @@ mod tests {
         let f = Fixture::new("note-settings");
         let told = |settings: serde_json::Value| {
             f.note(serde_json::json!([{"path": "/x.db", "settings": settings}]));
-            noted(&f.0.join("stores.json"))[0].configured
+            let noted = noted(&f.0.join("stores.json"));
+            noted[0].settings.as_ref().map(|s| !s.is_empty())
         };
         let path = "CPERSONA_DB_PATH";
         assert_eq!(told(serde_json::json!({path: "/x.db"})), Some(false));

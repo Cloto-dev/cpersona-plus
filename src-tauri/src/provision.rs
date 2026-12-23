@@ -222,6 +222,11 @@ enum Dev {
     Absent,
 }
 
+/// Whether `text` is a CPersona version that can be compared with another.
+pub fn is_version(text: &str) -> bool {
+    Version::parse(text).is_some()
+}
+
 /// The digits at the start of `text`, and what follows them.
 fn leading_number(text: &str) -> Option<(u64, &str)> {
     let end = text
@@ -285,7 +290,7 @@ impl Version {
 /// read counts as newer unless it is the same text: whether a setup would move
 /// CPersona back is then not known, and moving back is the change a store may not
 /// survive.
-fn newer(installed: &str, wanted: &str) -> bool {
+pub fn newer(installed: &str, wanted: &str) -> bool {
     match (Version::parse(installed), Version::parse(wanted)) {
         (Some(installed), Some(wanted)) => installed > wanted,
         _ => installed != wanted,
@@ -1173,9 +1178,10 @@ fn told<T>(app: &tauri::AppHandle, tell: impl FnOnce(&Setup) -> T) -> Result<T, 
     }))
 }
 
-/// The launcher AI apps' settings start, and whether it starts a setup that was finished.
-pub fn launcher(app: &tauri::AppHandle) -> Result<(PathBuf, bool), String> {
-    told(app, |setup| (setup.layout.launcher(), setup.finished()))
+/// The launcher AI apps' settings start, and the CPersona version it starts; None while no
+/// setup was finished.
+pub fn launcher(app: &tauri::AppHandle) -> Result<(PathBuf, Option<String>), String> {
+    told(app, |setup| (setup.layout.launcher(), setup.installed()))
 }
 
 /// The Python of the CPersona a finished setup left the launcher starting, for the

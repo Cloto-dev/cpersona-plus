@@ -10,6 +10,8 @@
 //!
 //! The token stays in this process; the screens ask for a route and get JSON.
 
+use std::collections::BTreeMap;
+use std::fmt;
 use std::fs;
 use std::io::{self, Read, Write};
 use std::net::{Ipv4Addr, SocketAddr, TcpStream};
@@ -59,10 +61,12 @@ pub struct Record {
     store: Option<serde_json::Value>,
     #[serde(default)]
     version: Option<serde_json::Value>,
-    /// The store's settings the service was started with, by name. The values are
-    /// hashes, and only the names are looked at.
+    /// The store's settings the service was started with, by name, each value as a hash
+    /// under `salt`.
     #[serde(default)]
     settings: Option<serde_json::Value>,
+    #[serde(default)]
+    salt: Option<serde_json::Value>,
 }
 
 impl Record {
@@ -76,11 +80,13 @@ impl Record {
         self.version.as_ref().and_then(|v| v.as_str())
     }
 
-    /// Whether the service was started with settings of the store besides its path,
-    /// which each of its clients has to give alike. A record that lists none says
-    /// nothing of them.
-    pub fn configures_store(&self) -> bool {
-        more_than_path(self.settings.as_ref()).unwrap_or(false)
+    /// Whether the service was started with other settings of the store than `mine`, so
+    /// that it refuses a client that gives those. A record that lists none says nothing
+    /// of them.
+    pub fn differs(&self, mine: &Settings) -> bool {
+        let salt = self.salt.as_ref().and_then(|v| v.as_str());
+        let mine = mine.hashed(salt.unwrap_or_default());
+        Settings::given(self.settings.as_ref()).is_some_and(|theirs| theirs != mine)
     }
 
     /// Whether the service answers proofs. A record without the mark comes from a
@@ -90,11 +96,49 @@ impl Record {
     }
 }
 
-/// Whether `settings`, the settings of a store by name, hold any besides its path; None
-/// when they are not given. Only the names are looked at: a value can be an API key.
-pub fn more_than_path(settings: Option<&serde_json::Value>) -> Option<bool> {
-    let settings = settings?.as_object()?;
-    Some(settings.keys().any(|name| name != "CPERSONA_DB_PATH"))
+/// The settings of a store besides its path, by name, as one of its clients gives them
+/// or its service has them. CPersona refuses a client whose settings differ from the
+/// service's. A value can be an API key: values are only compared here, and neither
+/// printed nor sent anywhere.
+#[derive(Clone, Default, PartialEq)]
+pub struct Settings(BTreeMap<String, String>);
+
+impl Settings {
+    /// Those a record or a note holds by name; None when it holds none.
+    pub fn given(settings: Option<&serde_json::Value>) -> Option<Settings> {
+        let settings = settings?.as_object()?;
+        let text = |v: &serde_json::Value| v.as_str().map_or_else(|| v.to_string(), str::to_owned);
+        Some(settings.iter().map(|(n, v)| (n.clone(), text(v))).collect())
+    }
+
+    /// Whether the store is opened with nothing but its path.
+    pub fn is_empty(&self) -> bool {
+        self.0.is_empty()
+    }
+
+    /// As a service records them: the start of each value's hash under the service's
+    /// own salt (`settings_digest` of CPersona's `service.py`).
+    fn hashed(&self, salt: &str) -> Settings {
+        let hash = |value: &String| {
+            let mac = hmac_sha256(salt.as_bytes(), value.as_bytes());
+            mac[..8].iter().map(|b| format!("{b:02x}")).collect()
+        };
+        Settings(self.0.iter().map(|(n, v)| (n.clone(), hash(v))).collect())
+    }
+}
+
+/// The store's path is not one of them: it tells which store they are of.
+impl FromIterator<(String, String)> for Settings {
+    fn from_iter<T: IntoIterator<Item = (String, String)>>(all: T) -> Settings {
+        let all = all.into_iter();
+        Settings(all.filter(|(n, _)| n != "CPERSONA_DB_PATH").collect())
+    }
+}
+
+impl fmt::Debug for Settings {
+    fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
+        f.debug_set().entries(self.0.keys()).finish()
+    }
 }
 
 /// Why a request got no answer to pass on.
@@ -767,6 +811,7 @@ pub(crate) mod tests {
             store: None,
             version: None,
             settings: None,
+            salt: None,
         }
     }
 
@@ -1205,7 +1250,7 @@ pub(crate) mod tests {
             });
             serde_json::from_value::<Record>(record)
                 .unwrap()
-                .configures_store()
+                .differs(&Settings::default())
         };
         assert!(told(serde_json::json!({
             "CPERSONA_DB_PATH": "0123456789abcdef", "EMBEDDING_MODE": "fedcba9876543210",
@@ -1217,7 +1262,35 @@ pub(crate) mod tests {
         assert!(!told(serde_json::json!({})));
         assert!(!told(serde_json::Value::Null));
         assert!(!told(serde_json::json!("EMBEDDING_MODE")));
-        assert!(!record(1, "t").configures_store());
+        assert!(!record(1, "t").differs(&Settings::default()));
+    }
+
+    #[test]
+    fn a_clients_settings_are_compared_with_a_services_as_cpersona_compares_them() {
+        let mine = |key: &str| -> Settings {
+            let all = [("CPERSONA_DB_PATH", "/s.db"), ("EMBEDDING_API_KEY", key)];
+            all.map(|(n, v)| (n.into(), v.into())).into_iter().collect()
+        };
+        let service = |salt: serde_json::Value| -> Record {
+            // Hashed by CPersona 2.7.0b1's settings_digest, from "fixture-key".
+            let settings = serde_json::json!({
+                "CPERSONA_DB_PATH": "5c61830d68de28d2", "EMBEDDING_API_KEY": "a5783145529474f8",
+            });
+            serde_json::from_value(serde_json::json!({
+                "port": 1, "token": "t", "proof": 1, "settings": settings, "salt": salt,
+            }))
+            .unwrap()
+        };
+        let salted = service("fixture-salt".into());
+        assert!(!salted.differs(&mine("fixture-key")));
+        assert!(salted.differs(&mine("another-key")));
+        assert!(salted.differs(&Settings::default()));
+        // Not known to be the same, and still a service the screens can read from.
+        assert!(service(3.into()).differs(&mine("fixture-key")));
+        assert_eq!(
+            format!("{:?}", mine("fixture-key")),
+            "{\"EMBEDDING_API_KEY\"}"
+        );
     }
 
     #[test]

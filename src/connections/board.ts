@@ -9,6 +9,7 @@ import {
   type Conn,
   connsOf,
   type Note,
+  type Plan,
   type Reason,
   type Way,
 } from "./apps";
@@ -21,6 +22,8 @@ export type Known =
 
 interface Change {
   dir: Way;
+  /** The row was connected when it began. */
+  on: boolean;
   /** Why it did not happen; null when it did. Not there while it runs. */
   end?: Reason | null;
 }
@@ -33,12 +36,16 @@ function reasonOf(e: unknown): Reason {
 
 export function connectionBoard(
   look: () => Promise<AppStatus[]>,
-  change: (id: AppId, dir: Way) => Promise<unknown>,
+  change: (id: AppId, dir: Way, agreed?: Plan) => Promise<unknown>,
   tell: (known: Known) => void,
+  plan: (id: AppId) => Promise<Plan>,
 ) {
   const tickets = latest();
   const changes = new Map<AppId, Change>();
   const failed = new Map<AppId, Reason>();
+  // What a switch of a row would do, once asked for: the plan, or null until it comes. It
+  // rests on the settings of every app, so it is asked for again when a change of any ends.
+  const plans = new Map<AppId, { plan: Plan | null }>();
   let found: AppStatus[] | null = null;
 
   const show = () => {
@@ -46,7 +53,7 @@ export function connectionBoard(
     const list = found;
     const conns = connsOf(list).map((c, i): Conn => {
       const running = changes.get(APPS[i].id);
-      return running ? { state: "busy", dir: running.dir } : c;
+      return running ? { state: "busy", dir: running.dir, on: running.on } : c;
     });
     const notes = APPS.map(({ id }): Note => {
       const row = list.find((f) => f.id === id);
@@ -54,6 +61,10 @@ export function connectionBoard(
         blocked: row?.blocked ?? null,
         failed: failed.get(id),
         through: row?.through,
+        other: row?.other,
+        switchBlocked: row?.switch_blocked,
+        undo: row?.undo,
+        plan: plans.has(id) ? (plans.get(id)?.plan ?? "asking") : undefined,
       };
     });
     tell({ state: "ready", conns, notes });
@@ -68,30 +79,71 @@ export function connectionBoard(
       .then((list) => {
         if (!tickets.isLatest(ticket)) return;
         found = list;
+        let ended = false;
         for (const [id, { end }] of changes) {
           if (end === undefined) continue;
+          ended = true;
           changes.delete(id);
           if (end) failed.set(id, end);
         }
+        if (ended) for (const id of plans.keys()) work(id);
         show();
       });
   };
 
+  /** Has the app work out what switching a row does. An answer to an earlier question for
+   * the row is dropped. */
+  const work = (id: AppId) => {
+    const asked: { plan: Plan | null } = { plan: null };
+    plans.set(id, asked);
+    plan(id).then(
+      (answer) => {
+        asked.plan = answer;
+        if (plans.get(id) === asked) show();
+      },
+      (e) => {
+        if (plans.get(id) !== asked) return;
+        plans.delete(id);
+        failed.set(id, reasonOf(e));
+        // The settings may be others than the row shows.
+        read();
+      },
+    );
+  };
+
   return {
     read,
-    /** The screen was left: what went wrong was seen, and a read to come is dropped. */
+    /** The screen was left: what went wrong and what a switch would do were seen, and a
+     * read or an answer to come is dropped. */
     leave: () => {
       tickets.next();
       failed.clear();
+      plans.clear();
     },
-    /** Changes one row, unless a change of it is under way. */
+    /** Asks what switching a row does, for the user to agree to. Changes nothing. */
+    ask: (id: AppId) => {
+      if (changes.has(id) || plans.has(id)) return;
+      failed.delete(id);
+      work(id);
+      show();
+    },
+    /** The user does not want the switch. */
+    cancel: (id: AppId) => {
+      plans.delete(id);
+      show();
+    },
+    /** Changes one row, unless a change of it is under way. A switch is made only as the
+     * plan shown says. */
     set: (id: AppId, dir: Way) => {
-      if (changes.has(id)) return;
-      const running: Change = { dir };
+      const agreed = plans.get(id)?.plan ?? undefined;
+      if (changes.has(id) || (dir === "switch" && !agreed)) return;
+      const on = !!found?.find((f) => f.id === id)?.ours;
+      const running: Change = { dir, on };
       changes.set(id, running);
+      plans.delete(id);
       failed.delete(id);
       show();
-      change(id, dir)
+      change(id, dir, dir === "switch" ? agreed : undefined)
         .then(() => null, reasonOf)
         .then((end) => {
           running.end = end;

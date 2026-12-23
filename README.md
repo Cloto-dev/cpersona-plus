@@ -101,33 +101,87 @@ entry can name that same path.
 | Claude Desktop | the file itself | `~/Library/Application Support/Claude/claude_desktop_config.json` |
 | Cursor | the file itself | `~/.cursor/mcp.json` |
 
-An AI app that has a command for this is changed only through it. The command is looked
-for where it is usually installed and on the `PATH` of your login shell; when it is not
-found, nothing is changed and the row says so. A file the app edits itself keeps every
-other value as it is written and its permissions, and is replaced whole. The app gives up
-when another program changed the file meanwhile, and never writes a file it cannot read as
-JSON, comments in it included. After every change the settings are read again, and the
-screen shows what they hold.
+The entry is added and removed only through the AI app's own command where it has one. The
+command is looked for where it is usually installed and on the `PATH` of your login shell;
+when it is not found, nothing is changed and the row says so. A file the app edits itself
+keeps every other value as it is written and its permissions, and is replaced whole. The
+app gives up when another program changed the file meanwhile, and never writes a file it
+cannot read as JSON, comments in it included. After every change the settings are read
+again, and the screen shows what they hold.
 
 Disconnecting removes only entries that start this app's launcher, from the settings file
 in the table. An app that already starts a CPersona installed another way is not connected
-beside it: its row says so. Neither is one whose store is opened with settings the entry
-does not carry (`EMBEDDING_MODE`, for one), as CPersona refuses the clients of a store
-whose settings differ. The app knows of those from the settings files above, from
-CPersona's running services and from what CPersona noted of the last one of each store; it
-looks only at the settings' names. When only a program that is not in the table opened a
-store with such settings and its service has ended, the store is left to that program: an
-entry then names another one, and the memories in the two are not shared.
+beside it: its row says so, and offers to
+[switch that entry](#switching-from-another-install) instead. Neither is one whose store
+is opened with settings the entry does not carry (`EMBEDDING_MODE`, for one), as CPersona
+refuses the clients of a store whose settings differ. The app knows of those from the
+settings files above, from CPersona's running services and from what CPersona noted of the
+last one of each store; it compares the settings inside the app and never shows their
+values. When only a program that is not in the table opened a store with such settings and
+its service has ended, the store is left to that program: an entry then names another one,
+and the memories in the two are not shared.
 
 Before every change the settings file is copied to `settings-copies` in the app's data
 folder, which only you can open. **A copy holds everything the file held, so it can hold
 other servers' tokens.** The last ten of each AI app are kept. They are for you to look
-into; the app never puts one back.
+into; the app puts one back only when you undo a switch.
 
 This works on macOS only so far. On Windows and Linux the rows show what was found and
 connect nothing, until the settings' places there have been checked. Grok Build may also
 load the servers in Claude Code's and Cursor's settings, so it can use CPersona through
 them while its own row is not connected; the row says when that can be.
+
+### Switching from another install
+
+An AI app can already start a CPersona from `uvx`, `pipx`, `pip` or a source checkout. Its
+row then offers to have that entry start the app's own CPersona. It first shows what will
+change: the entry's name, the CPersona version before and after, the store, and the names of
+the settings the entry keeps. Nothing is written until you agree, and restarting the AI app
+makes it take effect. An AI app with several such entries is offered one after the other.
+
+Only that AI app is switched. Others that use the same store go on starting the CPersona they
+have, and the app names them before you agree: switch them too, because two versions of
+CPersona may not read the store in the same way.
+
+A switch replaces the command and the arguments of that one entry. Its name, its store, its
+settings and every other byte of the file stay as they are. The other CPersona stays
+installed and is not stopped: a service of it that runs is replaced by CPersona's own rule
+when the AI app next starts it. The settings file itself is edited here, also for the AI apps
+that have a command, because such a command writes a whole entry: it would have to be given
+your API keys as arguments, which other programs can read, and would drop the rest of the
+entry.
+
+A switch is not offered, and the row says why, when
+
+- the entry reaches a server over a network, is turned off (`enabled = false` or
+  `"disabled": true`), or is held only by a folder's own settings;
+- the entry does not tell the store, all of its settings or how CPersona is started: one
+  that goes through `ssh`, `docker` or a script, names a path relative to a folder, gives a
+  setting as a variable (`${MY_KEY}`), or takes settings from another file;
+- another entry that gives the path of the same store does not tell its settings, or a
+  settings file in the table above names a store and cannot be read: the clients of the store
+  cannot be compared then;
+- another client of the store gives CPersona other settings than the entry does, by the same
+  signs as for connecting, as CPersona would refuse one of the two;
+- a CPersona newer than the app's is known to open the store, as it may have changed the
+  store in a way the older one does not read. When the entry does not name its version, the
+  app asks that install's own Python once you press the button. `uvx` is asked without the
+  network. When there is no answer, nothing is switched.
+
+**The app cannot compare every client of the store, and says so before you agree.** It
+compares the entries that give the store's whole path. It does not see a client that gives
+the path with a `~` or a variable such as `$HOME`, or leaves it to a script. Nor does it see
+one in a project's `.mcp.json` that cannot be read, or that is in a folder macOS guards, such
+as Desktop or Documents: the app does not read those, so that macOS does not ask you for
+access. The app knows of such a client only when CPersona's service ran for it. If you have
+one, give it the same settings as the entry you switch, or CPersona can refuse one of the two.
+
+Undoing a switch puts back the copy of the whole file, so it is offered only while nothing in
+the file has changed since. Claude Code keeps more than settings in its file and changes it
+often, so there the switch can usually not be undone this way; the copy stays for you to look
+into. **Undoing brings back the CPersona you had, and an older one may misread a store that a
+newer one has used.** Disconnecting removes a switched entry like one the app added, with its
+settings.
 
 ## In the menu bar
 

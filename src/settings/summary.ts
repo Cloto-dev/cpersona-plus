@@ -100,8 +100,8 @@ function setupLine(setup: Setup): string | null {
 }
 
 /** The connected AI apps. With none, null unless each app could be read and none has a
- *  CPersona from another install: such an app does use memory, and the screens do not
- *  say so yet. */
+ *  CPersona from another install: such an app does use memory, and the report has no
+ *  word for that. */
 function appsLine(found: AppStatus[]): string | null {
   const connected = connsOf(found)
     .map((c, i) => {

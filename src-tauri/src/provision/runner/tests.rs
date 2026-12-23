@@ -378,7 +378,7 @@ impl Fixture {
     }
 
     fn finished(&self, fake: &Fake, wanted: &Wanted) -> bool {
-        self.setup(fake, wanted).finished()
+        self.setup(fake, wanted).installed().is_some()
     }
 
     /// The release folders, by name.
@@ -707,7 +707,10 @@ fn a_setup_is_finished_only_while_the_launcher_names_a_finished_release() {
     fake.calls.borrow_mut().clear();
     assert!(f.finished(&fake, &w));
     // Another version set up by another copy of the app is a finished setup too.
-    assert!(f.finished(&fake, &wanted("2.7.0b2", "b")));
+    let another = wanted("2.7.0b2", "b");
+    assert!(f.finished(&fake, &another));
+    let installed = f.setup(&fake, &another).installed();
+    assert_eq!(installed.as_deref(), Some("2.7.0b1"));
 
     let ready_file = f.release("2.7.0b1-1").join("ready.json");
     let kept = fs::read(&ready_file).unwrap();

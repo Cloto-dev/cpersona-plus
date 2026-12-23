@@ -29,6 +29,8 @@ const app = (id: AppStatus["id"], more: Partial<AppStatus> = {}) => ({
   other: false,
   unreadable: false,
   blocked: null,
+  switch_blocked: null,
+  undo: null,
   through: null,
   ...more,
 });

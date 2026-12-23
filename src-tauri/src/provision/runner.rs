@@ -338,17 +338,21 @@ impl Setup<'_> {
         }
     }
 
+    /// The CPersona version the launcher starts, as its release's files tell; None when
+    /// it starts no release that was finished.
+    pub fn installed(&self) -> Option<String> {
+        match self.active() {
+            Active::Release { release, .. } => release.ready().map(|r| r.cpersona),
+            Active::Missing | Active::Unknown { .. } => None,
+        }
+    }
+
     /// The Python of the release the launcher starts, if that release was finished.
     pub fn python(&self) -> Option<PathBuf> {
         match self.active() {
             Active::Release { release, .. } if release.finished() => Some(release.python()),
             _ => None,
         }
-    }
-
-    /// Whether the launcher starts a release that was finished, as its files tell.
-    pub fn finished(&self) -> bool {
-        matches!(self.active(), Active::Release { release, .. } if release.ready().is_some())
     }
 
     /// The CPersona version the release's Python reports, after importing the
