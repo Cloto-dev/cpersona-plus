@@ -37,7 +37,13 @@ afterEach(async () => {
 });
 
 /** The screen with the stores A and B, whose services run where `started` says when. */
-async function opened(started: Record<string, number | null>) {
+async function opened(
+  started: Record<string, number | null>,
+  verbs = { hold: true, start: true },
+) {
+  let setups = 0;
+  const own = { needed: !verbs.start, damaged: false };
+  const props = { own, onSetup: () => setups++ };
   const asked: { store: string; answer: (said: Said) => Promise<void> }[] = [];
   const added: unknown[] = [];
   vi.mocked(invoke).mockImplementation(((command: string, args: never) => {
@@ -56,7 +62,7 @@ async function opened(started: Record<string, number | null>) {
           act: null,
         })),
         embedding: null,
-        verbs: { hold: true, start: true },
+        verbs,
       });
     if (command === "vectors_add") {
       added.push(args);
@@ -75,7 +81,7 @@ async function opened(started: Record<string, number | null>) {
 
   const place = new Part("DIV", document);
   const root = createRoot(place as unknown as Element);
-  await act(async () => root.render(createElement(Processes)));
+  await act(async () => root.render(createElement(Processes, props)));
   end = async () => {
     await act(async () => root.unmount());
     end = async () => {};
@@ -84,7 +90,9 @@ async function opened(started: Record<string, number | null>) {
     asked,
     added,
     stores: () => asked.map((a) => a.store),
+    setups: () => setups,
     text: () => place.textContent,
+    has: (id: string) => !!place.find((part) => part.id === id),
     /** The next look at the services. */
     look: () => act(async () => vi.advanceTimersByTimeAsync(5000)),
     focus: () => act(async () => window.dispatchEvent(new Event("focus"))),
@@ -113,6 +121,26 @@ it("shows what the service of the store that is shown says, and no other's", asy
   expect(s.text()).toContain("埋め込みのない記録が3件あります。");
   await s.focus();
   expect(s.stores(), "A is followed no more").toEqual([A, A, B, B]);
+});
+
+it("leads to the setup from a service that takes it to be started", async () => {
+  const started: Record<string, number | null> = { [A]: 100, [B]: null };
+  const s = await opened(started, { hold: false, start: false });
+  const why = "CPersona+のセットアップが完了していないため";
+  expect([s.text().includes(why), s.has("b-svc-setup")]).toEqual([
+    false,
+    false,
+  ]);
+  // It is paused: what starts it again from here is not there.
+  started[A] = null;
+  await s.look();
+  expect(s.text()).toContain(why);
+  await s.click("b-svc-setup");
+  expect(s.setups()).toBe(1);
+  await end();
+  const done = await opened(started);
+  expect(done.text()).not.toContain(why);
+  expect(done.has("b-svc-setup")).toBe(false);
 });
 
 it("shows nothing of one store for another where neither service runs", async () => {

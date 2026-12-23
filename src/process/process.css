@@ -22,6 +22,9 @@
   gap: 8px;
   font-size: 13px;
 }
+.row .way {
+  margin-top: 8px;
+}
 .acts.w236 {
   width: 236px;
 }

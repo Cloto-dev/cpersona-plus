@@ -6,6 +6,7 @@ import {
   failure,
   leftHeld,
   looked,
+  notStarted,
   ordered,
   pressed,
   type Screen,
@@ -144,6 +145,54 @@ describe("the service's buttons", () => {
       labels(serviceControls(store("/a.db", { running: true, act: a }), both));
     expect(of(act("hold", "doing"))).toEqual(["(一時停止)", "(停止)"]);
     expect(of(act("hold", "failed"))).toEqual(["一時停止", "停止"]);
+  });
+});
+
+describe("a service that cannot be started from here", () => {
+  const both = { hold: true, start: true };
+  const neither = { hold: false, start: false };
+  const fine = { needed: false, damaged: false };
+  const unset = { needed: true, damaged: false };
+  const broken = { needed: true, damaged: true };
+  const unknown = { startable: false, last_used: "2026-12-01T00:00:00+00:00" };
+
+  it("says that the setup has to be done, or repairs it", () => {
+    for (const more of [{}, { held: true }, unknown]) {
+      const s = store("/a.db", more);
+      expect(notStarted(s, neither, unset)).toEqual({
+        why: "CPersona+のセットアップが完了していないため、サービスを起動できません。先にセットアップが必要です。",
+        setup: true,
+      });
+      expect(notStarted(s, neither, broken)).toEqual({
+        why: "CPersona+でインストールされたCPersonaが正常に起動しないため、サービスを起動できません。セットアップで修復できます。",
+        setup: true,
+      });
+    }
+  });
+
+  it("says when it starts, where CPersona would not start this store", () => {
+    const next =
+      "この記録先を使用するAIアプリが次に記憶を使用すると、サービスは自動で起動します。";
+    expect(notStarted(store("/a.db", unknown), both, fine)).toEqual({
+      why: `この記録先が前回どの設定で使われたか確認できないため、サービスを起動できません。${next}`,
+      setup: false,
+    });
+    const fresh = store("/a.db", { startable: false, last_used: null });
+    expect(notStarted(fresh, both, fine)).toEqual({ why: next, setup: false });
+  });
+
+  it("says nothing where it can be started, runs, or is not known yet", () => {
+    expect(notStarted(store("/a.db"), both, fine)).toBeNull();
+    // The setup is done, and its CPersona has yet to say what it can.
+    expect(notStarted(store("/a.db"), neither, fine)).toBeNull();
+    expect(notStarted(store("/a.db", { running: true }), neither, unset)).toBe(
+      null,
+    );
+    for (const verb of ["start", "hold", "pause"] as const) {
+      const s = store("/a.db", { ...unknown, act: act(verb, "doing") });
+      expect(notStarted(s, both, fine)).toBeNull();
+      expect(notStarted(s, neither, unset)).toBeNull();
+    }
   });
 });
 

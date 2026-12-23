@@ -14,6 +14,7 @@ import {
   failure,
   leftHeld,
   looked,
+  notStarted,
   type ProcessState,
   pressed,
   type Screen,
@@ -37,7 +38,14 @@ const REFRESH_MS = 5000;
  *  path. */
 const EMBEDDING = "";
 
-export function Processes() {
+export function Processes({
+  own,
+  onSetup,
+}: {
+  /** How the app's own CPersona stands, which starts the services. */
+  own: { needed: boolean; damaged: boolean };
+  onSetup: () => void;
+}) {
   const [screen, setScreen] = useState<Screen>({
     loading: inApp,
     data: null,
@@ -81,6 +89,7 @@ export function Processes() {
   const home = data?.home ?? "";
   const verbs = data?.verbs ?? { hold: false, start: false };
   const current = chosen(stores, picked);
+  const stuck = current && notStarted(current, verbs, own);
   const embedding =
     data?.embedding && pressed(data.embedding, pressedFor[EMBEDDING]);
 
@@ -129,7 +138,23 @@ export function Processes() {
             <Row
               name="CPersonaサービス"
               description={serviceDescription(current)}
-              problems={[failure(current.act), leftHeld(current, verbs)]}
+              problems={[
+                failure(current.act),
+                leftHeld(current, verbs),
+                stuck?.why ?? null,
+              ]}
+              way={
+                stuck?.setup && (
+                  <button
+                    type="button"
+                    className="btn"
+                    id="b-svc-setup"
+                    onClick={onSetup}
+                  >
+                    セットアップを開く
+                  </button>
+                )
+              }
               state={serviceState(current)}
               actions={[
                 ...serviceControls(current, verbs).map((c) =>
@@ -252,11 +277,13 @@ function Vectors({
 }
 
 // A row of a box. Each problem, where there is one, is said in a line of its own.
-// `word` stands beside the mark, the state's own unless the row has another.
+// `word` stands beside the mark, the state's own unless the row has another, and `way` under
+// the problems, which it helps with.
 function Row(props: {
   name: string;
   description: string | null;
   problems: (string | null)[];
+  way?: React.ReactNode;
   state: ProcessState;
   word?: string;
   actions: React.ReactNode[];
@@ -274,6 +301,7 @@ function Row(props: {
               </div>
             ),
         )}
+        {props.way && <div className="way">{props.way}</div>}
       </div>
       <div className="ps">
         <span className={`mk ${props.state} svc`} />

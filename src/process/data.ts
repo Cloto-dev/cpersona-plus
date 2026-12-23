@@ -180,6 +180,34 @@ export function serviceControls(store: Store, verbs: Verbs): Control[] {
   }
 }
 
+/** Why the service of `store`, which does not run, cannot be started from here, as far as
+ *  that is known, and whether the setup helps. The start button shows and cannot be pressed
+ *  then. `own` is how the app's own CPersona stands, which is what starts it; one that was
+ *  not asked yet, or that is of a version that cannot, says nothing here. */
+export function notStarted(
+  store: Store,
+  verbs: Verbs,
+  own: { needed: boolean; damaged: boolean },
+): { why: string; setup: boolean } | null {
+  const start = serviceControls(store, verbs).find((c) => c.verb === "start");
+  if (!start?.disabled || store.act?.stage === "doing") return null;
+  if (!verbs.start) {
+    if (!own.needed) return null;
+    const why = own.damaged
+      ? "CPersona+でインストールされたCPersonaが正常に起動しないため、サービスを起動できません。セットアップで修復できます。"
+      : "CPersona+のセットアップが完了していないため、サービスを起動できません。先にセットアップが必要です。";
+    return { why, setup: true };
+  }
+  // CPersona starts a store with the settings its last service had, and has none noted of it.
+  const last = store.last_used
+    ? "この記録先が前回どの設定で使われたか確認できないため、サービスを起動できません。"
+    : "";
+  return {
+    why: `${last}この記録先を使用するAIアプリが次に記憶を使用すると、サービスは自動で起動します。`,
+    setup: false,
+  };
+}
+
 /** `path` with the home folder written as ~, as the prototype shows paths. */
 export function shortPath(path: string, home: string): string {
   const base = home.replace(/[/\\]+$/, "");

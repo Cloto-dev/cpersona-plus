@@ -295,7 +295,9 @@ export default function App() {
               ))}
             </div>
           )}
-          {shown && view === "proc" && <Processes />}
+          {shown && view === "proc" && (
+            <Processes own={ways} onSetup={ways.setup} />
+          )}
           {view === "set" && (
             <div className="sd">
               <div className="h">設定</div>
