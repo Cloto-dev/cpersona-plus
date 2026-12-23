@@ -44,6 +44,7 @@ export type Reason =
   | "other_install"
   | "not_set_up"
   | "store_settings"
+  | "store_settings_last"
   | "busy"
   | "no_command"
   | "no_copy"
@@ -182,9 +183,9 @@ export type Way = "on" | "off" | "switch" | "undo";
 export interface Action {
   label: string;
   id: string;
-  /** What the button does: change the row that way, ask what a switch would do, or show
-   * the approval steps. */
-  does: Exclude<Way, "switch"> | "plan" | "help";
+  /** What the button does: change the row that way, ask what a switch would do, show the
+   * approval steps, or have another store chosen. */
+  does: Exclude<Way, "switch"> | "plan" | "help" | "store";
   primary?: boolean;
   disabled?: boolean;
 }
@@ -282,6 +283,13 @@ const NOT_CHANGED =
 const NO_WAY_BACK =
   "切り替え後に設定ファイルが変更されたため、元の設定には戻せません。";
 
+/** Why the chosen store is in the way of connecting: what uses it now, or used it last, gives
+ *  it settings an entry does not carry. */
+export const STORE_SETTINGS =
+  "別のAIアプリまたは動作中のサービスが追加設定(埋め込みの設定など)を付けて同じ記録先を使用しているため、接続できません。設定が一致しない接続はCPersonaに拒否されます。";
+export const STORE_SETTINGS_LAST =
+  "この記録先は前回、追加設定(埋め込みの設定など)付きで使用されました。設定が一致しない接続はCPersonaに拒否される場合があるため、接続できません。";
+
 function why(app: AiApp, reason: Reason, note: Note): string {
   switch (reason) {
     case "missing":
@@ -295,7 +303,9 @@ function why(app: AiApp, reason: Reason, note: Note): string {
     case "not_set_up":
       return "CPersona+の初回セットアップが完了していません。";
     case "store_settings":
-      return "別のAIアプリや動作中のサービスが追加設定(埋め込みの設定など)付きで記録先を使用しています。設定が一致しない接続はCPersonaに拒否されるため接続できません。";
+      return `${STORE_SETTINGS}「記録先を変更」で別の記録先を選択すると接続できます。`;
+    case "store_settings_last":
+      return `${STORE_SETTINGS_LAST}「記録先を変更」で別の記録先を選択すると接続できます。`;
     case "remote":
       return "ネットワーク上のCPersonaに接続する設定のため、切り替えの対象外です。";
     case "not_told":
@@ -375,6 +385,8 @@ function whyNoSwitch(app: AiApp, note: Note): string {
   if (!reason || reason === "other_install") return "";
   if (reason === "store_settings")
     return "同じ記録先が別の設定でも使用されているため切り替えられません。切り替えるとCPersonaが一方の接続を拒否します。";
+  if (reason === "store_settings_last")
+    return "この記録先は前回、別の設定で使用されました。切り替えると、CPersonaが接続を拒否する場合があるため、切り替えできません。";
   if (reason === "newer")
     return "CPersona+に付属するものより新しいCPersonaがこの記録先を使用しているため、切り替えられません。";
   return why(app, reason, note);
@@ -482,6 +494,16 @@ export function rowView(
                 : connect(
                     note.blocked ? { disabled: true } : { primary: true },
                   ),
+              ...(note.blocked === "store_settings" ||
+              note.blocked === "store_settings_last"
+                ? [
+                    {
+                      label: "記録先を変更",
+                      id: `b-st-${app.id}`,
+                      does: "store" as const,
+                    },
+                  ]
+                : []),
               ...(hasPlugin(note) ? [disconnect] : []),
             ],
       };

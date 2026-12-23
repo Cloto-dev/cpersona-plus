@@ -4,13 +4,7 @@
 // What the app's process answers besides (ports, times, settings) is never copied,
 // and a fact the app does not have leaves its line out.
 import { APPS, type AppStatus, connsOf } from "../connections/apps";
-import {
-  ordered,
-  type Stores,
-  SWORD,
-  serviceState,
-  shortPath,
-} from "../process/data";
+import { ordered, type Stores, serviceWord, shortPath } from "../process/data";
 
 /** What the `computer` command answers. */
 export interface Computer {
@@ -148,9 +142,7 @@ export function report({ app, computer, setup, stores, apps }: Facts): string {
     line("初回セットアップ", setup && setupLine(setup)),
     line(
       "サービス",
-      listed
-        ?.map((s, i) => `${SWORD[serviceState(s)]}(記録先${i + 1})`)
-        .join("、"),
+      listed?.map((s, i) => `${serviceWord(s)}(記録先${i + 1})`).join("、"),
     ),
     line("AIアプリとの接続", apps && appsLine(apps)),
     line(

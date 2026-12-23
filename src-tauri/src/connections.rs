@@ -736,29 +736,55 @@ fn apps(p: &Places) -> [App; 6] {
     ]
 }
 
+/// A store the AI apps' MCP settings have CPersona open.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Named {
+    /// As the settings write it.
+    pub path: String,
+    /// Every entry that names it so starts a CPersona from before it had a local service, as
+    /// the entry says: none of those has the store's service started.
+    pub old: bool,
+}
+
 /// The stores the AI apps' MCP settings have CPersona open on this computer, each
 /// path once as written, in the order found: the apps in the screen's order,
 /// Claude Code's user scope before each folder's local and project scopes, and
 /// within a file the entries and Claude Code's folders in their names' order, not
-/// the file's, as a settings file is read without its order. Only
-/// these paths leave here. A settings file that is absent or cannot be read names
-/// no store.
-pub fn configured_stores(p: &Places) -> Vec<String> {
+/// the file's, as a settings file is read without its order. An entry that is turned off has
+/// nothing opened. Only these paths leave here, and whether their CPersona is too old for a
+/// service. A settings file that is absent or cannot be read names no store.
+pub fn named_stores(p: &Places) -> Vec<Named> {
     let launcher = p.launcher.as_deref();
-    let mut stores: Vec<String> = Vec::new();
+    let mut stores: Vec<Named> = Vec::new();
     for app in apps(p) {
         for read in &app.reads {
             let Read::Entries(entries) = read else {
                 continue;
             };
-            for path in entries.iter().filter_map(|e| store_of(e, launcher)) {
-                if !stores.iter().any(|s| s == path) {
-                    stores.push(path.to_owned());
+            for e in entries.iter().filter(|e| !e.off) {
+                let Some(path) = store_of(e, launcher) else {
+                    continue;
+                };
+                let old = write::starts_no_service(e);
+                match stores.iter_mut().find(|s| s.path == path) {
+                    Some(store) => store.old &= old,
+                    None => stores.push(Named {
+                        path: path.to_owned(),
+                        old,
+                    }),
                 }
             }
         }
     }
     stores
+}
+
+/// The paths of [`named_stores`].
+pub fn configured_stores(p: &Places) -> Vec<String> {
+    named_stores(p)
+        .into_iter()
+        .map(|store| store.path)
+        .collect()
 }
 
 /// The AI apps, by their ids, whose settings have CPersona open a store, whichever CPersona
@@ -1633,6 +1659,40 @@ mod tests {
             &mcp(serde_json::json!({ "cpersona": entry(&upper), "memory": entry(&lower) })),
         );
         assert_eq!(configured_stores(&h.places()), [a, upper, lower]);
+    }
+
+    #[test]
+    fn a_store_is_told_to_have_no_service_only_where_every_entry_says_so() {
+        let h = Home::new("old-stores");
+        let a = db(&h, "a.db");
+        let entry = |package: &str| serde_json::json!({"command": "uvx", "args": [package], "env": env(&a)});
+        let old = |entries: serde_json::Value| {
+            h.write("home/.cursor/mcp.json", &mcp(entries));
+            let named = named_stores(&h.places());
+            named
+                .iter()
+                .map(|n| (n.path == a, n.old))
+                .collect::<Vec<_>>()
+        };
+        let one = |package: &str| old(serde_json::json!({ "cpersona": entry(package) }));
+        assert_eq!(one("cpersona@2.6.9"), [(true, true)]);
+        assert_eq!(one("cpersona==2.6.19"), [(true, true)]);
+        assert_eq!(one("cpersona@2.7.0a1"), [(true, false)]);
+        // A version that is not told is not taken for an old one.
+        assert_eq!(one("cpersona"), [(true, false)]);
+        for (first, second) in [
+            ("cpersona@2.6.9", "cpersona"),
+            ("cpersona", "cpersona@2.6.9"),
+        ] {
+            let both = serde_json::json!({ "cpersona": entry(first), "memory": entry(second) });
+            assert_eq!(old(both), [(true, false)]);
+        }
+        // One that is turned off has nothing opened.
+        let mut off = entry("cpersona");
+        off["enabled"] = false.into();
+        assert_eq!(old(serde_json::json!({ "cpersona": off })), []);
+        let both = serde_json::json!({ "cpersona": off, "memory": entry("cpersona@2.6.9") });
+        assert_eq!(old(both), [(true, true)]);
     }
 
     #[test]

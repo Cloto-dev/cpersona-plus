@@ -1570,7 +1570,7 @@ fn a_store_an_app_uses_is_blocked_by_the_settings_its_last_service_had() {
     d.settings("code", serde_json::json!({"memory": uvx(env)}));
     d.noted = vec![note("/another.db", Some(false)), note(&d.store, Some(true))];
     assert_eq!(d.store_to_name(), d.store);
-    refused(&d, "cursor", Reason::StoreSettings);
+    refused(&d, "cursor", Reason::StoreSettingsLast);
     // A service that runs tells more than the last one did.
     d.running = vec![service(&d.store, &[DB_PATH])];
     assert_eq!(d.row("cursor").blocked, None);
@@ -1584,7 +1584,7 @@ fn a_store_an_app_uses_is_blocked_by_the_settings_its_last_service_had() {
     assert_eq!(d.row("cursor").blocked, None);
     // One file can be noted twice, and the first note that tells counts.
     d.noted.push(note(&d.store, Some(true)));
-    assert_eq!(d.row("cursor").blocked, Some(Reason::StoreSettings));
+    assert_eq!(d.row("cursor").blocked, Some(Reason::StoreSettingsLast));
 }
 
 #[test]

@@ -9,7 +9,7 @@ import {
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it, vi } from "vitest";
 import type { ModelAnswer, StoreInUse } from "./commands";
-import { initial, offered, reduce } from "./machine";
+import { advance, begun, initial, offered, reduce } from "./machine";
 import { Buttons, Setup, StoreStep } from "./Setup";
 
 // The AI apps' marks look at the system's appearance as they load.
@@ -72,6 +72,7 @@ describe("the setup's button to the app's screens", () => {
       type: "looked",
       missing: true,
       damaged: false,
+      outdated: false,
       elsewhere: false,
     });
     const send = (event: Parameters<typeof reduce>[1]) => {
@@ -96,8 +97,47 @@ describe("the setup's button to the app's screens", () => {
     expect(said()).toBe("管理画面を開く");
     for (let i = 0; i < 3; i++) send({ type: "back" });
     expect([state.step, said()]).toEqual([1, "管理画面を開く"]);
+    // Nor is there anything to put off where CPersona works.
+    state = { ...initial(null), open: true, works: true };
+    expect(said()).toBe("管理画面を開く");
   });
 });
+
+describe("an update", () => {
+  it("shows only what it does, under its own name", () => {
+    let run = begun({ apps: [], agreed: false, update: true });
+    const drawn = () =>
+      renderToStaticMarkup(
+        createElement(Setup, {
+          state: { ...initial(null), open: true, step: 4 as const, run },
+          send: () => {},
+        }),
+      );
+    const going = drawn();
+    expect(going).toContain('<h1 class="vt">アップデート</h1>');
+    expect(going).toContain("<h2>アップデート中</h2>");
+    expect(going).not.toMatch(/ステップ|埋め込みモデル|セットアップ/);
+    const problem = { reason: "network", detail: "" };
+    const done = run;
+    run = advance(run, {
+      type: "failed",
+      job: "runtime",
+      row: "python",
+      problem,
+    });
+    expect(drawn()).toContain("<h2>アップデート失敗</h2>");
+    expect(drawn()).not.toContain("セットアップ");
+    run = (["runtime", "service"] as const).reduce(
+      (r, job) => advance(r, { type: "done", job }),
+      done,
+    );
+    expect(drawn()).toContain("<h2>アップデート完了</h2>");
+    expect(drawn()).toContain("新しいバージョンのCPersonaが使用されます。");
+    expect(drawn()).not.toContain("セットアップ");
+  });
+});
+
+const OFFER: ModelAnswer = { state: "absent", offer: { host: "h", total: 1 } };
 
 describe("the step for the model", () => {
   const step = (more: Partial<StoreInUse>, model: ModelAnswer) => {
@@ -129,6 +169,49 @@ describe("the step for the model", () => {
     expect(after).toContain("ダウンロードして次へ");
     for (const html of [before, after])
       expect(html).not.toMatch(/キーワード|対象外|非対応/);
+  });
+
+  it("lets the user go on without the download, now and later", () => {
+    const after = step({}, { state: "absent", offer: { host: "h", total: 1 } });
+    expect(after).toContain('id="b-setup-skip"');
+    expect(after).toContain("ダウンロードせずに進む");
+    // Where the button to go on downloads nothing, there is nothing to go on without.
+    expect(step({}, { state: "not_set_up" })).not.toContain("b-setup-skip");
+    const run = { ...begun({ apps: [], agreed: false }) };
+    const asked = ["runtime" as const].reduce(
+      (r, job) => advance(r, { type: "done", job }),
+      run,
+    );
+    const offered = advance(asked, { type: "offer", offer: OFFER });
+    const drawn = (now: typeof run) =>
+      renderToStaticMarkup(
+        createElement(Setup, {
+          state: { ...initial(null), step: 4 as const, run: now },
+          send: () => {},
+        }),
+      );
+    expect(drawn(offered)).toMatch(
+      /id="b-setup-decline"[^>]*>ダウンロードせずに続ける<.*id="b-setup-agree"/,
+    );
+    const declined = drawn(advance(offered, { type: "decline" }));
+    expect(declined).toContain("未ダウンロード");
+    expect(declined).toContain("後から「設定」画面でダウンロードできます。");
+    expect(declined).not.toMatch(/b-setup-(decline|agree)|今回は対象外/);
+  });
+
+  it("takes a press of the button to go on without it once, as no agreement", () => {
+    const sent: object[] = [];
+    const drawn = Buttons({
+      state: { ...initial(null), step: 2 },
+      model: { state: "offer", rows: [], dir: "", said: "" },
+      send: (event) => sent.push(event),
+    }).props as { children: ReactElement<{ children: ReactNode[] }>[] };
+    const skip = drawn.children[0].props.children.find(
+      (b) => isValidElement<{ id: string }>(b) && b.props.id === "b-setup-skip",
+    ) as ReactElement<{ onClick: (e: object) => void }>;
+    skip.props.onClick({ detail: 1 });
+    skip.props.onClick({ detail: 2 });
+    expect(sent).toEqual([{ type: "next", agreed: false, declined: true }]);
   });
 
   it("says that the setup leaves it out where nothing would use it", () => {

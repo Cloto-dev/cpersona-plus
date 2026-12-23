@@ -48,6 +48,14 @@
 .ls-status {
   flex-wrap: wrap;
 }
+/* Three buttons do not fit side by side in the smallest window. */
+.nav2 {
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.nav2 > .btn {
+  margin-left: auto;
+}
 .nav2 .acts {
   width: auto;
 }

@@ -15,6 +15,7 @@ const UNREACHABLE: ApiError = { kind: "unreachable", message: "none" };
 const STORE: Store = {
   path: "/h/.cpersona/memory.db",
   chosen: false,
+  old: false,
   version: null,
   running: false,
   started_at: null,
@@ -113,6 +114,14 @@ it("says of a paused store that it also starts by itself", async () => {
   const s = await shown({ stores: [{}], apps: [{ ours: true }] });
   expect(s.text).toContain("待機中です。");
   expect(s.text).toContain("自動で起動します。");
+  expect(s.offers()).toEqual(["b-na-start"]);
+});
+
+it("does not say that a store only an old CPersona opens starts by itself", async () => {
+  const on = { stores: [{ old: true }], apps: [{ local: "old" as const }] };
+  const s = await shown(on);
+  expect(s.text).toContain("自動では起動しません。");
+  expect(s.text).not.toMatch(/待機中|自動で起動します/);
   expect(s.offers()).toEqual(["b-na-start"]);
 });
 

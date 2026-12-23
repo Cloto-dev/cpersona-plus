@@ -486,11 +486,12 @@ describe("the other steps", () => {
       { ...app, other: true },
       { ...app, unreadable: true },
       { ...app, blocked: "store_settings" },
+      { ...app, blocked: "store_settings_last" },
       { ...app, blocked: "something new" },
     ];
     const notes = (rows as AppRow[]).map(appNote);
     expect(notes[1]).toBe(notes[0]);
-    expect(new Set(notes).size).toBe(7);
+    expect(new Set(notes).size).toBe(8);
     expect(notes[2]).toBe("このPCでは検出されませんでした。");
     expect(notes[3]).toBe("MCPの設定を1行追加済みです。");
   });

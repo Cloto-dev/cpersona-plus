@@ -1,8 +1,9 @@
 import { describe, expect, it } from "vitest";
-import type { AppRow, RuntimeProgress } from "./commands";
+import type { AppRow, ModelAnswer, RuntimeProgress } from "./commands";
 import {
   advance,
   begun,
+  canGoBack,
   currentRow,
   damaged,
   due,
@@ -25,6 +26,7 @@ import {
   type SetupEvent,
   storeChoice,
   unfinished,
+  updates,
 } from "./machine";
 
 const PLAN: Plan = { apps: ["code"], agreed: true };
@@ -222,6 +224,7 @@ const looked = (
   type: "looked",
   missing: false,
   damaged: false,
+  outdated: false,
   elsewhere: false,
   ...more,
 });
@@ -260,6 +263,118 @@ describe("when the setup shows", () => {
     expect([s.open, offered(s), s.step]).toEqual([false, true, 2]);
     s = act(s, { type: "enter" });
     expect([s.open, s.step]).toEqual([true, 2]);
+  });
+
+  it("only replaces an older CPersona, which works until then", () => {
+    const old = act(initial(null), looked({ outdated: true }));
+    expect([old.open, offered(old), updates(old)]).toEqual([false, true, true]);
+    expect(unfinished(old)).toBe(false);
+    const s = act(old, { type: "enter" });
+    expect([s.open, s.step, s.run?.plan]).toEqual([
+      true,
+      4,
+      { apps: [], agreed: false, update: true },
+    ]);
+    // What works is not said to be not set up, now, after a failure or after a restart.
+    const failed = act(s, {
+      type: "failed",
+      job: "runtime",
+      row: "cpersona",
+      problem,
+    });
+    const text = JSON.stringify(kept(failed));
+    const later = initial(readKept(text));
+    for (const each of [s, failed, later]) {
+      expect(unfinished(each)).toBe(false);
+      expect(updates(each)).toBe(true);
+      // There are no choices to go back to.
+      expect(canGoBack(each)).toBe(false);
+    }
+    expect([later.works, later.outdated]).toEqual([true, true]);
+    const away = act(failed, { type: "leave" });
+    expect([away.open, offered(away)]).toEqual([false, true]);
+    expect(act(away, { type: "enter" }).run).toBe(failed.run);
+    // It asks for no model, which the settings offer.
+    expect(due(act(s, ...does("runtime")).run)).toBe("service");
+    const over = act(s, ...JOBS.flatMap(does));
+    expect([over.outdated, updates(over)]).toEqual([false, true]);
+    const closed = act(over, { type: "finish" });
+    expect([offered(closed), updates(closed)]).toEqual([false, false]);
+    const behind = act(s, { type: "leave" }, ...JOBS.flatMap(does));
+    expect([behind.run, offered(behind)]).toEqual([null, false]);
+    // One that does not start is set up again, not updated.
+    const broken = act(initial(null), looked({ damaged: true }));
+    expect(updates(broken)).toBe(false);
+    expect(act(broken, { type: "enter" }).step).toBe(1);
+  });
+
+  it("can be gone through again to choose another store, and harms nothing", () => {
+    const done = act(initial(null), looked({}));
+    const s = act(done, { type: "again" });
+    expect([s.open, s.step, updates(s)]).toEqual([true, 1, false]);
+    expect(offered(act(s, { type: "leave" }))).toBe(false);
+    const run = act(s, next, next, next);
+    expect([run.step, unfinished(run)]).toEqual([4, false]);
+    const left = act(run, { type: "leave" });
+    expect(offered(left)).toBe(true);
+    expect(unfinished(initial(readKept(JSON.stringify(kept(left)))))).toBe(
+      false,
+    );
+    // Where there is an older CPersona to replace too, the steps are the setup's.
+    const old = act(initial(null), looked({ outdated: true }));
+    const steps = act(old, { type: "again" });
+    expect([steps.step, steps.run, updates(steps)]).toEqual([1, null, false]);
+    expect(updates(act(steps, { type: "leave" }))).toBe(true);
+    // A run that goes on is shown, not begun anew; and one that is needed is needed still.
+    const on = act(left, { type: "again" });
+    expect([on.run, on.step]).toEqual([left.run, 4]);
+    // The steps begin with the store, also where they were left at a later one.
+    const later = act(s, next, { type: "leave" }, { type: "again" });
+    expect([later.step, later.before]).toEqual([1, 1]);
+    const missing = act(initial(null), looked({ missing: true }));
+    const first = act(missing, { type: "again" }, next, next, next);
+    expect(unfinished(first)).toBe(true);
+  });
+
+  it("goes on without the model where the user declines it", () => {
+    const start = act(initial(null), looked({ missing: true }), next);
+    const skip = { type: "next", agreed: false, declined: true } as const;
+    const plan = (...events: SetupEvent[]) =>
+      act(start, ...events, next).run?.plan;
+    expect(plan(skip)).toEqual({ apps: [], agreed: false, declined: true });
+    // The last answer counts.
+    const agree = { type: "next", agreed: true } as const;
+    expect(plan(skip, { type: "back" }, agree)?.declined).toBeUndefined();
+    expect(plan(agree, { type: "back" }, skip)).toEqual({
+      apps: [],
+      agreed: false,
+      declined: true,
+    });
+    const offer = { state: "absent" } as ModelAnswer;
+    const asked = act(start, next, next, ...does("runtime"), {
+      type: "offer",
+      offer,
+    });
+    expect(due(asked.run)).toBeNull();
+    const without = act(asked, { type: "decline" });
+    expect(due(without.run)).toBe("service");
+    expect(without.run?.rows.model.at).toBe("absent");
+    expect(without.run?.rows.check.at).toBe("absent");
+    // It is still so for one who goes back after a failure, also after a restart.
+    const cut = initial({
+      plan: { apps: [], agreed: false, declined: true },
+      stop: { row: "service", problem, absent: ["model", "check"] },
+      left: false,
+    });
+    const back = act(cut, { type: "back" }, next);
+    expect(back.run?.plan.declined).toBe(true);
+    // Also after a restart in the middle.
+    expect(readKept(JSON.stringify(kept(without)))?.plan?.declined).toBe(true);
+    // Nothing was asked: there is nothing to decline.
+    expect(act(start, next, next, { type: "decline" }).run?.plan).toEqual({
+      apps: [],
+      agreed: false,
+    });
   });
 
   it("is not entered when it is not needed", () => {
@@ -632,7 +747,12 @@ describe("a run across restarts", () => {
 });
 
 describe("a CPersona that does not start", () => {
-  const looked = { type: "looked", missing: false, elsewhere: false } as const;
+  const looked = {
+    type: "looked",
+    missing: false,
+    outdated: false,
+    elsewhere: false,
+  } as const;
 
   it("is told apart from one that is not set up, until a run mends it", () => {
     const broken = act(initial(null), { ...looked, damaged: true });

@@ -24,6 +24,9 @@ export interface Store {
   path: string;
   /** The user chose it in the setup: it is the one the memory screens show. */
   chosen: boolean;
+  /** Only AI apps whose CPersona has no local service are known to use it, so none of them
+   *  has one started. */
+  old: boolean;
   /** The CPersona version its service runs; known only while it runs. */
   version: string | null;
   running: boolean;
@@ -71,6 +74,15 @@ export const SWORD: Record<ProcessState, string> = {
   paused: "停止中",
   starting: "起動中",
 };
+
+/** The word instead of 待機中 for one that no AI app starts at its next use. */
+export const UNSTARTED = "未起動";
+
+/** The word for the state of a store's service. */
+export function serviceWord(store: Store): string {
+  const state = serviceState(store);
+  return state === "stopped" && store.old ? UNSTARTED : SWORD[state];
+}
 
 /**
  * The state of a store's service, or of the embedding server. One that runs is said to
@@ -187,23 +199,44 @@ export function serviceControls(store: Store, verbs: Verbs): Control[] {
   }
 }
 
-/** Why the service of `store`, which does not run, cannot be started from here, as far as
- *  that is known, and whether the setup helps. The start button shows and cannot be pressed
- *  then. `own` is how the app's own CPersona stands, which is what starts it; one that was
- *  not asked yet, or that is of a version that cannot, says nothing here. */
+/** How the app's own CPersona stands, which is what starts and stops the services: whether
+ *  the setup has something to do for it, whether that is because it does not start, and
+ *  whether it is older than the one this app comes with. */
+export interface Own {
+  needed: boolean;
+  damaged: boolean;
+  outdated: boolean;
+}
+
+/** Why the service of `store`, which does not run, is not started by itself, or cannot be
+ *  from here, as far as that is known, and what helps: the setup, putting the CPersona this
+ *  app comes with in the place of the older one, or the connections. The start button shows
+ *  and cannot be pressed where that is why. One whose CPersona was not asked yet says
+ *  nothing here. */
 export function notStarted(
   store: Store,
   verbs: Verbs,
-  own: { needed: boolean; damaged: boolean },
-): { why: string; setup: boolean } | null {
+  own: Own,
+): { why: string; way: "setup" | "update" | "connections" | null } | null {
   const start = serviceControls(store, verbs).find((c) => c.verb === "start");
-  if (!start?.disabled || store.act?.stage === "doing") return null;
+  if (!start || store.act?.stage === "doing") return null;
+  if (start.disabled && !verbs.start && own.outdated)
+    return {
+      why: "インストール済みのCPersonaが古いため、CPersona+からサービスを起動・停止できません。アップデートすると起動・停止できます。",
+      way: "update",
+    };
+  if (store.old && !store.held && !(start.disabled && own.needed))
+    return {
+      why: "この記録先を使用するAIアプリのCPersonaが2.7より前でサービス非対応のため、自動では起動しません。「接続」画面でCPersona+付属のCPersonaに切り替えると、サービスを使用できます。",
+      way: "connections",
+    };
+  if (!start.disabled) return null;
   if (!verbs.start) {
     if (!own.needed) return null;
     const why = own.damaged
       ? "CPersona+でインストールされたCPersonaが正常に起動しないため、サービスを起動できません。セットアップで修復できます。"
       : "CPersona+のセットアップが完了していないため、サービスを起動できません。先にセットアップが必要です。";
-    return { why, setup: true };
+    return { why, way: "setup" };
   }
   // CPersona starts a store with the settings its last service had, and has none noted of it.
   const last = store.last_used
@@ -211,7 +244,7 @@ export function notStarted(
     : "";
   return {
     why: `${last}この記録先を使用するAIアプリが次に記憶を使用すると、サービスは自動で起動します。`,
-    setup: false,
+    way: null,
   };
 }
 

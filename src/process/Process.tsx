@@ -15,6 +15,7 @@ import {
   leftHeld,
   looked,
   notStarted,
+  type Own,
   type ProcessState,
   pressed,
   type Screen,
@@ -23,6 +24,7 @@ import {
   serviceControls,
   serviceDescription,
   serviceState,
+  serviceWord,
   shortPath,
   type Verb,
 } from "./data";
@@ -34,6 +36,13 @@ import "./process.css";
  *  not use, so an open screen does not keep an idle service from stopping. */
 const REFRESH_MS = 5000;
 
+/** The buttons that lead on from a service that cannot be started. */
+const WAYS = {
+  setup: "セットアップを開く",
+  update: "アップデート",
+  connections: "AIアプリとの接続を開く",
+};
+
 /** The embedding server among the services whose buttons were pressed; a store's is its
  *  path. */
 const EMBEDDING = "";
@@ -41,10 +50,12 @@ const EMBEDDING = "";
 export function Processes({
   own,
   onSetup,
+  onConnections,
 }: {
-  /** How the app's own CPersona stands, which starts the services. */
-  own: { needed: boolean; damaged: boolean };
+  own: Own;
+  /** Opens the setup, or has the older CPersona replaced. */
   onSetup: () => void;
+  onConnections: () => void;
 }) {
   const [screen, setScreen] = useState<Screen>({
     loading: inApp,
@@ -112,7 +123,7 @@ export function Processes({
             <span className="mono2 ell" style={{ maxWidth: "100%" }}>
               {shortPath(s.path, home)}
             </span>
-            <span className="c">{SWORD[serviceState(s)]}</span>
+            <span className="c">{serviceWord(s)}</span>
           </button>
         ))}
       </div>
@@ -144,18 +155,21 @@ export function Processes({
                 stuck?.why ?? null,
               ]}
               way={
-                stuck?.setup && (
+                stuck?.way && (
                   <button
                     type="button"
                     className="btn"
-                    id="b-svc-setup"
-                    onClick={onSetup}
+                    id="b-svc-way"
+                    onClick={
+                      stuck.way === "connections" ? onConnections : onSetup
+                    }
                   >
-                    セットアップを開く
+                    {WAYS[stuck.way]}
                   </button>
                 )
               }
               state={serviceState(current)}
+              word={serviceWord(current)}
               actions={[
                 ...serviceControls(current, verbs).map((c) =>
                   controlButton(

@@ -38,6 +38,7 @@ import { Settings } from "./settings/Settings";
 import { damaged, offered, unfinished } from "./setup/machine";
 import { Setup } from "./setup/Setup";
 import { useSetup } from "./setup/useSetup";
+import { setupName } from "./setup/view";
 import { useShown } from "./useShown";
 
 const askOverview = () =>
@@ -126,6 +127,7 @@ export default function App() {
           found={found}
           filter={connectionFilter}
           damaged={damaged(setup.state)}
+          onStore={() => setup.send({ type: "again" })}
         />
       );
     if (view !== "mem")
@@ -237,11 +239,11 @@ export default function App() {
               <button
                 type="button"
                 id="nv-setup"
-                title="セットアップ"
+                title={setupName(setup.state)}
                 onClick={() => setup.send({ type: "enter" })}
               >
                 <SetupIcon />
-                <span>セットアップ</span>
+                <span>{setupName(setup.state)}</span>
               </button>
             )}
             <RailButton
@@ -296,7 +298,11 @@ export default function App() {
             </div>
           )}
           {shown && view === "proc" && (
-            <Processes own={ways} onSetup={ways.setup} />
+            <Processes
+              own={{ ...ways, outdated: setup.state.outdated }}
+              onSetup={ways.setup}
+              onConnections={ways.connections}
+            />
           )}
           {view === "set" && (
             <div className="sd">

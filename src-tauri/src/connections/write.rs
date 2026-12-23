@@ -67,10 +67,12 @@ pub enum Reason {
     /// CPersona+ has not finished setting CPersona up.
     NotSetUp,
     /// The same store is opened with other settings than the entry gives or would give, by
-    /// another AI app's entry or by the service that runs for it, or ran last. CPersona
-    /// refuses the clients of a store whose settings differ, so one of the two would be left
-    /// without its memory.
+    /// another AI app's entry or by the service that runs for it. CPersona refuses the clients
+    /// of a store whose settings differ, so one of the two would be left without its memory.
     StoreSettings,
+    /// As that, but only its last service had such settings: nothing read here uses the store
+    /// now, and what had it started can use it again.
+    StoreSettingsLast,
     /// Another change of this app's settings is under way.
     Busy,
     /// The app's own command was not found.
@@ -139,6 +141,11 @@ pub enum Remote {
 
 /// The first CPersona version with a local service, and all before its pre-releases.
 const WITH_SERVICE: &str = "2.7.dev0";
+
+/// Whether the CPersona an entry starts is known to have no local service.
+pub(super) fn starts_no_service(e: &Entry) -> bool {
+    switch::pinned_by(e).is_some_and(|v| newer(WITH_SERVICE, &v))
+}
 
 /// One AI app's row on the connections screen.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
@@ -241,10 +248,15 @@ impl Connector<'_> {
     fn local(&self, app: &App) -> Option<Local> {
         let here = app.others(self.launcher());
         let here = here.filter(|e| e.command.is_some() && !starts_relay(e));
-        let old = |e: &Entry| switch::pinned_by(e).is_some_and(|v| newer(WITH_SERVICE, &v));
         // One that may have a service is told before one that has none.
-        here.map(|e| if old(e) { Local::Old } else { Local::Other })
-            .reduce(|a, b| if a == b { a } else { Local::Other })
+        here.map(|e| {
+            if starts_no_service(e) {
+                Local::Old
+            } else {
+                Local::Other
+            }
+        })
+        .reduce(|a, b| if a == b { a } else { Local::Other })
     }
 
     fn remote(&self, app: &App) -> Option<Remote> {
@@ -290,8 +302,8 @@ impl Connector<'_> {
             Some(Reason::OtherInstall)
         } else if self.newer_opens(all, self.store) {
             Some(Reason::Newer)
-        } else if self.store_differs(all, self.store, &Settings::default()) {
-            Some(Reason::StoreSettings)
+        } else if let Some(reason) = self.store_differs(all, self.store, &Settings::default()) {
+            Some(reason)
         } else if !self.set_up {
             // Last: the setup offers every app that only the setup itself is in the way of.
             Some(Reason::NotSetUp)
@@ -308,14 +320,17 @@ impl Connector<'_> {
         named.any(|v| newer(&v, self.version)) || serving.any(|v| newer(v, self.version))
     }
 
-    /// Whether the store at `path` is opened with other settings than `mine`. The entries of
-    /// the apps read here tell, and so does the store's service, which an app not read here,
-    /// or a person, can have started: the one that runs, else the last that ran.
-    fn store_differs(&self, all: &[App], path: &str, mine: &Settings) -> bool {
+    /// Whether the store at `path` is opened with other settings than `mine`, or was last. The
+    /// entries of the apps read here tell, and so does the store's service, which an app not
+    /// read here, or a person, can have started: the one that runs, else the last that ran.
+    fn store_differs(&self, all: &[App], path: &str, mine: &Settings) -> Option<Reason> {
+        if differs_now(all, self.running, path, mine, &self.places.home) {
+            return Some(Reason::StoreSettings);
+        }
         let none_runs = services_of(path, self.running).next().is_none();
         let last = noted_settings(self.noted, path).filter(|_| none_runs);
         last.is_some_and(|last| last != mine)
-            || differs_now(all, self.running, path, mine, &self.places.home)
+            .then_some(Reason::StoreSettingsLast)
     }
 
     /// Adds CPersona+'s entry to the app's settings. Where one is there already,

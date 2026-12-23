@@ -30,11 +30,14 @@ export function Connections({
   found,
   filter,
   damaged,
+  onStore,
 }: {
   found: Found;
   filter: string;
   /** CPersona+'s own CPersona is set up and does not start. */
   damaged: boolean;
+  /** Has the user choose another store. */
+  onStore: () => void;
 }) {
   // Whether the approval steps are shown, and whether the approval was looked for since.
   const [help, setHelp] = useState<boolean | "looked">(false);
@@ -71,6 +74,7 @@ export function Connections({
             const others = plan && othersText(plan);
             const press = (does: Action["does"]) => {
               if (does === "help") setHelp((h) => !h);
+              else if (does === "store") onStore();
               else if (does === "plan") found.ask(app.id);
               else found.set(app.id, does);
             };

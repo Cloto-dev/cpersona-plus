@@ -26,7 +26,7 @@ use serde::Serialize;
 use tauri::Manager;
 
 use super::runner::System;
-use super::{Call, Env, Host, LOCK, cpersona_call, locks, redacted, this_app, with};
+use super::{Call, Env, Host, LOCK, cpersona_call, locks, newer, redacted, with};
 use crate::connections::{self, Places, write::Offered};
 use crate::general::{self, Chosen};
 use crate::processes::{self, Noted, same_file};
@@ -146,13 +146,17 @@ struct Here {
     new_begun: bool,
     /// The store's service runs.
     runs: bool,
+    /// It is of a CPersona older than the one installed, which takes its place when it starts.
+    runs_older: bool,
     /// The user keeps the store stopped.
     held: bool,
-    /// An AI app's settings name the store.
+    /// An AI app's settings name the store, and its CPersona may have a service.
     used: bool,
     /// Neither an AI app's settings nor the service that runs give the store other settings
     /// than the app does, or may.
     ours: bool,
+    /// CPersona noted the settings the store's last service ran with.
+    noted: bool,
     /// The store's last service ran with more settings than the app gives.
     ran_with_more: bool,
 }
@@ -160,15 +164,17 @@ struct Here {
 impl Here {
     /// `places` has the app's launcher: without it the app's own entries read as another
     /// install's. `running` has the service the memory screens read from first, and `held`
-    /// the stores kept stopped. `chosen` is the store the user chose.
+    /// the stores kept stopped. `chosen` is the store the user chose, and `installed` the
+    /// version of the CPersona the launcher starts.
     fn of(
         places: &Places,
         running: &[Record],
         noted: &[Noted],
         held: &[String],
         chosen: Option<&Chosen>,
+        installed: &str,
     ) -> Here {
-        let configured = connections::configured_stores(places);
+        let configured = connections::named_stores(places);
         let store = connections::write::store_in_use(places, running, noted, chosen);
         let Offered { existing, new } =
             connections::write::stores_to_offer(places, running, noted, chosen);
@@ -178,7 +184,9 @@ impl Here {
         };
         let made = Path::new(&new).is_file();
         let is_it = |path: &str| same_file(path, &store);
+        // As CPersona looks: the first of the store's notes that has settings.
         let mut notes = noted.iter().filter(|n| is_it(&n.path));
+        let settings = notes.find_map(|n| n.settings.as_ref());
         Here {
             home: places.home.clone(),
             last_used: last_used(&store),
@@ -187,20 +195,23 @@ impl Here {
                 apart: connections::apps_apart(places, &path),
                 path,
             }),
-            new_begun: made || configured.iter().any(|c| same_file(c, &new)),
+            new_begun: made || configured.iter().any(|c| same_file(&c.path, &new)),
             new: New {
                 apart: connections::apps_apart(places, &new),
                 path: new,
                 made,
             },
             runs: running.iter().filter_map(Record::store).any(is_it),
+            runs_older: running
+                .iter()
+                .filter(|r| r.serves(&store))
+                .filter_map(Record::version)
+                .any(|version| newer(installed, version)),
             held: held.iter().any(|h| is_it(h)),
-            used: configured.iter().any(|c| is_it(c)),
+            used: configured.iter().any(|c| !c.old && is_it(&c.path)),
             ours: connections::write::opened_with_its_path_alone(places, running, &store),
-            // As CPersona looks: the first of the store's notes that has settings.
-            ran_with_more: notes
-                .find_map(|n| n.settings.as_ref())
-                .is_some_and(|settings| !settings.is_empty()),
+            noted: settings.is_some(),
+            ran_with_more: settings.is_some_and(|settings| !settings.is_empty()),
             store,
         }
     }
@@ -208,14 +219,22 @@ impl Here {
     /// With the launcher of the CPersona the app sets up.
     fn look(app: &tauri::AppHandle) -> Result<(Here, PathBuf), String> {
         let home = app.path().home_dir().map_err(|e| e.to_string())?;
-        let launcher = this_app(app)?.0.launcher();
+        let (launcher, installed) = super::launcher(app)?;
+        let installed = installed.unwrap_or_else(|| super::Wanted::shipped().cpersona);
         let noted = processes::noted(&processes::stores_path(&home));
         let mut places = Places::of_this_computer(home);
         places.launcher = Some(launcher.clone());
         let held = processes::held(&service::service_dir(&places.home));
         let chosen = general::chosen_store(app);
         let running = crate::running_services(app);
-        let here = Here::of(&places, &running, &noted, &held, chosen.as_ref());
+        let here = Here::of(
+            &places,
+            &running,
+            &noted,
+            &held,
+            chosen.as_ref(),
+            &installed,
+        );
         Ok((here, launcher))
     }
 
@@ -267,6 +286,11 @@ impl Here {
         let with_the_apps_settings = self.ours && !self.ran_with_more;
         if self.held && !self.runs {
             Ok(Service::Held)
+        } else if self.runs_older && self.noted {
+            // It starts with the settings the older one had. Without a start the older one
+            // goes on until an AI app that was started again takes its place.
+            start(sys, &start_call(launcher, env, &self.store))?;
+            Ok(Service::Running)
         } else if self.runs
             || (with_the_apps_settings && start(sys, &start_call(launcher, env, &self.store))?)
         {
@@ -435,7 +459,7 @@ version = 1\n\
                 protected: Vec::new(),
             };
             let chosen = general::chosen(&self.settings());
-            Here::of(&places, running, noted, held, chosen.as_ref())
+            Here::of(&places, running, noted, held, chosen.as_ref(), "2.7.1")
         }
 
         /// The file that keeps the choice.
@@ -615,6 +639,48 @@ version = 1\n\
         // No other path is taken.
         let other = home.here(&[], &notes).choice(&home.path("other.db"));
         assert_eq!(other, None);
+    }
+
+    #[test]
+    fn a_service_of_an_older_cpersona_gives_way_to_the_one_installed() {
+        let home = Home::new("older");
+        let store = home.store("a.db");
+        home.choose(&store, &[noted(&store, Some(false))]);
+        let of = |version: &str, configured: Option<bool>| {
+            let running = |store: &str, version: &str| -> Record {
+                serde_json::from_value(serde_json::json!({
+                    "store": store, "port": 1, "token": "fixture-token-value", "proof": 1,
+                    "version": version,
+                }))
+                .unwrap()
+            };
+            let (other, runs) = (running("/other.db", "2.7.0"), running(&store, version));
+            started(&home.here(&[other, runs], &[noted(&store, configured)]))
+        };
+        // The one installed is 2.7.1. CPersona starts it with the settings noted, whatever
+        // they are.
+        assert_eq!(of("2.7.0b1", Some(false)), with_ours(&store));
+        assert_eq!(of("2.7.0b1", Some(true)), with_ours(&store));
+        for same_or_newer in ["2.7.1", "2.8.0"] {
+            assert_eq!(of(same_or_newer, Some(false)), (Service::Running, None));
+        }
+        // Without them it would be started with the app's, which may not be the ones.
+        assert_eq!(of("2.7.0b1", None), (Service::Running, None));
+    }
+
+    #[test]
+    fn an_app_whose_cpersona_has_no_service_starts_none() {
+        let home = Home::new("old-app");
+        let store = home.store("a.db");
+        let entry = |package: &str| {
+            let entry = serde_json::json!({"mcpServers": {"cpersona": {
+                "command": "uvx", "args": [package], "env": {DB_PATH: store},
+            }}});
+            std::fs::write(home.0.join(".cursor/mcp.json"), entry.to_string()).unwrap();
+            started(&home.here(&[], &[noted(&store, Some(false))]))
+        };
+        assert_eq!(entry("cpersona"), (Service::StartsOnUse, None));
+        assert_eq!(entry("cpersona@2.6.9"), (Service::NoApp, None));
     }
 
     #[test]

@@ -15,12 +15,14 @@ import {
   serviceControls,
   serviceDescription,
   serviceState,
+  serviceWord,
   shortPath,
 } from "./data";
 
 const store = (path: string, more: Partial<Store> = {}): Store => ({
   path,
   chosen: false,
+  old: false,
   version: null,
   running: false,
   started_at: null,
@@ -161,9 +163,9 @@ describe("the service's buttons", () => {
 describe("a service that cannot be started from here", () => {
   const both = { hold: true, start: true };
   const neither = { hold: false, start: false };
-  const fine = { needed: false, damaged: false };
-  const unset = { needed: true, damaged: false };
-  const broken = { needed: true, damaged: true };
+  const fine = { needed: false, damaged: false, outdated: false };
+  const unset = { ...fine, needed: true };
+  const broken = { ...unset, damaged: true };
   const unknown = { startable: false, last_used: "2026-12-01T00:00:00+00:00" };
 
   it("says that the setup has to be done, or repairs it", () => {
@@ -171,11 +173,11 @@ describe("a service that cannot be started from here", () => {
       const s = store("/a.db", more);
       expect(notStarted(s, neither, unset)).toEqual({
         why: "CPersona+のセットアップが完了していないため、サービスを起動できません。先にセットアップが必要です。",
-        setup: true,
+        way: "setup",
       });
       expect(notStarted(s, neither, broken)).toEqual({
         why: "CPersona+でインストールされたCPersonaが正常に起動しないため、サービスを起動できません。セットアップで修復できます。",
-        setup: true,
+        way: "setup",
       });
     }
   });
@@ -185,10 +187,48 @@ describe("a service that cannot be started from here", () => {
       "この記録先を使用するAIアプリが次に記憶を使用すると、サービスは自動で起動します。";
     expect(notStarted(store("/a.db", unknown), both, fine)).toEqual({
       why: `この記録先が前回どの設定で使われたか確認できないため、サービスを起動できません。${next}`,
-      setup: false,
+      way: null,
     });
     const fresh = store("/a.db", { startable: false, last_used: null });
-    expect(notStarted(fresh, both, fine)).toEqual({ why: next, setup: false });
+    expect(notStarted(fresh, both, fine)).toEqual({ why: next, way: null });
+  });
+
+  it("says that the CPersona is to be replaced, where that is too old to start one", () => {
+    const outdated = { ...fine, outdated: true };
+    for (const more of [{}, { held: true }, { old: true }])
+      expect(notStarted(store("/a.db", more), neither, outdated)).toEqual({
+        why: "インストール済みのCPersonaが古いため、CPersona+からサービスを起動・停止できません。アップデートすると起動・停止できます。",
+        way: "update",
+      });
+    // One that runs although it is kept stopped is told of elsewhere.
+    const left = store("/a.db", { running: true, held: true });
+    expect(notStarted(left, neither, outdated)).toBeNull();
+    // An older one that can says nothing of it.
+    expect(notStarted(store("/a.db"), both, outdated)).toBeNull();
+  });
+
+  it("says that nothing starts it, where only an old CPersona opens the store", () => {
+    const old = store("/a.db", { old: true });
+    const why = {
+      why: "この記録先を使用するAIアプリのCPersonaが2.7より前でサービス非対応のため、自動では起動しません。「接続」画面でCPersona+付属のCPersonaに切り替えると、サービスを使用できます。",
+      way: "connections",
+    };
+    // Whether it can be started from here or not.
+    expect(notStarted(old, both, fine)).toEqual(why);
+    expect(notStarted({ ...old, startable: false }, both, fine)).toEqual(why);
+    expect(notStarted(old, neither, fine)).toEqual(why);
+    expect(serviceWord(old)).toBe("未起動");
+    // Switching takes the setup first.
+    expect(notStarted(old, neither, unset)?.way).toBe("setup");
+    // One that runs, that the user keeps stopped or that is being started is told as any.
+    expect(notStarted({ ...old, running: true }, both, fine)).toBeNull();
+    expect(notStarted({ ...old, held: true }, both, fine)).toBeNull();
+    expect(serviceWord({ ...old, running: true })).toBe("実行中");
+    expect(serviceWord({ ...old, held: true })).toBe("停止中");
+    expect(serviceWord(store("/a.db"))).toBe("待機中");
+    const starting = { ...old, act: act("start", "doing") };
+    expect(notStarted(starting, both, fine)).toBeNull();
+    expect(serviceWord(starting)).toBe("起動中");
   });
 
   it("says nothing where it can be started, runs, or is not known yet", () => {

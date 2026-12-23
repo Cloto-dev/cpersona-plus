@@ -235,7 +235,7 @@ describe("rowView", () => {
       "unreadable",
     ] as const)
       expect(row(blocked)).toContain(
-        `${alone} | 未接続 | 接続#b-cn-code- | 解除#b-dc-code`,
+        `${alone} | 未接続 | 接続#b-cn-code- | ${blocked === "store_settings" ? "記録先を変更#b-st-code | " : ""}解除#b-dc-code`,
       );
     // Nothing is changed on such a system.
     expect(row("unsupported")).toMatch(/ \| 解除#b-dc-code-$/);
@@ -276,7 +276,10 @@ describe("rowView", () => {
       "CPersona+の初回セットアップが完了していません。 | 未接続 | 接続#b-cn-cursor-",
     );
     expect(row("store_settings")).toBe(
-      "別のAIアプリや動作中のサービスが追加設定(埋め込みの設定など)付きで記録先を使用しています。設定が一致しない接続はCPersonaに拒否されるため接続できません。 | 未接続 | 接続#b-cn-cursor-",
+      "別のAIアプリまたは動作中のサービスが追加設定(埋め込みの設定など)を付けて同じ記録先を使用しているため、接続できません。設定が一致しない接続はCPersonaに拒否されます。「記録先を変更」で別の記録先を選択すると接続できます。 | 未接続 | 接続#b-cn-cursor- | 記録先を変更#b-st-cursor",
+    );
+    expect(row("store_settings_last")).toBe(
+      "この記録先は前回、追加設定(埋め込みの設定など)付きで使用されました。設定が一致しない接続はCPersonaに拒否される場合があるため、接続できません。「記録先を変更」で別の記録先を選択すると接続できます。 | 未接続 | 接続#b-cn-cursor- | 記録先を変更#b-st-cursor",
     );
     expect(row("unsupported")).toBe(
       "このOSでは接続機能に非対応です。 | 未接続 | 接続#b-cn-cursor-",
@@ -354,11 +357,12 @@ describe("an entry of another install", () => {
         "newer",
         "folder_only",
         "store_settings",
+        "store_settings_last",
         "not_set_up",
         "turned_off",
       ] as const
     ).map(why);
-    expect(new Set(said).size).toBe(7);
+    expect(new Set(said).size).toBe(8);
     expect(said.every((s) => s.endsWith("。"))).toBe(true);
     expect(said[4]).toBe(
       "同じ記録先が別の設定でも使用されているため切り替えられません。切り替えるとCPersonaが一方の接続を拒否します。",

@@ -62,7 +62,13 @@ function screen(
     ask: (id) => asked.push([id, "ask"]),
     cancel: (id) => asked.push([id, "cancel"]),
   };
-  const drawn = Connections({ found, filter: "all", damaged });
+  let stores = 0;
+  const drawn = Connections({
+    found,
+    filter: "all",
+    damaged,
+    onStore: () => stores++,
+  });
   const all = buttons(drawn);
   const button = (id: string) => {
     const b = all.find((b) => b.props.id === id);
@@ -75,6 +81,7 @@ function screen(
     ids: all.map((b) => b.props.id),
     text: JSON.stringify(drawn),
     says: words(drawn),
+    stores: () => stores,
   };
 }
 
@@ -114,6 +121,20 @@ describe("Connections", () => {
       ["desktop", "off"],
     ]);
     expect(screen(conns("agy"), notes).button("b-dcall").disabled).toBe(true);
+  });
+
+  it("has another store chosen where the settings of the one there are in the way", () => {
+    for (const blocked of ["store_settings", "store_settings_last"] as const) {
+      const notes = APPS.map(
+        ({ id }): Note => (id === "cursor" ? { blocked } : FREE),
+      );
+      const s = screen(conns(), notes);
+      expect(s.ids.filter((id) => id.startsWith("b-st-"))).toEqual([
+        "b-st-cursor",
+      ]);
+      s.button("b-st-cursor").onClick?.();
+      expect([s.stores(), s.asked]).toEqual([1, []]);
+    }
   });
 
   it("asks before a switch, and makes it only when the user agrees", () => {

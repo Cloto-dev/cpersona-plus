@@ -7,6 +7,8 @@ import {
   holds,
   LINE_ON,
   PLUGIN_ON,
+  STORE_SETTINGS,
+  STORE_SETTINGS_LAST,
 } from "../connections/apps";
 import { parseStored, ymd } from "../format";
 import { SWORD, shortPath } from "../process/data";
@@ -24,6 +26,7 @@ import {
   type Setup,
   type StoreChoice,
   storeChoice,
+  updates,
 } from "./machine";
 
 const mb = (bytes: number) => Math.floor(bytes / 1e6);
@@ -62,8 +65,8 @@ const APP_REASONS: Record<string, string> = {
   unsupported: "このOSでは接続機能に非対応です。",
   unreadable: "設定ファイルを読み取れません。",
   other_install: "CPersona+以外でインストールされたCPersonaが設定済みです。",
-  store_settings:
-    "別のAIアプリや動作中のサービスが追加設定(埋め込みの設定など)付きで記録先を使用しています。設定が一致しない接続はCPersonaに拒否されるため接続できません。",
+  store_settings: `${STORE_SETTINGS}最初の手順に戻り、別の記録先を選択すると接続できます。`,
+  store_settings_last: `${STORE_SETTINGS_LAST}最初の手順に戻り、別の記録先を選択すると接続できます。`,
   newer:
     "CPersona+付属のものより新しいバージョンのCPersonaが記録先を使用しているため、接続できません。",
   no_command: "設定用コマンドが見つかりません。設定は変更されていません。",
@@ -116,11 +119,17 @@ export function noModel(store: Setup["store"]): string {
 function absent(
   id: RowId,
   store: Setup["store"],
-  why?: string,
+  why: string | undefined,
+  declined: boolean,
 ): [string, string?] {
   switch (id) {
     case "model":
-      return [NOT_PART, noModel(store)];
+      return declined
+        ? [
+            "未ダウンロード",
+            "記憶の検索はキーワード検索のみとなります。埋め込みモデルは、後から「設定」画面でダウンロードできます。",
+          ]
+        : [NOT_PART, noModel(store)];
     case "check":
       return [NOT_PART];
     case "apps":
@@ -214,7 +223,12 @@ export function rowView(
       );
     }
     case "absent": {
-      const [status, text] = absent(id, store, row.why);
+      const [status, text] = absent(
+        id,
+        store,
+        row.why,
+        run.plan.declined === true,
+      );
       return view(status, { note: text ? { text, warn: false } : null });
     }
     case "failed":
@@ -224,11 +238,13 @@ export function rowView(
   }
 }
 
-/** The rows the table has: the AI apps' only when some are to be connected. */
+/** The rows the table has: the AI apps' only when some are to be connected, and of an update
+ *  only what it does. */
 export const rowsOf = (run: Run): RowId[] =>
   (["python", "cpersona", "model", "check", "apps", "service"] as const).filter(
     (id) =>
-      id !== "apps" || run.plan.apps.length > 0 || run.connected.length > 0,
+      (id !== "apps" || run.plan.apps.length > 0 || run.connected.length > 0) &&
+      !(run.plan.update && (id === "model" || id === "check")),
   );
 
 const NOW: Record<RowId, string> = {
@@ -246,6 +262,15 @@ export function runHead(
   run: Run,
   apps: Setup["apps"] = "asking",
 ): { title: string; lead: string } {
+  if (run.plan.update) {
+    if (finished(run))
+      return {
+        title: "アップデート完了",
+        lead: "AIアプリを再起動すると、新しいバージョンのCPersonaが使用されます。",
+      };
+    if (failed(run)) return { title: "アップデート失敗", lead: "" };
+    return { title: "アップデート中", lead: "" };
+  }
   const again = "この画面を閉じても、次回CPersona+を開いたときに再開できます。";
   if (finished(run)) {
     const { service } = run.rows;
@@ -278,6 +303,7 @@ export function statusLine(run: Run): {
 } {
   const quiet = (text: string) => ({ text, meta: "", violet: false });
   const id = currentRow(run);
+  if (run.plan.update && (!id || failed(run))) return quiet(runHead(run).title);
   if (!id) return quiet("セットアップが完了しました");
   if (failed(run)) return quiet("セットアップに失敗しました");
   if (run.offer) return quiet("埋め込みモデルのダウンロード許可を待機中");
@@ -368,6 +394,10 @@ export function offerText(model: ModelAnswer, store: Setup["store"]): string {
     ? `${what}保存先は${shortPath(model.dir, homeOf(store))}です。`
     : what;
 }
+
+/** What the setup is named where it is offered, and over its steps. */
+export const setupName = (state: Setup) =>
+  updates(state) ? "アップデート" : "セットアップ";
 
 /** What the first step is named: a choice only where there is one. */
 export const storeTitle = (state: Setup) =>

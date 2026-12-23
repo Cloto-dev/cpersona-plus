@@ -57,7 +57,8 @@ export function problemOf(error: unknown): Problem {
 const works = ({ state }: RuntimeAnswer) =>
   state.state === "ready" || state.state === "other_version";
 
-/** Whether the installed CPersona is one that a run keeps: a newer one stays. */
+/** Whether the installed CPersona is one that a run keeps: a newer one stays, and an older
+ *  one is replaced. */
 const keeps = ({ state }: RuntimeAnswer) =>
   state.state === "ready" || (state.state === "other_version" && state.newer);
 
@@ -170,6 +171,7 @@ export function controller(
         if (!answersForModel(now)) return { type: "absent", job: "model" };
         if (now.state === "ready" && !refetch)
           return { type: "done", job: "model" };
+        if (plan.declined) return { type: "absent", job: "model" };
         if (!plan.agreed) return { type: "offer", offer: now };
         await c.modelInstall();
         return { type: "done", job: "model" };
@@ -321,6 +323,7 @@ export function controller(
         type: "looked",
         missing,
         damaged: !known && !missing,
+        outdated: known && !keeps(now),
         elsewhere: missing && (await elsewhere()),
       });
     } catch {

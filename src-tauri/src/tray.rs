@@ -31,7 +31,7 @@ use tauri::menu::{Menu, MenuItem, PredefinedMenuItem};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
 use tauri::{AppHandle, Emitter, Manager, Window, WindowEvent};
 
-use crate::connections;
+use crate::connections::{self, Named};
 use crate::controls::{self, Acts, Stage, Verb, Verbs};
 use crate::processes::{self, State, Store};
 
@@ -60,19 +60,19 @@ const PANEL_WAIT: Duration = Duration::from_secs(1);
 #[derive(Default)]
 struct Settings {
     /// What they said, and from when on they are read again.
-    said: Option<(Vec<String>, Instant)>,
+    said: Option<(Vec<Named>, Instant)>,
 }
 
 impl Settings {
     /// The stores to count in at `now`. The settings are read (`read`) when a look finds
-    /// that no service runs any more (`running`), and from then on every `SETTINGS_EVERY`;
-    /// while one runs, it is the one shown, whatever they name.
+    /// that the service shown does not run any more (`running`), and from then on every
+    /// `SETTINGS_EVERY`; while it runs, it is the one shown, whatever they name.
     fn stores(
         &mut self,
         running: bool,
         now: Instant,
-        read: impl FnOnce() -> Vec<String>,
-    ) -> Vec<String> {
+        read: impl FnOnce() -> Vec<Named>,
+    ) -> Vec<Named> {
         if running {
             self.forget();
             return Vec::new();
@@ -82,7 +82,7 @@ impl Settings {
 
     /// An answer unlike the one before is asked again at the next look, and kept once it
     /// is the same twice: an app may have been in the middle of writing its settings.
-    fn name_stores(&mut self, now: Instant, read: impl FnOnce() -> Vec<String>) -> Vec<String> {
+    fn name_stores(&mut self, now: Instant, read: impl FnOnce() -> Vec<Named>) -> Vec<Named> {
         if let Some((named, again)) = &self.said
             && now < *again
         {
@@ -133,7 +133,7 @@ fn shown(stores: &[Store], verbs: Verbs, home: &Path) -> Shown {
         State::Running => 3,
         State::Starting => 2,
         State::Held => 1,
-        State::Paused => 0,
+        State::Paused | State::Unstarted => 0,
     };
     // Of stores nothing tells apart the last wins, which is to be the first named.
     let first = stores.iter().rev().max_by(|a, b| {
@@ -184,6 +184,7 @@ fn word(state: State) -> &'static str {
         State::Starting => "起動中",
         State::Held => "停止中",
         State::Paused => "待機中",
+        State::Unstarted => "未起動",
     }
 }
 
@@ -440,7 +441,7 @@ fn image(state: Option<State>) -> Image<'static> {
     let drawn = match state {
         Some(State::Running) => Drawn::Full,
         Some(State::Held) => Drawn::Crossed,
-        Some(State::Starting | State::Paused) | None => Drawn::Faint,
+        Some(State::Starting | State::Paused | State::Unstarted) | None => Drawn::Faint,
     };
     let (pixels, width, height) = mark(MACOS, drawn);
     Image::new_owned(pixels, width, height)
@@ -633,7 +634,7 @@ fn look(app: &AppHandle, settings: &mut Settings) -> Shown {
     let chosen = crate::chosen(app);
     let stores = processes::look(&home, &app.state::<Acts>(), chosen.as_deref(), |running| {
         settings.stores(running, Instant::now(), || {
-            connections::configured_stores(&connections::Places::of_this_computer(home.clone()))
+            connections::named_stores(&connections::Places::of_this_computer(home.clone()))
         })
     });
     shown(&stores, controls::verbs(app), &home)
@@ -774,6 +775,7 @@ mod tests {
         Store {
             path: path.into(),
             chosen: false,
+            old: false,
             version: None,
             running: false,
             started_at: None,
@@ -782,6 +784,14 @@ mod tests {
             holdable: true,
             startable: true,
             act: None,
+        }
+    }
+
+    /// The store at `path`, as an AI app's settings name it.
+    fn by(path: &str) -> Named {
+        Named {
+            path: path.into(),
+            old: false,
         }
     }
 
@@ -876,6 +886,21 @@ mod tests {
     }
 
     #[test]
+    fn a_store_only_an_old_cpersona_opens_is_not_said_to_wait() {
+        let old = Store {
+            old: true,
+            ..store("/a.db")
+        };
+        assert_eq!(
+            show(std::slice::from_ref(&old)).state,
+            Some(State::Unstarted)
+        );
+        // Neither of the two is more than the other: the first is shown.
+        let both = [store("/b.db"), old];
+        assert_eq!(show(&both).state, PAUSED);
+    }
+
+    #[test]
     fn a_store_that_could_not_be_started_again_is_not_offered_to_be_stopped() {
         let unknown = |store: Store| Store {
             startable: false,
@@ -921,13 +946,10 @@ mod tests {
             let mut stores: Vec<Store> = settings
                 .stores(runs, start + LOOK_EVERY * look, || {
                     reads.push(look);
-                    named(look)
-                        .then(|| "/a.db".to_string())
-                        .into_iter()
-                        .collect()
+                    named(look).then(|| by("/a.db")).into_iter().collect()
                 })
                 .iter()
-                .map(|path| store(path))
+                .map(|named| store(&named.path))
                 .collect();
             stores.extend(runs.then(|| self::running("/runs.db")));
             last = show(&stores).state;
@@ -967,7 +989,7 @@ mod tests {
     fn the_settings_are_read_again_when_they_were_forgotten() {
         let now = Instant::now();
         let mut settings = Settings::default();
-        let named = vec!["/a.db".to_string()];
+        let named = vec![by("/a.db")];
         for _ in 0..2 {
             assert_eq!(settings.stores(false, now, || named.clone()), named);
         }
@@ -985,7 +1007,7 @@ mod tests {
             let mut read = false;
             let stores = settings.stores(false, now, || {
                 read = true;
-                named.into_iter().map(str::to_string).collect()
+                named.into_iter().map(by).collect()
             });
             (stores.len(), read)
         };
@@ -1086,6 +1108,9 @@ mod tests {
         assert_eq!(word(State::Paused), screens_word("stopped"));
         assert_eq!(word(State::Held), screens_word("paused"));
         assert_ne!(screens_word("stopped"), screens_word("paused"));
+        let screens = include_str!("../../src/process/data.ts");
+        let unstarted = format!("export const UNSTARTED = {:?};", word(State::Unstarted));
+        assert!(screens.contains(&unstarted), "{unstarted}");
     }
 
     #[test]

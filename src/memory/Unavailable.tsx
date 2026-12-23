@@ -115,6 +115,8 @@ export function reachText(why: Why, needed: boolean): string {
                 : ""
           }`;
         default:
+          if (why.store.old)
+            return " のサービスは起動していません。使用するAIアプリのCPersonaが2.7より前でサービス非対応のため、自動では起動しません。「起動」を押すと今すぐ起動し、記憶が表示されます。";
           return " のサービスは待機中です。AIアプリが次に記憶を使用すると自動で起動します。「起動」を押すと今すぐ起動し、記憶が表示されます。";
       }
     case "no-service":

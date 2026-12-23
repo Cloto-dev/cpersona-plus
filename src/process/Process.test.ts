@@ -40,10 +40,16 @@ afterEach(async () => {
 async function opened(
   started: Record<string, number | null>,
   verbs = { hold: true, start: true },
+  old?: string,
 ) {
   let setups = 0;
-  const own = { needed: !verbs.start, damaged: false };
-  const props = { own, onSetup: () => setups++ };
+  let connections = 0;
+  const own = { needed: !verbs.start, damaged: false, outdated: false };
+  const props = {
+    own,
+    onSetup: () => setups++,
+    onConnections: () => connections++,
+  };
   const asked: { store: string; answer: (said: Said) => Promise<void> }[] = [];
   const added: unknown[] = [];
   vi.mocked(invoke).mockImplementation(((command: string, args: never) => {
@@ -52,6 +58,8 @@ async function opened(
         home: "/home",
         stores: [A, B].map((path) => ({
           path,
+          chosen: false,
+          old: path === old,
           version: null,
           running: started[path] !== null,
           started_at: started[path],
@@ -91,6 +99,7 @@ async function opened(
     added,
     stores: () => asked.map((a) => a.store),
     setups: () => setups,
+    connections: () => connections,
     text: () => place.textContent,
     has: (id: string) => !!place.find((part) => part.id === id),
     /** The next look at the services. */
@@ -127,20 +136,29 @@ it("leads to the setup from a service that takes it to be started", async () => 
   const started: Record<string, number | null> = { [A]: 100, [B]: null };
   const s = await opened(started, { hold: false, start: false });
   const why = "CPersona+のセットアップが完了していないため";
-  expect([s.text().includes(why), s.has("b-svc-setup")]).toEqual([
-    false,
-    false,
-  ]);
+  expect([s.text().includes(why), s.has("b-svc-way")]).toEqual([false, false]);
   // It is paused: what starts it again from here is not there.
   started[A] = null;
   await s.look();
   expect(s.text()).toContain(why);
-  await s.click("b-svc-setup");
+  await s.click("b-svc-way");
   expect(s.setups()).toBe(1);
   await end();
   const done = await opened(started);
   expect(done.text()).not.toContain(why);
-  expect(done.has("b-svc-setup")).toBe(false);
+  expect(done.has("b-svc-way")).toBe(false);
+});
+
+it("leads to the connections from a store that only an old CPersona opens", async () => {
+  const s = await opened({ [A]: null, [B]: null }, undefined, A);
+  // In the list and in the row of the service.
+  expect(s.text()?.split("未起動").length).toBe(3);
+  expect(s.text()).toContain("サービス非対応のため、自動では起動しません");
+  await s.click("b-svc-way");
+  expect([s.connections(), s.setups()]).toEqual([1, 0]);
+  await s.click("ps-1");
+  expect(s.text()).not.toContain("サービス非対応");
+  expect(s.has("b-svc-way")).toBe(false);
 });
 
 it("shows nothing of one store for another where neither service runs", async () => {

@@ -72,6 +72,11 @@ export interface Plan {
   replaces?: AppId[];
   /** The user agreed to the download of the model, having seen what it fetches. */
   agreed: boolean;
+  /** The user goes on without that download. */
+  declined?: boolean;
+  /** The run only puts the CPersona this app comes with in the place of an older one, which
+   *  works until then. */
+  update?: boolean;
 }
 
 export interface Run {
@@ -97,14 +102,16 @@ const WAIT: Row = { at: "wait" };
 const DONE: Row = { at: "done" };
 
 export function begun(plan: Plan): Run {
+  // An update fetches no model: the settings offer that.
+  const model = plan.update ? DONE : WAIT;
   return {
     mark: {},
     plan,
     rows: {
       python: WAIT,
       cpersona: WAIT,
-      model: WAIT,
-      check: WAIT,
+      model,
+      check: model,
       // With no app chosen there is nothing to do, and the row is not shown.
       apps: plan.apps.length ? WAIT : DONE,
       service: WAIT,
@@ -153,6 +160,7 @@ export type RunEvent =
   | { type: "failed"; job: Job; row: RowId; problem: Problem }
   | { type: "offer"; offer: ModelAnswer }
   | { type: "agree" }
+  | { type: "decline" }
   | { type: "retry" };
 
 /** `run` with the rows of `jobs` set to `row`. */
@@ -248,6 +256,14 @@ export function advance(run: Run, event: RunEvent): Run {
       return run.offer
         ? { ...run, offer: null, plan: { ...run.plan, agreed: true } }
         : run;
+    case "decline":
+      return run.offer
+        ? {
+            ...set(run, ["model", "check"], { at: "absent" }),
+            offer: null,
+            plan: { ...run.plan, declined: true },
+          }
+        : run;
     case "retry": {
       const stop = stopOf(run);
       if (!stop) return run;
@@ -274,6 +290,10 @@ export interface Setup {
   needed: boolean;
   /** It is there and does not start. */
   damaged: boolean;
+  /** It is there and is older than the one this app comes with. */
+  outdated: boolean;
+  /** It is known to have worked before the run: what the run does is no need. */
+  works: boolean;
   step: Step;
   /** The step shown before this one. */
   before: Step;
@@ -292,8 +312,9 @@ export interface Setup {
   model: Asked<ModelAnswer> | "missing";
   apps: Asked<AppRow[]>;
   pick: Record<AppId, boolean>;
-  /** The user agreed to the model's download at its step. */
+  /** The user agreed to the model's download at its step, or goes on without it. */
   agreed: boolean;
+  declined: boolean;
   run: Run | null;
   /** The user left the screens while nothing was at work. */
   left: boolean;
@@ -305,7 +326,13 @@ export type SetupEvent =
   | { type: "shown" }
   /** Whether the app's CPersona is set up, and whether another install already
    *  serves an AI app. */
-  | { type: "looked"; missing: boolean; damaged: boolean; elsewhere: boolean }
+  | {
+      type: "looked";
+      missing: boolean;
+      damaged: boolean;
+      outdated: boolean;
+      elsewhere: boolean;
+    }
   | { type: "versions"; python: string; cpersona: string }
   | { type: "store"; found: Asked<StoreInUse> }
   | { type: "pick-store"; store: StoreChoice }
@@ -314,11 +341,14 @@ export type SetupEvent =
   | { type: "asked-model"; found: Setup["model"] }
   | { type: "apps"; found: Asked<AppRow[]> }
   | { type: "pick"; app: AppId; on: boolean }
-  /** `agreed`: the button pressed said that it downloads the model. */
-  | { type: "next"; agreed: boolean }
+  /** `agreed`: the button pressed said that it downloads the model; `declined`: that it goes
+   *  on without. */
+  | { type: "next"; agreed: boolean; declined?: boolean }
   | { type: "back" }
   | { type: "leave" }
   | { type: "enter" }
+  /** The setup is gone through once more, to choose another store. */
+  | { type: "again" }
   | { type: "finish" };
 
 /** Where a run stopped, and what it had not been able to do before that. */
@@ -335,6 +365,8 @@ export interface Kept {
   /** Null for a run that had not stopped. */
   stop: Stop | null;
   left: boolean;
+  /** The app's CPersona worked before the run. */
+  works?: boolean;
   /** What the run connected, and what is left to do in those; absent for nothing. */
   connected?: AppId[];
   still?: Run["still"];
@@ -372,8 +404,10 @@ export function initial(kept: Kept | null): Setup {
   const left = kept?.left ?? false;
   return {
     open: run !== null && !left,
-    needed: run !== null,
+    needed: run !== null && !kept?.works,
     damaged: false,
+    outdated: run?.plan.update === true,
+    works: kept?.works === true,
     step: run ? 4 : 1,
     before: run ? 4 : 1,
     versions: null,
@@ -392,6 +426,7 @@ export function initial(kept: Kept | null): Setup {
       grok: false,
     },
     agreed: run?.plan.agreed ?? false,
+    declined: run?.plan.declined ?? false,
     run,
     left,
   };
@@ -440,7 +475,7 @@ function replaced(state: Setup): AppId[] {
 }
 
 /** What to remember of the setup, should the app end now; null when nothing. */
-export function kept({ run, left }: Setup): Kept | null {
+export function kept({ run, left, works }: Setup): Kept | null {
   if (!run || finished(run))
     return left ? { plan: null, stop: null, left } : null;
   const { plan, connected, still } = run;
@@ -449,6 +484,7 @@ export function kept({ run, left }: Setup): Kept | null {
     plan: { ...plan, apps },
     stop: stopOf(run),
     left,
+    ...(works && { works }),
     ...(connected.length && { connected }),
     ...(still.length && { still }),
   };
@@ -460,7 +496,7 @@ export function readKept(text: string | null): Kept | null {
   const known = (ids: unknown[]) =>
     APPS.map((a) => a.id).filter((id) => ids.includes(id));
   try {
-    const { plan, stop, left, connected, still } = JSON.parse(
+    const { plan, stop, left, works, connected, still } = JSON.parse(
       text ?? "null",
     ) as Kept;
     if (plan && !list(plan.apps)) return null;
@@ -476,9 +512,12 @@ export function readKept(text: string | null): Kept | null {
         apps: known(plan.apps),
         ...(list(plan.replaces) && { replaces: known(plan.replaces) }),
         agreed: plan.agreed === true,
+        ...(plan.declined === true && { declined: true }),
+        ...(plan.update === true && { update: true }),
       },
       stop: stop ?? null,
       left: left === true,
+      ...(works === true && { works }),
       ...(list(connected) && { connected: known(connected) }),
       ...(list(still) && {
         still: still.filter(
@@ -502,8 +541,18 @@ export const unfinished = ({ needed, run }: Setup) =>
  *  run that says how that stands. */
 export const damaged = (state: Setup) => state.damaged && !state.run;
 
+/** Whether there is something to open the setup for: it has to be done, a run of it goes on
+ *  or stopped, or it can put a newer CPersona in place. */
+const wanted = ({ needed, outdated, run }: Setup) =>
+  needed || outdated || run !== null;
+
 /** Whether the app's screens offer the setup: it is not shown, and not done. */
-export const offered = (state: Setup) => !state.open && state.needed;
+export const offered = (state: Setup) => !state.open && wanted(state);
+
+/** Whether what the setup has to do, or does, is only to put the CPersona this app comes
+ *  with in the place of an older one. */
+export const updates = ({ open, outdated, run }: Setup) =>
+  run ? run.plan.update === true : outdated && !open;
 
 const go = (state: Setup, step: Step): Setup => ({
   ...state,
@@ -511,7 +560,7 @@ const go = (state: Setup, step: Step): Setup => ({
   before: state.step,
 });
 
-function next(state: Setup, agreed: boolean): Setup {
+function next(state: Setup, agreed: boolean, declined: boolean): Setup {
   switch (state.step) {
     case 1: {
       const { store } = state;
@@ -525,16 +574,17 @@ function next(state: Setup, agreed: boolean): Setup {
       };
     }
     case 2:
-      return state.keeping ? state : { ...go(state, 3), agreed };
+      return state.keeping ? state : { ...go(state, 3), agreed, declined };
     case 3: {
       const replaces = replaced(state);
       return {
         ...go(state, 4),
-        needed: true,
+        needed: !state.works,
         run: begun({
           apps: picked(state),
           ...(replaces.length && { replaces }),
           agreed: state.agreed,
+          ...(state.declined && { declined: true }),
         }),
       };
     }
@@ -549,6 +599,8 @@ const closed = (state: Setup): Setup => ({
   open: false,
   needed: false,
   damaged: false,
+  outdated: false,
+  works: true,
   step: 1,
   before: 1,
   run: null,
@@ -567,6 +619,8 @@ export function reduce(state: Setup, event: SetupEvent): Setup {
         ...state,
         needed: event.missing || event.damaged,
         damaged: event.damaged,
+        outdated: event.outdated,
+        works: !event.missing && !event.damaged,
         // Someone whose memory already works through another install, or who had it
         // working until now, is not taken away from it: the app's screens offer the
         // setup instead.
@@ -605,7 +659,7 @@ export function reduce(state: Setup, event: SetupEvent): Setup {
     case "pick":
       return { ...state, pick: { ...state.pick, [event.app]: event.on } };
     case "next":
-      return next(state, event.agreed);
+      return next(state, event.agreed, event.declined === true);
     case "back":
       // From a run only once it has failed: the choices can then be changed, and the
       // next run starts over with them.
@@ -615,7 +669,24 @@ export function reduce(state: Setup, event: SetupEvent): Setup {
     case "leave":
       return { ...state, open: false, left: due(state.run) === null };
     case "enter":
-      return state.needed ? { ...state, open: true, left: false } : state;
+      if (!wanted(state)) return state;
+      if (!updates(state) || state.run)
+        return { ...state, open: true, left: false };
+      return {
+        ...go(state, 4),
+        before: 4,
+        open: true,
+        left: false,
+        run: begun({ apps: [], agreed: false, update: true }),
+      };
+    case "again":
+      // One that has something to do already is gone on with: it has the choice too, or runs.
+      return {
+        ...state,
+        open: true,
+        left: false,
+        ...(!state.run && { step: 1, before: 1 }),
+      };
     case "finish":
       return state.run && finished(state.run) ? closed(state) : state;
     default: {
@@ -623,7 +694,7 @@ export function reduce(state: Setup, event: SetupEvent): Setup {
       const run = advance(state.run, event);
       if (run === state.run) return state;
       if (!finished(run)) return { ...state, run };
-      if (state.open) return { ...state, run, needed: false };
+      if (state.open) return { ...state, run, needed: false, outdated: false };
       // Finished behind the app's screens: there is nobody to press the last button. What is
       // left for the user to do is still offered to be read.
       return run.still.length ? { ...state, run } : closed(state);
@@ -632,5 +703,5 @@ export function reduce(state: Setup, event: SetupEvent): Setup {
 }
 
 /** Whether the run can be left for the steps before it. */
-export const canGoBack = (state: Setup) =>
-  state.run !== null && failed(state.run);
+export const canGoBack = ({ run }: Setup) =>
+  run !== null && failed(run) && !run.plan.update;

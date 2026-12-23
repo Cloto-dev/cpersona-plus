@@ -776,7 +776,7 @@ fn the_stores_service_has_to_have_the_settings_the_entry_gives() {
         assert_eq!(d.row(id).switch_blocked, None, "{id}");
         for last in [another, nothing] {
             d.noted = vec![last];
-            stays(&d, id, Reason::StoreSettings);
+            stays(&d, id, Reason::StoreSettingsLast);
         }
         d.noted = vec![note(&d.store, None)];
         assert!(d.switch(id).unwrap().app.ours, "{id}");

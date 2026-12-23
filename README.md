@@ -31,6 +31,9 @@ in that folder. Its path never changes, so AI apps' settings can point to it. A
 setup builds each version in a folder of its own beside the one in use, checks
 that it starts, and switches the launcher last, so it can be run again after it
 stops at any point; the version before is kept for AI apps still running it.
+When the installed CPersona is older than the one this app comes with, a button in the
+app's side bar replaces it and restarts the service of your store; the older one works
+until then, and keeps running in the AI apps that are open.
 A setup does not replace a newer CPersona, set up by a newer copy of the app,
 unless it is asked to move CPersona back: the newer version may have changed
 the store in a way the older one does not read.
@@ -69,7 +72,9 @@ the other one until the setup runs, and again after it failed: it then offers th
 stores, also when an AI app has made the new one meanwhile. An AI app that is connected
 already is not moved, whether CPersona+ connected it or it starts another install: it goes
 on using the store its settings name. Under the store you choose, the step names the AI
-apps whose settings name another one, as they do not share memories with it.
+apps whose settings name another one, as they do not share memories with it. Once the
+setup is done, the screen that connects the AI apps opens these steps again where the
+settings of the store you chose keep an app from being connected.
 
 Whether the setup offers [the embedding model](#the-embedding-model) follows from what this
 build of the app installs. The app gives a store only its path. CPersona gives the records
@@ -79,6 +84,7 @@ beside it and you agreed to the model. The app looks for that package in its own
 - When the lock has it, the step names the model, and shows its size and the host it comes
   from as soon as there is a CPersona to say them. Nothing is downloaded before you agree
   with both in view: at that step, or during the setup when CPersona is only installed then.
+  You can go on without it at both places, and download it from the settings later.
 - When the lock does not have it, as with 2.7.0b1, which the app installs now, the step says
   that the setup leaves the model out, and that the store is searched by keyword. It
   downloads nothing.
@@ -107,7 +113,10 @@ is the service's own stop request. Keeping a service stopped and starting it are
 up; both are disabled while that version does not have the commands, and a service starts
 with the settings noted for its store, never the app's. A store without such settings can
 be neither started nor stopped from the app. Where the service cannot be started, the
-screen says why, and opens the setup if that helps. An AI app that uses an older
+screen says why, and opens the setup if that helps. A store that only AI apps with a CPersona
+before 2.7 use is said to be not started rather than waiting, as such a version has no
+service to start; one that is not known is not called old. An entry that is turned off in
+an AI app's settings names no store here. An AI app that uses an older
 CPersona, one that does not know the hold, still starts a stopped service, while the AI
 apps that use a newer one are still refused it. The screen then says so, and starting the
 service from it lifts the hold.

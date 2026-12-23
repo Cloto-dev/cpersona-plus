@@ -9,6 +9,7 @@ const HOME = "/Users/hanako";
 const store = (path: string, more: Partial<Store> = {}): Store => ({
   path,
   chosen: false,
+  old: false,
   version: null,
   running: false,
   started_at: null,

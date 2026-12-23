@@ -167,6 +167,27 @@ describe("the whole run", () => {
     expect(pc.remembered()).toBe(null);
   });
 
+  it("fetches no model for a user who declined it, before the run or in it", async () => {
+    const pc = computer();
+    const setup = pc.start({ apps: ["code"], agreed: false, declined: true });
+    await settle();
+    expect(pc.calls).toEqual(["runtime", "connect code", "service"]);
+    expect(setup.get().run?.rows.model.at).toBe("absent");
+    const later = computer();
+    const asked = later.start({ apps: ["code"], agreed: false });
+    await settle();
+    expect(later.calls).toEqual(["runtime"]);
+    asked.send({ type: "decline" });
+    await settle();
+    expect(later.calls).toEqual(["runtime", "connect code", "service"]);
+    // One that is there already is used all the same.
+    const there = computer();
+    there.there.model = { state: "ready", dir: "/m" };
+    const kept = there.start({ apps: [], agreed: false, declined: true });
+    await settle();
+    expect(kept.get().run?.rows.model.at).toBe("done");
+  });
+
   it("goes on from where it was after a restart, without a window", async () => {
     const pc = computer();
     pc.there.runtime = runtime("ready");
@@ -883,6 +904,7 @@ describe("whether the setup is needed", () => {
   const store = {
     path: "/s.db",
     chosen: false,
+    old: false,
     version: null,
     running: true,
     started_at: 1,
@@ -937,6 +959,29 @@ describe("whether the setup is needed", () => {
     }
     setup.send({ type: "enter" });
     expect(setup.get().open).toBe(true);
+  });
+
+  it("offers to replace an older CPersona, and does only that", async () => {
+    const pc = computer();
+    pc.there.runtime = otherVersion("2.6.0", false);
+    const setup = pc.start();
+    setup.shown();
+    await settle();
+    expect([setup.get().open, setup.get().outdated]).toEqual([false, true]);
+    expect(pc.calls).toEqual([]);
+    setup.send({ type: "enter" });
+    await settle();
+    expect(pc.calls).toEqual(["runtime", "service"]);
+    const { run } = setup.get();
+    expect(run && finished(run)).toBe(true);
+    for (const [now, outdated] of [
+      [runtime("ready"), false],
+      [otherVersion("2.9.0", true), false],
+      [runtime("not_set_up"), false],
+    ] as const) {
+      const s = await look({ runtimeState: async () => now });
+      expect(s.outdated).toBe(outdated);
+    }
   });
 
   it("asks a CPersona that works no more", async () => {

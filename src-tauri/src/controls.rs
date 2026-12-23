@@ -784,7 +784,12 @@ mod live {
 
         let acts = Acts::default();
         let now = || {
-            let mut stores = processes::look(&home, &acts, None, |_| vec![store.clone()]);
+            let mut stores = processes::look(&home, &acts, None, |_| {
+                vec![crate::connections::Named {
+                    path: store.clone(),
+                    old: false,
+                }]
+            });
             assert_eq!(stores.len(), 1);
             stores.remove(0)
         };
