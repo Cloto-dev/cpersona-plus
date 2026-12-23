@@ -109,6 +109,9 @@ export interface AppStatus {
   through: AppId | null;
   /** Null for an app that takes no plugin, and when its settings do not tell. */
   plugin: Plugin | null;
+  /** The CPersona of another install the app starts on this computer: "old" when its
+   * settings name a version without the local service the screens read from. */
+  local: "old" | "other" | null;
   /** The app reaches a CPersona on a server: its settings say so ("set"), or it only once
    * used a connector named so, which may be gone ("seen"). */
   remote: "set" | "seen" | null;

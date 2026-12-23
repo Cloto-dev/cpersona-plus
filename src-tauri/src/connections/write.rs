@@ -116,6 +116,17 @@ impl From<Reason> for Failure {
     }
 }
 
+/// The CPersona on this computer that an AI app's settings start and that is not CPersona+'s.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Local {
+    /// The settings name its version, one from before CPersona had a local service, so the
+    /// screens cannot read its store.
+    Old,
+    /// Any other. When its version is not known, nothing is said of it.
+    Other,
+}
+
 /// What tells that an AI app uses a CPersona on a server.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
@@ -126,11 +137,16 @@ pub enum Remote {
     Seen,
 }
 
+/// The first CPersona version with a local service, and all before its pre-releases.
+const WITH_SERVICE: &str = "2.7.dev0";
+
 /// One AI app's row on the connections screen.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct Row {
     #[serde(flatten)]
     pub app: AppStatus,
+    /// The CPersona here that entries of another install start; None when none is turned on.
+    pub local: Option<Local>,
     /// The CPersona on a server the app reaches, or may.
     pub remote: Option<Remote>,
     /// Why CPersona+'s entry may not be added; None when it may, and when it is there.
@@ -209,6 +225,7 @@ impl Connector<'_> {
         let adds = blocked.is_none() && !status.ours;
         Row {
             app: status,
+            local: self.local(app),
             remote: self.remote(app),
             blocked,
             switch_blocked: self.switching(app, all).and_then(Result::err),
@@ -218,6 +235,15 @@ impl Connector<'_> {
             // One who chose the store knows that it is another.
             new_store: adds && !self.chosen && self.passes_over_a_store(),
         }
+    }
+
+    fn local(&self, app: &App) -> Option<Local> {
+        let here = app.others(self.launcher());
+        let here = here.filter(|e| e.command.is_some() && !starts_relay(e));
+        let old = |e: &Entry| switch::pinned_by(e).is_some_and(|v| newer(WITH_SERVICE, &v));
+        // One that may have a service is told before one that has none.
+        here.map(|e| if old(e) { Local::Old } else { Local::Other })
+            .reduce(|a, b| if a == b { a } else { Local::Other })
     }
 
     fn remote(&self, app: &App) -> Option<Remote> {

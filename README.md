@@ -121,6 +121,24 @@ and, while CPersona waits for an embedding server it cannot use, up to four time
 nine minutes: after a longer outage the row can be out of date until the window gets the
 focus again.
 
+## When no service answers
+
+The memory screens read from CPersona's service. When none answers, they say why as far as
+the app can tell, and offer what helps:
+
+- The store is kept stopped or is paused: a button starts its service.
+- The AI apps start a CPersona of another install whose settings name a version before 2.7,
+  which has no local service, or for whose store no service was ever noted: the setup, and
+  the screen that [switches the install](#switching-from-another-install).
+- The AI apps use [a CPersona on a server](#a-cpersona-on-a-server) and none here: this
+  version of the app cannot show its memories, and the AI apps go on using it.
+- The app's CPersona is not set up and there is no other: the setup.
+
+When none of these is known to be so, they say that the service starts when a connected AI
+app uses memory. A version that is not known is not called old. The app looks when the
+screen opens and after a start, and once more when the CPersona it set up had not yet said
+what it can do. Looking does not count as use of a service.
+
 ## The embedding model
 
 CPersona searches memories by meaning with an embedding model of about 0.6 GB. Neither
@@ -249,8 +267,10 @@ this computer does not count, whatever it is named.
 
 A connector of a claude.ai account is not in the settings of an AI app. Claude Code notes
 the names of those it has seen in `~/.claude.json`, which is not documented. One with
-`cpersona` in its name only keeps the setup from opening by itself: the app does not know
-whether it is still there. Neither an address nor a connector's name is shown or logged.
+`cpersona` in its name only keeps the setup from opening by itself, and has the memory
+screens say that they cannot show the memories of such a CPersona if you use one: the app
+does not know whether it is still there. Neither an address nor a connector's name is shown
+or logged.
 
 ### Switching from another install
 

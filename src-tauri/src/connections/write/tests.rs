@@ -1577,7 +1577,7 @@ fn a_row_carries_no_path_and_no_setting() {
         serde_json::json!({
             "id": "cursor", "present": true, "ours": false, "other": true,
             "unreadable": false, "blocked": "other_install", "through": null,
-            "plugin": null, "remote": null,
+            "plugin": null, "local": "other", "remote": null,
             "switch_blocked": null, "undo": null, "new_store": false
         })
     );
@@ -1589,7 +1589,10 @@ fn a_row_carries_no_path_and_no_setting() {
     let seen = r#"{"claudeAiMcpEverConnected":["claude.ai secret CPersona"]}"#;
     d.write("home/.claude.json", seen);
     let [code, cursor] = ["code", "cursor"].map(|id| serde_json::to_value(d.row(id)).unwrap());
-    assert_eq!(cursor["remote"], "set");
+    assert_eq!(
+        (&cursor["remote"], &cursor["local"]),
+        (&"set".into(), &Json::Null)
+    );
     assert_eq!(
         (&code["remote"], &code["other"]),
         (&"seen".into(), &false.into())
@@ -1608,6 +1611,72 @@ fn a_row_carries_no_path_and_no_setting() {
 }
 
 #[test]
+fn a_row_tells_a_cpersona_here_from_one_on_a_server_and_one_known_to_have_no_service() {
+    let pinned = |package: &str| serde_json::json!({"command": "uvx", "args": [package]});
+    let off = |mut entry: Json| {
+        entry["enabled"] = false.into();
+        entry
+    };
+    let old = || pinned("cpersona==2.6.19");
+    let unknown = || uvx(serde_json::json!({}));
+    let server = || serde_json::json!({"url": "https://memory.example/mcp"});
+    let relay = serde_json::json!({
+        "command": "python3", "args": ["-m", "cpersona.proxy_stdio"],
+        "env": {"CPERSONA_REMOTE_URL": "https://memory.example/mcp", DB_PATH: "/a.db"},
+    });
+    let (is_old, other) = (Some(Local::Old), Some(Local::Other));
+    let set = Some(Remote::Set);
+    let d = Desk::new("told-apart");
+    for (servers, local, remote) in [
+        (serde_json::json!({"a": old()}), is_old, None),
+        (
+            serde_json::json!({"a": pinned("cpersona@2.6")}),
+            is_old,
+            None,
+        ),
+        // The first of 2.7 has the service, before its release too.
+        (
+            serde_json::json!({"a": pinned("cpersona==2.7.0a1")}),
+            other,
+            None,
+        ),
+        (
+            serde_json::json!({"a": pinned("cpersona==2.7.0")}),
+            other,
+            None,
+        ),
+        // A version that is not known is not called old.
+        (serde_json::json!({"a": unknown()}), other, None),
+        (serde_json::json!({"a": old(), "b": unknown()}), other, None),
+        (serde_json::json!({"a": unknown(), "b": old()}), other, None),
+        (serde_json::json!({"a": old(), "b": old()}), is_old, None),
+        (serde_json::json!({"my-cpersona": server()}), None, set),
+        (serde_json::json!({"cpersona": relay}), None, set),
+        (
+            serde_json::json!({"a": old(), "cpersona": server()}),
+            is_old,
+            set,
+        ),
+        // One that is turned off is not used.
+        (
+            serde_json::json!({"a": off(old()), "cpersona": off(server())}),
+            None,
+            None,
+        ),
+        (
+            serde_json::json!({"a": d.ours(), "memory": server()}),
+            None,
+            None,
+        ),
+    ] {
+        let _ = fs::remove_file(d.file("cursor"));
+        d.settings("cursor", servers.clone());
+        let row = d.row("cursor");
+        assert_eq!((row.local, row.remote), (local, remote), "{servers}");
+    }
+}
+
+#[test]
 fn a_server_known_by_its_address_is_neither_switched_nor_removed_nor_connected_beside() {
     for id in ALL {
         let d = Desk::new(&format!("server-{id}"));
@@ -1617,7 +1686,6 @@ fn a_server_known_by_its_address_is_neither_switched_nor_removed_nor_connected_b
         let row = d.row(id);
         assert_eq!(row.blocked, Some(Reason::OtherInstall), "{id}");
         assert_eq!(row.switch_blocked, Some(Reason::Remote), "{id}");
-        assert_eq!(row.remote, Some(Remote::Set), "{id}");
         assert_eq!(d.connect(id), Err(Reason::OtherInstall), "{id}");
         d.disconnect(id).unwrap();
         assert_eq!(fs::read(d.file(id)).unwrap(), before, "{id}");

@@ -2,70 +2,12 @@ import { invoke } from "@tauri-apps/api/core";
 import { act, createElement } from "react";
 import { createRoot } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { blankPage, Part } from "../testPage";
 import { Processes } from "./Process";
 import type { Answer, Said } from "./vectors";
 
 vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn() }));
 vi.mock("../platform", () => ({ inApp: true }));
-
-/** An element as far as React needs one to draw the screen and to hear a click in it. */
-class Part extends EventTarget {
-  nodeType = 1;
-  namespaceURI = "http://www.w3.org/1999/xhtml";
-  style = {};
-  id = "";
-  parentNode: Part | null = null;
-  children: Part[] = [];
-  own = "";
-  listeners: ((e: object) => void)[] = [];
-  constructor(
-    readonly nodeName: string,
-    readonly ownerDocument: object,
-  ) {
-    super();
-  }
-  get tagName() {
-    return this.nodeName;
-  }
-  get textContent(): string {
-    return this.own + this.children.map((c) => c.textContent).join("");
-  }
-  set textContent(text: string) {
-    this.children = [];
-    this.own = text;
-  }
-  set nodeValue(text: string) {
-    this.own = text;
-  }
-  setAttribute(name: string, value: string) {
-    if (name === "id") this.id = value;
-  }
-  removeAttribute() {}
-  insertBefore(child: Part, next: Part | null) {
-    child.parentNode?.removeChild(child);
-    child.parentNode = this;
-    const at = next ? this.children.indexOf(next) : this.children.length;
-    this.children.splice(at, 0, child);
-  }
-  appendChild(child: Part) {
-    this.insertBefore(child, null);
-  }
-  removeChild(child: Part) {
-    this.children = this.children.filter((c) => c !== child);
-    child.parentNode = null;
-  }
-  // React hears every event at the root, once on its way down and once on its way up.
-  addEventListener(type: string, hear: never) {
-    if (type === "click") this.listeners.push(hear);
-  }
-  find(is: (part: Part) => boolean): Part | undefined {
-    if (is(this)) return this;
-    for (const child of this.children) {
-      const found = child.find(is);
-      if (found) return found;
-    }
-  }
-}
 
 const A = "/a.db";
 const B = "/b.db";
@@ -83,15 +25,8 @@ const missing = (remaining: number): Said => ({
 let end = async () => {};
 beforeEach(() => {
   vi.useFakeTimers();
-  const page = Object.assign(new EventTarget(), {
-    createElement: (name: string) => new Part(name.toUpperCase(), page),
-    createTextNode: (text: string) =>
-      Object.assign(new Part("#text", page), { nodeType: 3, own: text }),
-  });
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
-  const window = Object.assign(new EventTarget(), {
-    HTMLIFrameElement: class {},
-  });
+  const { page, window } = blankPage();
   vi.stubGlobal("window", window);
   vi.stubGlobal("document", page);
 });

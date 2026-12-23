@@ -20,7 +20,7 @@ import { Episodes } from "./memory/Episodes";
 import { List } from "./memory/List";
 import { type Loaded, overviewLoader } from "./memory/loading";
 import { Overview } from "./memory/Overview";
-import { Unavailable } from "./memory/Unavailable";
+import { Unavailable, Ways } from "./memory/Unavailable";
 import { overlaidTitleBar } from "./platform";
 import { Processes } from "./process/Process";
 import { Profiles } from "./profiles/Profiles";
@@ -108,15 +108,15 @@ export default function App() {
     showMemory,
   );
 
+  const needed = unfinished(setup.state);
+  const ways = {
+    needed,
+    setup: () => setup.send({ type: "enter" }),
+    connections: () => setView("conn"),
+  };
   const main = () => {
     if (view === "set")
-      return (
-        <Settings
-          section={section}
-          shown={shown}
-          unset={unfinished(setup.state)}
-        />
-      );
+      return <Settings section={section} shown={shown} unset={needed} />;
     // The process screen draws its own side list and main pane.
     if (view === "proc") return null;
     if (view === "conn")
@@ -310,7 +310,7 @@ export default function App() {
               ))}
             </div>
           )}
-          {main()}
+          <Ways value={ways}>{main()}</Ways>
         </div>
       </div>
       {search.bar}
