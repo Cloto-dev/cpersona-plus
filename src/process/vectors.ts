@@ -1,6 +1,7 @@
 // The row for the embeddings of the store on the process screen: when its service is asked
 // about them, and what the row says.
 import { fmt } from "../format";
+import { modelName } from "../settings/embedding";
 import type { Act, ProcessState } from "./data";
 import { looks } from "./looks";
 
@@ -34,6 +35,8 @@ export interface Answer {
   said: Said;
   /** Whether the store's CPersona told of them when it last could be read. */
   known: boolean;
+  /** The model that makes them, as it was last told; null where none is known. */
+  model: string | null;
   /** What the button's last press does, or could not do. */
   press: Act["stage"] | null;
 }
@@ -167,6 +170,8 @@ export function followVectors(
 }
 
 export interface VectorsRow {
+  /** What the row is called: the model, as each has its own embeddings. */
+  name: string;
   /** The mark of a service's state that stands for this one, and the word beside it. */
   mark: ProcessState;
   word: string;
@@ -257,7 +262,7 @@ function state(
       return {
         mark: "stopped",
         word: "中断中",
-        description: `埋め込みサーバーを使用できないため、追加が中断されています。残り${left}件で、使用可能になると自動で再開されます。`,
+        description: `埋め込みモデルを使用できないため、追加が中断されています。残り${left}件で、使用可能になると自動で再開されます。`,
       };
     default:
       return {
@@ -279,6 +284,7 @@ export function vectorsRow(answer: Answer | null): VectorsRow | null {
     row.description += `追加に失敗した記録が${fmt(said.failed)}件あります。`;
   return {
     ...row,
+    name: answer.model ? modelName(answer.model) : "埋め込みモデル",
     problem: problem(press),
     canAdd: missing && !working(answer) && !resuming(answer),
   };

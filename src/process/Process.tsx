@@ -121,7 +121,7 @@ export function Processes() {
                 {shortPath(current.path, home)}
               </span>
               {embedding
-                ? " のCPersonaサービスと埋め込みサーバーを管理します。"
+                ? " のCPersonaサービスとCEmbeddingを管理します。"
                 : " のCPersonaサービスを管理します。"}
             </p>
           </div>
@@ -154,7 +154,7 @@ export function Processes() {
               <h2 className="shd">全記録先で共有</h2>
               <div className="box">
                 <Row
-                  name="埋め込みサーバー"
+                  name="CEmbedding"
                   description={serviceDescription(embedding)}
                   problems={[failure(embedding.act)]}
                   state={serviceState(embedding)}
@@ -185,7 +185,7 @@ export function Processes() {
             </span>
             <b>停止</b>
             <span>
-              起動するまでサービスを停止します。停止中はAIアプリから記憶を使用できず、AIアプリには停止中であることが通知されます。
+              サービスを停止します。停止中はAIアプリから記憶を使用できず、AIアプリには停止中であることが通知されます。
             </span>
           </div>
         </main>
@@ -227,7 +227,7 @@ function Vectors({
   if (!row) return null;
   return (
     <Row
-      name="埋め込み"
+      name={row.name}
       description={row.description}
       problems={[row.problem]}
       state={row.mark}

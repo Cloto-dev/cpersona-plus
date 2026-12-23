@@ -25,6 +25,7 @@ const counts = (more: Partial<Counts> = {}): Counts => ({
 const answer = (said: Said, more: Partial<Answer> = {}): Answer => ({
   said,
   known: true,
+  model: "bge-m3-int8",
   press: null,
   ...more,
 });
@@ -45,6 +46,15 @@ describe("the row of the embeddings", () => {
     // there is none, and what the fill could not do earlier was done since.
     for (const fill of ["idle", "disabled", "paused_backend"] as const)
       expect(read(counts({ remaining: 0, failed: 3, fill }))).toEqual(all);
+  });
+
+  it("is called by the model that makes them", () => {
+    const name = (model: string | null) =>
+      vectorsRow(answer(counts(), { model }))?.name;
+    expect(name("bge-m3-int8")).toBe("bge-m3 (int8)");
+    expect(name("text-embedding-3-small")).toBe("text-embedding-3-small");
+    // None is set up, or a configured server did not say which it runs.
+    expect(name(null)).toBe("埋め込みモデル");
   });
 
   it("offers to make the missing ones where nothing does", () => {
@@ -74,7 +84,7 @@ describe("the row of the embeddings", () => {
     // Nothing runs while the fill waits for the embedding server.
     expect(read(counts({ fill: "paused_backend" }))).toEqual([
       "中断中",
-      "埋め込みサーバーを使用できないため、追加が中断されています。残り1,234件で、使用可能になると自動で再開されます。",
+      "埋め込みモデルを使用できないため、追加が中断されています。残り1,234件で、使用可能になると自動で再開されます。",
       true,
     ]);
   });

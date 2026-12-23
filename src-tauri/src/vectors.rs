@@ -44,6 +44,8 @@ pub enum Fill {
 struct Told {
     mode: String,
     state: String,
+    /// Null where CPersona does not know which model a configured server runs.
+    model: Option<String>,
     repair_busy: bool,
     backfill: Backfill,
 }
@@ -74,6 +76,9 @@ pub enum Said {
     /// The store is searched without them, as there is no model yet.
     NotSetUp,
     Counts {
+        /// The screen has it from [`Answer::model`], also while the service is stopped.
+        #[serde(skip)]
+        model: Option<String>,
         repairing: bool,
         fill: Fill,
         /// Whether the embedding server is in use or starting. The fill says that it waits
@@ -100,6 +105,7 @@ fn read(state: &serde_json::Value) -> Said {
         ("none", "not_set_up") => Said::NotSetUp,
         ("none", _) | (_, "off") => Said::Off,
         _ => Said::Counts {
+            model: told.model,
             repairing: told.repair_busy,
             fill: told.backfill.state,
             server_ok: matches!(told.state.as_str(), "in_use" | "starting"),
@@ -159,6 +165,8 @@ fn add(records: &[Record], store: &str, wait: Duration) -> Result<(), Stage> {
 struct Known {
     /// Whether the store's CPersona told of them when it was last read.
     tells: bool,
+    /// The model it then named, where one is in use.
+    model: Option<String>,
     /// What the button's last press does, or could not do.
     press: Option<Stage>,
 }
@@ -174,6 +182,7 @@ pub struct Answer {
     /// Whether the store's CPersona is known to tell of its embeddings. Its version does
     /// not say so, and one that stopped cannot be asked.
     known: bool,
+    model: Option<String>,
     press: Option<Stage>,
 }
 
@@ -181,9 +190,15 @@ impl Vectors {
     fn hear(&self, store: &str, said: Said) -> Answer {
         let mut stores = self.0.lock().unwrap();
         let of = stores.entry(store.to_owned()).or_default();
-        match said {
-            Said::Silent => of.tells = false,
-            Said::Off | Said::NotSetUp | Said::Counts { .. } => of.tells = true,
+        match &said {
+            Said::Silent => {
+                *of = Known {
+                    press: of.press,
+                    ..Known::default()
+                }
+            }
+            Said::Off | Said::NotSetUp => (of.tells, of.model) = (true, None),
+            Said::Counts { model, .. } => (of.tells, of.model) = (true, model.clone()),
             Said::Stopped | Said::Later | Said::Unreadable => {}
         }
         // Whatever the press did not do was done since.
@@ -193,6 +208,7 @@ impl Vectors {
         Answer {
             said,
             known: of.tells,
+            model: of.model.clone(),
             press: of.press,
         }
     }

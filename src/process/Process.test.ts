@@ -66,7 +66,9 @@ async function opened(started: Record<string, number | null>) {
     const { store } = args as { store: string };
     return new Promise<Answer>((heard) => {
       const answer = (said: Said) =>
-        act(async () => heard({ said, known: true, press: null }));
+        act(async () =>
+          heard({ said, known: true, model: "bge-m3-int8", press: null }),
+        );
       asked.push({ store, answer });
     });
   }) as typeof invoke);

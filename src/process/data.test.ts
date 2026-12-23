@@ -202,7 +202,7 @@ describe("what the app does to a service", () => {
     expect(failure(act("hold", "failed"))).toBe("停止できませんでした。");
     expect(failure(act("start", "failed"))).toBe("起動できませんでした。");
     expect(failure(act("pause", "busy"))).toBe(
-      "記憶の埋め込みを計算中のため、埋め込みサーバーを一時停止できませんでした。",
+      "記憶の埋め込みを計算中のため、CEmbeddingを一時停止できませんでした。",
     );
     expect(failure(act("pause", "doing"))).toBeNull();
     expect(failure(null)).toBeNull();
