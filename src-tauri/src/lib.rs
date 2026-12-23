@@ -1,5 +1,6 @@
 mod computer;
 mod connections;
+mod controls;
 mod embedding;
 mod general;
 mod instructions;
@@ -103,6 +104,8 @@ pub fn run() {
         .manage(embedding::Model::default())
         .manage(provision::Running::default())
         .manage(tray::Tray::default())
+        .manage(controls::Acts::default())
+        .manage(controls::Asked::default())
         .manage(connections::write::Changing::default())
         .setup(|app| {
             general::start(app.handle());
@@ -123,6 +126,8 @@ pub fn run() {
             general::general,
             general::general_set,
             processes::services,
+            controls::service_act,
+            controls::embedding_pause,
             provision::provision_state,
             provision::provision_run,
             tool_surface::tool_surface_choose,

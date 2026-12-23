@@ -32,7 +32,7 @@ export interface Facts {
   app?: string;
   computer?: Computer;
   setup?: Setup;
-  stores?: Stores;
+  stores?: Pick<Stores, "home" | "stores">;
   apps?: AppStatus[];
 }
 

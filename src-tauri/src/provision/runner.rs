@@ -165,6 +165,8 @@ impl Host {
                 if status.is_some() {
                     over = Some(Instant::now());
                 } else if call.limit.is_some_and(|limit| started.elapsed() > limit) {
+                    // A check and a `cpersona service` command have a limit, uv has none. A
+                    // hold or a start that ends here has failed, whatever it did before.
                     stop(slot);
                     stopped = Some(started.elapsed());
                     over = Some(Instant::now());

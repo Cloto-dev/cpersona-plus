@@ -1,4 +1,4 @@
-//! Reading a CPersona store through its local service.
+//! Reading a CPersona store through its local service, and asking a service to stop.
 //!
 //! A store's service listens on a loopback port and writes a record of itself
 //! (port, token, version) to the services folder. A port is not an identity:
@@ -11,10 +11,11 @@
 //! The token stays in this process; the screens ask for a route and get JSON.
 
 use std::fs;
-use std::io::{Read, Write};
+use std::io::{self, Read, Write};
 use std::net::{Ipv4Addr, SocketAddr, TcpStream};
 use std::path::{Path, PathBuf};
-use std::time::Duration;
+use std::thread;
+use std::time::{Duration, Instant};
 
 use hmac::{Hmac, KeyInit, Mac};
 use serde::{Deserialize, Serialize};
@@ -35,6 +36,13 @@ const MAX_RESPONSE: usize = 64 * 1024 * 1024;
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(1);
 const PROVE_TIMEOUT: Duration = Duration::from_secs(3);
 const READ_TIMEOUT: Duration = Duration::from_secs(60);
+
+/// How long a service that took the request to stop is waited for. It finishes what it
+/// is answering first. The embedding server allows itself a minute for that, after up to
+/// two minutes of waiting for the lock its clients start it under (`FINISH_WAIT_SECS` and
+/// `STOP_LOCK_WAIT_SECS` in its `service.py`); CPersona's service sets itself no limit.
+pub const STOP_WAIT: Duration = Duration::from_secs(200);
+const STOP_LOOK_EVERY: Duration = Duration::from_millis(100);
 
 /// What a service wrote about itself in the services folder.
 #[derive(Clone, Debug, Deserialize)]
@@ -220,9 +228,44 @@ fn parse_head(head: &[u8]) -> Result<Head, String> {
     Ok(out)
 }
 
+/// Why a connection to a recorded port was not proven.
+struct Unproven {
+    message: String,
+    /// Whether the connection was taken and the time for the answer ran out.
+    late: bool,
+}
+
+impl Unproven {
+    fn unanswered(what: &str, e: io::Error) -> Unproven {
+        Unproven {
+            message: format!("{what}: {e}"),
+            // A wait that ran out is the one or the other, by system.
+            late: matches!(
+                e.kind(),
+                io::ErrorKind::TimedOut | io::ErrorKind::WouldBlock
+            ),
+        }
+    }
+}
+
+impl From<String> for Unproven {
+    fn from(message: String) -> Unproven {
+        Unproven {
+            message,
+            late: false,
+        }
+    }
+}
+
+impl From<&str> for Unproven {
+    fn from(message: &str) -> Unproven {
+        message.to_owned().into()
+    }
+}
+
 /// Prove that what listens on `stream` holds `token`. Nothing but the question,
 /// which does not carry the token, is sent before the answer matches.
-fn prove(stream: &mut TcpStream, token: &str, port: u16) -> Result<(), String> {
+fn prove(stream: &mut TcpStream, token: &str, port: u16) -> Result<(), Unproven> {
     let mut nonce = [0u8; NONCE_BYTES];
     getrandom::fill(&mut nonce).map_err(|e| format!("no random nonce: {e}"))?;
     let mut question = format!(
@@ -233,7 +276,7 @@ fn prove(stream: &mut TcpStream, token: &str, port: u16) -> Result<(), String> {
     question.extend_from_slice(&nonce);
     stream
         .write_all(&question)
-        .map_err(|e| format!("the proof could not be sent: {e}"))?;
+        .map_err(|e| Unproven::unanswered("the proof could not be sent", e))?;
 
     // Read exactly to the end of the answer: the request is sent next on this
     // connection, and nothing else may be waiting on it.
@@ -249,7 +292,7 @@ fn prove(stream: &mut TcpStream, token: &str, port: u16) -> Result<(), String> {
         match stream.read(&mut byte) {
             Ok(0) => return Err("the connection closed before the proof was answered".into()),
             Ok(_) => buf.push(byte[0]),
-            Err(e) => return Err(format!("the proof was not answered: {e}")),
+            Err(e) => return Err(Unproven::unanswered("the proof was not answered", e)),
         }
     };
     let head = parse_head(&buf[..head_end])?;
@@ -263,9 +306,9 @@ fn prove(stream: &mut TcpStream, token: &str, port: u16) -> Result<(), String> {
     let mut body = vec![0u8; length];
     stream
         .read_exact(&mut body)
-        .map_err(|e| format!("the proof was not answered: {e}"))?;
+        .map_err(|e| Unproven::unanswered("the proof was not answered", e))?;
     if head.status != 200 {
-        return Err(format!("the proof was answered with HTTP {}", head.status));
+        return Err(format!("the proof was answered with HTTP {}", head.status).into());
     }
     if !same(&body, proof_answer(token, &nonce, port).as_bytes()) {
         return Err("the answer to the proof does not match the service's record".into());
@@ -319,8 +362,11 @@ fn valid_route(route: &str) -> bool {
 }
 
 /// A connection to the service `record` describes, proven to hold its token.
-fn proven(record: &Record) -> Result<TcpStream, String> {
+fn proven(record: &Record) -> Result<TcpStream, Unproven> {
     let address = SocketAddr::from((Ipv4Addr::LOCALHOST, record.port));
+    // One that cannot be made is not late, even when the time for it ran out: the system
+    // makes it for a busy service too, and Windows can take longer than this to refuse one to
+    // a port nothing listens on.
     let mut stream =
         TcpStream::connect_timeout(&address, CONNECT_TIMEOUT).map_err(|e| e.to_string())?;
     stream
@@ -337,8 +383,16 @@ fn proven(record: &Record) -> Result<TcpStream, String> {
 /// asked nothing more. The proof carries no token and the service does not count it
 /// as use, so asking does not keep an idle service from stopping, as a request with
 /// the token would.
+///
+/// One that takes the connection and is late with its answer runs too: it has much to do.
+/// Taken for one that has ended, it would be said to have stopped, and the embedding server
+/// would be stopped under its work. Another program that took the port of a service that has
+/// ended is told from it by its answer; one that says nothing at all is not.
 pub fn answers(record: &Record) -> bool {
-    proven(record).is_ok()
+    match proven(record) {
+        Ok(_) => true,
+        Err(why) => why.late,
+    }
 }
 
 /// GET `/api/v1/<route>` from the service `record` describes, on a proven connection.
@@ -359,6 +413,24 @@ pub fn post(
     body: &serde_json::Value,
 ) -> Result<serde_json::Value, ApiError> {
     request(record, route, &[], Some(body))
+}
+
+/// Ask each of `asked`, services recorded in `dir`, to stop through its own stop route,
+/// and wait up to `wait` for those that took the request to end. A service removes its
+/// record as it ends, after its last answer; its port closes before that. Whether none of
+/// them runs any more, as `answers` tells it: one still finishing after `wait` takes no new
+/// request, and one too busy to take the request has not stopped.
+pub fn stop(dir: &Path, asked: &[Record], wait: Duration) -> bool {
+    let deadline = Instant::now() + wait;
+    let told: Vec<&Record> = asked
+        .iter()
+        .filter(|r| post(r, "stop", &serde_json::json!({})).is_ok())
+        .collect();
+    let recorded = |r: &&Record| records(dir).iter().any(|now| now.token == r.token);
+    while told.iter().any(recorded) && Instant::now() < deadline {
+        thread::sleep(STOP_LOOK_EVERY);
+    }
+    !asked.iter().any(answers)
 }
 
 /// The names of the tools the service `record` describes shows a client that asks for the
@@ -448,7 +520,7 @@ fn exchange(
     body: Option<&serde_json::Value>,
 ) -> Result<(u16, Vec<u8>), ApiError> {
     let unreachable = |message: String| ApiError::Unreachable { message };
-    let mut stream = proven(record).map_err(unreachable)?;
+    let mut stream = proven(record).map_err(|why| unreachable(why.message))?;
     let body = body.map(|b| b.to_string());
     let (method, about_body) = match &body {
         None => ("GET", String::new()),
@@ -499,11 +571,169 @@ fn exchange(
     Ok((head.status, body))
 }
 
+/// A stand-in for a service, for this file's tests and those of what acts on services.
+#[cfg(test)]
+pub mod standin {
+    use std::net::TcpListener;
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::{Arc, Mutex};
+
+    use super::*;
+
+    /// A service that runs until it is asked to stop or the test ends.
+    pub struct Standin {
+        pub record: Record,
+        /// The first line of each request it was asked with the token.
+        asked: Arc<Mutex<Vec<String>>>,
+        served: Option<thread::JoinHandle<()>>,
+        over: Arc<AtomicBool>,
+    }
+
+    /// What a stand-in does when it is asked to stop.
+    #[derive(Clone, Copy, PartialEq)]
+    pub enum Stops {
+        /// Refuses.
+        Never,
+        /// Closes its port, finishes for this long and then removes its record.
+        After(Duration),
+        /// Ends and leaves its record behind.
+        Untidily,
+        /// Never hears of it: it takes a connection and answers nothing on it, not the
+        /// proof either, as one with too much to do.
+        Silent,
+    }
+
+    impl Standin {
+        /// One recorded in `dir` for `store`, which answers `says` to all but the proof and
+        /// the request to stop: as an error when it names one, as CPersona's errors do.
+        pub fn new(dir: &Path, store: &str, says: &'static str, stops: Stops) -> Standin {
+            fs::create_dir_all(dir).unwrap();
+            let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+            listener.set_nonblocking(true).unwrap();
+            let port = listener.local_addr().unwrap().port();
+            let token = format!("token-{port}");
+            let file = dir.join(format!("{port}.json"));
+            let body =
+                serde_json::json!({"store": store, "port": port, "token": token, "proof": 1});
+            fs::write(&file, body.to_string()).unwrap();
+            let asked = Arc::new(Mutex::new(Vec::new()));
+            let over = Arc::new(AtomicBool::new(false));
+            let served = {
+                let (asked, over, token) = (asked.clone(), over.clone(), token.clone());
+                thread::spawn(move || {
+                    let mut stopping = false;
+                    let mut unanswered = Vec::new();
+                    while !stopping && !over.load(Ordering::Relaxed) {
+                        let Ok((mut s, _)) = listener.accept() else {
+                            thread::sleep(Duration::from_millis(5));
+                            continue;
+                        };
+                        if stops == Stops::Silent {
+                            unanswered.push(s);
+                            continue;
+                        }
+                        s.set_nonblocking(false).unwrap();
+                        let line = answer(&mut s, &token, port, says, stops != Stops::Never);
+                        stopping = stops != Stops::Never
+                            && line.as_deref() == Some("POST /api/v1/stop HTTP/1.1");
+                        asked.lock().unwrap().extend(line);
+                    }
+                    drop(listener);
+                    if let Stops::After(finishes) = stops {
+                        let ends = Instant::now() + finishes;
+                        while Instant::now() < ends && !over.load(Ordering::Relaxed) {
+                            thread::sleep(Duration::from_millis(5));
+                        }
+                        let _ = fs::remove_file(&file);
+                    }
+                })
+            };
+            let record = records(dir)
+                .into_iter()
+                .find(|r| r.token == token)
+                .expect("the record just written");
+            Standin {
+                record,
+                asked,
+                served: Some(served),
+                over,
+            }
+        }
+
+        pub fn asked(&self) -> Vec<String> {
+            self.asked.lock().unwrap().clone()
+        }
+    }
+
+    impl Drop for Standin {
+        fn drop(&mut self) {
+            self.over.store(true, Ordering::Relaxed);
+            let _ = self.served.take().map(thread::JoinHandle::join);
+        }
+    }
+
+    /// Answer the proof and one request after it, and give that request's first line. None
+    /// for a client that only asked the proof.
+    fn answer(
+        s: &mut TcpStream,
+        token: &str,
+        port: u16,
+        says: &str,
+        stops: bool,
+    ) -> Option<String> {
+        loop {
+            let mut head = Vec::new();
+            let mut b = [0u8; 1];
+            while !head.ends_with(b"\r\n\r\n") {
+                if !matches!(s.read(&mut b), Ok(1)) {
+                    return None;
+                }
+                head.push(b[0]);
+            }
+            let mut body = vec![0u8; body_length(&head)];
+            s.read_exact(&mut body).ok()?;
+            let line = String::from_utf8_lossy(&head).lines().next()?.to_owned();
+            let proof = line.starts_with("POST /api/v1/proof ");
+            let (status, said) = if proof {
+                (200, proof_answer(token, &body, port))
+            } else if !line.starts_with("POST /api/v1/stop ") {
+                let status = if says.contains(r#""error":"#) {
+                    429
+                } else {
+                    200
+                };
+                (status, says.to_owned())
+            } else if stops {
+                (200, r#"{"stopping":true}"#.to_owned())
+            } else {
+                (500, r#"{"error":"no"}"#.to_owned())
+            };
+            let length = said.len();
+            write!(
+                s,
+                "HTTP/1.1 {status} X\r\ncontent-length: {length}\r\n\r\n{said}"
+            )
+            .ok()?;
+            if !proof {
+                return Some(line);
+            }
+        }
+    }
+
+    /// How long the body is that `head`, a request's, announces.
+    pub fn body_length(head: &[u8]) -> usize {
+        let text = String::from_utf8_lossy(head).to_ascii_lowercase();
+        text.lines()
+            .find_map(|line| line.strip_prefix("content-length:")?.trim().parse().ok())
+            .unwrap_or(0)
+    }
+}
+
 #[cfg(test)]
 pub(crate) mod tests {
+    use super::standin::{Standin, Stops, body_length};
     use super::*;
     use std::net::TcpListener;
-    use std::thread;
 
     // Computed with the service's own formula (cpersona/_vendored_mcp_common/service_proof.py, `answer`).
     #[test]
@@ -594,12 +824,7 @@ pub(crate) mod tests {
                     _ => break,
                 }
             }
-            let head = String::from_utf8_lossy(&request).into_owned();
-            let length = head
-                .lines()
-                .find_map(|l| l.strip_prefix("Content-Length: ")?.parse().ok())
-                .unwrap_or(0);
-            let mut sent = vec![0u8; length];
+            let mut sent = vec![0u8; body_length(&request)];
             s.read_exact(&mut sent).unwrap();
             request.extend(sent);
             // A client that refused the proof has closed the connection, and writing to
@@ -828,6 +1053,38 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn a_service_too_busy_to_answer_in_time_runs_and_has_not_stopped() {
+        let service = Alone::new("silent", Stops::Silent);
+        assert!(answers(&service.1.record));
+        let started = Instant::now();
+        assert!(!service.stop(LONG));
+        // It did not take the request, so there is nothing to wait for.
+        assert!(started.elapsed() < LONG);
+    }
+
+    #[test]
+    fn a_program_that_ends_the_connection_instead_of_answering_is_no_service() {
+        let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+        let port = listener.local_addr().unwrap().port();
+        // Once it has read the question, or before: the system ends the two differently.
+        for read in [NONCE_BYTES, 0] {
+            std::thread::scope(|scope| {
+                scope.spawn(|| {
+                    let (mut s, _) = listener.accept().unwrap();
+                    let mut head = Vec::new();
+                    let mut b = [0u8; 1];
+                    while read > 0 && !head.ends_with(b"\r\n\r\n") {
+                        s.read_exact(&mut b).unwrap();
+                        head.push(b[0]);
+                    }
+                    s.read_exact(&mut vec![0u8; read]).unwrap();
+                });
+                assert!(!answers(&record(port, "right")), "{read}");
+            });
+        }
+    }
+
+    #[test]
     fn a_record_names_its_store_and_version() {
         let r: Record = serde_json::from_str(
             r#"{"key":"k","store":"/s.db","port":1,"pid":7,"token":"t","version":"2.7.0b1","started_at":1,"proof":1}"#,
@@ -839,6 +1096,105 @@ pub(crate) mod tests {
             serde_json::from_str(r#"{"store":null,"port":1,"token":"t","version":2,"proof":1}"#)
                 .unwrap();
         assert_eq!((odd.store(), odd.version()), (None, None));
+    }
+
+    #[test]
+    fn a_post_carries_its_body_and_the_token_on_a_proven_connection() {
+        let (port, served) = serve_once("right", 200, r#"{"stopping":true}"#);
+        let body = serde_json::json!({"note": "\u{e9}"});
+        let value = post(&record(port, "right"), "stop", &body).unwrap();
+        assert_eq!(value["stopping"], true);
+        let request = served.join().unwrap();
+        assert!(
+            request.starts_with("POST /api/v1/stop HTTP/1.1\r\n"),
+            "{request}"
+        );
+        assert!(request.contains("\r\nAuthorization: Bearer right\r\n"));
+        // Its length is in bytes, not in characters.
+        assert!(request.contains("\r\nContent-Length: 13\r\n"), "{request}");
+        assert!(
+            request.ends_with("\r\n\r\n{\"note\":\"\u{e9}\"}"),
+            "{request}"
+        );
+
+        let (port, served) = serve_once("wrong", 200, "{}");
+        assert!(post(&record(port, "right"), "stop", &body).is_err());
+        assert_eq!(asked_after_proof(served), "");
+        let err = post(&record(1, "t"), "../stop", &body).unwrap_err();
+        assert!(matches!(err, ApiError::Http { status: 400, .. }), "{err:?}");
+    }
+
+    const LONG: Duration = Duration::from_secs(20);
+
+    /// A stand-in recorded in a folder of its own, which is removed with it.
+    struct Alone(PathBuf, Standin);
+
+    impl Alone {
+        fn new(name: &str, stops: Stops) -> Alone {
+            let dir = std::env::temp_dir().join(format!("cpp-stop-{name}-{}", std::process::id()));
+            let _ = fs::remove_dir_all(&dir);
+            let service = Standin::new(&dir, "/s.db", "{}", stops);
+            Alone(dir, service)
+        }
+
+        fn stop(&self, wait: Duration) -> bool {
+            stop(&self.0, std::slice::from_ref(&self.1.record), wait)
+        }
+    }
+
+    impl Drop for Alone {
+        fn drop(&mut self) {
+            let _ = fs::remove_dir_all(&self.0);
+        }
+    }
+
+    #[test]
+    fn a_service_asked_to_stop_is_waited_for_until_it_has_finished() {
+        let finishes = Duration::from_millis(400);
+        let service = Alone::new("finishes", Stops::After(finishes));
+        assert!(answers(&service.1.record));
+        let started = Instant::now();
+        assert!(service.stop(LONG));
+        // Neither when it answers that it stops nor when its port closes: it still
+        // finishes what it was asked before.
+        assert!(started.elapsed() >= finishes);
+        assert!(started.elapsed() < LONG / 2);
+        assert_eq!(service.1.asked(), ["POST /api/v1/stop HTTP/1.1"]);
+    }
+
+    #[test]
+    fn a_service_that_does_not_take_the_request_has_not_stopped() {
+        let service = Alone::new("refuses", Stops::Never);
+        let started = Instant::now();
+        assert!(!service.stop(LONG));
+        // There is nothing to wait for.
+        assert!(started.elapsed() < LONG / 2);
+    }
+
+    #[test]
+    fn a_service_that_answers_no_more_has_stopped_even_when_its_record_stays() {
+        let wait = Duration::from_millis(300);
+        for (name, stops) in [("slow", Stops::After(LONG)), ("untidy", Stops::Untidily)] {
+            let service = Alone::new(name, stops);
+            assert!(service.stop(wait), "{name}");
+            assert_eq!(records(&service.0).len(), 1, "{name}");
+        }
+    }
+
+    #[test]
+    fn a_record_whose_service_is_gone_has_nothing_to_stop() {
+        let service = Alone::new("gone", Stops::Untidily);
+        assert!(service.stop(Duration::ZERO));
+        // Its port is free for any program to take, and no one is waited for.
+        let started = Instant::now();
+        assert!(service.stop(LONG));
+        assert!(started.elapsed() < LONG / 2);
+    }
+
+    #[test]
+    fn a_stop_is_waited_for_longer_than_the_embedding_server_may_take() {
+        // Its STOP_LOCK_WAIT_SECS and FINISH_WAIT_SECS.
+        assert!(STOP_WAIT > Duration::from_secs(120 + 60));
     }
 
     #[test]

@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import provision from "../../src-tauri/src/provision.rs?raw";
 import type { AppStatus } from "../connections/apps";
-import type { Store, Stores } from "../process/data";
+import type { Store } from "../process/data";
 import { type Facts, report, type Setup } from "./summary";
 
 const HOME = "/Users/hanako";
@@ -12,9 +12,13 @@ const store = (path: string, more: Partial<Store> = {}): Store => ({
   running: false,
   started_at: null,
   last_used: null,
+  held: false,
+  holdable: false,
+  startable: false,
+  act: null,
   ...more,
 });
-const stores = (...paths: string[]): Stores => ({
+const stores = (...paths: string[]) => ({
   home: HOME,
   stores: paths.map((p) => store(p)),
 });
@@ -209,7 +213,7 @@ describe("the report", () => {
   });
 
   it("numbers the services as it lists the stores", () => {
-    const both: Stores = {
+    const both = {
       home: HOME,
       stores: [
         store(`${HOME}/b.db`),
@@ -220,6 +224,8 @@ describe("the report", () => {
       "実行中(記録先1)、一時停止中(記録先2)",
     );
     expect(line({ stores: both }, "記録先")).toBe("a.db、~/b.db");
+    const held = { home: HOME, stores: [store("/srv/a.db", { held: true })] };
+    expect(line({ stores: held }, "サービス")).toBe("停止中(記録先1)");
     expect(report({ stores: stores() })).toBe("記録先: なし");
   });
 

@@ -50,7 +50,6 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use tauri::{Emitter, Manager};
 
-#[cfg(test)]
 pub use runner::Output;
 use runner::Setup;
 pub(crate) use runner::{Host, Slot, System, stop};
@@ -735,6 +734,43 @@ fn launcher_check(launcher: &Path, inherited: &Env, home: &Path) -> Call {
         env: check_home(kept, home),
         limit: Some(CHECK_LIMIT),
     }
+}
+
+/// The two folder settings the app itself follows to find the services and the stores.
+const FOLDER_SETTINGS: [&str; 2] = ["CPERSONA_SERVICE_DIR", "CPERSONA_DASHBOARD_STORES_PATH"];
+
+/// `launcher` with `words`, for a command that acts on the user's services. A service it
+/// starts goes on without the app, so what describes this app's process is left out: the
+/// settings of a store (CPersona notes each store's own), and what a package of this app
+/// or a developer's shell set for other programs.
+fn cpersona_call(
+    launcher: &Path,
+    inherited: &Env,
+    words: &[&str],
+    limit: std::time::Duration,
+) -> Call {
+    let kept = inherited
+        .iter()
+        .filter(|(n, _)| !dropped(n) || FOLDER_SETTINGS.contains(&upper(n).as_str()))
+        .cloned()
+        .collect();
+    Call {
+        program: launcher.to_path_buf(),
+        args: words.iter().map(OsString::from).collect(),
+        env: kept,
+        limit: Some(limit),
+    }
+}
+
+/// Run the CPersona this app set up, through its `launcher`, to its end.
+pub fn run_cpersona(
+    launcher: &Path,
+    words: &[&str],
+    limit: std::time::Duration,
+) -> std::io::Result<Output> {
+    let env: Vec<_> = std::env::vars_os().collect();
+    let call = cpersona_call(launcher, &env, words, limit);
+    Host.run(&call, &mut |_| {}, &mut || {})
 }
 
 /// The stages a setup reports.

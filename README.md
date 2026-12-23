@@ -35,6 +35,24 @@ A setup does not replace a newer CPersona, set up by a newer copy of the app,
 unless it is asked to move CPersona back: the newer version may have changed
 the store in a way the older one does not read.
 
+## Stopping and starting the service
+
+The process screen lists the stores whose service runs, those the AI apps' settings
+name and those kept stopped. For each it offers to pause the service, which starts again
+when an AI app next uses memory, to stop it until it is started, and to start it. A pause
+is the service's own stop request. Keeping a service stopped and starting it are
+`cpersona service hold` and `cpersona service start`, run with the CPersona the app set
+up; both are disabled while that version does not have the commands, and a service starts
+with the settings noted for its store, never the app's. An AI app that uses an older
+CPersona, one that does not know the hold, still starts a stopped service, while the AI
+apps that use a newer one are still refused it. The screen then says so, and starting the
+service from it lifts the hold.
+
+The local embedding server, one for all of the user's stores, has a row of its own once
+one has run. The app can pause it, but does not start it: the next client that needs
+embeddings is meant to, which CPersona 2.7.0b1 does not do yet. It is not paused while a
+service is having vectors made, or runs and does not say whether it is.
+
 ## The embedding model
 
 CPersona searches memories by meaning with an embedding model of about 0.6 GB. Neither
@@ -113,11 +131,13 @@ them while its own row is not connected; the row says when that can be.
 
 ## In the menu bar
 
-The app stays in the menu bar (the tray on Windows and Linux) when its window is
-closed. Its icon is faint while no CPersona service runs. A click on it opens a menu with
-the service's state in words and lines to open the window and to quit. On Linux the menu
-opens with a right click, and a left click opens the window where the desktop hands the
-click to the app. Launching the app again opens the window of the one that runs.
+The app stays in the menu bar (the tray on Windows and Linux) when its window is closed.
+Its icon is faint while no CPersona service runs, and crossed out too while the store it
+stands for is kept stopped. A click on it opens a menu with the service's state in words
+and lines to open the window and to quit, and, where the CPersona the app set up can do
+it, one that stops the service or starts it again. On Linux the menu opens with a right
+click, and a left click opens the window where the desktop hands the click to the app.
+Launching the app again opens the window of the one that runs.
 
 The settings can hide the icon and have the app start at login, which is off at first.
 The app runs without its window only while the desktop shows its icon: started at login
