@@ -24,6 +24,7 @@ import {
   reduce,
   type Setup,
   type SetupEvent,
+  stage,
   storeChoice,
   unfinished,
   updates,
@@ -291,6 +292,17 @@ describe("when the setup shows", () => {
       expect(canGoBack(each)).toBe(false);
     }
     expect([later.works, later.outdated]).toEqual([true, true]);
+    // One at work is shown, and so is a setup that failed, which has the way back.
+    expect(act(s, { type: "again" }).run).toBe(s.run);
+    const other = {
+      ...failed,
+      run: { ...begun(PLAN), rows: failed.run?.rows },
+    };
+    expect(act(other as Setup, { type: "again" }).run).toBe(other.run);
+    // The store can still be chosen, by the setup's own steps.
+    const steps = act(later, { type: "again" });
+    expect([steps.step, steps.run, updates(steps)]).toEqual([1, null, false]);
+    expect(updates(act(steps, { type: "leave" }))).toBe(true);
     const away = act(failed, { type: "leave" });
     expect([away.open, offered(away)]).toEqual([false, true]);
     expect(act(away, { type: "enter" }).run).toBe(failed.run);
@@ -320,6 +332,27 @@ describe("when the setup shows", () => {
     expect(unfinished(initial(readKept(JSON.stringify(kept(left)))))).toBe(
       false,
     );
+    // The screens behind it are told when it is over.
+    expect([stage(done), stage(s), stage(left)]).toEqual([
+      "done",
+      "done",
+      "runs",
+    ]);
+    expect(stage(act(left, ...JOBS.flatMap(does)))).toBe("done");
+    // Also where something is left for the user to do, and the run is still shown.
+    const told = act(s, next, next);
+    const some = act({ ...told, run: begun(PLAN) }, { type: "leave" });
+    const over = act(
+      some,
+      ...does("runtime"),
+      ...does("model"),
+      ...does("check"),
+      { type: "begin", job: "apps" },
+      { type: "connected", app: "code", left: "plugin" },
+      { type: "done", job: "apps" },
+      ...does("service"),
+    );
+    expect([over.run !== null, stage(over)]).toEqual([true, "done"]);
     // Where there is an older CPersona to replace too, the steps are the setup's.
     const old = act(initial(null), looked({ outdated: true }));
     const steps = act(old, { type: "again" });
@@ -334,6 +367,19 @@ describe("when the setup shows", () => {
     const missing = act(initial(null), looked({ missing: true }));
     const first = act(missing, { type: "again" }, next, next, next);
     expect(unfinished(first)).toBe(true);
+  });
+
+  it("still knows of an older CPersona after a restart, whatever was run", () => {
+    const old = act(initial(null), looked({ outdated: true }));
+    const cut = act(old, { type: "again" }, next, next, next, {
+      type: "failed",
+      job: "runtime",
+      row: "cpersona",
+      problem,
+    });
+    expect(cut.run?.plan.update).toBeUndefined();
+    const later = initial(readKept(JSON.stringify(kept(cut))));
+    expect([later.outdated, updates(later)]).toEqual([true, false]);
   });
 
   it("goes on without the model where the user declines it", () => {

@@ -282,15 +282,25 @@ impl Here {
 
     /// Has the store's service running with `launcher`'s CPersona, unless that has to be
     /// left to the user, who keeps it stopped, or to the first AI app that uses it.
-    fn start(&self, sys: &dyn System, launcher: &Path, env: &Env) -> Result<Service, String> {
+    /// `runs_yet` looks again whether one runs.
+    fn start(
+        &self,
+        sys: &dyn System,
+        launcher: &Path,
+        env: &Env,
+        runs_yet: impl Fn() -> bool,
+    ) -> Result<Service, String> {
         let with_the_apps_settings = self.ours && !self.ran_with_more;
         if self.held && !self.runs {
             Ok(Service::Held)
-        } else if self.runs_older && self.noted {
-            // It starts with the settings the older one had. Without a start the older one
-            // goes on until an AI app that was started again takes its place.
-            start(sys, &start_call(launcher, env, &self.store))?;
-            Ok(Service::Running)
+        } else if self.runs_older && self.noted && !self.held {
+            // It starts with the settings the older one had. One that does not make way, as in
+            // the middle of a long request, goes on until an AI app that was started again
+            // takes its place.
+            match start(sys, &start_call(launcher, env, &self.store)) {
+                Err(why) if !runs_yet() => Err(why),
+                _ => Ok(Service::Running),
+            }
         } else if self.runs
             || (with_the_apps_settings && start(sys, &start_call(launcher, env, &self.store))?)
         {
@@ -376,7 +386,10 @@ pub async fn setup_service(app: tauri::AppHandle) -> Result<Service, String> {
     tauri::async_runtime::spawn_blocking(move || {
         let (here, launcher) = Here::look(&app)?;
         let env: Vec<_> = std::env::vars_os().collect();
-        here.start(&Host, &launcher, &env)
+        here.start(&Host, &launcher, &env, || {
+            let running = crate::running_services(&app);
+            running.iter().any(|r| r.serves(&here.store))
+        })
     })
     .await
     .map_err(|e| e.to_string())?
@@ -555,7 +568,7 @@ version = 1\n\
     /// to, and the store it was asked to start, by its name and by the setting given.
     fn started(here: &Here) -> (Service, Option<(String, String)>) {
         let sys = Ends::new(done);
-        let service = here.start(&sys, Path::new(LAUNCHER), &[]).unwrap();
+        let service = here.start(&sys, Path::new(LAUNCHER), &[], || true).unwrap();
         let call = sys.called.take().map(|call| {
             assert_eq!(call.args[..2], ["service", "start"]);
             let text = |text: &OsString| text.to_string_lossy().into_owned();
@@ -646,14 +659,14 @@ version = 1\n\
         let home = Home::new("older");
         let store = home.store("a.db");
         home.choose(&store, &[noted(&store, Some(false))]);
+        let running = |store: &str, version: &str| -> Record {
+            serde_json::from_value(serde_json::json!({
+                "store": store, "port": 1, "token": "fixture-token-value", "proof": 1,
+                "version": version,
+            }))
+            .unwrap()
+        };
         let of = |version: &str, configured: Option<bool>| {
-            let running = |store: &str, version: &str| -> Record {
-                serde_json::from_value(serde_json::json!({
-                    "store": store, "port": 1, "token": "fixture-token-value", "proof": 1,
-                    "version": version,
-                }))
-                .unwrap()
-            };
             let (other, runs) = (running("/other.db", "2.7.0"), running(&store, version));
             started(&home.here(&[other, runs], &[noted(&store, configured)]))
         };
@@ -664,6 +677,20 @@ version = 1\n\
         for same_or_newer in ["2.7.1", "2.8.0"] {
             assert_eq!(of(same_or_newer, Some(false)), (Service::Running, None));
         }
+        // One the user keeps stopped runs because of an AI app that does not know that: the
+        // start would lift the stop.
+        let runs = [running(&store, "2.7.0b1")];
+        let noted_so = [noted(&store, Some(false))];
+        let held = home.here_holding(&runs, &noted_so, std::slice::from_ref(&store));
+        assert_eq!(started(&held), (Service::Running, None));
+        // One that does not make way goes on; that nothing runs any more is a failure.
+        let here = home.here(&runs, &noted_so);
+        let refused = |yet: bool| {
+            let sys = Ends::new(|| said("it was asked to stop and has not stopped yet"));
+            here.start(&sys, Path::new(LAUNCHER), &[], || yet)
+        };
+        assert_eq!(refused(true), Ok(Service::Running));
+        assert!(refused(false).is_err());
         // Without them it would be started with the app's, which may not be the ones.
         assert_eq!(of("2.7.0b1", None), (Service::Running, None));
     }
@@ -908,7 +935,7 @@ version = 1\n\
         for with in [no_start as fn() -> _, refused] {
             let start = || {
                 let here = home.here(&[], &[]);
-                here.start(&Ends::new(with), Path::new(LAUNCHER), &[])
+                here.start(&Ends::new(with), Path::new(LAUNCHER), &[], || false)
             };
             for command in [LAUNCHER, "uvx"] {
                 home.entry(command, &store);
@@ -924,7 +951,7 @@ version = 1\n\
         let home = Home::new("fails");
         let start = |with| {
             let here = home.here(&[], &[]);
-            here.start(&Ends::new(with), Path::new(LAUNCHER), &[])
+            here.start(&Ends::new(with), Path::new(LAUNCHER), &[], || false)
         };
         assert_eq!(
             start(|| said(

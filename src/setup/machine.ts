@@ -318,6 +318,11 @@ export interface Setup {
   run: Run | null;
   /** The user left the screens while nothing was at work. */
   left: boolean;
+  /** The store that was chosen before the steps, where CPersona worked already; null until
+   *  they changed it, and once a run began. Leaving the steps goes back to it. */
+  was: string | null;
+  /** The steps close as soon as that is done. */
+  leaving: boolean;
 }
 
 export type SetupEvent =
@@ -367,6 +372,8 @@ export interface Kept {
   left: boolean;
   /** The app's CPersona worked before the run. */
   works?: boolean;
+  /** It is older than the one this app comes with. */
+  outdated?: boolean;
   /** What the run connected, and what is left to do in those; absent for nothing. */
   connected?: AppId[];
   still?: Run["still"];
@@ -406,7 +413,7 @@ export function initial(kept: Kept | null): Setup {
     open: run !== null && !left,
     needed: run !== null && !kept?.works,
     damaged: false,
-    outdated: run?.plan.update === true,
+    outdated: kept?.outdated === true,
     works: kept?.works === true,
     step: run ? 4 : 1,
     before: run ? 4 : 1,
@@ -429,6 +436,8 @@ export function initial(kept: Kept | null): Setup {
     declined: run?.plan.declined ?? false,
     run,
     left,
+    was: null,
+    leaving: false,
   };
 }
 
@@ -475,7 +484,7 @@ function replaced(state: Setup): AppId[] {
 }
 
 /** What to remember of the setup, should the app end now; null when nothing. */
-export function kept({ run, left, works }: Setup): Kept | null {
+export function kept({ run, left, works, outdated }: Setup): Kept | null {
   if (!run || finished(run))
     return left ? { plan: null, stop: null, left } : null;
   const { plan, connected, still } = run;
@@ -485,6 +494,7 @@ export function kept({ run, left, works }: Setup): Kept | null {
     stop: stopOf(run),
     left,
     ...(works && { works }),
+    ...(outdated && { outdated }),
     ...(connected.length && { connected }),
     ...(still.length && { still }),
   };
@@ -496,7 +506,7 @@ export function readKept(text: string | null): Kept | null {
   const known = (ids: unknown[]) =>
     APPS.map((a) => a.id).filter((id) => ids.includes(id));
   try {
-    const { plan, stop, left, works, connected, still } = JSON.parse(
+    const { plan, stop, left, works, outdated, connected, still } = JSON.parse(
       text ?? "null",
     ) as Kept;
     if (plan && !list(plan.apps)) return null;
@@ -518,6 +528,7 @@ export function readKept(text: string | null): Kept | null {
       stop: stop ?? null,
       left: left === true,
       ...(works === true && { works }),
+      ...(outdated === true && { outdated }),
       ...(list(connected) && { connected: known(connected) }),
       ...(list(still) && {
         still: still.filter(
@@ -540,6 +551,11 @@ export const unfinished = ({ needed, run }: Setup) =>
 /** Whether the app's CPersona is there and does not start. While a run is there, it is the
  *  run that says how that stands. */
 export const damaged = (state: Setup) => state.damaged && !state.run;
+
+/** What the app's screens read again after: a run can go on behind them, and it connects AI
+ *  apps and starts the service. */
+export const stage = ({ needed, run }: Setup) =>
+  run && !finished(run) ? "runs" : needed ? "needed" : "done";
 
 /** Whether there is something to open the setup for: it has to be done, a run of it goes on
  *  or stopped, or it can put a newer CPersona in place. */
@@ -569,6 +585,7 @@ function next(state: Setup, agreed: boolean, declined: boolean): Setup {
       return {
         ...go(state, 2),
         keeping: chosenPath(store, storeChoice(state)),
+        was: state.was ?? (state.works && !state.run ? store.path : null),
         unkept: false,
         apps: "asking",
       };
@@ -580,6 +597,7 @@ function next(state: Setup, agreed: boolean, declined: boolean): Setup {
       return {
         ...go(state, 4),
         needed: !state.works,
+        was: null,
         run: begun({
           apps: picked(state),
           ...(replaces.length && { replaces }),
@@ -593,6 +611,18 @@ function next(state: Setup, agreed: boolean, declined: boolean): Setup {
   }
 }
 
+const pathOf = (store: Setup["store"]) =>
+  typeof store === "string" ? null : store.path;
+
+/** The app's screens again, with the setup as it is. */
+const left = (state: Setup): Setup => ({
+  ...state,
+  open: false,
+  left: due(state.run) === null,
+  was: null,
+  leaving: false,
+});
+
 /** The app's screens again; the next setup starts from its first step. */
 const closed = (state: Setup): Setup => ({
   ...state,
@@ -604,6 +634,8 @@ const closed = (state: Setup): Setup => ({
   step: 1,
   before: 1,
   run: null,
+  was: null,
+  leaving: false,
   left: false,
   pickedStore: null,
 });
@@ -633,6 +665,12 @@ export function reduce(state: Setup, event: SetupEvent): Setup {
       };
     case "store": {
       const { store, keeping, pickedStore } = state;
+      if (state.leaving)
+        return left({
+          ...state,
+          store: event.found,
+          keeping: null,
+        });
       // Back at the first step, the user can have picked the other one meanwhile.
       const kept =
         typeof store !== "string" &&
@@ -651,6 +689,8 @@ export function reduce(state: Setup, event: SetupEvent): Setup {
         ...(state.step === 2 ? go(state, 1) : state),
         keeping: null,
         unkept: true,
+        // The steps can then be left as they are.
+        ...(state.leaving && { leaving: false, was: null }),
       };
     case "asked-model":
       return { ...state, model: event.found };
@@ -666,8 +706,12 @@ export function reduce(state: Setup, event: SetupEvent): Setup {
       if (state.step === 1 || (state.step === 4 && !canGoBack(state)))
         return state;
       return go(state, (state.step - 1) as Step);
-    case "leave":
-      return { ...state, open: false, left: due(state.run) === null };
+    case "leave": {
+      const { was, keeping, store } = state;
+      if (was === null || was === (keeping ?? pathOf(store)))
+        return left(state);
+      return { ...state, keeping: was, leaving: true };
+    }
     case "enter":
       if (!wanted(state)) return state;
       if (!updates(state) || state.run)
@@ -679,14 +723,24 @@ export function reduce(state: Setup, event: SetupEvent): Setup {
         left: false,
         run: begun({ apps: [], agreed: false, update: true }),
       };
-    case "again":
-      // One that has something to do already is gone on with: it has the choice too, or runs.
+    case "again": {
+      // A run is gone on with: one that failed has the way back to the choice. An update has
+      // not, and the setup does what it would have done.
+      const { run } = state;
+      const keeps = run && !(run.plan.update && failed(run));
       return {
         ...state,
         open: true,
         left: false,
-        ...(!state.run && { step: 1, before: 1 }),
+        // Picked anew, from what there is now.
+        ...(!keeps && {
+          run: null,
+          step: 1,
+          before: 1,
+          pickedStore: null,
+        }),
       };
+    }
     case "finish":
       return state.run && finished(state.run) ? closed(state) : state;
     default: {

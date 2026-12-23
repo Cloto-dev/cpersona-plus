@@ -14,6 +14,8 @@ export const Ways = createContext({
   /** How the app's own CPersona stands (`Own`). */
   needed: false,
   damaged: false,
+  /** Another one when the setup, which can go on behind the screens, came further. */
+  stage: "done",
   setup: () => {},
   connections: () => {},
 });
@@ -45,14 +47,14 @@ export function Unavailable({
   const following = useRef<ReturnType<typeof followReach> | null>(null);
   const retry = useRef(onRetry);
   retry.current = onRetry;
-  const { needed } = ways;
-  // biome-ignore lint/correctness/useExhaustiveDependencies: `needed` only has it look again, as the setup changes what there is
+  const { needed, stage } = ways;
+  // biome-ignore lint/correctness/useExhaustiveDependencies: `stage` only has it look again, as the setup changes what there is
   useEffect(() => {
     if (!asks) return;
     const followed = followReach(look, start, setFacts, () => retry.current());
     following.current = followed;
     return () => followed.end();
-  }, [asks, needed]);
+  }, [asks, stage]);
 
   if (unreachable) {
     const found = asks ? facts : null;

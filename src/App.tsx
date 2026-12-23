@@ -35,7 +35,7 @@ import {
 import { ranker } from "./search/ranker";
 import { useSearch } from "./search/useSearch";
 import { Settings } from "./settings/Settings";
-import { damaged, offered, unfinished } from "./setup/machine";
+import { damaged, offered, stage, unfinished } from "./setup/machine";
 import { Setup } from "./setup/Setup";
 import { useSetup } from "./setup/useSetup";
 import { setupName } from "./setup/view";
@@ -81,21 +81,20 @@ export default function App() {
   const setup = useSetup(opened);
   // The setup's screens cover the app's, which then do not run behind them either.
   const shown = opened && !setup.state.open;
-  const found = useConnections(
-    shown && view === "conn",
-    unfinished(setup.state),
-  );
+  const setupStage = stage(setup.state);
+  const found = useConnections(shown && view === "conn", setupStage);
   const connectionCounts = filterCounts(found);
   // The agent the graph view's card sends to the profile screen.
   const [profileFocus, setProfileFocus] = useState<string | null>(null);
   const takeProfileFocus = useCallback(() => setProfileFocus(null), []);
 
   const [overview] = useState(() => overviewLoader(askOverview, setLoaded));
+  // biome-ignore lint/correctness/useExhaustiveDependencies: `setupStage` only has it read again, as the setup starts the service
   useEffect(() => {
     if (!shown) return;
     overview.load();
     return overview.drop;
-  }, [shown, overview]);
+  }, [shown, setupStage, overview]);
 
   const showMemory = useCallback((screen: MemoryScreen) => {
     setView("mem");
@@ -113,12 +112,20 @@ export default function App() {
   const ways = {
     needed,
     damaged: damaged(setup.state),
+    stage: setupStage,
     setup: () => setup.send({ type: "enter" }),
     connections: () => setView("conn"),
   };
   const main = () => {
     if (view === "set")
-      return <Settings section={section} shown={shown} unset={needed} />;
+      return (
+        <Settings
+          section={section}
+          shown={shown}
+          unset={needed}
+          onStore={() => setup.send({ type: "again" })}
+        />
+      );
     // The process screen draws its own side list and main pane.
     if (view === "proc") return null;
     if (view === "conn")

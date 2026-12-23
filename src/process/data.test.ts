@@ -200,6 +200,15 @@ describe("a service that cannot be started from here", () => {
         why: "インストール済みのCPersonaが古いため、CPersona+からサービスを起動・停止できません。アップデートすると起動・停止できます。",
         way: "update",
       });
+    // Neither would the newer one start a store it knows no settings of.
+    const unknown = store("/a.db", {
+      startable: false,
+      last_used: "2026-12-20",
+    });
+    expect(notStarted(unknown, neither, outdated)?.way).toBeNull();
+    expect(notStarted({ ...unknown, old: true }, neither, outdated)?.way).toBe(
+      "connections",
+    );
     // One that runs although it is kept stopped is told of elsewhere.
     const left = store("/a.db", { running: true, held: true });
     expect(notStarted(left, neither, outdated)).toBeNull();
@@ -210,7 +219,7 @@ describe("a service that cannot be started from here", () => {
   it("says that nothing starts it, where only an old CPersona opens the store", () => {
     const old = store("/a.db", { old: true });
     const why = {
-      why: "この記録先を使用するAIアプリのCPersonaが2.7より前でサービス非対応のため、自動では起動しません。「接続」画面でCPersona+付属のCPersonaに切り替えると、サービスを使用できます。",
+      why: "この記録先を使用するAIアプリのCPersonaが2.7より前でサービス非対応のため、自動では起動しません。CPersonaを2.7以降にアップデートするか、「接続」画面でCPersona+付属のCPersonaに切り替えると、サービスを使用できます。",
       way: "connections",
     };
     // Whether it can be started from here or not.

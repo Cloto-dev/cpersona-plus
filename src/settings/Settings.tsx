@@ -9,6 +9,7 @@ import { EmbeddingModel } from "./EmbeddingModel";
 import { General } from "./General";
 import { Network } from "./Network";
 import { Report } from "./Report";
+import { StoreRow } from "./StoreRow";
 import { ToolList } from "./ToolList";
 import "./settings.css";
 
@@ -16,11 +17,14 @@ export function Settings({
   section,
   shown,
   unset,
+  onStore,
 }: {
   section: SettingsSection;
   shown: boolean;
   /** The first setup is not done. */
   unset: boolean;
+  /** Has the user choose another store. */
+  onStore: () => void;
 }) {
   const title = SETTINGS_SECTIONS.find(([id]) => id === section)?.[1] ?? "";
   return (
@@ -29,6 +33,8 @@ export function Settings({
       {shown && section === "general" && (
         <>
           <General />
+          {/* The first setup has the choice too. */}
+          {!unset && <StoreRow onChange={onStore} />}
           <ToolList />
           {/* Asked anew once the setup, which can go on behind it, is done. */}
           <CommandLine key={unset ? "unset" : "set"} />

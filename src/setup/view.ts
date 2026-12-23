@@ -266,7 +266,7 @@ export function runHead(
     if (finished(run))
       return {
         title: "アップデート完了",
-        lead: "AIアプリを再起動すると、新しいバージョンのCPersonaが使用されます。",
+        lead: "CPersona+で接続したAIアプリを再起動すると、新しいバージョンのCPersonaが使用されます。",
       };
     if (failed(run)) return { title: "アップデート失敗", lead: "" };
     return { title: "アップデート中", lead: "" };

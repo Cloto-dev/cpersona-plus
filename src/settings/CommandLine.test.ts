@@ -174,7 +174,12 @@ it("is in the general section of the settings, and in no other", () => {
     held.cells = [];
     held.next = 0;
     const html = renderToStaticMarkup(
-      createElement(Settings, { section, shown: true, unset: false }),
+      createElement(Settings, {
+        section,
+        shown: true,
+        unset: false,
+        onStore: () => {},
+      }),
     );
     expect(html.includes('id="cmdline"'), section).toBe(section === "general");
   }

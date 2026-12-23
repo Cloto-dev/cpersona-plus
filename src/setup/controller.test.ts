@@ -776,6 +776,119 @@ describe("the choice of the store", () => {
     });
   });
 
+  /** The steps opened over a CPersona that works on the older store, and gone through. */
+  const reopened = async () => {
+    const { pc, there } = choosing();
+    pc.there.runtime = runtime("ready");
+    const setup = pc.start();
+    setup.shown();
+    await settle();
+    setup.send({ type: "again" });
+    await settle();
+    setup.send({ type: "pick-store", store: "new" });
+    setup.send(next);
+    expect(setup.get().was).toBe("/h/old.db");
+    return { pc, there, setup };
+  };
+
+  it("is taken back where the steps were only opened over one that works", async () => {
+    for (const kept of [true, false]) {
+      const { there, setup } = await reopened();
+      // Also when the user is faster than the choice is kept.
+      if (kept) await settle();
+      // Nor does it matter how often the user goes back and on.
+      setup.send({ type: "back" });
+      setup.send(next);
+      if (kept) await settle();
+      setup.send({ type: "back" });
+      setup.send({ type: "leave" });
+      // The screens would else read the store that was turned from.
+      expect(setup.get().open).toBe(true);
+      await settle();
+      expect(there.chosen).toBe("/h/old.db");
+      expect(setup.get()).toMatchObject({
+        open: false,
+        was: null,
+        leaving: false,
+        store: { path: "/h/old.db" },
+      });
+      setup.send({ type: "again" });
+      await settle();
+      expect(setup.get().pickedStore).toBeNull();
+    }
+  });
+
+  it("is left alone where it was only picked, and picked anew the next time", async () => {
+    const { pc, there } = choosing();
+    pc.there.runtime = runtime("ready");
+    const setup = pc.start();
+    setup.shown();
+    await settle();
+    setup.send({ type: "again" });
+    await settle();
+    setup.send({ type: "pick-store", store: "new" });
+    setup.send({ type: "leave" });
+    expect([setup.get().open, there.chosen]).toEqual([false, "/h/old.db"]);
+    setup.send({ type: "again" });
+    expect(setup.get().pickedStore).toBeNull();
+  });
+
+  it("is kept in a first setup that is left before its run", async () => {
+    const { pc, there } = choosing();
+    const setup = pc.start();
+    setup.shown();
+    await settle();
+    setup.send({ type: "enter" });
+    setup.send({ type: "pick-store", store: "new" });
+    setup.send(next);
+    await settle();
+    setup.send({ type: "back" });
+    setup.send({ type: "leave" });
+    await settle();
+    expect([setup.get().open, there.chosen]).toEqual([false, "/h/new.db"]);
+  });
+
+  it("is said not to be taken back, and the steps can be left then", async () => {
+    const { pc, setup } = await reopened();
+    await settle();
+    setup.send({ type: "back" });
+    await settle();
+    pc.commands.chooseStore = () => Promise.reject("no");
+    setup.send({ type: "leave" });
+    await settle();
+    expect(setup.get()).toMatchObject({ open: true, unkept: true, step: 1 });
+    setup.send({ type: "leave" });
+    expect(setup.get().open).toBe(false);
+  });
+
+  it("stays once a run has begun with it", async () => {
+    const { pc, there, setup } = await reopened();
+    await settle();
+    pc.commands.startService = () => Promise.reject("no");
+    setup.send(next);
+    await settle();
+    setup.send(next);
+    await settle();
+    setup.send({ type: "decline" });
+    await settle();
+    // The run would go on with another one than it began with.
+    setup.send({ type: "leave" });
+    await settle();
+    expect([setup.get().open, there.chosen]).toEqual([false, "/h/new.db"]);
+    setup.send({ type: "enter" });
+    for (let i = 0; i < 3; i++) setup.send({ type: "back" });
+    await settle();
+    expect(setup.get().step).toBe(1);
+    // Then the last choice stays, whichever it is.
+    setup.send({ type: "pick-store", store: "existing" });
+    setup.send(next);
+    await settle();
+    setup.send({ type: "back" });
+    setup.send({ type: "leave" });
+    await settle();
+    expect([setup.get().open, there.chosen]).toEqual([false, "/h/old.db"]);
+  });
+
   it("shows only the last one's answer", async () => {
     const { pc } = choosing();
     const { chooseStore } = pc.commands;

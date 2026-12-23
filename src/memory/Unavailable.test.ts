@@ -68,6 +68,7 @@ async function shown(
   const root = createRoot(place as unknown as Element);
   const value = {
     needed,
+    stage: "done",
     damaged,
     setup: () => did.push("setup"),
     connections: () => did.push("connections"),

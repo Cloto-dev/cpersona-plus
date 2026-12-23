@@ -220,18 +220,18 @@ export function notStarted(
 ): { why: string; way: "setup" | "update" | "connections" | null } | null {
   const start = serviceControls(store, verbs).find((c) => c.verb === "start");
   if (!start || store.act?.stage === "doing") return null;
-  if (start.disabled && !verbs.start && own.outdated)
+  if (start.disabled && !verbs.start && own.outdated && store.startable)
     return {
       why: "インストール済みのCPersonaが古いため、CPersona+からサービスを起動・停止できません。アップデートすると起動・停止できます。",
       way: "update",
     };
   if (store.old && !store.held && !(start.disabled && own.needed))
     return {
-      why: "この記録先を使用するAIアプリのCPersonaが2.7より前でサービス非対応のため、自動では起動しません。「接続」画面でCPersona+付属のCPersonaに切り替えると、サービスを使用できます。",
+      why: "この記録先を使用するAIアプリのCPersonaが2.7より前でサービス非対応のため、自動では起動しません。CPersonaを2.7以降にアップデートするか、「接続」画面でCPersona+付属のCPersonaに切り替えると、サービスを使用できます。",
       way: "connections",
     };
   if (!start.disabled) return null;
-  if (!verbs.start) {
+  if (!verbs.start && !own.outdated) {
     if (!own.needed) return null;
     const why = own.damaged
       ? "CPersona+でインストールされたCPersonaが正常に起動しないため、サービスを起動できません。セットアップで修復できます。"

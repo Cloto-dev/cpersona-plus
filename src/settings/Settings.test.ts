@@ -8,9 +8,10 @@ vi.mock("../platform", () => ({ inApp: true, onMac: true }));
 const drawn = (
   section: "general" | "network" | "report" | "about",
   shown: boolean,
+  unset = false,
 ) =>
   renderToStaticMarkup(
-    createElement(Settings, { section, shown, unset: false }),
+    createElement(Settings, { section, shown, unset, onStore: () => {} }),
   );
 
 describe("Settings", () => {
@@ -26,6 +27,12 @@ describe("Settings", () => {
       expect(drawn(section, false)).toBe(`<main><h1>${title}</h1></main>`);
     expect(drawn("report", true)).toContain('id="b-copy"');
     expect(drawn("about", true)).toContain("AGPL-3.0-only");
+  });
+
+  it("has the way to choose another store, once the setup, which has it too, is done", () => {
+    expect(drawn("general", true)).toContain('id="b-store-change"');
+    expect(drawn("general", true, true)).not.toContain("b-store-change");
+    expect(drawn("network", true)).not.toContain("b-store-change");
   });
 
   it("lists what communicates with the outside, laid out as the prototype has it", () => {

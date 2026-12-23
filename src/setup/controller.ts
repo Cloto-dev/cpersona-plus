@@ -336,7 +336,8 @@ export function controller(
   function send(event: SetupEvent) {
     const { open, step } = state;
     tell(event);
-    if (state.open && (!open || step !== state.step)) ask();
+    if (state.leaving && state.keeping) keepStore(state.keeping);
+    else if (state.open && (!open || step !== state.step)) ask();
     drive();
   }
 

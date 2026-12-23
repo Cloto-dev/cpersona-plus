@@ -32,8 +32,8 @@ setup builds each version in a folder of its own beside the one in use, checks
 that it starts, and switches the launcher last, so it can be run again after it
 stops at any point; the version before is kept for AI apps still running it.
 When the installed CPersona is older than the one this app comes with, a button in the
-app's side bar replaces it and restarts the service of your store; the older one works
-until then, and keeps running in the AI apps that are open.
+app's side bar replaces it and restarts the service of your store, unless you keep that
+stopped or it is in the middle of a request; the older one works until then, and keeps running in the AI apps that are open.
 A setup does not replace a newer CPersona, set up by a newer copy of the app,
 unless it is asked to move CPersona back: the newer version may have changed
 the store in a way the older one does not read.
@@ -73,8 +73,10 @@ stores, also when an AI app has made the new one meanwhile. An AI app that is co
 already is not moved, whether CPersona+ connected it or it starts another install: it goes
 on using the store its settings name. Under the store you choose, the step names the AI
 apps whose settings name another one, as they do not share memories with it. Once the
-setup is done, the screen that connects the AI apps opens these steps again where the
-settings of the store you chose keep an app from being connected.
+setup is done, the general settings open these steps again to choose another store, and so
+does the screen that connects the AI apps where the settings of the store you chose keep an
+app from being connected. Leaving the steps before the installation goes back to the store
+you had.
 
 Whether the setup offers [the embedding model](#the-embedding-model) follows from what this
 build of the app installs. The app gives a store only its path. CPersona gives the records
