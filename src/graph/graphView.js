@@ -3,7 +3,8 @@
 // dragging and the wheel) with a layer of instrument marks over it. The code is the prototype's, with these
 // changes: the made-up network is gone (mountGraph takes the store's); the prototype's design switches are fixed
 // at the values the design settled on (the agent mark a4 with the plain-text roster, the readout M1s, the position
-// cross a); the stylesheet is src/graph/graph.css; the layout is kept per store; the 1,000 cap takes the
+// cross a); the stylesheet is src/graph/graph.css; the layout is kept per store, and once made only
+// the point the user drags moves (src/graph/layout.ts); the 1,000 cap takes the
 // defaults until the settings screen sets it; the agent card's profile link calls back into the app; the agents'
 // marks come from the app's one store of marks (src/agentIconStore.ts), which the profile screen changes; the
 // listeners and observers it adds outside its pane are removed when the graph goes; and the search lights the
@@ -11,6 +12,7 @@
 // recall counts of its memories are read (`tell`).
 import { FIG_NAMES, FIGS, choiceIcon, iconVersion } from "../agentIcons";
 import { getIcon, iconImage, paintIcon } from "../agentIconStore";
+import { COLD, keepLayout, readLayout, startOf } from "./layout";
 
 
   const TXT = {
@@ -327,8 +329,7 @@ import { getIcon, iconImage, paintIcon } from "../agentIconStore";
       /* where each point was left (as the dashboard): a point seen before starts there; a new one beside the seen points
          it is tied to. One entry per store (hooks.layoutKey) */
       const LAYOUT_KEY = hooks.layoutKey || "cpp.layout";
-      let savedPos = {};
-      try { savedPos = (JSON.parse(localStorage.getItem(LAYOUT_KEY) || "null") || {}).pos || {}; } catch (e) { savedPos = {}; }
+      const saved = readLayout(LAYOUT_KEY), savedPos = saved.pos;
       for (const n of nodes) {
         n.vx = n.vy = 0;
         if (savedPos[n.id]) { [n.x, n.y] = savedPos[n.id]; n.kept = true; } else n.kept = false;
@@ -342,9 +343,10 @@ import { getIcon, iconImage, paintIcon } from "../agentIconStore";
       }
       const keptCount = nodes.filter(n => n.kept).length;
       const saveLayout = () => {
-        const entry = { t: Date.now(), pos: Object.fromEntries(nodes.map(n => [n.id, [Math.round(n.x * 10) / 10, Math.round(n.y * 10) / 10]])) };
-        try { localStorage.setItem(LAYOUT_KEY, JSON.stringify(entry)); } catch (e) { /* past the quota: not remembered */ }
-        for (const n of nodes) n.kept = true;
+        /* while new points find their places only the others have theirs: the new ones start over the next time */
+        if (core.pin) keepLayout(LAYOUT_KEY, nodes.filter(n => n.kept || n.placed), 0);
+        else keepLayout(LAYOUT_KEY, nodes, core.heat);
+        if (!core.heat) for (const n of nodes) n.kept = true;
       };
 
       const drawCap = network.budget || memTotal;   /* the most memories a frame can draw */
@@ -481,10 +483,10 @@ import { getIcon, iconImage, paintIcon } from "../agentIconStore";
       }
 
       function tick(alpha, friction = FRICTION) {
-        const N = nodes;
+        const N = nodes, still = n => n === core.drag || n.placed || (core.pin && n.kept);
         if (N.length > BH_FROM) {
           const tree = quadTree(N);
-          for (const n of N) repel(tree, n, alpha, pushVal(n));
+          for (const n of N) if (!still(n)) repel(tree, n, alpha, pushVal(n));
         } else {
           for (let i = 0; i < N.length; i++) {
             const a = N[i], ra = a.r;
@@ -514,8 +516,7 @@ import { getIcon, iconImage, paintIcon } from "../agentIconStore";
         for (const n of N) {
           n.vx -= n.x * 0.002 * alpha;
           n.vy -= n.y * 0.002 * alpha;
-          if (n === core.drag) continue;
-          if (core.pin && n.kept) { n.vx = n.vy = 0; continue; }
+          if (still(n)) { n.vx = n.vy = 0; continue; }
           const fr = hub(n) ? Math.min(friction, HUB_FRICTION) : friction;
           n.vx *= fr; n.vy *= fr;
           n.x += n.vx; n.y += n.vy;
@@ -618,7 +619,7 @@ import { getIcon, iconImage, paintIcon } from "../agentIconStore";
         const red = RM.matches;
         let needNext = false;
 
-        if (!red && core.heat > 0.004) {
+        if (!red && core.heat > COLD) {
           tick(core.heat, FRICTION);
           core.heat *= 0.985;
           if (core.autoFit) {
@@ -627,7 +628,7 @@ import { getIcon, iconImage, paintIcon } from "../agentIconStore";
             core.view.x += (v.x - core.view.x) * 0.12;
             core.view.y += (v.y - core.view.y) * 0.12;
           }
-          if (core.heat <= 0.004) {
+          if (core.heat <= COLD) {
             if (core.autoFit) Object.assign(core.view, fitView());
             core.autoFit = false;
             core.heat = 0;
@@ -743,8 +744,8 @@ import { getIcon, iconImage, paintIcon } from "../agentIconStore";
           if (core.drag.moved) {
             const [wx, wy] = core.toWorld(x, y);
             core.drag.x = wx; core.drag.y = wy;
-            core.drag.vx = core.drag.vy = 0;
-            if (!RM.matches) core.heat = Math.max(core.heat, 0.3);
+            /* only this point moves, and it stays where it is put: the forces laid the graph out once */
+            core.drag.placed = true;
             wake();
           }
           return;
@@ -780,7 +781,7 @@ import { getIcon, iconImage, paintIcon } from "../agentIconStore";
           n.vx = n.vy = 0;
           if (hooks.onDrag) hooks.onDrag(n, false, core);
           if (!n.moved) { select(n === core.sel ? null : n); grabCls(); }
-          else wake();
+          else { saveLayout(); wake(); }
         } else if (core.panning) {
           if (Math.hypot(x - core.panning.sx, y - core.panning.sy) < 3) select(null);
           else if (core.panning.v && !RM.matches) core.panV = { ...core.panning.v };
@@ -833,13 +834,15 @@ import { getIcon, iconImage, paintIcon } from "../agentIconStore";
       ro.observe(pane);
 
       const onRmChange = () => {
-        if (RM.matches && core.heat > 0.004) {
+        if (RM.matches && core.heat > COLD) {
           let guard = 0;
-          while (core.heat > 0.004 && guard++ < 500) {
+          while (core.heat > COLD && guard++ < 500) {
             tick(core.heat, FRICTION);
             core.heat *= 0.985;
           }
           core.heat = 0;
+          core.pin = false;
+          saveLayout();
           if (core.autoFit) { fit(); core.autoFit = false; }
         }
         wake();
@@ -848,14 +851,14 @@ import { getIcon, iconImage, paintIcon } from "../agentIconStore";
 
       readVars();
       resize();
-      /* all points seen before: nothing to compute. Some new: only they move (heat 0.3), the seen ones held still.
-         None seen: a first view, from full strength */
-      core.pin = false;
-      if (keptCount === nodes.length) { core.heat = 0; core.autoFit = false; }
-      else if (keptCount > 0) { core.heat = 0.3; core.autoFit = false; core.pin = true; }
+      /* all points seen before: nothing to compute. Some new: only they move, the seen ones held still.
+         None seen, or left before they had settled: from full strength, or from the strength reached */
+      const start = startOf(saved, keptCount, nodes.length);
+      core.heat = start.heat; core.pin = start.hold;
+      if (!start.heat || start.hold) core.autoFit = false;
       if (RM.matches) {
         let guard = 0;
-        while (core.heat > 0.004 && guard++ < 500) {
+        while (core.heat > COLD && guard++ < 500) {
           tick(core.heat, FRICTION);
           core.heat *= 0.985;
         }
@@ -869,12 +872,12 @@ import { getIcon, iconImage, paintIcon } from "../agentIconStore";
         /* settle before the first picture, within a time budget; what is left runs on screen at the strength reached */
         const t0 = performance.now();
         let steps = 0;
-        while (core.heat > 0.004 && performance.now() - t0 < 160) {
+        while (core.heat > COLD && performance.now() - t0 < 160) {
           tick(core.heat, FRICTION);
           core.heat *= 0.985;
           steps++;
         }
-        if (core.heat <= 0.004) {
+        if (core.heat <= COLD) {
           core.heat = 0;
           core.autoFit = false;
           core.pin = false;
@@ -888,6 +891,7 @@ import { getIcon, iconImage, paintIcon } from "../agentIconStore";
       }
 
       core.destroy = () => {
+        if (core.heat > COLD) saveLayout();   /* left before it had settled: it goes on from here */
         core.alive = false;
         if (rafId) { cancelAnimationFrame(rafId); rafId = 0; }
         cv.removeEventListener("pointerdown", onPointerDown);
