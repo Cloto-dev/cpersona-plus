@@ -15,7 +15,7 @@ import {
   SettingsIcon,
   SetupIcon,
 } from "./icons";
-import { Loading } from "./Loading";
+import { Loading, Seen } from "./Loading";
 import { Empty } from "./memory/Empty";
 import { Episodes } from "./memory/Episodes";
 import { List } from "./memory/List";
@@ -140,8 +140,6 @@ export default function App() {
       );
     if (view !== "mem")
       return <Placeholder title={screenTitle(view, memoryScreen, section)} />;
-    // Nothing is being read, nor seen, while the setup is over it or the window closed.
-    if (loaded.state === "loading" && !shown) return <main />;
     if (loaded.state === "loading")
       return (
         <Loading
@@ -335,7 +333,9 @@ export default function App() {
               ))}
             </div>
           )}
-          <Ways value={ways}>{main()}</Ways>
+          <Seen value={shown}>
+            <Ways value={ways}>{main()}</Ways>
+          </Seen>
         </div>
       </div>
       {search.bar}

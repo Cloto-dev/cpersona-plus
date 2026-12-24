@@ -133,7 +133,7 @@ describe("readGraph", () => {
     const stop = readGraph(get as unknown as typeof apiGet, {
       begins: () => said.push("begins"),
       network: (n) => said.push(`network of ${n.nodes.length}`),
-      texts: (t) => said.push(`texts of ${Object.keys(t)}`),
+      texts: (t) => said.push(`texts of ${t && Object.keys(t)}`),
       failed: (e) => said.push(`failed: ${e}`),
     });
     const next = async (error?: string) => {
@@ -152,11 +152,11 @@ describe("readGraph", () => {
     expect(await r.next()).toEqual(["begins", "network of 2", "texts of 2,3"]);
   });
 
-  it("says why either could not be read", async () => {
+  it("says why the network could not be read, and that the texts could not", async () => {
     expect(await reading().next("no")).toEqual(["begins", "failed: no"]);
     const r = reading();
     await r.next();
-    expect((await r.next("no")).slice(2)).toEqual(["failed: no"]);
+    expect((await r.next("no")).slice(2)).toEqual(["texts of null"]);
   });
 
   it("asks for nothing and tells nothing once stopped", async () => {

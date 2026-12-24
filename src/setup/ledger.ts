@@ -46,9 +46,11 @@ export class Ledger {
     return this.stages[this.stages.length - 1];
   }
 
-  /** A ledger of one stage that is under way and has no amount. */
-  static waiting(): Ledger {
+  /** A ledger of one stage that is under way and has no amount. Where nothing moves,
+   * `leaves` are in it from the start. */
+  static waiting(leaves = 0): Ledger {
     const ledger = new Ledger();
+    ledger.made = ledger.drawn = leaves;
     ledger.stages.push({ row: "check", from: 0 });
     ledger.live = true;
     return ledger;

@@ -5,8 +5,10 @@
 // and, in a box of its own, the embedding server, which is one for all of them. A store
 // that is only in CPersona's list of stores, such as a test store no AI app uses, is not
 // listed. The log is not there yet, so its buttons show and do nothing.
+
 import { invoke } from "@tauri-apps/api/core";
 import { useEffect, useRef, useState } from "react";
+import { Loading } from "../Loading";
 import { inApp } from "../platform";
 import {
   type Control,
@@ -128,7 +130,7 @@ export function Processes({
         ))}
       </div>
       {screen.loading ? (
-        <main />
+        <Loading title="プロセス" what="サービスの状態を確認中…" />
       ) : current ? (
         <main>
           <div>

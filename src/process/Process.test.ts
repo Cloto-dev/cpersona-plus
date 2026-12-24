@@ -8,6 +8,7 @@ import type { Answer, Said } from "./vectors";
 
 vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn() }));
 vi.mock("../platform", () => ({ inApp: true }));
+vi.hoisted(() => vi.stubGlobal("matchMedia", () => ({ matches: false })));
 
 const A = "/a.db";
 const B = "/b.db";
@@ -26,6 +27,7 @@ let end = async () => {};
 beforeEach(() => {
   vi.useFakeTimers();
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  vi.stubGlobal("matchMedia", () => ({ matches: false }));
   const { page, window } = blankPage();
   vi.stubGlobal("window", window);
   vi.stubGlobal("document", page);

@@ -37,6 +37,7 @@ import { getIcon, iconImage, paintIcon } from "../agentIconStore";
     recalled: n => `想起${n}回`,
     openMemory: "詳細を開く",
     reading: "記憶の本文を読み込み中…",
+    unread: "記憶の本文を読み込めませんでした。",
     centerHere: "この記憶を中心にする"
   };
 
@@ -669,15 +670,18 @@ import { getIcon, iconImage, paintIcon } from "../agentIconStore";
       core.select = select;
 
       /* the memories' texts and recall counts, which are read after the network: what is drawn before them says neither.
-         The most recalled come first from here on, and a memory chosen before gets its text */
+         The most recalled come first from here on, and a memory chosen before gets its text. null: they cannot be read */
       core.tell = texts => {
         memory = texts;
+        core.unread = !texts;
         for (const n of nodes) {
           if (n.kind !== "memory") continue;
-          n.memData = memory[n.mem] || null;
-          n.recallCount = n.memData ? n.memData.recall_count : 0;
+          n.memData = (memory && memory[n.mem]) || null;
+          n.recallCount = n.memData ? n.memData.recall_count : memory ? 0 : null;
         }
         rank = null;
+        visPass();   /* the point under a resting pointer may be one of those no longer drawn */
+        if (core.hover && !core.isVis(core.hover)) core.hover = null;
         if (core.sel && core.sel.kind === "memory" && hooks.onSelect) hooks.onSelect(core.sel, core.sel.memData, core);
         wake();
       };
@@ -1364,7 +1368,7 @@ import { getIcon, iconImage, paintIcon } from "../agentIconStore";
           const ad = calloutEl.querySelector(".mn-adot");
           if (ad) ad.style.background = s.pal.agentColor(n.agent);
           const tx = calloutEl.querySelector(".mn-tx");
-          tx.textContent = n.recallCount == null ? TXT.reading : clipContent(m ? m.content : "");
+          tx.textContent = n.recallCount == null ? (s.unread ? TXT.unread : TXT.reading) : clipContent(m ? m.content : "");
           calloutEl.classList.add("open");
           ui.boxW = calloutEl.offsetWidth || 276;
           ui.boxH = calloutEl.offsetHeight || 130;
@@ -2032,7 +2036,7 @@ import { getIcon, iconImage, paintIcon } from "../agentIconStore";
   })();
 
 /** Draw the graph of `network` (the shape /api/v1/graph answers) in `pane`. `tell` gives it each memory's text and
- * recall count ({[id]: {content, recall_count}}), which take longer to read. Returns {tell, search, pick, destroy}. */
+ * recall count ({[id]: {content, recall_count}}), which take longer to read, or null when they could not be. Returns {tell, search, pick, destroy}. */
 export function mountGraph(pane, network, opts = {}) {
   const cap = opts.cap || GRAPH_CAP;
   const mems = network.nodes.filter(n => n.kind === "memory");
@@ -2056,7 +2060,7 @@ export function mountGraph(pane, network, opts = {}) {
     q = (q || "").trim();
     if (!q) { core.search = null; chip.hidden = true; core.redraw(); return; }
     const hits = ids.map(id => byMem.get(id)).filter(Boolean).slice(0, 30);
-    core.search = new Set(hits.map(n => n.id)); core.sel = null; core.hover = null;
+    core.search = new Set(hits.map(n => n.id)); core.select(null); core.hover = null;
     chip.hidden = false; chip.firstElementChild.textContent = `「${q}」の想起結果: ${hits.length}件`;
     if (notes.length) { const el = document.createElement("small"); el.className = "fsn"; el.textContent = notes.join("\n"); chip.firstElementChild.append(el); }
     if (hits.length) {

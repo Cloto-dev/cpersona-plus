@@ -77,7 +77,9 @@ export function readGraph(
   tell: {
     begins: () => void;
     network: (network: Network) => void;
-    texts: (texts: MemoryTexts) => void;
+    /** null: they could not be read. */
+    texts: (texts: MemoryTexts | null) => void;
+    /** The network could not be read. */
     failed: (error: unknown) => void;
   },
 ): () => void {
@@ -93,7 +95,7 @@ export function readGraph(
             limit: String(limit),
           })
         : Promise.reject("stopped"),
-    );
+    ).catch(() => null);
     if (on) tell.texts(texts);
   };
   tell.begins();

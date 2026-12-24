@@ -33,8 +33,9 @@ export function Graph({
   search?: GraphSearch | null;
 }) {
   const [loaded, setLoaded] = useState<Loaded>({ state: "loading" });
-  // The texts take many pages to read, so the network is drawn without them first.
-  const [texts, setTexts] = useState<MemoryTexts | null>(null);
+  // The texts take many pages to read, so the network is drawn without them first. null
+  // when they could not be read, which takes nothing from the graph but them.
+  const [texts, setTexts] = useState<MemoryTexts | null | undefined>();
   const [asked, setAsked] = useState(0);
   // biome-ignore lint/correctness/useExhaustiveDependencies: `asked` counts the retries
   useEffect(
@@ -42,7 +43,7 @@ export function Graph({
       readGraph(apiGet, {
         begins: () => {
           setLoaded({ state: "loading" });
-          setTexts(null);
+          setTexts(undefined);
         },
         network: (network) => setLoaded({ state: "ready", network }),
         texts: setTexts,
@@ -76,7 +77,7 @@ export function Graph({
   }, [loaded, store, failed]);
 
   useEffect(() => {
-    if (graph && texts) graph.tell(texts);
+    if (graph && texts !== undefined) graph.tell(texts);
   }, [graph, texts]);
 
   // The search lights only the memories drawn, so it is told which those are.
