@@ -1,6 +1,8 @@
 // The connections screen: each AI app on this computer, whether CPersona is
 // connected to it, and the filter's counts, as the design prototype draws them.
+
 import { Fragment, useState } from "react";
+import { Loading } from "../Loading";
 import {
   type Action,
   APPS,
@@ -41,7 +43,8 @@ export function Connections({
 }) {
   // Whether the approval steps are shown, and whether the approval was looked for since.
   const [help, setHelp] = useState<boolean | "looked">(false);
-  if (found.state === "loading") return <main />;
+  if (found.state === "loading")
+    return <Loading title="AIアプリとの接続" what="AIアプリの設定を確認中…" />;
   // Outside the desktop app, or when the apps could not be looked for, only
   // the title is shown.
   if (found.state !== "ready")

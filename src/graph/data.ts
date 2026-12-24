@@ -1,8 +1,8 @@
-// The graph view's data: the store's network as /api/v1/graph draws it, and, for each
+// The graph view's data: the store's network as /api/v1/graph draws it, and then, for each
 // memory drawn, the start of its text and how many times it was recalled. The picture
 // carries no text, so the labels, the readout and the 1,000 cap read them from the
 // memory list, which pages newest first, in the order the network picks its memories.
-import type { MemoryPage } from "../api";
+import type { apiGet, MemoryPage } from "../api";
 
 export interface GraphNode {
   id: string;
@@ -68,4 +68,37 @@ export async function readTexts(
     if (rows.length < limit || offset >= total) break;
   }
   return texts;
+}
+
+/** Read the store's network, and then its memories' texts, telling each as it comes.
+ * Returns a way to stop: nothing more is asked for or told after it. */
+export function readGraph(
+  get: typeof apiGet,
+  tell: {
+    begins: () => void;
+    network: (network: Network) => void;
+    texts: (texts: MemoryTexts) => void;
+    failed: (error: unknown) => void;
+  },
+): () => void {
+  let on = true;
+  const read = async () => {
+    const network = await get<Network>("graph");
+    if (!on) return;
+    tell.network(network);
+    const texts = await readTexts(drawnMemories(network), (offset, limit) =>
+      on
+        ? get<MemoryPage>("memories", {
+            offset: String(offset),
+            limit: String(limit),
+          })
+        : Promise.reject("stopped"),
+    );
+    if (on) tell.texts(texts);
+  };
+  tell.begins();
+  read().catch((error) => on && tell.failed(error));
+  return () => {
+    on = false;
+  };
 }

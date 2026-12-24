@@ -7,7 +7,8 @@
 // defaults until the settings screen sets it; the agent card's profile link calls back into the app; the agents'
 // marks come from the app's one store of marks (src/agentIconStore.ts), which the profile screen changes; the
 // listeners and observers it adds outside its pane are removed when the graph goes; and the search lights the
-// hits the app ranks (the prototype's stand-in scorer is gone).
+// hits the app ranks (the prototype's stand-in scorer is gone); and the network is drawn before the texts and the
+// recall counts of its memories are read (`tell`).
 import { FIG_NAMES, FIGS, choiceIcon, iconVersion } from "../agentIcons";
 import { getIcon, iconImage, paintIcon } from "../agentIconStore";
 
@@ -35,6 +36,7 @@ import { getIcon, iconImage, paintIcon } from "../agentIconStore";
     similarN: n => `類似する記憶: ${n}件`,
     recalled: n => `想起${n}回`,
     openMemory: "詳細を開く",
+    reading: "記憶の本文を読み込み中…",
     centerHere: "この記憶を中心にする"
   };
 
@@ -104,6 +106,10 @@ import { getIcon, iconImage, paintIcon } from "../agentIconStore";
   }
   function isRecalled(n) {
     return !!(n && n.kind === "memory" && n.recallCount > 0);
+  }
+  /** Not said of a memory whose recall count is not read yet (`recallCount` is null). */
+  function neverRecalled(n) {
+    return !!(n && n.kind === "memory" && n.recallCount === 0);
   }
   function stateRgb(n, pal) {
     return isRecalled(n) ? pal.vio : pal.mint;
@@ -236,7 +242,8 @@ import { getIcon, iconImage, paintIcon } from "../agentIconStore";
   }
 
   const NetCore = {
-    create(pane, network, memory, hooks) {
+    create(pane, network, hooks) {
+      let memory = null;
       const FRICTION = 0.86, HUB_FRICTION = 0.4, BH_FROM = 1000;
       const SPRING = { structure: [46, 0.03], declared: [34, 0.08] };
       const cv = hooks.canvas;
@@ -279,9 +286,8 @@ import { getIcon, iconImage, paintIcon } from "../agentIconStore";
         n.degAll = adj.get(n.id).size || 1;
         n.r = hub(n) ? 5.5 : 2.4 + Math.min(2, Math.sqrt(adj.get(n.id).size) * 0.45);
         if (n.kind === "memory") {
-          const m = memory && n.mem != null ? memory[n.mem] : null;
-          n.memData = m;
-          n.recallCount = m ? (m.recall_count || 0) : 0;
+          n.memData = null;
+          n.recallCount = null;   /* not read yet; see core.tell */
           const aEntry = agentMap.get(n.agent);
           if (aEntry) aEntry.count++;
           n.agentIndex = aEntry ? aEntry.index : 0;
@@ -661,6 +667,20 @@ import { getIcon, iconImage, paintIcon } from "../agentIconStore";
         wake();
       }
       core.select = select;
+
+      /* the memories' texts and recall counts, which are read after the network: what is drawn before them says neither.
+         The most recalled come first from here on, and a memory chosen before gets its text */
+      core.tell = texts => {
+        memory = texts;
+        for (const n of nodes) {
+          if (n.kind !== "memory") continue;
+          n.memData = memory[n.mem] || null;
+          n.recallCount = n.memData ? n.memData.recall_count : 0;
+        }
+        rank = null;
+        if (core.sel && core.sel.kind === "memory" && hooks.onSelect) hooks.onSelect(core.sel, core.sel.memData, core);
+        wake();
+      };
 
       core.setLayer = (kind, on) => {
         core.show[kind] = !!on;
@@ -1100,7 +1120,7 @@ import { getIcon, iconImage, paintIcon } from "../agentIconStore";
           /* the point that carries the state square: the dragged point, or the point under the pointer while nothing is chosen */
           const markCand = s.drag ? s.drag : (s.hover && !s.sel && !s.hub(s.hover) ? s.hover : null);
           /* only a memory never recalled carries the square (green means "never recalled"; recalled ones have none) */
-          const markNode = markCand && markCand.kind === "memory" && !(markCand.recallCount > 0) ? markCand : null;
+          const markNode = neverRecalled(markCand) ? markCand : null;
 
           for (const n of s.nodes) {
             if (s.hub(n)) continue;
@@ -1166,7 +1186,7 @@ import { getIcon, iconImage, paintIcon } from "../agentIconStore";
   };
 
   const NetworkDesignLeader = {
-    mount(pane, network, memory, opts = {}) {
+    mount(pane, network, opts = {}) {
       const keyRows = buildKeyRowsHtml(network);
       const hintHtml = TXT.graphHint.split(" · ").map(h => `<span>${h}</span>`).join("");
 
@@ -1339,12 +1359,12 @@ import { getIcon, iconImage, paintIcon } from "../agentIconStore";
           if (bgv) calloutEl.classList.add("mn-bg", "mn-bg-" + bgv);
           const dot = `<i class="agm mn-agm" data-ag="${esc(n.agent)}" data-px="14"></i>`;
           calloutEl.innerHTML = `<div class="mn-in"><p class="mn-tx"></p>
-            <div class="mn-mt"><span>${dot}${esc(n.agent)}</span><span>${esc(day(n.timestamp))}</span><span>想起${esc(String(n.recallCount))}回</span><span>${n.deg > 0 ? `類似する記憶${n.deg}件` : "類似する記憶なし"}</span></div>
+            <div class="mn-mt"><span>${dot}${esc(n.agent)}</span><span>${esc(day(n.timestamp))}</span>${n.recallCount == null ? "" : `<span>想起${esc(String(n.recallCount))}回</span>`}<span>${n.deg > 0 ? `類似する記憶${n.deg}件` : "類似する記憶なし"}</span></div>
             <div class="mn-acts"><button type="button" class="mn-lk">${TXT.openMemory}${CHEV_SVG}</button><button type="button" class="mn-lk">${TXT.centerHere}${CHEV_SVG}</button></div></div>`;
           const ad = calloutEl.querySelector(".mn-adot");
           if (ad) ad.style.background = s.pal.agentColor(n.agent);
           const tx = calloutEl.querySelector(".mn-tx");
-          tx.textContent = clipContent(m ? m.content : "");
+          tx.textContent = n.recallCount == null ? TXT.reading : clipContent(m ? m.content : "");
           calloutEl.classList.add("open");
           ui.boxW = calloutEl.offsetWidth || 276;
           ui.boxH = calloutEl.offsetHeight || 130;
@@ -1435,7 +1455,7 @@ import { getIcon, iconImage, paintIcon } from "../agentIconStore";
       }
 
       let lastSel = null;
-      const core = NetCore.create(pane, network, memory, {
+      const core = NetCore.create(pane, network, {
         layoutKey: opts.layoutKey,
         canvas: cv,
         fitPad: { top: 64, bottom: 48, left: 26, right: 26 },
@@ -1710,7 +1730,7 @@ import { getIcon, iconImage, paintIcon } from "../agentIconStore";
               ctx.strokeStyle = rgba(pal.text, 0.62); ctx.lineWidth = 1;
               ctx.beginPath(); ctx.arc(px, py, 4.5, 0, Math.PI * 2); ctx.stroke();
               if (pIdle) { ctx.fillStyle = pal.textCss; ctx.fillRect(Math.round(px - 2.5), Math.round(py - 2.5), 5, 5); }
-              else if (pNode.kind === "memory" && !isRecalled(pNode)) {
+              else if (neverRecalled(pNode)) {
                 /* a memory never recalled: the green square, as at the left of its label */
                 ctx.fillStyle = pal.mintCss; ctx.fillRect(Math.round(px - 2.5), Math.round(py - 2.5), 5, 5);
               }
@@ -1851,7 +1871,7 @@ import { getIcon, iconImage, paintIcon } from "../agentIconStore";
             const sx = n.x * k + vx, sy = n.y * k + vy;
             const half = 8.5 + (1 - hovSnap) * 5;
             drawRoundCorners(ctx, sx, sy, half, rgba(pal.text, 0.78), 1);
-            if (!s.sel && !isRecalled(n)) {
+            if (!s.sel && (n.kind !== "memory" || neverRecalled(n))) {
               const at = s.markAt && s.markAt.n === n ? s.markAt : { x: Math.round(sx - 3), y: Math.round(sy - 3) };
               ctx.fillStyle = rgba(stateRgb(n, pal), 1);
               ctx.fillRect(at.x, at.y, 6, 6);
@@ -1873,7 +1893,7 @@ import { getIcon, iconImage, paintIcon } from "../agentIconStore";
             ctx.moveTo(rix, riy + 6); ctx.lineTo(rix, riy + 14);
             ctx.stroke();
             }
-            if (n.kind === "memory" && !isRecalled(n)) {
+            if (neverRecalled(n)) {
               const at = s.markAt && s.markAt.n === n ? s.markAt : { x: Math.round(sx - 3), y: Math.round(sy - 3) };
               ctx.fillStyle = rgba(stateRgb(n, pal), 1);
               ctx.fillRect(at.x, at.y, 6, 6);
@@ -2011,15 +2031,15 @@ import { getIcon, iconImage, paintIcon } from "../agentIconStore";
     return { FIGS, get, image, version, paintInside, paintAll, pickerHtml };
   })();
 
-/** Draw the graph of `network` (the shape /api/v1/graph answers) in `pane`, with each memory's text and recall
- * count from `memory` ({[id]: {content, recall_count}}). Returns {search, pick, destroy}. */
-export function mountGraph(pane, network, memory, opts = {}) {
+/** Draw the graph of `network` (the shape /api/v1/graph answers) in `pane`. `tell` gives it each memory's text and
+ * recall count ({[id]: {content, recall_count}}), which take longer to read. Returns {tell, search, pick, destroy}. */
+export function mountGraph(pane, network, opts = {}) {
   const cap = opts.cap || GRAPH_CAP;
   const mems = network.nodes.filter(n => n.kind === "memory");
   const agentTotals = {}; for (const m of mems) agentTotals[m.agent] = (agentTotals[m.agent] || 0) + 1;
   const budget = cap.cap && mems.length > cap.n ? cap.n : 0;
   const net = { ...network, full: network, agentTotals, budget, prio: cap.prio, total: network.total ?? mems.length };
-  const mounted = NetworkDesignLeader.mount(pane, net, memory, opts);
+  const mounted = NetworkDesignLeader.mount(pane, net, opts);
   /* the agent marks in the pane (the readout's, the agent card's) are painted as they appear, and again when the
      theme or the colouring by agent changes; the prototype watched the whole page for this */
   const marks = new MutationObserver(() => cppIcons.paintAll(false));
@@ -2053,5 +2073,5 @@ export function mountGraph(pane, network, memory, opts = {}) {
     core.redraw();
   }
   function pick(id) { const n = byMem.get(id); if (n) core.select(n); }
-  return { search, pick, destroy() { clear.removeEventListener("click", onClear); marks.disconnect(); mounted.destroy(); } };
+  return { tell: core.tell, search, pick, destroy() { clear.removeEventListener("click", onClear); marks.disconnect(); mounted.destroy(); } };
 }

@@ -1,8 +1,10 @@
 // The memory list: every memory, newest first, as the design prototype lists them.
 // While a search is applied it lists the search's results instead, best first.
+
 import { AgentMark } from "../agentMark";
 import type { MemoryRow } from "../api";
 import { fmt, whenStored } from "../format";
+import { Loading } from "../Loading";
 import { SearchHead } from "../search/SearchHead";
 import { useHitScroll } from "../search/useHitScroll";
 import type { ListSearch } from "../search/useSearch";
@@ -26,7 +28,8 @@ export function List({
         onClear={search?.clear}
       />
     );
-  if (shown.state === "loading") return <main />;
+  if (shown.state === "loading")
+    return <Loading title="記憶" what="記憶を読み込み中…" />;
   if (shown.state === "failed")
     return <Unavailable error={shown.error} onRetry={retry} />;
   // Until the first answer comes there are no rows: the list's own order under a

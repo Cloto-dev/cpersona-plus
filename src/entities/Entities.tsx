@@ -3,6 +3,7 @@
 // records that mention it, its relations to other names), as the design prototype
 // draws it. Up and Down choose and the card follows; a relation leaves the card as it
 // is and shows where the other name is in the list for a moment.
+
 import {
   type KeyboardEvent,
   useCallback,
@@ -12,6 +13,7 @@ import {
   useState,
 } from "react";
 import { parseStored, ymd } from "../format";
+import { Loading } from "../Loading";
 import { Unavailable } from "../memory/Unavailable";
 import {
   aliasParts,
@@ -379,7 +381,8 @@ export function Entities({ onConnect }: { onConnect: () => void }) {
     () => detail.next("relations"),
   );
 
-  if (list.shown.state === "loading") return <main />;
+  if (list.shown.state === "loading")
+    return <Loading title="エンティティ" what="エンティティを読み込み中…" />;
   if (list.shown.state === "failed")
     return <Unavailable error={list.shown.error} onRetry={list.retry} />;
   if (list.all === 0) return <EntitiesEmpty onConnect={onConnect} />;

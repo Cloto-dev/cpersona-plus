@@ -18,11 +18,12 @@ function ledgerOf(run: Run): Ledger {
   return ledger;
 }
 
-export function Loader({ run }: { run: Run }) {
+/** The ledger's drawing, going on while the ledger moves. A ledger that changed is
+ * drawn anew with the next `of`. */
+export function Leaves({ ledger, of }: { ledger: Ledger; of?: Run }) {
   const canvas = useRef<HTMLCanvasElement>(null);
   const dark = useDark();
   useEffect(() => {
-    const ledger = ledgerOf(run);
     const reduced = matchMedia("(prefers-reduced-motion: reduce)").matches;
     let before: number | null = null;
     let frame = 0;
@@ -34,16 +35,20 @@ export function Loader({ run }: { run: Run }) {
         drawLedger(canvas.current, ledger, now, { dark, reduced });
       frame = ledger.still(now, reduced) ? 0 : requestAnimationFrame(draw);
     };
-    ledger.feed(run, performance.now() / 1000);
+    if (of) ledger.feed(of, performance.now() / 1000);
     frame = requestAnimationFrame(draw);
     return () => cancelAnimationFrame(frame);
-  }, [run, dark]);
+  }, [ledger, of, dark]);
+  return <canvas className="ls-lg" ref={canvas} />;
+}
+
+export function Loader({ run }: { run: Run }) {
   const { text, meta, violet } = statusLine(run);
   return (
     <div className="ldx" id="ldx">
       <div className="ls-root">
         <div className="ls-mid" aria-hidden="true">
-          <canvas className="ls-lg" ref={canvas} />
+          <Leaves ledger={ledgerOf(run)} of={run} />
         </div>
         <div className="ls-foot">
           <div className="ls-status">

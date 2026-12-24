@@ -9,6 +9,9 @@ export interface GraphCap {
 }
 
 export interface MountedGraph {
+  /** The drawn memories' texts and recall counts, once read. Until then no memory is
+   * said to be recalled or not, and the newest are drawn first. */
+  tell(texts: MemoryTexts): void;
   /** Light the memories `ids` (best first, at most 30 of those drawn) as the
    * results for `query`, dim the rest and move the view to them; an empty query
    * clears the search. `notes` say what the ranking lacks. */
@@ -25,7 +28,6 @@ export interface MountedGraph {
 export function mountGraph(
   pane: HTMLElement,
   network: Network,
-  memory: MemoryTexts,
   opts?: {
     /** Where the layout is kept between visits, one key per store. */
     layoutKey?: string;

@@ -11,6 +11,8 @@ import {
 import { Connections } from "./Connections";
 import type { Found } from "./status";
 
+vi.hoisted(() => vi.stubGlobal("matchMedia", () => ({ matches: false })));
+
 // The screen is one function without effects, so it is called as one here and its
 // buttons are pressed by their handlers; its one state is held for it.
 const state = vi.hoisted(() => ({ help: false as boolean | "looked" }));

@@ -21,6 +21,19 @@ const checking = play(
 );
 
 describe("the ledger", () => {
+  it("goes on in violet for as long as a screen waits", () => {
+    const ledger = Ledger.waiting();
+    for (let i = 0; i < 20; i++) ledger.move(0.1, false);
+    expect(ledger.drawn).toBeCloseTo(20);
+    expect([ledger.kind(0), ledger.kind(19)]).toEqual(["violet", "violet"]);
+    expect([ledger.glow(99, false), ledger.still(99, false)]).toEqual([
+      1,
+      false,
+    ]);
+    // Without motion it is drawn once and left.
+    expect(ledger.still(99, true)).toBe(true);
+  });
+
   it("has a leaf for each 6 MB that came in, and none for time alone", () => {
     const ledger = new Ledger();
     ledger.feed(start, 0);

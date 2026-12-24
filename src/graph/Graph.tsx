@@ -2,35 +2,25 @@
 // prototype's own code (graphView.js) from what /api/v1/graph answers. While a search
 // is applied it lights the search's hits; when the ranking fails it shows why, as the
 // memory list does, and draws the graph again once the ranking is asked for again.
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useDark } from "../agentMark";
-import { type ApiError, apiGet, asApiError, type MemoryPage } from "../api";
+import { type ApiError, apiGet, asApiError } from "../api";
+import { Loading } from "../Loading";
 import { Unavailable } from "../memory/Unavailable";
 import type { GraphSearch } from "../search/useSearch";
 import {
   drawnMemories,
   type MemoryTexts,
   type Network,
-  readTexts,
+  readGraph,
 } from "./data";
 import { type MountedGraph, mountGraph } from "./graphView";
 import "./graph.css";
 
 type Loaded =
   | { state: "loading" }
-  | { state: "ready"; network: Network; texts: MemoryTexts }
+  | { state: "ready"; network: Network }
   | { state: "failed"; error: ApiError };
-
-async function loadGraph() {
-  const network = await apiGet<Network>("graph");
-  const texts = await readTexts(drawnMemories(network), (offset, limit) =>
-    apiGet<MemoryPage>("memories", {
-      offset: String(offset),
-      limit: String(limit),
-    }),
-  );
-  return { network, texts };
-}
 
 export function Graph({
   store,
@@ -43,14 +33,23 @@ export function Graph({
   search?: GraphSearch | null;
 }) {
   const [loaded, setLoaded] = useState<Loaded>({ state: "loading" });
-  const load = useCallback(() => {
-    setLoaded({ state: "loading" });
-    loadGraph().then(
-      (data) => setLoaded({ state: "ready", ...data }),
-      (e) => setLoaded({ state: "failed", error: asApiError(e) }),
-    );
-  }, []);
-  useEffect(load, [load]);
+  // The texts take many pages to read, so the network is drawn without them first.
+  const [texts, setTexts] = useState<MemoryTexts | null>(null);
+  const [asked, setAsked] = useState(0);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: `asked` counts the retries
+  useEffect(
+    () =>
+      readGraph(apiGet, {
+        begins: () => {
+          setLoaded({ state: "loading" });
+          setTexts(null);
+        },
+        network: (network) => setLoaded({ state: "ready", network }),
+        texts: setTexts,
+        failed: (e) => setLoaded({ state: "failed", error: asApiError(e) }),
+      }),
+    [asked],
+  );
 
   const dark = useDark();
   const pane = useRef<HTMLDivElement>(null);
@@ -64,7 +63,7 @@ export function Graph({
   const failed = rankError !== null;
   useEffect(() => {
     if (failed || loaded.state !== "ready" || !pane.current) return;
-    const graph = mountGraph(pane.current, loaded.network, loaded.texts, {
+    const graph = mountGraph(pane.current, loaded.network, {
       layoutKey: `cpp.layout:${store}`,
       onProfile: (agent) => profile.current(agent),
       onClear: () => clear.current?.(),
@@ -75,6 +74,10 @@ export function Graph({
       graph.destroy();
     };
   }, [loaded, store, failed]);
+
+  useEffect(() => {
+    if (graph && texts) graph.tell(texts);
+  }, [graph, texts]);
 
   // The search lights only the memories drawn, so it is told which those are.
   const drawn = search?.drawn;
@@ -102,7 +105,12 @@ export function Graph({
   }, [graph, pickId, pickN, failed]);
 
   if (loaded.state === "failed")
-    return <Unavailable error={loaded.error} onRetry={load} />;
+    return (
+      <Unavailable
+        error={loaded.error}
+        onRetry={() => setAsked((n) => n + 1)}
+      />
+    );
   if (rankError)
     return (
       <Unavailable
@@ -111,6 +119,8 @@ export function Graph({
         onClear={search?.clear}
       />
     );
+  if (loaded.state === "loading")
+    return <Loading title="グラフビュー" what="グラフ用の記憶を読み込み中…" />;
   return (
     <main data-net="">
       <div
