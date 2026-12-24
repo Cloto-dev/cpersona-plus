@@ -35,6 +35,11 @@ describe("Settings", () => {
     expect(drawn("network", true)).not.toContain("b-store-change");
   });
 
+  it("has the graph view's limit in its general section", () => {
+    expect(drawn("general", true)).toContain('id="gcap-n"');
+    expect(drawn("network", true)).not.toContain("gcap-n");
+  });
+
   it("lists what communicates with the outside, laid out as the prototype has it", () => {
     const rows = [
       [

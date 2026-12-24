@@ -15,6 +15,7 @@ import {
   readGraph,
 } from "./data";
 import { type MountedGraph, mountGraph } from "./graphView";
+import { readLimit } from "./limit";
 import "./graph.css";
 
 type Loaded =
@@ -66,6 +67,7 @@ export function Graph({
     if (failed || loaded.state !== "ready" || !pane.current) return;
     const graph = mountGraph(pane.current, loaded.network, {
       layoutKey: `cpp.layout:${store}`,
+      cap: readLimit(),
       onProfile: (agent) => profile.current(agent),
       onClear: () => clear.current?.(),
     });

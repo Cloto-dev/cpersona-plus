@@ -21,7 +21,9 @@ import { getIcon, iconImage, paintIcon } from "../agentIconStore";
         ? `${total.toLocaleString()}件中${shown.toLocaleString()}件を表示(よく想起される記憶を優先)`
         : `${total.toLocaleString()}件中${shown.toLocaleString()}件を表示(新しい記憶から)`
       : `${total.toLocaleString()}件の記憶`,
-    nBudget: (total, n, prio) => `${total.toLocaleString()}件中、${prio ? "よく想起される記憶" : "新しい記憶"}から${n.toLocaleString()}件まで表示(拡大で残りも表示)`,
+    nBudget: (total, given, n, prio) => given < total
+      ? `${total.toLocaleString()}件中、最新${given.toLocaleString()}件から${prio ? "よく想起される" : ""}${n.toLocaleString()}件まで表示(拡大で追加表示)`
+      : `${total.toLocaleString()}件中、${prio ? "よく想起される記憶" : "新しい記憶"}から${n.toLocaleString()}件まで表示(拡大で残りも表示)`,
 
     layer: {
       declared: "宣言された関係",
@@ -203,9 +205,6 @@ import { getIcon, iconImage, paintIcon } from "../agentIconStore";
   }
 
   let settingsUid = 0;
-  /* how many memories the graph draws: up to 1,000 by default; with the sub-option, the most recalled
-     first (ties to the newer), the rest by newest; without it, the newest. The settings screen will set it */
-  const GRAPH_CAP = { cap: true, prio: true, n: 1000 };
   function buildSettingsDrawerHtml(network, extraClass = "") {
     const gid = `lg-sim-nd-${++settingsUid}`;
     const countOf = k => (network.links || []).filter(l => l.kind === k).length;
@@ -223,7 +222,7 @@ import { getIcon, iconImage, paintIcon } from "../agentIconStore";
     };
     return `<div class="nd-set ${extraClass}">
       <div class="nd-set-head"><strong>${TXT.display}</strong></div>
-      <p class="nd-lead">${TXT.networkLead}<span class="shown">${esc(network.budget ? TXT.nBudget(network.total, network.budget, network.prio) : TXT.nGraph(network.shown, network.total))}</span></p>
+      <p class="nd-lead">${TXT.networkLead}<span class="shown">${esc(network.budget ? TXT.nBudget(network.total, network.given, network.budget, network.prio) : TXT.nGraph(network.shown, network.total))}</span></p>
       <div class="nd-set-rows">
         ${LAYER_ORDER.map(rowHtml).join("")}
         <label class="nd-srow sep">
@@ -2037,12 +2036,14 @@ import { getIcon, iconImage, paintIcon } from "../agentIconStore";
 
 /** Draw the graph of `network` (the shape /api/v1/graph answers) in `pane`. `tell` gives it each memory's text and
  * recall count ({[id]: {content, recall_count}}), which take longer to read, or null when they could not be. Returns {tell, search, pick, destroy}. */
-export function mountGraph(pane, network, opts = {}) {
-  const cap = opts.cap || GRAPH_CAP;
+export function mountGraph(pane, network, opts) {
+  /* how many memories the graph draws at once; with `prio` the most recalled first (ties to the newer), without it
+     the newest */
+  const cap = opts.cap;
   const mems = network.nodes.filter(n => n.kind === "memory");
   const agentTotals = {}; for (const m of mems) agentTotals[m.agent] = (agentTotals[m.agent] || 0) + 1;
   const budget = cap.cap && mems.length > cap.n ? cap.n : 0;
-  const net = { ...network, full: network, agentTotals, budget, prio: cap.prio, total: network.total ?? mems.length };
+  const net = { ...network, full: network, agentTotals, budget, prio: cap.prio, total: network.total ?? mems.length, given: mems.length };
   const mounted = NetworkDesignLeader.mount(pane, net, opts);
   /* the agent marks in the pane (the readout's, the agent card's) are painted as they appear, and again when the
      theme or the colouring by agent changes; the prototype watched the whole page for this */

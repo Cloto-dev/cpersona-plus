@@ -7,6 +7,7 @@ import { About } from "./About";
 import { CommandLine } from "./CommandLine";
 import { EmbeddingModel } from "./EmbeddingModel";
 import { General } from "./General";
+import { GraphLimit } from "./GraphLimit";
 import { Network } from "./Network";
 import { Report } from "./Report";
 import { StoreRow } from "./StoreRow";
@@ -33,6 +34,7 @@ export function Settings({
       {shown && section === "general" && (
         <>
           <General />
+          <GraphLimit />
           {/* The first setup has the choice too. */}
           {!unset && <StoreRow onChange={onStore} />}
           <ToolList />
