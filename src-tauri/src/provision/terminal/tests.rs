@@ -94,7 +94,7 @@ mod unix {
                 return Ok(Output::default());
             };
             let path = std::env::join_paths(path).unwrap();
-            let said = format!("welcome\ncpersona-plus-path={}\nbye\n", path.display());
+            let said = format!("welcome\ncpersona-plus-PATH={}\nbye\n", path.display());
             Ok(Output {
                 success: true,
                 stdout: said.into_bytes(),
@@ -532,6 +532,60 @@ mod unix {
             assert!(!after.added, "{shell}");
         }
     }
+
+    /// A shell's file can move an AI app's folder, which this app was not started with.
+    #[test]
+    fn a_real_shell_tells_where_it_has_the_ai_apps_folders() {
+        for (shell, file) in [
+            ("/bin/zsh", ".zshrc"),
+            ("/bin/bash", ".profile"),
+            ("/bin/sh", ".profile"),
+        ] {
+            if !Path::new(shell).exists() {
+                println!("{shell} is not on this computer");
+                continue;
+            }
+            let d = Desk::new(&format!("folders-{}", shell.replace('/', "")));
+            let lines = "export CODEX_HOME=\"$HOME/a = b 日本\"\nexport GROK_HOME=\n\
+                         CLAUDE_CONFIG_DIR=/not/given/to/programs\n";
+            fs::write(d.home.join(file), lines).unwrap();
+            // What this app has itself is not what the shell sets.
+            let own = env(&[("CLAUDE_CONFIG_DIR", "/of/this/app")]);
+            let shell_path = Some(Path::new(shell));
+            let told = opened_now(Platform::HERE, &Host, shell_path, &d.home, &own).unwrap();
+            assert!(!told.dirs.is_empty(), "{shell}");
+            let moved = d.home.join("a = b 日本");
+            assert_eq!(told.var("CODEX_HOME"), moved.to_str(), "{shell}");
+            assert_eq!(told.var("GROK_HOME"), None, "{shell}: it is empty");
+            assert_eq!(told.var("CLAUDE_CONFIG_DIR"), None, "{shell}");
+        }
+    }
+}
+
+/// What the user set after this app was started is in the registry alone.
+#[cfg(windows)]
+#[test]
+fn the_registry_tells_where_a_terminal_has_the_ai_apps_folders() {
+    use winreg::RegKey;
+    use winreg::enums::HKEY_CURRENT_USER;
+
+    let name = format!(
+        r"Software\cpersona-plus-test-folders-{}",
+        std::process::id()
+    );
+    let user = RegKey::predef(HKEY_CURRENT_USER);
+    let (key, _) = user.create_subkey(&name).unwrap();
+    key.set_value("CODEX_HOME", &r"%HOME_OF_TEST%\a 日本")
+        .unwrap();
+    key.set_value("GROK_HOME", &"").unwrap();
+    let env = env(&[("HOME_OF_TEST", r"C:\u"), ("CLAUDE_CONFIG_DIR", r"C:\own")]);
+    let told = kept(&name, &env);
+    user.delete_subkey_all(&name).unwrap();
+    let told = told.unwrap();
+    assert!(!told.dirs.is_empty());
+    assert_eq!(told.var("CODEX_HOME"), Some(r"C:\u\a 日本"));
+    assert_eq!(told.var("GROK_HOME"), None);
+    assert_eq!(told.var("CLAUDE_CONFIG_DIR"), None);
 }
 
 /// The user's `Path`, in a registry key of the test's own.

@@ -37,6 +37,12 @@ pub trait System {
     /// be told, the answer is yes, so a release in use is never deleted.
     fn in_use(&self, dir: &Path) -> bool;
 
+    /// What a terminal opened now has, where the system itself keeps it, as Windows does;
+    /// None elsewhere, where the user's shell makes it.
+    fn kept(&self, _env: &Env) -> Option<terminal::Opened> {
+        None
+    }
+
     /// Called before each step that changes a file. Tests stop the setup here, to
     /// check that it can be run again after stopping at any point.
     fn step(&self, _at: &str) {}
@@ -68,6 +74,31 @@ pub(crate) fn stop(slot: &Slot) {
     }
 }
 
+/// Ends what a batch file started. Windows runs one with a program of its own (`cmd`), the
+/// only one [`stop`] would end: an AI app's command installed by npm is such a file, and
+/// would go on and change the settings after its failure was told. Of no other program: a
+/// `cpersona` command can have started a service, which is never ended from here.
+#[cfg(windows)]
+fn stop_what_it_started(program: &Path, slot: &Slot) {
+    use std::os::windows::process::CommandExt;
+    let batch = |x: &std::ffi::OsStr| ["cmd", "bat"].iter().any(|b| x.eq_ignore_ascii_case(b));
+    let pid = slot.lock().unwrap().as_ref().map(Child::id);
+    let system = std::env::var_os("SystemRoot").map(PathBuf::from);
+    if let (true, Some(pid), Some(system)) = (program.extension().is_some_and(batch), pid, system) {
+        let _ = Command::new(system.join("System32").join("taskkill.exe"))
+            .args(["/T", "/F", "/PID", &pid.to_string()])
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .creation_flags(CREATE_NO_WINDOW)
+            .status();
+    }
+}
+
+/// No console window for a program started by a window app.
+#[cfg(windows)]
+const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+
 /// The computer itself.
 pub struct Host;
 
@@ -91,8 +122,6 @@ impl Host {
         #[cfg(windows)]
         {
             use std::os::windows::process::CommandExt;
-            // No console window for a program started by a window app.
-            const CREATE_NO_WINDOW: u32 = 0x0800_0000;
             command.creation_flags(CREATE_NO_WINDOW);
         }
         let mut child = command.spawn()?;
@@ -167,6 +196,8 @@ impl Host {
                 } else if call.limit.is_some_and(|limit| started.elapsed() > limit) {
                     // A check and a `cpersona service` command have a limit, uv has none. A
                     // hold or a start that ends here has failed, whatever it did before.
+                    #[cfg(windows)]
+                    stop_what_it_started(&call.program, slot);
                     stop(slot);
                     stopped = Some(started.elapsed());
                     over = Some(Instant::now());
@@ -229,6 +260,11 @@ impl System for Host {
             let _ = dir;
             false
         }
+    }
+
+    #[cfg(windows)]
+    fn kept(&self, env: &Env) -> Option<terminal::Opened> {
+        terminal::kept(terminal::USERS_ENVIRONMENT, env)
     }
 }
 

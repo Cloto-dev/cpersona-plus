@@ -16,18 +16,41 @@ export function overviewLoader(
   tell: (loaded: Loaded) => void,
 ) {
   const tickets = latest();
+  let known: Loaded = { state: "loading" };
+  let asking = false;
+  const learn = (loaded: Loaded) => {
+    known = loaded;
+    tell(loaded);
+  };
+  const request = (take: (answer: Loaded) => void) => {
+    const ticket = tickets.next();
+    asking = true;
+    ask().then((answer) => {
+      if (!tickets.isLatest(ticket)) return;
+      asking = false;
+      take(answer);
+    });
+  };
   return {
     load: () => {
-      const ticket = tickets.next();
-      tell({ state: "loading" });
-      ask().then((answer) => {
-        if (tickets.isLatest(ticket)) tell(answer);
+      learn({ state: "loading" });
+      request(learn);
+    },
+    /** Asks again for someone who comes back to the screens, which show what was read until
+     * there is something else to show: memories come in while the user is in an AI app. */
+    again: () => {
+      if (asking) return;
+      request((answer) => {
+        const lost = known.state === "ready" && answer.state === "failed";
+        const same = JSON.stringify(answer) === JSON.stringify(known);
+        if (!lost && !same) learn(answer);
       });
     },
     /** Forgets what was read, and drops an answer that is still to come. */
     drop: () => {
       tickets.next();
-      tell({ state: "loading" });
+      asking = false;
+      learn({ state: "loading" });
     },
   };
 }

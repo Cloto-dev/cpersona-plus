@@ -4,8 +4,8 @@ This page covers how CPersona+ connects AI apps to CPersona, the plugin it insta
 them, what it does about a CPersona on a server, and how to switch an AI app from a CPersona
 installed another way.
 
-Connections work on macOS only so far. On Windows and Linux the rows show what was found and
-connect nothing, until the places of the settings have been checked on those systems.
+Connecting works in the same way on macOS, Windows and Linux. Where the systems differ, this page says
+so. `~` is your user folder, which is `%USERPROFILE%` on Windows.
 
 An AI app's settings list the servers it gets tools from. They are called MCP servers, after the
 Model Context Protocol they are reached by, and CPersona is one. Two words are used throughout:
@@ -15,9 +15,9 @@ Model Context Protocol they are reached by, and CPersona is one. Two words are u
 - The **launcher** is the program that starts [the CPersona this app
   installed](setup.md#where-the-app-puts-cpersona).
 
-[Words used in these pages](setup.md#words-used-in-these-pages) explains *store* and *service*. The
-app's **data folder** is `~/Library/Application Support/dev.cloto.cpersona-plus` on macOS.
-[Privacy and files](privacy.md#the-apps-data-folder) lists what is in it.
+[Words used in these pages](setup.md#words-used-in-these-pages) explains *store* and *service*.
+[Privacy and files](privacy.md#the-apps-data-folder) says where the app's **data folder** is on each
+system, and what is in it.
 
 ## Connecting and disconnecting
 
@@ -29,27 +29,76 @@ Connecting adds one MCP server entry, `cpersona`, to the AI app's own settings. 
 launcher by its absolute path and sets `CPERSONA_DB_PATH`, the store to open. It gives CPersona
 no other setting. Claude Code and Codex also get [CPersona's plugin](#cpersonas-plugin).
 
+Cursor's entry also gives the launcher the word `stdio`, which changes nothing in CPersona. Cursor
+splits a command without arguments at each space in its path, so an entry of the app's that lacks the
+word and has such a path does not count as connected. Connecting adds the word to it.
+
 | AI app | How its settings are changed | The settings file |
 | --- | --- | --- |
-| Claude Code | `claude mcp add` and `remove`, for the user | `~/.claude.json` |
+| Claude Code | `claude mcp add` and `remove`, for the user | `~/.claude.json`, or in `CLAUDE_CONFIG_DIR` |
 | Codex | `codex mcp add` and `remove` | `~/.codex/config.toml`, or in `CODEX_HOME` |
-| Antigravity | `agy mcp add` and `remove` | `~/.gemini/config/mcp_config.json` |
-| Grok Build | `grok mcp add` and `remove`, for the user | `~/.grok/config.toml` |
-| Claude Desktop | the file itself | `~/Library/Application Support/Claude/claude_desktop_config.json` |
+| Grok Build | `grok mcp add` and `remove`, for the user | `~/.grok/config.toml`, or in `GROK_HOME` |
+| Claude Desktop | the file itself | [Depends on the system](#where-claude-desktop-keeps-its-settings) |
 | Cursor | the file itself | `~/.cursor/mcp.json` |
+| Antigravity | the file itself | `~/.gemini/config/mcp_config.json` |
 
 Disconnecting removes only entries that start CPersona+'s launcher, by its path or by that of a
 link to it, and only from the file in the table. The memories stay.
 
 ### How the settings are changed
 
-- **Where the AI app has a command, only that command adds and removes the entry.** The app looks
-  for it where it is usually installed and on the `PATH` of your login shell. When it is not
-  found, nothing is changed and the row says so.
+- **Where the table names a command, only that command adds and removes the entry.** The app looks
+  for it where it is usually installed and on the `PATH` a terminal opened now has: that of your login
+  shell, or on Windows the one in the registry. When it is not found, nothing is changed and the row
+  says so.
 - **A file the app edits itself is replaced whole.** Every other value stays as it is written, and
-  so do the file's permissions. The app gives up when another program changed the file meanwhile.
+  so do the file's permissions, on Windows its access list. The app gives up when another program changed the file meanwhile.
   It never writes a file it cannot read as JSON, and one with comments in it is such a file.
 - **After every change the settings are read again**, and the screen shows what they hold.
+
+Two kinds of commands are left alone:
+
+- A `claude` or `codex` installed as a snap. Those packages are not from the makers of the AI apps and
+  keep their settings in a home folder of their own.
+- A `grok` that does not lead to Grok Build. Debian, Homebrew and npm have other programs of that name.
+
+### Settings folders you moved
+
+`CLAUDE_CONFIG_DIR`, `CODEX_HOME` and `GROK_HOME` move an AI app's settings to another folder. The app
+follows the values it was started with itself.
+
+A terminal opened now can have another value: your shell's file sets it and the app was started from
+the desktop, or it was set on Windows after the app was started. The AI app's command in your terminal
+would then not read what the app writes. So the app does not connect that AI app or switch an entry of
+it, and the row says that the place of the settings could not be confirmed. To connect, quit the app and
+start it with the same value.
+
+### Where Claude Desktop keeps its settings
+
+The file is `claude_desktop_config.json`. Its folder depends on how Claude Desktop was installed:
+
+| System | The folder |
+| --- | --- |
+| macOS | `~/Library/Application Support/Claude` |
+| Linux, Anthropic's own package | `~/.config/Claude`, or `Claude` in `XDG_CONFIG_HOME` |
+| Windows, the `.exe` installer | `%APPDATA%\Claude` |
+| Windows, the package (download page, Microsoft Store) | One in `%LOCALAPPDATA%\Claude-Data`. Until Claude Desktop has moved its files there, the package's own copy of `%APPDATA%\Claude`, or that folder itself |
+
+Claude Desktop on Windows can move its files when it starts, so the app looks each time for the file it
+reads now. A file in one of the other folders does not count as connected.
+
+**Open the package's Claude Desktop once before you connect it.** Until then it has no folder for its
+settings, and the row says so.
+
+Nothing is changed, and the row says so, where the app cannot tell which file Claude Desktop reads:
+
+- on Linux, with a package that is not Anthropic's;
+- on Windows, with both packages installed, or with a package beside the `.exe` form when the two read
+  different files;
+- on Windows, with the Microsoft Store's package before it moved its files, or with `%APPDATA%` on a
+  server;
+- on Windows and Linux, with a Claude Desktop that a company runs with settings of its own
+  (`Claude-3p`).
 
 ### Copies of your settings
 
@@ -89,10 +138,14 @@ so and asks before it connects.
 
 ### When an AI app cannot be connected
 
-The row says why. On macOS these are the reasons:
+The row says why. These are the reasons:
 
 - **The AI app was not found on this computer.** The row says 「未検出」 (Not found).
+- **Its command was not found**, for those that are changed with one.
 - **Its settings file cannot be read.**
+- **The place of its settings is not known**, because you [moved the
+  folder](#settings-folders-you-moved) or because of [how Claude Desktop was
+  installed](#where-claude-desktop-keeps-its-settings).
 - **The app's setup is not finished, or the CPersona it installed no longer starts.** The row then has
   the button 「セットアップを開く」 (Open the setup). The setup also repairs that CPersona.
 - **The AI app already has an entry for a CPersona installed another way.** The app adds none
@@ -117,6 +170,10 @@ Grok Build may also load the servers in Claude Code's and Cursor's settings. It 
 CPersona through them while its own row is not connected, and the row says when that can be. For
 the same reason it is not connected while one of those two has an entry for a CPersona installed
 another way.
+
+Its command writes `config.toml` anew each time it adds or removes an entry. Every setting stays, but
+comments in the file are lost. They are in [the copy that is kept
+first](#copies-of-your-settings).
 
 ## CPersona's plugin
 

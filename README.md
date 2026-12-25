@@ -28,7 +28,7 @@ part for you.
 - **No Python to install.** The app installs CPersona and a Python of its own into its own folder, and
   leaves any Python you have alone.
 - **Your AI apps, connected with a button.** Claude Code, Codex, Antigravity, Grok Build, Claude Desktop
-  and Cursor, on macOS so far. The app copies an AI app's settings before it changes them.
+  and Cursor, on macOS, Windows and Linux. The app copies an AI app's settings before it changes them.
 - **See what is remembered.** Browse the memories of every agent, its episodes (summaries of past
   sessions) and its profile (what it knows of you and your projects in general), and a graph of how the
   memories relate.
@@ -120,12 +120,14 @@ flowchart LR
 The screens are in Japanese today, and English is planned for the first public beta. The pages here quote
 the Japanese labels with their meaning in English.
 
-| System | Connects AI apps | Automatic checks |
-| --- | --- | --- |
-| macOS, Apple silicon | Yes | None |
-| macOS, Intel | Yes | A real setup, when the setup changes |
-| Windows, x64 | Not yet | A real setup, when the setup changes |
-| Linux, x64 | Not yet | Every change; a real setup, when the setup changes |
+The app is made for these systems:
+
+| System | Automatic checks |
+| --- | --- |
+| macOS, Apple silicon | None |
+| macOS, Intel | A real setup and real connections, when either changes |
+| Windows, x64 | A real setup and real connections, when either changes |
+| Linux, x64 | Every change; a real setup and real connections, when either changes |
 
 The checks run on hosted machines and do not open the app's window, so they say nothing about how the
 screens look and behave on Windows and Linux.

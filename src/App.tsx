@@ -123,6 +123,16 @@ export default function App() {
     };
   }, [shown, setupStage, overview, healthBoard]);
 
+  // Coming back to the memory screens, from another one or from an AI app, is a use of the
+  // store; that they are open is none, so nothing is read by a clock.
+  const looking = shown && view === "mem";
+  useEffect(() => {
+    if (!looking) return;
+    overview.again();
+    window.addEventListener("focus", overview.again);
+    return () => window.removeEventListener("focus", overview.again);
+  }, [looking, overview]);
+
   const showMemory = useCallback((screen: MemoryScreen) => {
     setView("mem");
     setMemoryScreen(screen);

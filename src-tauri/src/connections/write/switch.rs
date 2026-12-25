@@ -55,7 +55,7 @@ use toml::Spanned;
 
 use super::*;
 use crate::provision::is_version;
-use crate::provision::terminal::leads_to_launcher;
+use crate::provision::terminal::{leads_to_launcher, program_in, same_name};
 
 /// What an entry holds when environment variables are taken from elsewhere: by Cursor from
 /// a file, by Codex from its own environment, and by uv from files.
@@ -124,6 +124,8 @@ pub enum Undo {
 enum Ask {
     /// A program, with these arguments.
     Program(String, Vec<String>),
+    /// The Python of the environment uv keeps in this folder, with these arguments.
+    Environment(PathBuf, Vec<String>),
     /// The Python that this script starts with.
     Script(String),
 }
@@ -221,7 +223,7 @@ fn install_of(command: &str, args: &[&str]) -> Option<Install> {
     }
     let name = file_name(command).to_lowercase();
     match (name.strip_suffix(".exe").unwrap_or(&name), args) {
-        ("cpersona", []) => Some(Install {
+        ("cpersona", [] | ["stdio"]) => Some(Install {
             starts: Start::Command,
             pinned: None,
             ask: Some(Ask::Script(command.to_owned())),
@@ -309,10 +311,8 @@ fn project(before: &[&str], args: &[&str]) -> Option<Install> {
     Some(Install {
         starts: Start::Uv,
         pinned: None,
-        ask: folder.map(|folder| {
-            let python = folder.join(".venv/bin/python").to_string_lossy().into();
-            Ask::Program(python, asking(&[], checkout.as_deref()))
-        }),
+        ask: folder
+            .map(|folder| Ask::Environment(folder.join(".venv"), asking(&[], checkout.as_deref()))),
     })
 }
 
@@ -413,9 +413,37 @@ fn found_in_json(text: &str, name: &str) -> Option<Found> {
     Some((place(server.get("command")?), server.get("args").map(place)))
 }
 
-/// `text`, the settings file `file`, with its server `name` started by `launcher`: the
-/// text of the command and of the arguments is replaced, and every other byte stays.
-fn switched(file: &Path, text: &str, name: &str, launcher: &Path) -> Result<String, Reason> {
+/// The Python that a program of Windows named like a script starts: pip and uv both make
+/// one for each command, and write the whole path of the environment's Python into it, as
+/// UTF-8. It is the last such path in it. None when there is none, as of a program that is
+/// not such a one.
+pub(super) fn python_named_in(program: &[u8]) -> Option<String> {
+    const END: &[u8] = b".exe";
+    let ends = program.windows(END.len()).enumerate().rev();
+    let mut ends = ends.filter(|(_, part)| part.eq_ignore_ascii_case(END));
+    ends.find_map(|(at, _)| {
+        let before = &program[..at + END.len()];
+        // No path has one of these, and what is before the path ends with one, or with
+        // anything at all: the drive tells where it begins.
+        let apart = |b: &u8| *b < b' ' || b"\"<>|".contains(b);
+        let run = &before[before.iter().rposition(apart).map_or(0, |i| i + 1)..];
+        let drive = |w: &[u8]| w[0].is_ascii_alphabetic() && w[1] == b':' && w[2] == b'\\';
+        let path = &run[run.windows(3).rposition(drive)?..];
+        let path = std::str::from_utf8(path).ok()?;
+        is_python(path).then(|| path.to_owned())
+    })
+}
+
+/// `text`, the settings file `file`, with its server `name` started by `launcher`, which is
+/// given `args`: the text of the command and of the arguments is replaced, and every other
+/// byte stays. An entry without arguments gets some only where they are needed.
+fn switched(
+    file: &Path,
+    text: &str,
+    name: &str,
+    launcher: &Path,
+    args: &[&str],
+) -> Result<String, Reason> {
     let launcher = launcher.to_str().ok_or(Reason::Failed)?;
     let (found, launcher) = match is_toml(file) {
         true => (
@@ -424,9 +452,14 @@ fn switched(file: &Path, text: &str, name: &str, launcher: &Path) -> Result<Stri
         ),
         false => (found_in_json(text, name), Json::from(launcher).to_string()),
     };
-    let (command, args) = found.ok_or(Reason::Unreadable)?;
-    let mut parts = vec![(command, launcher)];
-    parts.extend(args.map(|args| (args, "[]".to_owned())));
+    let (command, now) = found.ok_or(Reason::Unreadable)?;
+    // Only an app whose settings are JSON is given any.
+    let given = Json::from(args).to_string();
+    let mut parts = match now {
+        Some(now) => vec![(command, launcher), (now, given)],
+        None if args.is_empty() => vec![(command, launcher)],
+        None => vec![(command, format!("{launcher}, \"args\": {given}"))],
+    };
     // From the end, so that a part's place still holds when its turn comes.
     parts.sort_by_key(|(place, _)| Reverse(place.start));
     let mut out = text.to_owned();
@@ -574,21 +607,31 @@ impl Connector<'_> {
             return install.pinned;
         }
         let ask = install.ask?;
-        let path = match e.var("PATH") {
+        let on = self.places.on;
+        let path = match e.var_on(on, "PATH") {
             Some(path) => path.into(),
-            None => self.search_path(),
+            None => self.search_path(self.terminal().as_ref()),
         };
         // A path that is not absolute is relative to where the AI app runs, which is not
         // known.
         let find = |program: &str| -> Option<PathBuf> {
             if file_name(program) != program {
-                return Some(PathBuf::from(program)).filter(|p| p.is_absolute());
+                let whole = Some(PathBuf::from(program)).filter(|p| p.is_absolute())?;
+                // It can be written without its ending on Windows.
+                return self.places.program(&whole).or(Some(whole));
             }
-            let mut on_path = std::env::split_paths(&path).map(|dir| dir.join(program));
-            on_path.find(|p| p.is_absolute() && can_run(p))
+            let mut dirs = std::env::split_paths(&path).filter(|dir| dir.is_absolute());
+            dirs.find_map(|dir| program_in(on, &dir, program))
         };
         let (program, args) = match ask {
             Ask::Program(program, args) => (find(&program)?, args),
+            Ask::Environment(folder, args) => {
+                let python = match on {
+                    Platform::Windows => "Scripts/python.exe",
+                    _ => "bin/python",
+                };
+                (find(folder.join(python).to_str()?)?, args)
+            }
             Ask::Script(script) => {
                 let script = find(&script)?;
                 // Its version is known, and a shell starts it, not a Python.
@@ -596,16 +639,27 @@ impl Connector<'_> {
                     return Some(self.version.to_owned());
                 }
                 let text = fs::read(script).ok()?;
-                let first = text.split(|b| *b == b'\n').next()?;
-                let python = std::str::from_utf8(first).ok()?.strip_prefix("#!")?.trim();
-                // A script of the user's own can start with any program.
-                let known = is_python(python) && Path::new(python).is_absolute();
-                (known.then(|| python.into())?, asking(&[], None))
+                let python = if on == Platform::Windows {
+                    python_named_in(&text)?
+                } else {
+                    let first = text.split(|b| *b == b'\n').next()?;
+                    let python = std::str::from_utf8(first).ok()?.strip_prefix("#!")?.trim();
+                    // A script of the user's own can start with any program.
+                    let known = is_python(python) && Path::new(python).is_absolute();
+                    known.then(|| python.to_owned())?
+                };
+                (python.into(), asking(&[], None))
             }
         };
         // What tells uv and Python where to look is given as the AI app gives it.
         let own = e.env.iter();
-        let own = own.filter(|(n, _)| n.starts_with("UV_") || n.starts_with("PYTHON"));
+        let own = own.filter(|(name, _)| {
+            let starts = |with: &str| {
+                name.get(..with.len())
+                    .is_some_and(|n| same_name(on, n, with))
+            };
+            starts("UV_") || starts("PYTHON")
+        });
         let mut env = self.env_for_programs(&path);
         env.extend(own.map(|(n, v)| (n.into(), v.into())));
         let call = Call {
@@ -622,6 +676,15 @@ impl Connector<'_> {
 
     /// Has the app's entry start CPersona+'s CPersona, as the user agreed to.
     pub fn switch(&self, id: &str, agreed: &Plan) -> Result<Row, Failure> {
+        {
+            let all = apps(self.places);
+            self.offered(named(&all, id)?, &all)?;
+        }
+        // Asked before all is checked, as the user's shell can take seconds to start, and
+        // what was checked should be what is changed.
+        if self.is_elsewhere(id, || self.terminal()) {
+            return Err(Reason::Unsupported.into());
+        }
         let (mut plan, entry) = self.planned(id)?;
         // One that was switched too since the plan was shown no longer stays on another
         // install: the user agreed to more than what is left.
@@ -647,7 +710,7 @@ impl Connector<'_> {
     ) -> Result<Row, Failure> {
         let wanted = Entry {
             command: launcher.to_str().map(str::to_owned),
-            args: Vec::new(),
+            args: given(id).iter().map(|arg| arg.to_string()).collect(),
             ..entry
         };
         self.settled(id, |app| {
@@ -665,7 +728,7 @@ impl Connector<'_> {
         self.rewrite(app, |text| {
             let there = entries_in(&app.file, text).ok_or(Reason::Unreadable)?;
             match there.contains(entry) {
-                true => switched(&app.file, text, &entry.name, launcher),
+                true => switched(&app.file, text, &entry.name, launcher, given(app.id)),
                 false => Err(Reason::Changed),
             }
         })
@@ -695,7 +758,7 @@ impl Connector<'_> {
             if !is(&then?, Kind::Other) {
                 return None;
             }
-            let after = switched(&app.file, &text, &ours.name, launcher).ok()?;
+            let after = switched(&app.file, &text, &ours.name, launcher, given(app.id)).ok()?;
             let left = entries_in(&app.file, &after)?;
             left.contains(ours).then_some((text, after))
         };
@@ -721,8 +784,8 @@ impl Connector<'_> {
     pub fn undo(&self, id: &str) -> Result<Row, Failure> {
         let all = apps(self.places);
         let app = named(&all, id)?;
-        if !self.confirmed {
-            return Err(Reason::Unsupported.into());
+        if let Some(reason) = app.unplaced {
+            return Err(reason.into());
         }
         app.own_entries().ok_or(Reason::Unreadable)?;
         if self.may_have_our_plugin(app) {

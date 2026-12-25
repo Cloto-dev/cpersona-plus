@@ -79,7 +79,7 @@ fn sources(p: &Places) -> [Source; 4] {
         first: false,
     };
     [
-        all("code", p.home.join(".claude"), &["CLAUDE.md"]),
+        all("code", p.claude_dir(), &["CLAUDE.md"]),
         Source {
             first: true,
             ..all("codex", p.codex_dir(), &["AGENTS.override.md", "AGENTS.md"])
@@ -96,7 +96,7 @@ fn sources(p: &Places) -> [Source; 4] {
         ),
         all(
             "grok",
-            p.home.join(".grok"),
+            p.grok_dir(),
             &[
                 "AGENTS.md",
                 "Agents.md",

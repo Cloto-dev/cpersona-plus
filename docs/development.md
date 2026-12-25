@@ -46,8 +46,8 @@ for the order.
 | The screens, in the repository's folder | `npm run lint`, `npm test`, `npm run build` |
 | The Rust side, in `src-tauri/` | `cargo fmt --check`, `cargo clippy --all-targets --locked -- -D warnings`, `cargo test --locked` |
 
-CI runs the same commands on Linux. When a pull request changes the setup, CI also does a real setup on
-Windows, Linux and an Intel Mac.
+CI runs the same commands on Linux. When a pull request changes the setup or the connections, CI also
+does a real setup on Windows, Linux and an Intel Mac, and connects AI apps there with their own commands.
 
 ## Building installers
 

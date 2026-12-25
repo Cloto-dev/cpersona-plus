@@ -1,4 +1,5 @@
 use super::*;
+use crate::provision::Platform;
 
 /// A temporary home, with nothing in it and no place outside it.
 struct Home {
@@ -19,12 +20,8 @@ impl Home {
 
     fn places(&self) -> Places {
         Places {
-            home: self.root.clone(),
-            app_dirs: Vec::new(),
-            bin_dirs: Vec::new(),
-            codex_home: None,
-            launcher: None,
             protected: vec![self.root.join("Documents")],
+            ..Places::under(Platform::HERE, &self.root, self.root.clone())
         }
     }
 
@@ -248,15 +245,24 @@ fn codex_loads_the_first_of_its_two_files_that_is_not_empty() {
 }
 
 #[test]
-fn codex_is_looked_at_in_the_folder_it_was_moved_to() {
-    let h = Home::new("codex-home");
-    h.write(".codex/AGENTS.md", "recall");
-    h.write("elsewhere/AGENTS.md", "check_health");
-    let places = Places {
-        codex_home: Some(h.root.join("elsewhere")),
-        ..h.places()
-    };
-    assert_eq!(found_in(places, "codex"), named(&["check_health"]));
+fn an_app_is_looked_at_in_the_folder_it_was_moved_to() {
+    let h = Home::new("moved-home");
+    for file in [".codex/AGENTS.md", ".claude/CLAUDE.md", ".grok/AGENTS.md"] {
+        h.write(file, "recall");
+    }
+    for file in ["codex/AGENTS.md", "claude/CLAUDE.md", "grok/AGENTS.md"] {
+        h.write(&format!("elsewhere/{file}"), "check_health");
+    }
+    let moved = |id: &str| Some(h.root.join("elsewhere").join(id));
+    for (id, dir) in [("codex", "codex"), ("code", "claude"), ("grok", "grok")] {
+        let mut places = h.places();
+        match id {
+            "codex" => places.codex_home = moved(dir),
+            "code" => places.claude_home = moved(dir),
+            _ => places.grok_home = moved(dir),
+        }
+        assert_eq!(found_in(places, id), named(&["check_health"]), "{id}");
+    }
 }
 
 #[test]

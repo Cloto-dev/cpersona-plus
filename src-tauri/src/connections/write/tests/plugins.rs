@@ -158,7 +158,7 @@ fn codex(dir: &Path, said: &[&str]) -> Option<()> {
     Some(())
 }
 
-/// Every file under `dir`, by its path there.
+/// Every file under `dir`, by its path there, with `/` on every system.
 fn files(dir: &Path) -> BTreeMap<String, Vec<u8>> {
     fn walk(root: &Path, dir: &Path, all: &mut BTreeMap<String, Vec<u8>>) {
         for path in fs::read_dir(dir)
@@ -175,7 +175,7 @@ fn files(dir: &Path) -> BTreeMap<String, Vec<u8>> {
                     .unwrap()
                     .to_str()
                     .unwrap()
-                    .to_owned();
+                    .replace(std::path::MAIN_SEPARATOR, "/");
                 all.insert(name, fs::read(&path).unwrap());
             }
         }
@@ -188,7 +188,12 @@ fn files(dir: &Path) -> BTreeMap<String, Vec<u8>> {
 impl Desk {
     /// A desk where CPersona is set up, with the parts of the plugin its package carries.
     pub fn with_package(name: &str) -> Desk {
-        let mut d = Desk::new(name);
+        Desk::new(name).packaged()
+    }
+
+    /// With the package of a CPersona that is set up.
+    pub fn packaged(self) -> Desk {
+        let mut d = self;
         d.write("release/cpersona/agent_hooks.py", "print('hook')\n");
         d.write("release/cpersona/skills/memory/SKILL.md", "Use it.\n");
         d.write(
@@ -310,6 +315,58 @@ impl Desk {
 
     fn disconnect_all(&self, id: &str) -> Result<Row, Reason> {
         self.with(|c| c.disconnect(id)).map_err(|f| f.reason)
+    }
+
+    /// Runs each hook of the plugin's files as the app does, with a launcher that says what it
+    /// was given. Claude Code starts the program itself, and Codex has a shell do it.
+    pub fn run_hooks(&self, id: &str) {
+        let all = files(&self.marketplace().join("cpersona/hooks"));
+        let of_codex = |name: &String| name.starts_with("codex-");
+        let mut of_app = all
+            .iter()
+            .filter(|(name, _)| of_codex(name) == (id == "codex"));
+        let hooks: Json = serde_json::from_slice(of_app.next().unwrap().1).unwrap();
+        assert!(of_app.next().is_none(), "{id}: {:?}", all.keys());
+        let groups = hooks["hooks"].as_object().unwrap().values();
+        let groups = groups.flat_map(|groups| groups.as_array().unwrap());
+        let mut events = Vec::new();
+        for hook in groups.flat_map(|group| group["hooks"].as_array().unwrap()) {
+            let text = |name: &str| hook[name].as_str().unwrap();
+            let shells: &[&[&str]] = match (id, cfg!(windows)) {
+                ("code", _) => &[&[text("command")]],
+                (_, false) => &[&["/bin/sh", "-c", text("command")]],
+                // Codex takes the first where there is one, so both have to do.
+                (_, true) => &[
+                    &["pwsh.exe", "-NoProfile", "-Command", text("commandWindows")],
+                    &[
+                        "powershell.exe",
+                        "-NoProfile",
+                        "-Command",
+                        text("commandWindows"),
+                    ],
+                ],
+            };
+            let args = hook["args"].as_array().into_iter().flatten();
+            let args: Vec<&str> = args.map(|arg| arg.as_str().unwrap()).collect();
+            for (i, line) in shells.iter().enumerate() {
+                let mut command = std::process::Command::new(line[0]);
+                let out = match command.args(&line[1..]).args(&args).output() {
+                    // Only the second is a part of Windows.
+                    Err(_) if i + 1 < shells.len() => continue,
+                    out => out.unwrap(),
+                };
+                let said = String::from_utf8_lossy(&out.stdout).trim().to_owned();
+                assert!(out.status.success(), "{id}: {line:?}: {out:?}");
+                let event = said
+                    .strip_prefix("hook ")
+                    .unwrap_or_else(|| panic!("{out:?}"));
+                events.push(event.to_owned());
+                println!("{id}: ran {event} by {}", line[0]);
+            }
+        }
+        events.sort();
+        events.dedup();
+        assert_eq!(events, ["compact", "prompt", "session-start"], "{id}");
     }
 
     /// The commands about plugins that were run.
@@ -834,7 +891,8 @@ fn hooks_that_start_another_launcher_are_no_plugin_and_connecting_writes_them_an
         assert_eq!(d.row(id).plugin, Some(Plugin::Absent), "{id}");
         assert_eq!(d.connect_all(id).unwrap().plugin, installed(id), "{id}");
         let hooks = String::from_utf8(files(&old)["cpersona/hooks/hooks.json"].clone()).unwrap();
-        assert!(hooks.contains(launcher.to_str().unwrap()), "{id}");
+        let named = Json::from(launcher.to_str().unwrap()).to_string();
+        assert!(hooks.contains(&named), "{id}: {hooks}");
 
         let name = |folder: &str| {
             let file = d.plugins_file(id);
@@ -857,7 +915,7 @@ fn hooks_that_start_another_launcher_are_no_plugin_and_connecting_writes_them_an
             fs::remove_file(link).unwrap();
         }
         // They name a marketplace of ours in another folder.
-        name("/old");
+        name(&whole("/old"));
         assert_eq!(d.row(id).plugin, Some(Plugin::Absent), "{id}");
         assert_eq!(d.connect_all(id).unwrap().plugin, installed(id), "{id}");
     }
@@ -976,7 +1034,7 @@ fn nothing_is_removed_on_a_system_whose_places_were_not_confirmed() {
         let mut d = Desk::with_package(&format!("plugin-unconfirmed-{id}"));
         d.connect_all(id).unwrap();
         let ran = d.commands().len();
-        d.confirmed = false;
+        d.places.confirmed = false;
         assert_eq!(d.disconnect_all(id), Err(Reason::Unsupported), "{id}");
         assert_eq!(d.commands().len(), ran, "{id}");
         assert_eq!(d.plugins(id), [OURS], "{id}");
@@ -1064,6 +1122,60 @@ fn a_plain_windows_path_is_written_for_either_shell() {
         super::super::plugin::quoted_on_windows(r"C:\Users\A B\cpersona.exe"),
         r"& 'C:\Users\A B\cpersona.exe'"
     );
+    // PowerShell takes each of these for the end of the text, unless there are two.
+    assert_eq!(
+        super::super::plugin::quoted_on_windows("C:\\O\u{2019}Neil 'x'\u{201b}"),
+        "& 'C:\\O\u{2019}\u{2019}Neil ''x''\u{201b}\u{201b}'"
+    );
+}
+
+#[test]
+fn a_marketplace_that_cannot_be_written_anew_stays_as_it_was() {
+    let mut d = Desk::with_package("marketplace-stays");
+    d.connect_all("code").unwrap();
+    let before = files(&d.marketplace());
+    assert!(before.contains_key("cpersona/hooks/hooks.json"));
+    // The launcher moved, so the hooks have to be written anew.
+    d.places.launcher = Some(d.places.home.join("moved/cpersona"));
+    with_servers(&d.file("code"), |all| all.clear());
+    let blocked = d.write("marketplace.new", "a file where the folder should be");
+    assert!(d.connect_all("code").is_err());
+    assert_eq!(files(&d.marketplace()), before);
+    fs::remove_file(blocked).unwrap();
+    d.connect_all("code").unwrap();
+    assert_ne!(files(&d.marketplace()), before);
+    let left = fs::read_dir(&d.root).unwrap().flatten();
+    let mut left = left.map(|e| e.file_name().into_string().unwrap());
+    assert!(!left.any(|name| name.starts_with("marketplace.")));
+}
+
+/// As when a program has a file of it open on Windows: a part that stayed under its name
+/// would be taken for all of it.
+#[cfg(unix)]
+#[test]
+fn a_marketplace_that_cannot_be_removed_whole_is_written_whole_the_next_time() {
+    use std::os::unix::fs::PermissionsExt;
+    for id in WITH_PLUGIN {
+        let d = Desk::with_package(&format!("marketplace-part-{id}"));
+        d.connect_all(id).unwrap();
+        let before = files(&d.marketplace());
+        let stuck = "cpersona/skills/memory/references";
+        let may_remove = |folder: &Path, mode| {
+            fs::set_permissions(folder.join(stuck), fs::Permissions::from_mode(mode)).unwrap();
+        };
+        may_remove(&d.marketplace(), 0o555);
+        let row = d.disconnect_all(id).unwrap();
+        assert_eq!((row.app.ours, row.plugin), (false, Some(Plugin::Absent)));
+        assert!(!d.marketplace().exists(), "{id}");
+        let row = d.connect_all(id).unwrap();
+        assert_eq!(row.plugin, installed(id), "{id}");
+        assert_eq!(files(&d.marketplace()), before, "{id}");
+        let old = d.root.join("marketplace.old");
+        may_remove(&old, 0o755);
+        // What was left of it goes the next time.
+        d.disconnect_all(id).unwrap();
+        assert!(!old.exists() && !d.marketplace().exists(), "{id}");
+    }
 }
 
 #[test]

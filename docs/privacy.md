@@ -91,8 +91,6 @@ These are in your home folder on every system. `~` is `%USERPROFILE%` on Windows
 | `marketplace/` | [CPersona's plugin](connecting.md#cpersonas-plugin), from which Claude Code and Codex install it |
 | `code-agent-id` | The `agent_id`, the name an agent's memories are kept under, from a plugin that was removed from Claude Code. The next plugin gets it |
 
-The last three are made on macOS only, as the app changes AI apps' settings only there so far.
-
 ## Other places
 
 | What | macOS | Windows | Linux |

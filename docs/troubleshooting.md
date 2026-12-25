@@ -63,9 +63,6 @@ started.
 | No row for the embeddings under a store's service | The store's CPersona does not tell of them |
 | No 「停止」 or 「起動」 on the process screen | The app's CPersona does not have the commands, or CPersona noted no settings for the store |
 
-On Windows and Linux the app does not connect AI apps yet; see
-[Connecting AI apps](connecting.md).
-
 ## Other cases
 
 - **The check of the store fails each time.** CPersona gives a check up after two minutes, and a large
