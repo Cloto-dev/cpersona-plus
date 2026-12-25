@@ -96,10 +96,12 @@ it("is turned on and off, and says while it is on what is kept and how much", as
     ["b-recalls-reset-more", "sw-recalls"],
     false,
   ]);
-  await row.press("b-recalls-reset-more");
-  await row.press("b-recalls-reset");
+  await row.press("b-recalls-reset-more", true);
+  await row.press("b-recalls-reset", true);
   expect(sent[2]).toEqual(chosen(null));
   expect([row.text(), row.ids()]).toEqual([NAME, ["sw-recalls"]]);
+  // The menu went with its last item, and the keyboard is still in the row, where it was.
+  expect(row.focused()).toBe("");
 });
 
 it("sends a choice once, and keeps the keyboard on the switch", async () => {
@@ -158,6 +160,28 @@ it("says that a change failed, and not where it did take hold", async () => {
   choose = async () => ({ recording: by(true) });
   await row.press("sw-recalls");
   expect(sent[sent.length - 1]).toEqual(chosen(true, "/other.db"));
+});
+
+it("keeps the row where a change failed and nothing answers after it", async () => {
+  for (const why of [gone, { kind: "http", status: 500, message: "" }]) {
+    recording = () => by(true);
+    const row = await drawRow(useRecallRecording);
+    choose = () => Promise.reject(gone);
+    recording = () => {
+      throw why;
+    };
+    await row.press("sw-recalls");
+    expect(sent.pop()).toEqual(chosen(false));
+    expect(row.warned()).toEqual([FAILED]);
+    expect([row.ids(), row.on("sw-recalls")]).toEqual([
+      ["b-recalls-reset-more", "sw-recalls"],
+      true,
+    ]);
+    // It can be tried again, and is of the same store.
+    await row.press("sw-recalls");
+    expect(sent.pop()).toEqual(chosen(false));
+    await row.leave();
+  }
 });
 
 it("says that it could not be read, and reads it again at the press", async () => {

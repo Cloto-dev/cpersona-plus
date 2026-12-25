@@ -329,6 +329,13 @@ async function app(world: World) {
       };
       return on?.isConnected ? on : null;
     },
+    /** The link that was pressed is gone, and the keyboard goes on from the main pane it
+     *  led to, not from the start of the page. */
+    keepsKeyboard: () => {
+      const main = place.find((p) => p.nodeName === "MAIN");
+      const { activeElement } = document as unknown as { activeElement?: Part };
+      expect(activeElement === main).toBe(true);
+    },
     heading: () => place.find((p) => p.nodeName === "H1")?.textContent,
     /** What the main pane says besides its heading. */
     says: () => {
@@ -456,6 +463,7 @@ it("goes from a store without a model to the settings of the model", async () =>
   const a = await app("answers");
   await a.open("nv-proc", "b-vec-model");
   expect(a.heading()).toBe("埋め込みモデル");
+  a.keepsKeyboard();
 });
 
 it("goes from the records without a vector to the process screen", async () => {
@@ -539,6 +547,7 @@ it("goes from the history to the setting that has recalls recorded", async () =>
   await a.open("nv-mem", "msub-history", "b-hi-recording");
   expect(a.heading()).toBe("CPersona");
   expect(a.has("sw-recalls")).toBe(true);
+  a.keepsKeyboard();
 });
 
 it("offers that setting neither in a browser nor where the service has none", async () => {

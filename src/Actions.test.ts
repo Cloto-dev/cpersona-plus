@@ -105,6 +105,27 @@ it("shows what cannot be pressed beside what can", async () => {
   expect(root.textContent).toBe("…blog");
 });
 
+it("hands the keyboard on when the button that has it is taken away", async () => {
+  const { root, at, press, draw } = await drawn(button("a"), [button("b")]);
+  const [acts] = root.children;
+  const on = () => (page as { activeElement?: Part }).activeElement;
+  await press("b-more");
+  await press("b");
+  expect(on()?.id).toBe("b-more");
+  await draw(button("a"), []);
+  expect(on() === acts).toBe(true);
+  // Not to the button that came in its place, which does another thing.
+  at("a")?.focus();
+  await draw(button("c"), []);
+  expect(on() === acts).toBe(true);
+  // Who is elsewhere stays there.
+  const other = new Part("BUTTON", page);
+  root.appendChild(other);
+  other.focus();
+  await draw(null, []);
+  expect(on() === other).toBe(true);
+});
+
 it("gives the keyboard back to its button when it closes under the user", async () => {
   const { at, press, draw } = await drawn(button("a"), [
     button("b", { open: true }),

@@ -12,6 +12,7 @@ import {
 import { apiGet } from "../api";
 import { Loading } from "../Loading";
 import { Unavailable } from "../memory/Unavailable";
+import { usePassedFocus } from "../passFocus";
 import {
   type Filter,
   type HistoryRow,
@@ -194,6 +195,9 @@ function List(props: {
   const narrowed = isNarrowed(filter) || text.trim() !== "";
   // Nothing was recorded: there is nothing to narrow, nor to say of the rows.
   const empty = nothing && !narrowed && !isNarrowed(listed.filter);
+  // That recalls are not recorded can be why there are no rows, so the user who can change
+  // it is told there too.
+  const tellsOff = !listed.recalls && (!empty || !!props.onRecording);
   return (
     <main className="hi" ref={main}>
       <div>
@@ -202,19 +206,10 @@ function List(props: {
         </h1>
         {empty && <p className="sub">{WORDS.nothingYet}</p>}
         {listed.dropped > 0 && <p className="sub hi-warn">{WORDS.dropped}</p>}
-        {!empty && !listed.recalls && showsRecalls(listed.filter) && (
+        {tellsOff && showsRecalls(listed.filter) && (
           <p className="sub hi-off">
             {WORDS.recallsOff}
-            {props.onRecording && (
-              <button
-                type="button"
-                className="lnk"
-                id="b-hi-recording"
-                onClick={props.onRecording}
-              >
-                {WORDS.toRecording}
-              </button>
-            )}
+            {props.onRecording && <ToRecording onPress={props.onRecording} />}
           </p>
         )}
       </div>
@@ -312,6 +307,20 @@ function List(props: {
     </main>
   );
 }
+
+/** Leads to the setting. The history goes with the press, so the keyboard goes on from the
+ *  settings screen. */
+const ToRecording = ({ onPress }: { onPress: () => void }) => (
+  <button
+    ref={usePassedFocus<HTMLButtonElement>()}
+    type="button"
+    className="lnk"
+    id="b-hi-recording"
+    onClick={onPress}
+  >
+    {WORDS.toRecording}
+  </button>
+);
 
 /** The end of the rows shown: asks for the next ones when it comes into view. */
 function End({ onSeen }: { onSeen: () => void }) {

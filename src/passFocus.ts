@@ -21,7 +21,9 @@ function handOn(from: HTMLElement) {
     if (now && now !== page.body && now !== from) return;
     const place = places.find(({ parent }) => parent.isConnected);
     if (!place) return;
-    const came = place.parent.children[place.at];
+    const there = [...place.parent.children];
+    // Another screen can come with another side list, which stands before its main pane.
+    const came = there.find((e) => e.tagName === "MAIN") ?? there[place.at];
     const to = (page.getElementById(from.id) ??
       // Not another button: a second press would do another thing.
       (came && came.tagName !== "BUTTON" ? came : place.parent)) as HTMLElement;

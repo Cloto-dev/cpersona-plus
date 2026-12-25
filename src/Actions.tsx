@@ -1,6 +1,7 @@
 // The buttons at the end of a row: the one that is wanted most, and a menu of the others,
 // so that a row's text keeps its width however much can be done with it.
 import { useEffect, useId, useRef, useState } from "react";
+import { usePassedFocus } from "./passFocus";
 
 export interface Press {
   id: string;
@@ -24,21 +25,26 @@ export function Actions({
 }) {
   return (
     <div className="acts">
-      {main && (
-        <button
-          type="button"
-          className={main.primary ? "btn p" : "btn"}
-          id={main.id}
-          key={main.id}
-          disabled={main.disabled}
-          aria-expanded={main.open}
-          onClick={main.onPress}
-        >
-          {main.label}
-        </button>
-      )}
+      {main && <Main {...main} key={main.id} />}
       {more.length > 0 && <Menu of={of} items={more} />}
     </div>
+  );
+}
+
+/** It can go with its own press, as it has another take its place or leads elsewhere. */
+function Main(props: Press) {
+  return (
+    <button
+      ref={usePassedFocus<HTMLButtonElement>()}
+      type="button"
+      className={props.primary ? "btn p" : "btn"}
+      id={props.id}
+      disabled={props.disabled}
+      aria-expanded={props.open}
+      onClick={props.onPress}
+    >
+      {props.label}
+    </button>
   );
 }
 
@@ -54,9 +60,11 @@ function Menu({ of, items }: { of: string; items: Press[] }) {
   }
   const id = useId();
   const box = useRef<HTMLDivElement>(null);
-  const opener = useRef<HTMLButtonElement>(null);
+  // What was picked can leave nothing to pick, and the menu then goes with its button.
+  const opener = usePassedFocus<HTMLButtonElement>();
   const list = useRef<HTMLDivElement>(null);
 
+  // biome-ignore lint/correctness/useExhaustiveDependencies: `opener` is a ref
   useEffect(() => {
     if (!open) return;
     // The last row's menu can reach under the window's end.

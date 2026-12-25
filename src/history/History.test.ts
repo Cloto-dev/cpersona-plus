@@ -114,14 +114,18 @@ const given = (part: Part) => {
   return (part as unknown as Record<string, Record<string, never>>)[key ?? ""];
 };
 
-async function opened() {
+async function opened(onRecording?: () => void) {
   const place = new Part("DIV", document);
   const root = createRoot(place as never);
   /** Draws the screen, as chosen in the side list for the nth time. */
   const choose = (chosen: number) =>
     act(async () =>
       root.render(
-        createElement(History, { agents: ["codex", "claude-code"], chosen }),
+        createElement(History, {
+          agents: ["codex", "claude-code"],
+          chosen,
+          onRecording,
+        }),
       ),
     );
   await choose(0);
@@ -574,6 +578,40 @@ it("says one thing of a history without rows, and of an older service", async ()
   answers = () => "failed";
   s = await opened();
   expect(s.text()).toBe("unavailable");
+});
+
+it("says of a history without rows that recalls are not recorded where that can be changed", async () => {
+  const known = {
+    decided_by: "default",
+    store_choice: null,
+    recalls_kept: 200,
+  };
+  const shows = async (recording: object, onRecording?: () => void) => {
+    answers = () => page([], { recording: recording as never });
+    const s = await opened(onRecording);
+    const shown = [s.text(), s.has("b-hi-recording")];
+    if (s.has("b-hi-recording")) await s.press("b-hi-recording");
+    await end();
+    return shown;
+  };
+  const nothing = WORDS.title + WORDS.nothingYet;
+  const off = { ...known, recalls: false, writes: true };
+  const lead = vi.fn();
+  expect(await shows(off, lead)).toEqual([
+    nothing + WORDS.recallsOff + WORDS.toRecording,
+    true,
+  ]);
+  expect(lead).toHaveBeenCalledTimes(1);
+  expect(await shows({ ...off, recalls: true }, lead)).toEqual([
+    nothing,
+    false,
+  ]);
+  // In a browser, and where the service has no such choice, nothing can be done about it.
+  expect(await shows(off)).toEqual([nothing, false]);
+  expect(await shows({ recalls: false, writes: true }, lead)).toEqual([
+    nothing,
+    false,
+  ]);
 });
 
 it("says that writes were lost", async () => {
