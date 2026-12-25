@@ -515,6 +515,10 @@ it("starts an embedding server that is held or waits, and has the model's row as
     line: "起動中",
     buttons: ["(起動)"],
   });
+  // The hold is lifted first, and the server then takes a while to start.
+  Object.assign(embedding, { held: false });
+  await s.look();
+  expect(s.row(SERVER).line).toBe("起動中");
   expect(s.asked.length, "not before it runs").toBe(1);
   Object.assign(embedding, { running: true, held: false });
   await act(async () => over());
@@ -535,6 +539,34 @@ it("starts an embedding server that is held or waits, and has the model's row as
   expect(s.row(SERVER).buttons).toEqual(["起動", "…", "停止", "(ログを表示)"]);
   await s.click("b-emb-paused");
   expect(s.text()).toContain("CEmbeddingを停止しますか？");
+});
+
+it("has the model's row asked anew once a server that ran although held is started", async () => {
+  const embedding = { ...RUNS, held: true };
+  const s = await opened({ [A]: 100, [B]: null }, { embedding });
+  await s.asked[0].answer({ kind: "held" });
+  expect(s.row(SERVER)).toMatchObject({
+    line: "停止の設定が残っているため一部のAIアプリで使用できません",
+    warns: true,
+    buttons: ["起動", "…"],
+  });
+  await s.look();
+  expect(s.asked.length, "a look that finds it so changes nothing").toBe(1);
+  // It runs before and after, so only the hold tells the two apart.
+  Object.assign(embedding, { held: false });
+  await s.click("b-emb-running");
+  expect(s.row(SERVER).line).toBe("実行中、バージョン0.10.0");
+  expect(s.asked.length).toBe(2);
+  // The service has yet to notice the start.
+  await s.asked[1].answer({
+    ...missing(7),
+    fill: "paused_backend",
+  } as Said);
+  expect(s.row(MODEL)).toMatchObject({ warns: false, buttons: [] });
+  await s.look();
+  expect(s.asked.length).toBe(3);
+  await s.asked[2].answer(missing(0));
+  expect(s.row(MODEL).line).toBe("埋め込み追加済み");
 });
 
 it("leads to the setup from a held embedding server only that can start", async () => {

@@ -90,8 +90,9 @@ pub enum Said {
         remote: Option<bool>,
         repairing: bool,
         fill: Fill,
-        /// Whether the embedding server is in use or starting. The fill says that it waits
-        /// for the server also when that was only starting, until the fill looks again.
+        /// Whether nothing is wrong with the embedding server: it is in use, is starting, or
+        /// is started by its next use (`idle`), as right after the user started it again. The
+        /// fill says that it waits for the server also then, until it looks again.
         server_ok: bool,
         done: u64,
         total: u64,
@@ -119,7 +120,7 @@ fn read(state: &serde_json::Value) -> Said {
             remote: told.remote,
             repairing: told.repair_busy,
             fill: told.backfill.state,
-            server_ok: matches!(told.state.as_str(), "in_use" | "starting"),
+            server_ok: matches!(told.state.as_str(), "in_use" | "starting" | "idle"),
             done: told.backfill.done,
             total: told.backfill.total,
             remaining: told.backfill.remaining,

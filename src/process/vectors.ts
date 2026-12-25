@@ -24,7 +24,8 @@ export type Said =
       kind: "counts";
       repairing: boolean;
       fill: "disabled" | "running" | "queued" | "paused_backend" | "idle";
-      /** Whether the embedding server is in use or starting. */
+      /** Whether nothing is wrong with the embedding server: it is in use, is starting, or
+       *  is started by its next use. */
       server_ok: boolean;
       done: number;
       total: number;
@@ -78,6 +79,10 @@ export const ASK_AGAIN_MS = 5000;
  *  its own looks at that server. They begin anew when something changed; after the last
  *  nothing is asked, as an outage can last and an idle service is to stop by itself. */
 export const PARKED_MS = [30_000, 60_000, 120_000, 300_000];
+/** For how long after the embedding server was started the first of the two holds for a fill
+ *  that waits as well. CPersona looks every few seconds whether the user started it, and
+ *  the fill then goes on once the server has read its model. */
+export const JUST_STARTED_MS = 20_000;
 /** How often in a row the service may put the question off before it counts as one that
  *  cannot be read. */
 export const PUT_OFF_MAX = 6;
@@ -98,7 +103,8 @@ function changed(before: Said | undefined, now: Said): boolean {
  * the embedding server was held or started, when `page`, the window, gets the focus and
  * after a press; and again and again only while
  * embeddings are being made, or while the service puts it off. While the fill waits for the
- * embedding server it is asked a few times more, ever more rarely.
+ * embedding server it is asked a few times more: at first as often, where that server was
+ * started a moment ago, and then ever more rarely.
  */
 export function followVectors(
   ask: () => Promise<Answer>,
@@ -115,6 +121,8 @@ export function followVectors(
   let adding = false;
   let service: number | null | undefined;
   let without = false;
+  // Until when the embedding server counts as just started, on the page's clock.
+  let fresh = 0;
   let looking: ReturnType<typeof looks> | null = null;
 
   const now = (): Answer | null =>
@@ -140,7 +148,9 @@ export function followVectors(
   const again = () => {
     const known = now();
     if (putOff > 0 || (known && working(known))) return ASK_AGAIN_MS;
-    return known && parked(known) ? (PARKED_MS[waits++] ?? null) : null;
+    if (!known || !parked(known)) return null;
+    if (performance.now() < fresh) return ASK_AGAIN_MS;
+    return PARKED_MS[waits++] ?? null;
   };
   const lookNow = () => {
     waits = 0;
@@ -150,9 +160,12 @@ export function followVectors(
 
   return {
     /** The store's service is the one started at `started`, null while none runs. `off`:
-     *  the user keeps the embedding server stopped, or it is only being started. */
+     *  the user has the embedding server kept stopped, whether or not one runs all the same,
+     *  or it is only being started. */
     service(started: number | null, off = false) {
       if (looking && started === service && off === without) return;
+      if (off !== without)
+        fresh = off ? 0 : performance.now() + JUST_STARTED_MS;
       service = started;
       without = off;
       if (looking) lookNow();

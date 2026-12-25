@@ -245,9 +245,7 @@ export function Processes({
               <Vectors
                 store={current.path}
                 started={current.running ? (current.started_at ?? 0) : null}
-                without={
-                  embeddingState === "paused" || embeddingState === "starting"
-                }
+                without={embedding?.held || embeddingState === "starting"}
                 onModel={onModel}
               />
             </div>
@@ -287,7 +285,8 @@ export function Processes({
 
 // The row for the embeddings of `store`, whose service was started at `started`, null while
 // none runs. The app's look at the services does not tell of them. `without`: the embedding
-// server is kept stopped, or is only being started.
+// server is kept stopped, or is only being started. One that runs although it is kept stopped
+// counts as stopped, as CPersona does not use it.
 function Vectors({
   store,
   started,
@@ -296,7 +295,7 @@ function Vectors({
 }: {
   store: string;
   started: number | null;
-  without: boolean;
+  without?: boolean;
   onModel: () => void;
 }) {
   const [answer, setAnswer] = useState<Answer | null>(null);

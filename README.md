@@ -146,9 +146,10 @@ settings have it; the app neither stops nor starts a server there. The question 
 use of the service, so it is asked when the store is shown, when its service starts or
 stops, when the embedding server is stopped until it is started or is started again, when
 the window gets the focus and after a press. It is repeated only while embeddings are
-being made or while the service is too busy to answer, and, while CPersona waits for an
-embedding server it cannot use, up to four times within nine minutes: after a longer
-outage the row can be out of date until the window gets the focus again.
+being made or while the service is too busy to answer, and while CPersona waits for the
+embedding server: for twenty seconds after that was started, and then up to four times
+within nine minutes. After a longer outage the row can be out of date until the window gets
+the focus again.
 
 ## When no service answers
 

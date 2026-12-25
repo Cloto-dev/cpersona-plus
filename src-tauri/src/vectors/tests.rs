@@ -127,10 +127,12 @@ fn whether_another_computer_makes_them_is_passed_on_as_it_was_said() {
 }
 
 #[test]
-fn a_server_that_cannot_be_used_is_told_from_one_that_is_starting() {
+fn a_server_that_cannot_be_used_is_told_from_one_that_is_starting_or_waits() {
     for (state_of_it, ok) in [
         ("in_use", true),
         ("starting", true),
+        // CPersona has yet to notice that the user started it, or it went without use.
+        ("idle", true),
         ("failed", false),
         ("unknown", false),
     ] {

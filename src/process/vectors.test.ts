@@ -3,6 +3,7 @@ import {
   type Answer,
   ASK_AGAIN_MS,
   followVectors,
+  JUST_STARTED_MS,
   PARKED_MS,
   PUT_OFF_MAX,
   type Said,
@@ -421,6 +422,48 @@ describe("followVectors", () => {
     f.service(100, true);
     expect(f.asks()).toBe(2);
     f.service(100, false);
+    expect(f.asks()).toBe(3);
+  });
+
+  it("asks soon again for a while once the embedding server was started", async () => {
+    const f = follow();
+    const waits = counts({ fill: "paused_backend", server_ok: true });
+    f.service(100, true);
+    await f.say({ kind: "held" });
+    f.service(100, false);
+    // CPersona itself has yet to notice, and may say either.
+    const soon = JUST_STARTED_MS / ASK_AGAIN_MS;
+    for (let i = 0; i < soon; i++) {
+      expect(f.asks()).toBe(2 + i);
+      await f.say(i ? waits : { kind: "held" });
+      await vi.advanceTimersByTimeAsync(ASK_AGAIN_MS - 1);
+      expect(f.asks()).toBe(2 + i);
+      await vi.advanceTimersByTimeAsync(1);
+    }
+    // A server that takes longer is waited for as after an outage, from its first wait on.
+    for (const wait of PARKED_MS) {
+      const asks = f.asks();
+      await f.say(waits);
+      await vi.advanceTimersByTimeAsync(wait - 1);
+      expect(f.asks()).toBe(asks);
+      await vi.advanceTimersByTimeAsync(1);
+      expect(f.asks()).toBe(asks + 1);
+    }
+    await f.say(waits);
+    await vi.advanceTimersByTimeAsync(PARKED_MS[3] * 10);
+    expect(f.asks()).toBe(2 + soon + PARKED_MS.length);
+  });
+
+  it("does not ask soon again where the server was stopped again at once", async () => {
+    const f = follow();
+    f.service(100, true);
+    await f.say({ kind: "held" });
+    f.service(100, false);
+    await f.say({ kind: "held" });
+    f.service(100, true);
+    await f.say({ kind: "held" });
+    expect(f.asks()).toBe(3);
+    await vi.advanceTimersByTimeAsync(PARKED_MS[0] - 1);
     expect(f.asks()).toBe(3);
   });
 
