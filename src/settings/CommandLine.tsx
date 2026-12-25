@@ -11,6 +11,7 @@ import {
   useState,
 } from "react";
 import { Actions, type Press } from "../Actions";
+import { ASKING, again, HelpButton } from "../Nothing";
 import { inApp } from "../platform";
 import { Panel, Row } from "./Row";
 import {
@@ -35,7 +36,11 @@ export function ask(does: Does, at: string | null): Promise<Look> {
   }
 }
 
-/** The row and what is open under it; null while there is none to show. */
+/** What a terminal finds, where a refusal carries it: it can also be the system's own words. */
+const lookOf = (e: unknown): Look | null =>
+  typeof e === "object" && e !== null && "finds" in e ? (e as Look) : null;
+
+/** The row and what is open under it; null in a browser. */
 export function useCommandLine(): ReactNode {
   // undefined until the app has answered; null when it could not.
   const [look, setLook] = useState<Look | null | undefined>(undefined);
@@ -57,8 +62,9 @@ export function useCommandLine(): ReactNode {
     ask(does, at)
       .then(
         (now) => live.current && found(now),
-        (now: Look | null) => {
+        (e: unknown) => {
           if (!live.current) return;
+          const now = lookOf(e);
           if (now) found(now);
           else if (does === "look") setLook(null);
           setFailed(does !== "look");
@@ -76,8 +82,19 @@ export function useCommandLine(): ReactNode {
     };
   }, [run]);
 
-  if (!inApp || look === null) return null;
-  if (!look) return <Row name={NAME} line="確認中…" key="command" />;
+  if (!inApp) return null;
+  if (look === null)
+    return (
+      <Row name={NAME} line="コマンドの確認に失敗しました" warn key="command">
+        <HelpButton
+          help={again("b-cmd-again", () => {
+            setLook(undefined);
+            run("look", null);
+          })}
+        />
+      </Row>
+    );
+  if (!look) return <Row name={NAME} line={ASKING} key="command" />;
   const { line, warn, main, more, steps } = commandView(look);
 
   function copy(text: string) {

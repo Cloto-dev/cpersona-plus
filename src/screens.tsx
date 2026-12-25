@@ -14,7 +14,7 @@ export type MemoryScreen =
   | "history";
 
 export type SettingsSection =
-  "general" | "update" | "model" | "network" | "report" | "about";
+  "general" | "model" | "network" | "report" | "about";
 
 type MemoryEntry =
   { heading: string } | { id: MemoryScreen; label: string; icon: ReactNode };
@@ -85,7 +85,7 @@ export const MEMORY_SCREENS: MemoryEntry[] = [
   },
   {
     id: "history",
-    label: "想起の履歴",
+    label: "履歴",
     icon: (
       <>
         <path d="M3.5 10a6.5 6.5 0 1 0 2-4.7" />
@@ -96,9 +96,14 @@ export const MEMORY_SCREENS: MemoryEntry[] = [
   },
 ];
 
+export function memoryTitle(screen: MemoryScreen): string {
+  for (const entry of MEMORY_SCREENS)
+    if ("id" in entry && entry.id === screen) return entry.label;
+  return "";
+}
+
 export const SETTINGS_SECTIONS: [SettingsSection, string][] = [
   ["general", "一般"],
-  ["update", "アップデート"],
   ["model", "埋め込みモデル"],
   ["network", "外部通信"],
   ["report", "不具合報告"],

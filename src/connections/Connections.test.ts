@@ -570,4 +570,37 @@ describe("Connections", () => {
     await s.press("b-help");
     expect(s.has("b-approve")).toBe(false);
   });
+
+  it("says that the settings could not be read, and that a browser cannot read them", async () => {
+    let again = 0;
+    const said = async (found: Found) => {
+      const root = new Part("DIV", page);
+      const react = createRoot(root as never);
+      await act(async () =>
+        react.render(
+          createElement(Connections, {
+            found,
+            filter: "all",
+            damaged: false,
+            onStore: () => {},
+            onSetup: () => {},
+          }),
+        ),
+      );
+      const target = root.find((p) => p.id === "b-conn-again");
+      if (target)
+        for (const hear of root.listeners) hear({ type: "click", target });
+      const text = root.textContent;
+      await act(async () => react.unmount());
+      return text;
+    };
+    expect(await said({ state: "failed", again: () => again++ })).toBe(
+      "AIアプリとの接続AIアプリの設定の確認に失敗しました再読み込み",
+    );
+    expect(again).toBe(1);
+    expect(await said({ state: "outside" })).toBe(
+      "AIアプリとの接続この画面はCPersona+アプリでのみ使用できます",
+    );
+    expect(again).toBe(1);
+  });
 });

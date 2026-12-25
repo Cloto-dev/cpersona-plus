@@ -15,6 +15,7 @@ import {
 import { parseStored, ymd } from "../format";
 import { Loading } from "../Loading";
 import { Unavailable } from "../memory/Unavailable";
+import { Cut, Nothing } from "../Nothing";
 import {
   aliasParts,
   countText,
@@ -171,6 +172,7 @@ export function Entities({ onConnect }: { onConnect: () => void }) {
   });
 
   const rows = list.shown.state === "ready" ? list.shown.rows : [];
+  const cut = list.shown.state === "ready" && !!list.shown.cut;
   const rowsQuery = list.shown.state === "ready" ? list.shown.query : "";
 
   // The first name is chosen when the list first comes; a chosen name is kept current.
@@ -268,6 +270,8 @@ export function Entities({ onConnect }: { onConnect: () => void }) {
       setText("");
       setQ("");
     }
+    // The row can be past where the list was cut, so that page is asked for again.
+    if (cut) list.next();
     setPending(id);
   }
   useEffect(() => {
@@ -294,7 +298,8 @@ export function Entities({ onConnect }: { onConnect: () => void }) {
         );
       }
     } else if (list.settled) {
-      if (list.more) list.next();
+      // A page that failed is not asked for again and again.
+      if (list.more && !cut) list.next();
       else setPending(null);
     }
   });
@@ -491,9 +496,13 @@ export function Entities({ onConnect }: { onConnect: () => void }) {
                   </button>
                 </div>
               )}
+              {cut && <Cut id="b-ent-more" onAgain={list.next} />}
             </div>
           </div>
           <section className="cd en-card" aria-label="選択したエンティティ">
+            {!card && !rows.length && (
+              <Nothing line="選択中のエンティティはありません" />
+            )}
             <div className="en-chead">
               {card && (
                 <div className="en-title">
@@ -610,6 +619,9 @@ export function Entities({ onConnect }: { onConnect: () => void }) {
                           seen={lastRelation}
                         />
                       ))}
+                    {d && detail.cut === tab && (
+                      <Cut id="b-ent-part" onAgain={() => detail.next(tab)} />
+                    )}
                   </section>
                 </>
               )}

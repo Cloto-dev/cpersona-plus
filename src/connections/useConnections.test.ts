@@ -2,7 +2,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { act, createElement } from "react";
 import { createRoot } from "react-dom/client";
 import { beforeEach, expect, it, vi } from "vitest";
-import { useConnections } from "./status";
+import { type Found, useConnections } from "./status";
 
 vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn(async () => []) }));
 vi.mock("../platform", () => ({ inApp: true }));
@@ -16,8 +16,9 @@ beforeEach(() => {
   vi.stubGlobal("HTMLIFrameElement", class {});
 });
 
+let found: Found;
 function Screen(props: { shown: boolean; stage: string }) {
-  useConnections(props.shown, props.stage);
+  found = useConnections(props.shown, props.stage);
   return null;
 }
 
@@ -42,5 +43,33 @@ it("looks again when the setup, which connects AI apps too, ends behind it", asy
   await show(false, "done");
   await show(false, "runs");
   expect(reads()).toBe(2);
+  await act(async () => root.unmount());
+});
+
+it("asks again after a look that failed, and shows that it does", async () => {
+  vi.mocked(invoke).mockRejectedValueOnce("no");
+  const place = Object.assign(new EventTarget(), {
+    nodeType: 1,
+    nodeName: "DIV",
+    tagName: "DIV",
+    textContent: "",
+    ownerDocument: page,
+  });
+  const root = createRoot(place as unknown as Element);
+  await act(async () =>
+    root.render(createElement(Screen, { shown: true, stage: "done" })),
+  );
+  if (found.state !== "failed") throw new Error(found.state);
+  const { again } = found;
+  let answer: (apps: never[]) => void = () => {};
+  vi.mocked(invoke).mockReturnValueOnce(
+    new Promise((resolve) => {
+      answer = resolve;
+    }),
+  );
+  await act(async () => again());
+  expect(found.state).toBe("loading");
+  await act(async () => answer([]));
+  expect(found.state).toBe("ready");
   await act(async () => root.unmount());
 });

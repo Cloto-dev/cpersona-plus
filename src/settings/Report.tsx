@@ -5,6 +5,7 @@ import { getVersion } from "@tauri-apps/api/app";
 import { invoke } from "@tauri-apps/api/core";
 import { useEffect, useRef, useState } from "react";
 import type { AppStatus } from "../connections/apps";
+import { again, Nothing } from "../Nothing";
 import { inApp } from "../platform";
 import type { Stores } from "../process/data";
 import { ISSUES_URL } from "./appInfo";
@@ -25,20 +26,26 @@ type Copied = "no" | "done" | "failed";
 
 export function Report() {
   const [facts, setFacts] = useState<Facts>({});
+  // Counts the times the facts were asked for from the start.
+  const [asks, setAsks] = useState(0);
   const [copied, setCopied] = useState<Copied>("no");
   const shown = useRef<HTMLDivElement>(null);
   const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
 
+  // biome-ignore lint/correctness/useExhaustiveDependencies: `asks` counts the retries
   useEffect(() => {
     if (!inApp) return;
+    setFacts({});
     const end = followFacts(ASKS, setFacts, window);
     return () => {
       end();
       clearTimeout(timer.current);
     };
-  }, []);
+  }, [asks]);
 
   const text = report(facts);
+  // Each fact is told of once it was asked for, also when it could not be had.
+  const none = !text && Object.keys(ASKS).every((name) => name in facts);
 
   function copy() {
     clearTimeout(timer.current);
@@ -68,6 +75,15 @@ export function Report() {
           {text && (
             <div className="box rep" ref={shown}>
               {text}
+            </div>
+          )}
+          {none && (
+            <div className="box">
+              <Nothing
+                line="要約の作成に必要な情報の取得に失敗しました"
+                failed
+                help={again("b-report-again", () => setAsks((n) => n + 1))}
+              />
             </div>
           )}
           {copied === "failed" && (

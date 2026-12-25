@@ -7,6 +7,9 @@ import { useConnections } from "./connections/status";
 import { Entities } from "./entities/Entities";
 import { fmt } from "./format";
 import { Graph } from "./graph/Graph";
+import { useHealth } from "./health/board";
+import { Health } from "./health/Health";
+import { History } from "./history/History";
 import {
   ConnectionIcon,
   ListIcon,
@@ -24,6 +27,7 @@ import { type Loaded, overviewLoader } from "./memory/loading";
 import { Overview } from "./memory/Overview";
 import { renewal } from "./memory/renew";
 import { Unavailable, Ways } from "./memory/Unavailable";
+import { never } from "./never";
 import { inApp, onMac, overlaidTitleBar } from "./platform";
 import { Processes } from "./process/Process";
 import { Profiles } from "./profiles/Profiles";
@@ -31,6 +35,7 @@ import {
   CONNECTION_FILTERS,
   MEMORY_SCREENS,
   type MemoryScreen,
+  memoryTitle,
   SETTINGS_SECTIONS,
   type SettingsSection,
   type View,
@@ -102,12 +107,16 @@ export default function App() {
     );
     return overview;
   });
+  const { known: health, board: healthBoard } = useHealth();
   // biome-ignore lint/correctness/useExhaustiveDependencies: `setupStage` only has it read again, as the setup starts the service
   useEffect(() => {
     if (!shown) return;
     overview.load();
-    return overview.drop;
-  }, [shown, setupStage, overview]);
+    return () => {
+      overview.drop();
+      healthBoard.drop();
+    };
+  }, [shown, setupStage, overview, healthBoard]);
 
   const showMemory = useCallback((screen: MemoryScreen) => {
     setView("mem");
@@ -130,78 +139,102 @@ export default function App() {
     connections: () => setView("conn"),
   };
   const main = () => {
-    if (view === "set")
-      return (
-        <Settings
-          section={section}
-          shown={shown}
-          unset={needed}
-          onStore={() => setup.send({ type: "again" })}
-        />
-      );
-    // The process screen draws its own side list and main pane.
-    if (view === "proc") return null;
-    if (view === "conn")
-      return (
-        <Connections
-          found={found}
-          filter={connectionFilter}
-          damaged={damaged(setup.state)}
-          onStore={() => setup.send({ type: "again" })}
-          onSetup={ways.setup}
-        />
-      );
-    if (view !== "mem")
-      return <Placeholder title={screenTitle(view, memoryScreen, section)} />;
+    switch (view) {
+      case "set":
+        return (
+          <Settings
+            section={section}
+            shown={shown}
+            unset={needed}
+            onStore={() => setup.send({ type: "again" })}
+          />
+        );
+      // The process screen draws its own side list and main pane.
+      case "proc":
+        return null;
+      case "conn":
+        return (
+          <Connections
+            found={found}
+            filter={connectionFilter}
+            damaged={damaged(setup.state)}
+            onStore={() => setup.send({ type: "again" })}
+            onSetup={ways.setup}
+          />
+        );
+      case "mem":
+        return memory();
+      default:
+        return never(view);
+    }
+  };
+  const memory = () => {
     if (loaded.state === "loading")
       return (
         <Loading
-          title={screenTitle(view, memoryScreen, section)}
+          title={memoryTitle(memoryScreen)}
           what="記憶の概要を読み込み中…"
         />
       );
+    const state = (
+      <Health
+        known={health}
+        board={healthBoard}
+        onProcess={() => setView("proc")}
+      />
+    );
+    // A service that answers and cannot read the store's memories is what the store's state
+    // is to be looked at for, so that screen goes without them.
     if (loaded.state === "failed")
-      return <Unavailable error={loaded.error} onRetry={overview.load} />;
-    if (memoryScreen === "overview")
-      return loaded.data.counts.memories ? (
-        <Overview data={loaded.data} />
+      return memoryScreen === "health" &&
+        loaded.error.kind !== "unreachable" ? (
+        state
       ) : (
-        <Empty onConnect={() => setView("conn")} />
+        <Unavailable error={loaded.error} onRetry={overview.load} />
       );
-    if (memoryScreen === "list") return <List search={search.list} />;
-    // As in the prototype, with no memory the episodes screen is the empty screen.
-    if (memoryScreen === "episodes")
-      return loaded.data.counts.memories ? (
-        <Episodes search={search.episodes} />
-      ) : (
-        <Empty onConnect={() => setView("conn")} />
-      );
-    if (memoryScreen === "entities")
-      return <Entities onConnect={() => setView("conn")} />;
-    if (memoryScreen === "network")
-      return loaded.data.counts.memories ? (
-        <Graph
-          store={loaded.data.db}
-          onProfile={(agent) => {
-            setProfileFocus(agent);
-            setMemoryScreen("profiles");
-          }}
-          search={search.graph}
-        />
-      ) : (
-        <Empty onConnect={() => setView("conn")} />
-      );
-    if (memoryScreen === "profiles")
-      return loaded.data.counts.memories ? (
-        <Profiles
-          agents={loaded.data.agents}
-          focus={profileFocus}
-          onFocusTaken={takeProfileFocus}
-        />
-      ) : (
-        <Empty onConnect={() => setView("conn")} />
-      );
-    return <Placeholder title={screenTitle(view, memoryScreen, section)} />;
+    const { data } = loaded;
+    const empty = <Empty onConnect={() => setView("conn")} />;
+    const any = data.counts.memories > 0;
+    switch (memoryScreen) {
+      case "overview":
+        return any ? <Overview data={data} /> : empty;
+      case "list":
+        return <List search={search.list} />;
+      // As in the prototype, with no memory the episodes screen is the empty screen.
+      case "episodes":
+        return any ? <Episodes search={search.episodes} /> : empty;
+      case "profiles":
+        return any ? (
+          <Profiles
+            agents={data.agents}
+            focus={profileFocus}
+            onFocusTaken={takeProfileFocus}
+          />
+        ) : (
+          empty
+        );
+      case "entities":
+        return <Entities onConnect={() => setView("conn")} />;
+      case "network":
+        return any ? (
+          <Graph
+            store={data.db}
+            onProfile={(agent) => {
+              setProfileFocus(agent);
+              setMemoryScreen("profiles");
+            }}
+            search={search.graph}
+          />
+        ) : (
+          empty
+        );
+      case "health":
+        return state;
+      case "history":
+        return <History />;
+      default:
+        return never(memoryScreen);
+    }
   };
 
   return (
@@ -358,31 +391,6 @@ export default function App() {
       {search.bar}
     </section>
   );
-}
-
-// A screen not brought over yet: its title only.
-function Placeholder({ title }: { title: string }) {
-  return (
-    <main>
-      <h1>{title}</h1>
-    </main>
-  );
-}
-
-function screenTitle(
-  view: View,
-  memoryScreen: MemoryScreen,
-  section: SettingsSection,
-): string {
-  if (view === "mem") {
-    const entry = MEMORY_SCREENS.find(
-      (e) => "id" in e && e.id === memoryScreen,
-    );
-    return entry && "label" in entry ? entry.label : "";
-  }
-  if (view === "conn") return "AIアプリとの接続";
-  if (view === "proc") return "プロセス";
-  return SETTINGS_SECTIONS.find(([id]) => id === section)?.[1] ?? "";
 }
 
 function RailButton(props: {

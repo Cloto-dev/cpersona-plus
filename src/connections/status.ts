@@ -9,7 +9,11 @@ import { connectionBoard, type Known } from "./board";
 
 export type Found =
   | { state: "outside" }
-  | Exclude<Known, { state: "ready" }>
+  | Extract<Known, { state: "loading" }>
+  | (Extract<Known, { state: "failed" }> & {
+      /** Reads the settings again, from the start. */
+      again: () => void;
+    })
   | (Extract<Known, { state: "ready" }> & {
       /** Changes one app's settings; a switch, as the plan shown says. */
       set: (id: AppId, dir: Way) => void;
@@ -56,13 +60,24 @@ export function useConnections(shown: boolean, stage: string): Found {
     return board.leave;
   }, [shown, stage, board]);
   if (!inApp) return { state: "outside" };
-  return known.state === "ready"
-    ? {
+  switch (known.state) {
+    case "loading":
+      return known;
+    case "failed":
+      return {
+        ...known,
+        again: () => {
+          setKnown({ state: "loading" });
+          board.read();
+        },
+      };
+    case "ready":
+      return {
         ...known,
         set: board.set,
         look: board.read,
         ask: board.ask,
         cancel: board.cancel,
-      }
-    : known;
+      };
+  }
 }

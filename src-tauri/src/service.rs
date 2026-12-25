@@ -40,6 +40,17 @@ const MAX_RESPONSE: usize = 64 * 1024 * 1024;
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(1);
 const PROVE_TIMEOUT: Duration = Duration::from_secs(3);
 const READ_TIMEOUT: Duration = Duration::from_secs(60);
+/// The same for the store's health: the service answers only once every check has read the
+/// whole store, and until then it refuses another question for it.
+const HEALTH_TIMEOUT: Duration = Duration::from_secs(600);
+
+/// How long the answer to a read of `route` is waited for.
+fn patience(route: &str) -> Duration {
+    match route {
+        "health" => HEALTH_TIMEOUT,
+        _ => READ_TIMEOUT,
+    }
+}
 
 /// How long a service that took the request to stop is waited for. It finishes what it
 /// is answering first. The embedding server allows itself a minute for that, after up to
@@ -452,7 +463,7 @@ pub fn get(
     route: &str,
     query: &[(String, String)],
 ) -> Result<serde_json::Value, ApiError> {
-    request(record, route, query, None, READ_TIMEOUT)
+    request(record, route, query, None, patience(route))
 }
 
 /// POST `body` to `/api/v1/<route>` of the service `record` describes, on a proven
@@ -926,6 +937,14 @@ pub(crate) mod tests {
             Err(ApiError::Unreachable { .. })
         ));
         fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn the_stores_health_alone_is_waited_for_longer_than_a_read() {
+        assert!(patience("health") >= Duration::from_secs(300));
+        for route in ["state", "overview", "memories", "instance"] {
+            assert_eq!(patience(route), READ_TIMEOUT, "{route}");
+        }
     }
 
     #[test]

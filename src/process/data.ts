@@ -244,6 +244,19 @@ export function notStarted(store: Store, verbs: Verbs, own: Own): Stuck | null {
   return null;
 }
 
+/** Why no store is listed, and what helps: no service runs, and no AI app's settings have a
+ *  CPersona here open one. */
+export function noStore({ needed, damaged }: Own): Stuck {
+  if (needed)
+    return {
+      why: damaged
+        ? "インストールしたCPersonaの起動に失敗しました"
+        : "セットアップが未完了です",
+      way: "setup",
+    };
+  return { why: "CPersonaを使用するAIアプリがありません", way: "connections" };
+}
+
 /** The same of a service that runs an older CPersona than the app has. */
 export function behind(store: Store, verbs: Verbs, own: Own): Stuck | null {
   if (!store.running || !store.behind) return null;

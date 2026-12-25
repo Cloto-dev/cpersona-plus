@@ -93,6 +93,12 @@ function setupLine(setup: Setup): string | null {
   }
 }
 
+/** The version of the CPersona the app set up; null where none is, or it is not told. */
+export function installedVersion(setup: Setup | undefined): string | null {
+  if (setup?.state === "ready") return version(setup.version);
+  return setup?.state === "other_version" ? version(setup.installed) : null;
+}
+
 /** The connected AI apps. With none, null unless each app could be read and none has a
  *  CPersona from another install: such an app does use memory, and the report has no
  *  word for that. */
@@ -116,15 +122,7 @@ export function report({ app, computer, setup, stores, apps }: Facts): string {
   // set up is not given for it.
   const shown = listed?.find((s) => s.chosen) ?? listed?.find((s) => s.running);
   const running = shown?.running ? shown : undefined;
-  const cpersona = version(
-    running
-      ? running.version
-      : setup?.state === "ready"
-        ? setup.version
-        : setup?.state === "other_version"
-          ? setup.installed
-          : null,
-  );
+  const cpersona = running ? version(running.version) : installedVersion(setup);
   const system = computer && systemName(computer.system);
   const arch = computer && systemName(computer.arch);
   const head = [

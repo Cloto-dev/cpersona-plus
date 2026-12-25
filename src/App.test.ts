@@ -1,0 +1,332 @@
+import { invoke } from "@tauri-apps/api/core";
+import { act, createElement } from "react";
+import { createRoot } from "react-dom/client";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import App from "./App";
+import { APPS } from "./connections/apps";
+import { MEMORY_SCREENS, SETTINGS_SECTIONS } from "./screens";
+import { blankPage, Part } from "./testPage";
+
+vi.hoisted(() => vi.stubGlobal("matchMedia", () => ({ matches: false })));
+const platform = vi.hoisted(() => ({
+  inApp: true,
+  onMac: true,
+  overlaidTitleBar: false,
+}));
+vi.mock("./platform", () => platform);
+const page = vi.hoisted(() => ({ shown: true }));
+vi.mock("./useShown", () => ({ useShown: () => page.shown }));
+vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn() }));
+vi.mock("@tauri-apps/api/app", () => ({ getVersion: async () => "0.1.0" }));
+vi.mock("@tauri-apps/api/path", () => ({ homeDir: async () => "/h" }));
+vi.mock("@tauri-apps/api/event", () => ({ listen: async () => () => {} }));
+// What draws on a canvas, which there is none of here.
+vi.mock("./background/flutedGallery", () => ({
+  mountFlutedGallery: () => ({ setDark() {}, destroy() {} }),
+}));
+vi.mock("./agentMark", () => ({ AgentMark: () => null, useDark: () => false }));
+vi.mock("./graph/graphView", () => ({
+  mountGraph: (pane: Part) => {
+    pane.own = "a graph";
+    return { tell() {}, search() {}, pick() {}, destroy() {} };
+  },
+}));
+
+const DB = "/h/s.db";
+const memory = {
+  id: 1,
+  agent_id: "a",
+  project_id: "",
+  channel: "",
+  timestamp: "2026-12-24T01:00:00Z",
+  snippet: "a memory",
+  recall_count: 0,
+  locked: false,
+};
+const routes = (count: number): Record<string, unknown> => {
+  const some = <T>(row: T) => (count ? [row] : []);
+  const counted = { total: count, without_embedding: 0 };
+  return {
+    overview: {
+      db: DB,
+      counts: {
+        memories: count,
+        episodes: count,
+        entities: count,
+        profiles: count,
+      },
+      span: [null, null],
+      agents: some({ id: "a", count, last: memory.timestamp }),
+      recent: some(memory),
+      recalled: [],
+    },
+    memories: { total: count, rows: some(memory) },
+    episodes: {
+      total: count,
+      rows: some({ ...memory, created_at: memory.timestamp }),
+    },
+    entities: {
+      total: count,
+      rows: some({
+        id: 1,
+        name: "E",
+        aliases: [],
+        agent_id: "a",
+        created_at: memory.timestamp,
+        mentions: 0,
+        relations: 0,
+      }),
+    },
+    entity: {
+      id: 1,
+      name: "E",
+      aliases: [],
+      agent_id: "a",
+      created_at: memory.timestamp,
+      mentions: [],
+      mentions_total: 0,
+      relations: [],
+      relations_total: 0,
+    },
+    graph: {
+      view: "folder",
+      total: count,
+      shown: count,
+      nodes: some({ id: "m1", kind: "memory", mem: 1 }),
+      links: [],
+    },
+    state: {
+      memories: counted,
+      episodes: counted,
+      schema: null,
+      calibration: null,
+    },
+    health: { issues: [] },
+    instance: { store: DB },
+    "tool-surface": {
+      surface: "full",
+      decided_by: "store_age",
+      store_choice: null,
+    },
+  };
+};
+const commands = (count: number): Record<string, unknown> => ({
+  service_renew: false,
+  services: {
+    home: "/h",
+    stores: count
+      ? [{ path: DB, chosen: true, running: true, version: "2.7.0", act: null }]
+      : [],
+    embedding: null,
+    verbs: { hold: true, start: true },
+  },
+  vectors: { said: { kind: "silent" }, known: false, model: null, press: null },
+  connections_status: APPS.map(({ id }) => ({ id, present: false })),
+  provision_state: {
+    state: { state: "ready", version: "2.7.0" },
+    running: null,
+    cpersona: "2.7.0",
+    python: "3.13",
+  },
+  setup_store: { path: DB, home: "/h" },
+  general: { login: true, icon: true },
+  computer: { system: "macOS", version: "27.0", arch: "aarch64" },
+  embedding_status: {
+    state: "ready",
+    model: "m",
+    dir: "/h/m",
+    received: 1,
+    offer: null,
+    verified_at: null,
+    running: null,
+    failure: null,
+  },
+  terminal_command: { finds: "ours", at: null, added: false, set_up: true },
+});
+
+/** How the app's process and the service answer. */
+type World = "answers" | "holds nothing" | "fails";
+const asked: string[] = [];
+const refusal = { kind: "http", status: 500, message: "no" };
+async function answer(world: World, command: string, said?: unknown) {
+  const count = world === "answers" ? 1 : 0;
+  const route =
+    command === "api_get" ? (said as { route: string }).route : null;
+  asked.push(route ?? command);
+  const known = route ? routes(count)[route] : commands(count)[command];
+  if (world === "fails" || known === undefined) throw refusal;
+  return known;
+}
+
+let end = async () => {};
+beforeEach(() => {
+  asked.length = 0;
+  page.shown = true;
+  platform.inApp = true;
+  vi.useFakeTimers();
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  vi.stubGlobal("matchMedia", () =>
+    Object.assign(new EventTarget(), { matches: false }),
+  );
+  const blank = blankPage();
+  Object.assign(blank.page, {
+    body: {},
+    documentElement: { style: { setProperty() {} } },
+  });
+  vi.stubGlobal("window", blank.window);
+  vi.stubGlobal("document", blank.page);
+  vi.stubGlobal("getComputedStyle", () => ({ color: "rgb(0, 0, 0)" }));
+  vi.stubGlobal("requestAnimationFrame", () => 0);
+  vi.stubGlobal("cancelAnimationFrame", () => {});
+  vi.stubGlobal(
+    "IntersectionObserver",
+    class {
+      observe() {}
+      disconnect() {}
+    },
+  );
+  const none: Part[] = [];
+  Object.assign(Part.prototype, {
+    querySelector: () => null,
+    querySelectorAll: () => none,
+  });
+});
+afterEach(async () => {
+  await end();
+  Reflect.deleteProperty(Part.prototype, "querySelector");
+  Reflect.deleteProperty(Part.prototype, "querySelectorAll");
+  vi.unstubAllGlobals();
+  vi.useRealTimers();
+});
+
+async function app(world: World) {
+  vi.mocked(invoke).mockImplementation(((command: string, said: unknown) =>
+    answer(world, command, said)) as typeof invoke);
+  // A browser's screens read the same routes over HTTP.
+  vi.stubGlobal("fetch", async (url: string) => {
+    const [, route] = /v1\/([a-z-]+)/.exec(url) ?? [];
+    return answer(world, "api_get", { route }).then(
+      (body) => ({ ok: true, json: async () => body }),
+      () => ({ ok: false, status: 500, json: async () => ({ error: "no" }) }),
+    );
+  });
+  const place = new Part("DIV", document);
+  const root = createRoot(place as never);
+  const draw = () => act(async () => root.render(createElement(App)));
+  // What a screen waits for, and then what it shows only after a while.
+  const settle = () => act(async () => vi.advanceTimersByTimeAsync(1000));
+  await draw();
+  await settle();
+  end = async () => {
+    await act(async () => root.unmount());
+    end = async () => {};
+  };
+  return {
+    draw,
+    settle,
+    open: async (...ids: string[]) => {
+      for (const id of ids) {
+        const target = place.find((p) => p.id === id);
+        if (!target) throw new Error(`no ${id}`);
+        await act(async () => {
+          for (const hear of place.listeners) hear({ type: "click", target });
+        });
+      }
+      await settle();
+    },
+    heading: () => place.find((p) => p.nodeName === "H1")?.textContent,
+    /** What the main pane says besides its heading. */
+    says: () => {
+      const main = place.find((p) => p.nodeName === "MAIN");
+      const heading = main?.find((p) => p.nodeName === "H1");
+      const all = main?.textContent ?? "";
+      return heading ? all.replace(heading.textContent, "") : all;
+    },
+  };
+}
+
+const PLACES = [
+  ...MEMORY_SCREENS.flatMap((e) =>
+    "id" in e ? [["nv-mem", `msub-${e.id}`]] : [],
+  ),
+  ["nv-conn"],
+  ["nv-proc"],
+  ...SETTINGS_SECTIONS.map(([id]) => ["nv-set", `sec-${id}`]),
+];
+
+/** Their contents are not here yet: this goes with the screen that stands in for them. */
+const STANDS_IN = ["msub-history"];
+
+it.each<[World, boolean]>([
+  ["answers", true],
+  ["holds nothing", true],
+  ["fails", true],
+  ["answers", false],
+  ["fails", false],
+])(
+  "has no screen that is only its heading: %s, in the app: %s",
+  async (world, inApp) => {
+    platform.inApp = inApp;
+    const a = await app(world);
+    expect(PLACES.length).toBe(15);
+    const blank: string[] = [];
+    for (const ids of PLACES) {
+      await a.open(...ids);
+      const id = ids[ids.length - 1];
+      if (!a.says().trim() && !STANDS_IN.includes(id)) blank.push(id);
+    }
+    expect(blank).toEqual([]);
+  },
+);
+
+it("calls the screen of what was done to the store 履歴", async () => {
+  const a = await app("answers");
+  await a.open("nv-mem", "msub-history");
+  expect(a.heading()).toBe("履歴");
+});
+
+it("runs the store's check once for the visits of one opening of the window", async () => {
+  const a = await app("answers");
+  const checks = () => asked.filter((r) => r === "health").length;
+  expect(checks()).toBe(0);
+  await a.open("msub-health");
+  await a.open("msub-list");
+  await a.open("nv-proc");
+  await a.open("nv-mem", "msub-health");
+  expect(checks()).toBe(1);
+  page.shown = false;
+  await a.draw();
+  page.shown = true;
+  await a.draw();
+  await a.settle();
+  expect(checks()).toBe(2);
+});
+
+it("shows the store's state where the store's memories cannot be read, and else says why", async () => {
+  const a = await app("answers");
+  const fails = { kind: "http", status: 500, message: "no such table" };
+  let error: object = fails;
+  vi.mocked(invoke).mockImplementation((async (
+    command: string,
+    said: unknown,
+  ) => {
+    if ((said as { route?: string })?.route === "overview") throw error;
+    return answer("answers", command, said);
+  }) as typeof invoke);
+  const again = async () => {
+    page.shown = false;
+    await a.draw();
+    page.shown = true;
+    await a.draw();
+    await a.settle();
+  };
+  await a.open("msub-health");
+  await again();
+  expect(a.heading()).toBe("記録先の状態");
+  await a.open("msub-list");
+  expect(a.says()).toContain("no such table");
+  error = { kind: "unreachable", message: "" };
+  await again();
+  await a.open("msub-health");
+  expect(a.heading()).toBe("CPersonaサービスに接続できません");
+});

@@ -2,7 +2,7 @@
 // the short one, and the store's own choice. It has no counterpart in the design prototype
 // and is built from its settings rows, switch and buttons. A service from before the
 // choice does not answer for it, and there is no row; nor is there one in a browser, which
-// cannot make the choice.
+// cannot make the choice. Where the list could not be read, the row says so.
 //
 // An AI app cannot call a tool its list does not show, so before a change to the short
 // list the AI apps' instructions are looked at for the names it leaves out, and what is
@@ -13,6 +13,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { Fragment, type ReactNode, useEffect, useState } from "react";
 import { Actions } from "../Actions";
 import { apiGet, asApiError } from "../api";
+import { ASKING, again, HelpButton, NO_SERVICE } from "../Nothing";
 import { inApp } from "../platform";
 import { useShown } from "../useShown";
 import { Panel, Row } from "./Row";
@@ -40,11 +41,20 @@ interface Read {
   store: string;
 }
 
-/** Null when the service does not answer for its list, or cannot be reached. */
-async function askList(): Promise<Read | null> {
-  const list = readToolSurface(await apiGet("tool-surface").catch(() => null));
-  const store = list && (await askStore());
-  return store ? { list, store } : null;
+/** "none" when the service does not answer for its list, as one from before the choice, or
+ *  answers what this app does not know; "unreachable" when no service answers, and "failed" when one
+ *  could not say. */
+async function askList(): Promise<Read | "none" | "unreachable" | "failed"> {
+  try {
+    const list = readToolSurface(await apiGet("tool-surface"));
+    if (!list) return "none";
+    const store = await askStore();
+    return store ? { list, store } : "failed";
+  } catch (e) {
+    const error = asApiError(e);
+    if (error.kind === "unreachable") return "unreachable";
+    return error.status === 404 ? "none" : "failed";
+  }
 }
 
 /** Looks at the AI apps' instructions, for the names `store`'s short list leaves out. */
@@ -61,10 +71,23 @@ interface Picked extends Pick {
 
 const NAME = "ツールの一覧を短縮";
 
-/** The row and what is open under it; null while there is none to show. */
-export function useToolList(): ReactNode {
+/** What the row says while there is no list. A service that is not used stops by itself, so
+ *  that none answers is not a problem yet. */
+const LOST = {
+  asking: ASKING,
+  unreachable: NO_SERVICE,
+  failed: "ツールの一覧の状態の取得に失敗しました",
+};
+
+/** The row and what is open under it; null while there is none to show. `unset`: the first
+ *  setup is not done, before which there need not be a service to ask. */
+export function useToolList(unset = false): ReactNode {
   const shown = useShown();
   const [read, setRead] = useState<Read | null>(null);
+  // Why the list could not be read, or that it is being read again after that.
+  const [lost, setLost] = useState<keyof typeof LOST | null>(null);
+  // Counts the reads the user asked for.
+  const [asks, setAsks] = useState(0);
   const [choosing, setChoosing] = useState(false);
   const [failed, setFailed] = useState(false);
   // The list was changed since the user came to the row.
@@ -76,17 +99,22 @@ export function useToolList(): ReactNode {
   const short = read?.list.surface === "default";
   const shortIn = short ? read.store : null;
 
+  // biome-ignore lint/correctness/useExhaustiveDependencies: `asks` counts the retries
   useEffect(() => {
     if (!inApp || !shown) return;
     let live = true;
     setFailed(false);
     setChanged(false);
     setOpen(false);
-    askList().then((answer) => live && setRead(answer));
+    askList().then((answer) => {
+      if (!live) return;
+      setRead(typeof answer === "object" ? answer : null);
+      setLost(answer === "unreachable" || answer === "failed" ? answer : null);
+    });
     return () => {
       live = false;
     };
-  }, [shown]);
+  }, [shown, asks]);
 
   useEffect(() => {
     if (!inApp || !shown || shortIn === null) return;
@@ -102,6 +130,18 @@ export function useToolList(): ReactNode {
     if (shown) return picked?.goBack;
   }, [shown, picked]);
 
+  if (!read && lost && !unset)
+    return (
+      <Row name={NAME} line={LOST[lost]} warn={lost === "failed"} key="tools">
+        <HelpButton
+          help={again("b-tools-again", () => {
+            setLost("asking");
+            setAsks((n) => n + 1);
+          })}
+          busy={lost === "asking"}
+        />
+      </Row>
+    );
   if (!read) return null;
   const { list, store } = read;
 
@@ -116,10 +156,12 @@ export function useToolList(): ReactNode {
       const answer = await invoke("tool_surface_choose", { store, choice });
       const now = readToolSurface(answer);
       show(now && { list: now, store });
+      setLost(now ? null : "failed");
     } catch {
       // The service may have taken the choice before it stopped answering, so what
       // holds now is read again; if that fails too, what was shown stays.
-      const now = await askList();
+      const answer = await askList();
+      const now = typeof answer === "object" ? answer : null;
       if (now) show(now);
       if (now?.store !== store || now.list.store_choice !== choice)
         setFailed(true);

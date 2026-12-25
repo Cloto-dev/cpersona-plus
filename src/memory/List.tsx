@@ -5,6 +5,7 @@ import { AgentMark } from "../agentMark";
 import type { MemoryRow } from "../api";
 import { fmt, whenStored } from "../format";
 import { Loading } from "../Loading";
+import { Cut, Nothing } from "../Nothing";
 import { SearchHead } from "../search/SearchHead";
 import { useHitScroll } from "../search/useHitScroll";
 import type { ListSearch } from "../search/useSearch";
@@ -17,7 +18,7 @@ export function List({
 }: {
   search?: ListSearch<MemoryRow> | null;
 }) {
-  const { shown, retry, last } = usePaged<MemoryRow>("memories");
+  const { shown, retry, last, more } = usePaged<MemoryRow>("memories");
   const box = useHitScroll("rl", search?.hit);
   const ranked = search?.ranked;
   if (ranked && "error" in ranked)
@@ -72,10 +73,12 @@ export function List({
               </div>
             ))
           ) : (
-            <div className="lr none">
-              {search ? "一致する記憶はありません。" : "記憶はありません。"}
-            </div>
+            // The search's own line above has the button that clears it.
+            <Nothing
+              line={search ? "一致する記憶はありません" : "記憶はありません"}
+            />
           )}
+          {!search && shown.cut && <Cut id="b-more" onAgain={more} />}
         </div>
       )}
     </main>

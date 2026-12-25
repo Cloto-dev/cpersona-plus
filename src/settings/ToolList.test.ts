@@ -298,7 +298,53 @@ it("cannot be changed where the environment decided", async () => {
   );
 });
 
-it("has no group for CPersona where none of its rows has something to show", async () => {
+it("says that the list could not be read, and reads it again at the press", async () => {
+  const lost = "ツールの一覧の状態の取得に失敗しました";
+  const refusals: [object, string][] = [
+    [{ kind: "http", status: 500, message: "" }, lost],
+    [{ kind: "unreachable", message: "" }, "CPersonaサービスに接続できません"],
+  ];
+  const answers = vi.mocked(apiGet).getMockImplementation() as typeof apiGet;
+  for (const [why, said] of refusals) {
+    vi.mocked(apiGet).mockRejectedValue(why);
+    const row = await drawRow(useToolList);
+    expect([row.text(), row.ids()]).toEqual([
+      `${NAME}${said}再読み込み`,
+      ["b-tools-again"],
+    ]);
+    // Still not there.
+    await row.press("b-tools-again");
+    expect(row.text()).toBe(`${NAME}${said}再読み込み`);
+    vi.mocked(apiGet).mockImplementation(answers);
+    await row.press("b-tools-again");
+    expect([row.text(), row.ids()]).toEqual([NAME, ["sw-tools"]]);
+    await row.leave();
+    // Before the first setup there need not be a service.
+    vi.mocked(apiGet).mockRejectedValue(why);
+    const unset = await drawRow(() => useToolList(true));
+    expect(unset.text()).toBe("");
+    await unset.leave();
+  }
+});
+
+it("has no row where the service has no such choice, or one the app does not know", async () => {
+  const old = { kind: "http", status: 404, message: "not found" };
+  vi.mocked(apiGet).mockRejectedValue(old);
+  expect((await drawRow(useToolList)).text()).toBe("");
+  vi.mocked(apiGet).mockResolvedValue({ surface: "another" });
+  expect((await drawRow(useToolList)).text()).toBe("");
+});
+
+it("keeps its row where the answer to a change cannot be read", async () => {
+  choose = async () => ({});
+  const row = await drawRow(useToolList);
+  await row.press("sw-tools");
+  expect(row.ids()).toEqual(["b-tools-again"]);
+  await row.press("b-tools-again");
+  expect(row.ids()).toEqual(["sw-tools"]);
+});
+
+it("has no row for the list before the first setup or in a browser where there is none", async () => {
   const drawn = async (unset: boolean) => {
     const row = await drawRow(() =>
       createElement(Settings, {
@@ -312,10 +358,13 @@ it("has no group for CPersona where none of its rows has something to show", asy
     return row.text();
   };
   // Before the first setup, with a service that answers for its list and with none.
-  expect(await drawn(true)).toMatch(new RegExp(`CPersona${NAME}$`));
+  const command = "cpersonaコマンド";
+  expect(await drawn(true)).toMatch(new RegExp(`CPersona${NAME}${command}`));
   list = null;
-  expect(await drawn(true)).toMatch(/優先する$/);
-  expect(await drawn(false)).toMatch(/CPersona記録先変更$/);
+  expect(await drawn(true)).toMatch(new RegExp(`優先するCPersona${command}`));
+  expect(await drawn(false)).toMatch(
+    new RegExp(`CPersona記録先.*変更${NAME}CPersonaサービス.*${command}`),
+  );
   // A browser is offered none of them, whatever the service answers.
   list = by("full", null);
   platform.inApp = false;

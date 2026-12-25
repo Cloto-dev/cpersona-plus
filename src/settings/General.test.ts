@@ -56,7 +56,35 @@ it("warns where the icon cannot be shown", async () => {
 });
 
 it("has no heading over nothing while there is no answer", async () => {
-  vi.mocked(invoke).mockImplementation(() => Promise.reject("no"));
+  vi.mocked(invoke).mockImplementation(() => new Promise(() => {}));
   const row = await drawRow(() => createElement(General));
   expect(row.text()).toBe("");
+});
+
+it("says that the settings could not be read, and reads them again at the press", async () => {
+  const lost = "起動の設定の取得に失敗しました";
+  let answer = () => Promise.reject<GeneralSettings>("no");
+  vi.mocked(invoke).mockImplementation(() => answer());
+  const row = await drawRow(() => createElement(General));
+  expect(row.text()).toBe(`起動${lost}再読み込み`);
+  // Until the answer it says that it asks, and fails again the same way.
+  let refuse: (why: string) => void = () => {};
+  answer = () =>
+    new Promise((_, no) => {
+      refuse = no;
+    });
+  await row.press("b-general-again");
+  expect([row.text(), row.ids()]).toEqual([
+    "起動確認中…再読み込み",
+    ["b-general-again-"],
+  ]);
+  await act(async () => refuse("no"));
+  expect(row.text()).toBe(`起動${lost}再読み込み`);
+  answer = async () => ({ login: true, icon: true });
+  await row.press("b-general-again");
+  expect(row.text()).toBe(ROWS);
+  // What was read stands when a later read fails.
+  answer = () => Promise.reject("no");
+  await act(async () => window.dispatchEvent(new Event("focus")));
+  expect(row.text()).toBe(ROWS);
 });

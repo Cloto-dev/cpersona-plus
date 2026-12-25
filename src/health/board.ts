@@ -1,0 +1,111 @@
+// What the screen for the store's state knows, kept beside the screen so that it outlives a
+// visit. The check reads the whole store and takes seconds on a large one, so its answer
+// stands, with its time, until the user asks for another or the window closes; one that runs
+// goes on when the screen is left. The facts are quick, and are read at each visit.
+import { useState } from "react";
+import { type ApiError, apiGet, asApiError } from "../api";
+import { latest } from "../search/search";
+import type { HealthAnswer, State } from "./data";
+
+export type Health =
+  | { state: "checking" }
+  | { state: "ready"; answer: HealthAnswer; at: Date }
+  /** Another check runs, and the service makes one at a time. */
+  | { state: "busy" }
+  /** This viewer may not see it. */
+  | { state: "hidden" }
+  | { state: "failed"; error: ApiError };
+
+export type Facts =
+  /** `was`: what the last visit showed, which stands until the answer comes. */
+  | { state: "asking"; was: State | null }
+  | { state: "ready"; now: State }
+  | { state: "failed"; error: ApiError };
+
+export interface Known {
+  health: Health;
+  facts: Facts;
+}
+
+const UNASKED: Known = {
+  health: { state: "checking" },
+  facts: { state: "asking", was: null },
+};
+
+function failedHealth(e: unknown): Health {
+  const error = asApiError(e);
+  if (error.kind === "http" && error.status === 429) return { state: "busy" };
+  if (error.kind === "http" && error.status === 404) return { state: "hidden" };
+  return { state: "failed", error };
+}
+
+export function healthBoard(
+  get: typeof apiGet,
+  tell: (known: Known) => void,
+  now = () => new Date(),
+) {
+  const checks = latest();
+  const reads = latest();
+  let known = UNASKED;
+  let asked = false;
+  const set = (part: Partial<Known>) => {
+    known = { ...known, ...part };
+    tell(known);
+  };
+
+  /** Has the store checked anew. */
+  const check = () => {
+    if (asked && known.health.state === "checking") return;
+    asked = true;
+    const ticket = checks.next();
+    set({ health: { state: "checking" } });
+    get<HealthAnswer>("health")
+      .then((answer): Health => {
+        // An answer without its list is not one that found nothing.
+        if (!Array.isArray(answer?.issues)) throw "no list of findings";
+        return { state: "ready", answer, at: now() };
+      })
+      .catch(failedHealth)
+      .then((health) => checks.isLatest(ticket) && set({ health }));
+  };
+
+  /** Reads the facts. */
+  const read = () => {
+    const ticket = reads.next();
+    const { facts } = known;
+    const was = facts.state === "ready" ? facts.now : null;
+    set({ facts: { state: "asking", was } });
+    get<State>("state")
+      .then(
+        (now): Facts => ({ state: "ready", now }),
+        (e): Facts => ({ state: "failed", error: asApiError(e) }),
+      )
+      .then((facts) => reads.isLatest(ticket) && set({ facts }));
+  };
+
+  return {
+    check,
+    read,
+    /** The screen opened. */
+    open() {
+      read();
+      if (known.health.state !== "ready") check();
+    },
+    /** Forgets what was read, and drops an answer that is still to come: the window closed,
+     *  or the store may be another one. */
+    drop() {
+      checks.next();
+      reads.next();
+      asked = false;
+      set(UNASKED);
+    },
+  };
+}
+
+export type HealthBoard = ReturnType<typeof healthBoard>;
+
+export function useHealth(): { known: Known; board: HealthBoard } {
+  const [known, setKnown] = useState(UNASKED);
+  const [board] = useState(() => healthBoard(apiGet, setKnown));
+  return { known, board };
+}

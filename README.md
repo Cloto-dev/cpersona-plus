@@ -161,6 +161,17 @@ app uses memory. A version that is not known is not called old. The app looks wh
 screen opens and after a start, and once more when the CPersona it set up had not yet said
 what it can do. Looking does not count as use of a service.
 
+## The state of the store
+
+This screen shows what CPersona's own check finds wrong with the store, the worst first, and
+under it the facts of the store: how many records it has and how many lack their embedding,
+its files, and what a calibration measured. The check only reads. It goes through the whole
+store, so it runs once when the screen is first opened after the window was, and then when
+you ask for it; until then the screen shows the last answer with its time. The app waits up
+to ten minutes for it. A finding of a newer CPersona that the app has no name for is shown by
+CPersona's own. Nothing is repaired from this screen: where records lack their embedding, a
+button opens the process screen.
+
 ## The embedding model
 
 CPersona searches memories by meaning with an embedding model of about 0.6 GB. Neither
