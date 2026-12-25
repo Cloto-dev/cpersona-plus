@@ -4,7 +4,7 @@
 # against its hash. The app's own version is separate from CPersona's.
 #
 # To move to another CPersona or Python version, change it here, then run
-# `uv lock` in this folder with the uv the app bundles (README.md).
+# `uv lock` in this folder with the uv the app bundles (docs/development.md).
 # The lists of CPersona's settings in src-tauri/src/connections.rs move with it; a
 # test fails until they were read again.
 

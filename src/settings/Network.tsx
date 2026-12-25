@@ -1,6 +1,6 @@
 // The settings screen's "network" section: what the app and the CPersona it sets up
-// communicate with outside this computer. What this list leaves out is in the README; a
-// change that adds something belongs in one of the two.
+// communicate with outside this computer. What this list leaves out is in
+// docs/privacy.md; a change that adds something belongs there, and here unless it is left out.
 import { Row } from "./Row";
 
 const REASONS = [

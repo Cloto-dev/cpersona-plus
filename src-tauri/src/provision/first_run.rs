@@ -1033,7 +1033,7 @@ version = 1\n\
             (found.search, found.embeds)
         };
         // The CPersona this build installs, 2.7.0b1, comes without the package. When that
-        // changes, so do the README's words on the model in the setup.
+        // changes, so do the words on the model in docs/setup.md and the README.
         assert_eq!(told(&[], LOCK), (Search::Words, false));
         assert_eq!(told(&[], EMBEDDING), (Search::Vectors, true));
         // A store whose clients give more than its path is not the setup's to say.
