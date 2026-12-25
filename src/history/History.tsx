@@ -269,9 +269,10 @@ function List(props: {
                   </button>
                 </p>
               ) : (
-                // Another element for each page, so that one that is still in view after
-                // a short page is seen again.
-                <End key={next} onSeen={props.onMore} />
+                // Another element for each answer, so that one that is still in view
+                // after a short page, or that came into view while another list was
+                // read, is seen again.
+                <End key={listed.answer} onSeen={props.onMore} />
               ))}
           </div>
         </>

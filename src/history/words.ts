@@ -84,6 +84,7 @@ export const WORDS = {
     declared: "宣言",
     counts: "件数",
     ops: "操作",
+    folderOps: "フォルダーの操作",
     checks: "修復した項目",
     skipped: "スキップ",
   },
@@ -140,7 +141,9 @@ export const WORDS = {
     profile: "プロフィールを更新",
     declared: (what: string) => (what ? `${what}を宣言` : "宣言を更新"),
     retracted: (n: string) => `宣言${n}を取り消し`,
-    folders: (n: string) => (n ? `${n}の記憶を整理` : "記憶を整理"),
+    filed: (n: string) => `${n}の記録を整理`,
+    folders: (what: string) =>
+      what ? `フォルダーを整理(${what})` : "フォルダーを整理",
     copied: (from: string, to: string) => `${from}の記憶を${to}にコピー`,
     moved: (from: string, to: string) => `${from}の記憶を${to}に移動`,
     imported: (what: string) => (what ? `${what}を取り込み` : "取り込み"),

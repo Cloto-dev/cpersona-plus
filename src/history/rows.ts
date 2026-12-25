@@ -32,6 +32,13 @@ export function amounts(counts: Record<string, number> = {}): string {
     .join("、");
 }
 
+/** The repairs, some of which name no record and are only counted. */
+const REPAIRS = new Set(["check_health", "deep_check"]);
+
+/** How many records were filed or taken out of their folder. `n` counts the folders that
+ * were made, renamed or deleted as well. */
+const filed = (w: WriteRow) => w.refs.length + (unnamed(w) ?? 0);
+
 /** What a write did, for one that is not told by a record's text. */
 function done(w: WriteRow): string {
   const D = WORDS.done;
@@ -50,7 +57,9 @@ function done(w: WriteRow): string {
         : D.declared(added);
     }
     case "organize_folders":
-      return D.folders(touched);
+      return filed(w)
+        ? D.filed(WORDS.count(filed(w)))
+        : D.folders(amounts(d.ops));
     case "merge_memories": {
       const other = agentName(w.other_agent_id ?? "");
       // The one row a move leaves with the agent the records went from.
@@ -111,11 +120,12 @@ export const theRecord = (w: WriteRow): string | null =>
 
 /** What stands at the end of a write's row: its record, or how many it touched. */
 export function writeEnd(w: WriteRow): string {
+  const n = w.tool === "organize_folders" ? filed(w) : w.n;
   // A declaration counts what it declared, which its text says already.
-  if (w.refs.length === 1 && (w.n <= 1 || w.tool === "declare_associations"))
+  if (w.refs.length === 1 && (n <= 1 || w.tool === "declare_associations"))
     return w.refs[0];
   // An agent has one profile.
-  return w.n > 0 && w.tool !== "update_profile" ? WORDS.count(w.n) : "";
+  return n > 0 && w.tool !== "update_profile" ? WORDS.count(n) : "";
 }
 
 /** How long a recall took. */
@@ -168,17 +178,22 @@ export function facts(w: WriteRow): Fact[] {
         : `${fmt(d.chars_before)} → ${fmt(d.chars_after)}`,
     );
   const locked = (on: boolean) => (on ? WORDS.locked : WORDS.unlocked);
-  if (d.was_locked !== undefined)
+  // A store sends `was_locked` too when it locks. Only one that was answered by a memory
+  // already there changed a lock; a new memory had none before.
+  if (
+    d.was_locked !== undefined &&
+    (w.tool !== "store" || d.result === "skipped")
+  )
     add(
       F.lock,
-      `${locked(d.was_locked)} → ${locked(w.tool === "lock_memory")}`,
+      `${locked(d.was_locked)} → ${locked(w.tool === "lock_memory" || !!d.lock)}`,
     );
   else add(F.lock, d.lock && WORDS.lockedToo);
   add(F.folder, d.filed ? WORDS.filed : null);
   add(F.declared, amounts(d.associations));
   add(F.counts, amounts(d.counts));
   add(F.skipped, d.counts?.skipped ? WORDS.count(d.counts.skipped) : null);
-  add(F.ops, amounts(d.ops));
+  add(w.tool === "organize_folders" ? F.folderOps : F.ops, amounts(d.ops));
   for (const [check, n] of Object.entries(d.checks ?? {}))
     list.push({ name: check, value: WORDS.count(n), id: true });
   return list;
@@ -199,5 +214,8 @@ export function notes(w: WriteRow): string[] {
  * 0 when it names them all. */
 export function unnamed(w: WriteRow): number | null {
   const dropped = w.detail.refs_dropped;
-  return dropped === true ? null : dropped || 0;
+  if (dropped === true) return null;
+  // Whatever a repair counts beyond its references is without one. The `n` of the other
+  // writes counts things that are not records, too.
+  return REPAIRS.has(w.tool) ? Math.max(0, w.n - w.refs.length) : dropped || 0;
 }

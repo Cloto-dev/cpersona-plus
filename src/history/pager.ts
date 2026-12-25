@@ -21,6 +21,8 @@ export type Listed =
       filter: Filter;
       rows: HistoryRow[];
       next: string | null;
+      /** Another number for each answer. Two lists can end at the same cursor. */
+      answer: number;
       recalls: boolean;
       dropped: number;
       /** The next page could not be read. */
@@ -34,6 +36,7 @@ export function pager(
   let listed: Listed = { state: "loading" };
   let generation = 0;
   let asking = false;
+  let answers = 0;
   const show = (l: Listed) => {
     listed = l;
     tell(l);
@@ -71,6 +74,7 @@ export function pager(
                   filter,
                   rows: page.rows,
                   next: page.next,
+                  answer: ++answers,
                   recalls: page.recording.recalls,
                   dropped: page.dropped,
                   stuck: false,
@@ -94,6 +98,7 @@ export function pager(
             rows: appendRows(now.rows, page.rows ?? []),
             // A cursor that leads to itself would be asked for without end.
             next: page.next === now.next ? null : (page.next ?? null),
+            answer: ++answers,
             dropped: page.dropped ?? now.dropped,
           }),
         () => show({ ...now, stuck: true }),

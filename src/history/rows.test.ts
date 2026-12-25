@@ -86,6 +86,18 @@ describe("the text of a row", () => {
     ).toBe(D.imported(`${WORDS.counted.memories}${of(1200)}`));
     expect(said(write("check_health", {}, { n: 42 }))).toBe(D.repaired(of(42)));
     expect(said(write("delete_agent_data"))).toBe(D.erased("codex"));
+    expect(
+      said(
+        write(
+          "export_memories",
+          { counts: { memories: 3 } },
+          { agent_id: "*" },
+        ),
+      ),
+    ).toBe(D.exported(`${WORDS.counted.memories}${of(3)}`));
+    expect(said(write("delete_agent_data", {}, { agent_id: "*" }))).toBe(
+      D.erased(WORDS.everyAgent),
+    );
     expect(said(write("batch", { ops: { add: 2, delete: 1 } }))).toBe(
       `${WORDS.counted.add}${of(2)}、${WORDS.counted.delete}${of(1)}`,
     );
@@ -111,6 +123,38 @@ describe("the text of a row", () => {
       ),
     ).toBe(D.moved("from", "to"));
   });
+});
+
+it("counts the records that were filed, and not the folders", () => {
+  // `n` is what the service counts: the records and the folders together.
+  const organized = (refs: string[], n: number, detail: WriteDetail) => {
+    const w = write("organize_folders", detail, { refs, n });
+    return [said(w), writeEnd(w)];
+  };
+  const { add, update } = WORDS.counted;
+  expect(organized([], 2, { ops: { add: 2 } })).toEqual([
+    D.folders(`${add}${of(2)}`),
+    "",
+  ]);
+  expect(
+    organized(["mem:1"], 2, { ops: { add: 1 }, filed: 1 as never }),
+  ).toEqual([D.filed(of(1)), "mem:1"]);
+  expect(organized(["mem:1", "mem:2"], 3, { ops: { update: 1 } })).toEqual([
+    D.filed(of(2)),
+    of(2),
+  ]);
+  const hundred = Array.from({ length: 100 }, (_, i) => `mem:${i}`);
+  expect(
+    organized(hundred, 125, { ops: { add: 5 }, refs_dropped: 20 }),
+  ).toEqual([D.filed(of(120)), of(120)]);
+
+  // The page says what was done to the folders, apart from the records.
+  const told = (refs: string[]) =>
+    facts(
+      write("organize_folders", { ops: { update: 1 } }, { refs, n: 2 }),
+    ).find((f) => f.name === WORDS.facts.folderOps)?.value;
+  expect(told(["mem:1"])).toBe(`${update}${of(1)}`);
+  expect(told([])).toBeUndefined();
 });
 
 it("names a write's record at its end, or how many there were", () => {
@@ -183,6 +227,34 @@ describe("the facts of a write", () => {
     expect(shown(one("store", "今", { lock: false }))[F.lock]).toBeUndefined();
   });
 
+  it("has the lock that came with a store", () => {
+    const { locked, unlocked } = WORDS;
+    // What the service sends for one: the lock's own detail lands beside the store's.
+    const lock = (detail: WriteDetail) =>
+      shown(one("store", "今", { lock: true, ...detail }))[F.lock];
+    expect(lock({ result: "stored", was_locked: false })).toBe(WORDS.lockedToo);
+    // Nothing was stored: the lock went to the memory already there.
+    expect(lock({ result: "skipped", was_locked: false })).toBe(
+      `${unlocked} → ${locked}`,
+    );
+    expect(lock({ result: "skipped", was_locked: true })).toBe(
+      `${locked} → ${locked}`,
+    );
+  });
+
+  it("has the folder, what was declared beside, and what a batch did", () => {
+    const { entities, add } = WORDS.counted;
+    expect(
+      shown(one("store", "今", { filed: true, associations: { entities: 2 } })),
+    ).toMatchObject({
+      [F.folder]: WORDS.filed,
+      [F.declared]: `${entities}${of(2)}`,
+    });
+    // Beside a heading that does not say it.
+    const w = one("store", "今", { ops: { add: 2 } });
+    expect(shown(w)[F.ops]).toBe(`${add}${of(2)}`);
+  });
+
   it("has the counts, but not those its heading gives", () => {
     const counts = { memories: 11, skipped: 2 };
     expect(shown(write("merge_memories", { counts }))).toMatchObject({
@@ -215,6 +287,20 @@ it("tells how many records a write leaves without a number", () => {
   expect(unnamed(write("batch"))).toBe(0);
   expect(unnamed(write("batch", { refs_dropped: 7 }))).toBe(7);
   expect(unnamed(write("batch", { refs_dropped: true }))).toBeNull();
+
+  // A repair counts what it cannot name, and says so nowhere else.
+  for (const tool of ["check_health", "deep_check"]) {
+    expect(unnamed(write(tool, {}, { refs: ["mem:5"], n: 40 }))).toBe(39);
+    expect(unnamed(write(tool, {}, { refs: ["mem:5"], n: 1 }))).toBe(0);
+  }
+  const refs = Array.from({ length: 100 }, (_, i) => `mem:${i}`);
+  expect(
+    unnamed(write("check_health", { refs_dropped: 40 }, { refs, n: 170 })),
+  ).toBe(70);
+  // An import counts entities and folders too, which are not records without a number.
+  expect(unnamed(write("import_memories", {}, { refs: ["mem:1"], n: 9 }))).toBe(
+    0,
+  );
 });
 
 it("cuts a heading, and knows a text that says no more than its start", () => {

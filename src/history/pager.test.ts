@@ -123,6 +123,38 @@ it("keeps the rows when a page fails, and reads it again on request", async () =
   expect(now()).toMatchObject({ stuck: false });
 });
 
+it("numbers each answer, also when two lists end at one cursor", async () => {
+  const { list, asked, now } = started();
+  const answer = () => (now() as { answer?: number }).answer;
+  list.list(about("a"));
+  await asked[0].answer(page([5], "c1"));
+  const seen = [answer()];
+  list.list(about("b"));
+  // The end came into view while the other list was read.
+  list.more();
+  expect(asked).toHaveLength(2);
+  expect(answer()).toBe(seen[0]);
+  await asked[1].answer(page([5], "c1"));
+  seen.push(answer());
+  list.more();
+  await asked[2].answer(page([4], "c2"));
+  seen.push(answer());
+  expect(new Set(seen).size).toBe(3);
+});
+
+it("keeps saying that writes were lost, and says it when a later page does", async () => {
+  const { list, asked, now } = started();
+  list.list(NO_FILTER);
+  await asked[0].answer({ ...page([5], "c1"), dropped: 2 });
+  list.more();
+  const { dropped: _, ...silent } = page([4], "c2");
+  await asked[1].answer(silent);
+  expect(now()).toMatchObject({ dropped: 2 });
+  list.more();
+  await asked[2].answer({ ...page([3], "c3"), dropped: 5 });
+  expect(now()).toMatchObject({ dropped: 5 });
+});
+
 it("ends at a cursor that leads to itself", async () => {
   const { list, asked, now } = started();
   list.list(NO_FILTER);

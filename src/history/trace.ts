@@ -40,7 +40,8 @@ export interface RecallDetail {
   agent_id: string;
   deep: boolean;
   query: string;
-  /** The records returned, in order; null for the agent's profile, which has no number. */
+  /** The records returned, in the order of the answer: a recall's ends with the best one,
+   * a reconstruct's begins with it. Null for the agent's profile, which has no number. */
   returned: (string | null)[];
   ms: number;
   trace: Trace | null;
@@ -107,6 +108,8 @@ export function readTrace(e: RecallDetail): Told {
   const cut = new Set(refs(tr.order?.cut_by_count));
   const reserved = new Set(refs(tr.reservation));
   const returned = e.returned.map((r) => r ?? PROFILE);
+  // The best one first, as a long list shows only its start.
+  if (!assembled) returned.reverse();
   const back = new Set(returned);
 
   const amounts: [Stage["id"], number][] = [];

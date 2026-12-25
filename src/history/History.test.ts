@@ -10,7 +10,22 @@ import { WORDS } from "./words";
 vi.mock("../platform", () => ({ inApp: true }));
 vi.mock("../agentMark", () => ({ AgentMark: () => null }));
 vi.mock("../Loading", () => ({ Loading: () => "loading" }));
-vi.mock("../memory/Unavailable", () => ({ Unavailable: () => "unavailable" }));
+vi.mock("../memory/Unavailable", () => ({
+  Unavailable: (does: { onRetry: () => void; onClear?: () => void }) => [
+    createElement(
+      "button",
+      { type: "button", id: "retry", key: "retry", onClick: does.onRetry },
+      "unavailable",
+    ),
+    does.onClear &&
+      createElement("button", {
+        type: "button",
+        id: "clear",
+        key: "clear",
+        onClick: does.onClear,
+      }),
+  ],
+}));
 vi.mock("../api", async (real) => ({
   ...(await real<typeof import("../api")>()),
   apiGet: vi.fn(),
@@ -125,8 +140,25 @@ async function opened() {
       };
       for (const hear of place.listeners) hear(click);
     });
+  /** The parts below one, or below the whole page, that `is` holds of. */
+  const all = (is: (part: Part) => boolean, from = place): Part[] =>
+    from.children.flatMap((c) => [...(is(c) ? [c] : []), ...all(is, c)]);
   return {
     text: () => place.textContent,
+    textOf: (id: string) => get(id).textContent,
+    all,
+    /** The texts of what stands under a heading, one for each part of a class. */
+    under: (title: string, className: string) => {
+      const card = all((p) => p.nodeName === "SECTION").find(
+        (p) => p.children[0].textContent === title,
+      );
+      return (
+        card &&
+        all((p) => p.attributes.class === className, card).map(
+          (p) => p.textContent,
+        )
+      );
+    },
     has: (id: string) => !!place.find((p) => p.id === id),
     main: () => place.find((p) => p.nodeName === "MAIN") as Part,
     press: (id: string) => press(get(id)),
@@ -245,6 +277,266 @@ it("reads on at the end of the rows, and says when it cannot", async () => {
   expect(s.text()).toContain("前の質問");
   expect(s.text()).not.toContain(WORDS.moreFailed);
   expect(ends).toHaveLength(0);
+});
+
+it("sees the end of a list again that came into view while the list was read", async () => {
+  const rows = [write(3, "store", "記憶")];
+  let answer = () => {};
+  answers = (_, q) =>
+    q.kind === "write" && !q.before
+      ? // The rows and the cursor are the same: no recall is recorded.
+        new Promise((yes) => {
+          answer = () => yes(page(rows, { next: "c1" }));
+        })
+      : page(rows, { next: q.before ? "c2" : "c1" });
+  const s = await opened();
+  await s.press("b-hi-kind");
+  await s.press("b-hi-kind-write");
+  const [seen] = ends;
+  await act(async () => seen());
+  expect(lastList().before).toBeUndefined();
+  await act(async () => answer());
+  // An observer tells of what is in view when it begins, and then of changes alone.
+  expect(ends).toHaveLength(1);
+  expect(ends[0]).not.toBe(seen);
+  await act(async () => ends[0]());
+  expect(lastList()).toMatchObject({ kind: "write", before: "c1" });
+});
+
+it("reads a list again that could not be read, or clears its filter", async () => {
+  let works = false;
+  answers = (_, q) => (works && !q.q ? page([recall(1, "質問")]) : "failed");
+  const s = await opened();
+  expect(s.has("clear")).toBe(false);
+  works = true;
+  await s.press("retry");
+  expect(s.text()).toContain("質問");
+  await s.type("鍵");
+  await s.pass(250);
+  expect(s.text()).toBe("unavailable");
+  await s.press("clear");
+  expect(s.text()).toContain("質問");
+  expect(s.value()).toBe("");
+});
+
+it("does not go back to what was typed once the filter is cleared", async () => {
+  answers = () => page([recall(1, "x")]);
+  const s = await opened();
+  await s.type("ab");
+  await s.press("b-hi-clear");
+  await s.pass(1000);
+  expect(s.value()).toBe("");
+  expect(lists().every(([, q]) => q.q === undefined)).toBe(true);
+});
+
+it("says that there is nothing only of a list that was read to its end", async () => {
+  let answer = () => {};
+  let empty = true;
+  answers = (_, q) =>
+    q.agent || empty
+      ? page([], { next: q.agent ? null : "c1" })
+      : new Promise((yes) => {
+          answer = () => yes(page([recall(1, "質問")]));
+        });
+  const s = await opened();
+  // A page without rows that others follow.
+  expect(s.text()).toContain(WORDS.loading);
+  expect(s.text()).not.toContain(WORDS.noMatch);
+  expect(s.text()).not.toContain(WORDS.nothingYet);
+  await s.press("b-hi-agent");
+  await s.press("b-hi-agent-codex");
+  expect(s.text()).toContain(WORDS.noMatch);
+  // Until the whole list is there, the rows are still those of the filter.
+  empty = false;
+  await s.press("b-hi-clear");
+  expect(s.text()).toContain(WORDS.noMatch);
+  await act(async () => answer());
+  expect(s.text()).toContain("質問");
+});
+
+it("gives a long question in full below its heading, and a short one once", async () => {
+  const long = "長い質問".repeat(200);
+  answers = (route) =>
+    route === "recalls"
+      ? page([recall(1, long), recall(2, "短い")])
+      : { ...recall(1, ""), returned: [], trace: null, records: {} };
+  const s = await opened();
+  await s.press("hi-recall-1");
+  const body = () => s.under(WORDS.question, "hi-body");
+  expect(body()).toEqual([`${long.slice(0, 600)}…`]);
+  await s.pressText(WORDS.showAll);
+  expect(body()).toEqual([long]);
+  await s.press("b-hi-back");
+  await s.press("hi-recall-2");
+  expect(body()).toBeUndefined();
+});
+
+it("tells of a recall what it was, what it returned and how long it took", async () => {
+  const row = { returned: 7, ms: 41.6 };
+  answers = () =>
+    page([
+      { ...recall(1, "深い"), ...row, deep: true, returned_ref: true },
+      { ...recall(2, "組み立て"), ...row, tool: "reconstruct" },
+      { ...recall(3, "候補"), ...row, returned_ref: false },
+    ]);
+  const s = await opened();
+  const said = (text: string) =>
+    `12:00${WORDS.kinds.recall}codex${text}${WORDS.count(7)}42 ms`;
+  expect(s.textOf("hi-recall-1")).toBe(
+    said(`深い${WORDS.deep}${WORDS.returnedIt}`),
+  );
+  expect(s.textOf("hi-recall-2")).toBe(said("組み立てreconstruct"));
+  expect(s.textOf("hi-recall-3")).toBe(said(`候補${WORDS.candidateOnly}`));
+});
+
+/** What the parts of one record say, together. */
+const said = (...parts: string[]) => parts.join("");
+
+/** A recall with its trace as the service sends it: ten candidates, of which the first is
+ * the best, eight past the gate, six kept, and one more record added beside them. */
+const traced = (tool: string) => {
+  const refs = Array.from({ length: 10 }, (_, i) => `mem:${i + 1}`);
+  const recorded = {
+    gate: {
+      decisions: refs.map((ref, i) => ({
+        ref,
+        signal: "cosine",
+        score: (9 - i) / 10,
+        passed: i < 8,
+      })),
+      thresholds: { cosine: 0.15 },
+    },
+    autocut: { kept: 6, dropped: ["mem:7", "mem:8"] },
+    order: { cut_by_count: [] },
+    reservation: [{ ref: "mem:11" }],
+  };
+  const best = [...refs.slice(0, 6), "mem:11"];
+  return {
+    ...recall(1, "質問"),
+    tool,
+    returned: tool === "recall" ? best.reverse() : ["mem:1"],
+    trace: tool === "recall" ? recorded : { recall: recorded },
+    records: Object.fromEntries(
+      refs.map((ref, i) => [
+        ref,
+        i === 9
+          ? { text: null, missing: true }
+          : { text: `本文${i + 1}`, missing: false },
+      ]),
+    ),
+  };
+};
+
+it("shows how a recall came to what it returned, and what it left", async () => {
+  answers = (route) =>
+    route === "recalls" ? page([recall(1, "質問")]) : traced("recall");
+  const s = await opened();
+  await s.press("hi-recall-1");
+  const { stages } = WORDS;
+  const list = s.all((p) => p.attributes.class === "hi-stages")[0];
+  expect(list.children.map((c) => c.textContent)).toEqual([
+    `${stages.candidates}10`,
+    `${stages.passed}8−2`,
+    `${stages.kept}6−2`,
+    `${stages.returned}7+1`,
+  ]);
+  const bars = s.all((p) => p.nodeName === "I", list);
+  expect(bars.map((b) => (b.style as { width?: string }).width)).toEqual([
+    "100%",
+    "80%",
+    "60%",
+    "70%",
+  ]);
+  const { reasons, score } = WORDS;
+  expect(s.under(stages.returned, "mi")).toEqual([
+    said("本文1", "mem:1", score("0.900")),
+    said("本文2", "mem:2", score("0.800")),
+    said("本文3", "mem:3", score("0.700")),
+    said("本文4", "mem:4", score("0.600")),
+    said("本文5", "mem:5", score("0.500")),
+    said("本文6", "mem:6", score("0.400")),
+    said("", "mem:11", WORDS.reserved),
+  ]);
+  expect(s.under(WORDS.left, "mi")).toEqual([
+    said("本文7", "mem:7", reasons.drop),
+    said("本文8", "mem:8", reasons.drop),
+    said("本文9", "mem:9", reasons.score("0.100", "0.150")),
+    said(WORDS.unreadable, "mem:10", reasons.score("0.000", "0.150")),
+  ]);
+});
+
+it("calls what a reconstruct returned by its own name", async () => {
+  answers = (route) =>
+    route === "recalls"
+      ? page([{ ...recall(1, "質問"), tool: "reconstruct" }])
+      : traced("reconstruct");
+  const s = await opened();
+  await s.press("hi-recall-1");
+  expect(s.under(WORDS.items, "mi")).toEqual([
+    said("本文1", "mem:1", WORDS.score("0.900")),
+  ]);
+  expect(s.under(WORDS.stagesTitle, "last")).toEqual([`${WORDS.items}1−5`]);
+  expect(s.under(WORDS.stages.returned, "mi")).toBeUndefined();
+});
+
+it("shows the ten best of a long list, and the others on request", async () => {
+  const refs = Array.from({ length: 14 }, (_, i) => `mem:${i + 1}`);
+  answers = (route) =>
+    route === "recalls"
+      ? page([recall(1, "質問")])
+      : {
+          ...recall(1, "質問"),
+          returned: [...refs].reverse(),
+          trace: {},
+          records: {},
+        };
+  const s = await opened();
+  await s.press("hi-recall-1");
+  const shown = () => s.under(WORDS.stages.returned, "mi");
+  expect(shown()).toEqual(refs.slice(0, 10));
+  await s.pressText(WORDS.showAll);
+  expect(shown()).toEqual(refs);
+});
+
+it("names the records of a write to many, and says how many it does not", async () => {
+  const many: WriteRow = {
+    ...write(3, "import_memories", null),
+    refs: ["mem:1", "mem:2", "ep:3", "mem:4", "mem:5"],
+    n: 12,
+    detail: { counts: { memories: 11, episodes: 1 }, refs_dropped: 7 },
+    records: {
+      "mem:1": { text: "一つ目", missing: false },
+      "mem:2": { text: null, missing: true },
+      "ep:3": { text: "要約", missing: false },
+    },
+  };
+  const repair: WriteRow = {
+    ...write(4, "check_health", "直した記憶"),
+    n: 40,
+    detail: { checks: { orphans: 40 } },
+  };
+  const whole: WriteRow = { ...many, id: 5, n: 5, detail: {} };
+  answers = () => page([many, repair, whole]);
+  const s = await opened();
+  await s.press("hi-write-3");
+  const records = (className: string) => s.under(WORDS.records, className);
+  expect(records("mi")).toEqual([
+    said("一つ目", "mem:1"),
+    said(WORDS.deleted, "mem:2"),
+    said("要約", "ep:3"),
+  ]);
+  expect(records("hi-refs")).toEqual([said("mem:4", "mem:5")]);
+  expect(records("hi-note")).toEqual([WORDS.restOfRefs(7)]);
+
+  await s.press("b-hi-back");
+  await s.press("hi-write-4");
+  expect(records("mi")).toEqual([said("直した記憶", "mem:12")]);
+  expect(records("hi-note")).toEqual([WORDS.restOfRefs(39)]);
+
+  await s.press("b-hi-back");
+  await s.press("hi-write-5");
+  expect(records("hi-refs")).toEqual([said("mem:4", "mem:5")]);
+  expect(records("hi-note")).toEqual([]);
 });
 
 it("says one thing of a history without rows, and of an older service", async () => {

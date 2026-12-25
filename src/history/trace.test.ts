@@ -37,7 +37,8 @@ const recall = (rest: Partial<RecallDetail> = {}): RecallDetail => ({
   agent_id: "",
   deep: false,
   query: "",
-  returned: ["mem:1", "mem:2", null, "mem:9"],
+  // As a recall answers: the best one last.
+  returned: ["mem:9", null, "mem:2", "mem:1"],
   ms: 1,
   trace,
   records: {},
@@ -75,6 +76,37 @@ it("gives what was returned its score, and says what no gate let through", () =>
   ]);
   const below = readTrace(recall({ returned: ["mem:5"] })).returned[0].note;
   expect(below).toContain(WORDS.belowGate);
+});
+
+it("puts the best one first, whichever way the tool answers", () => {
+  const refs = Array.from({ length: 14 }, (_, i) => `mem:${i + 1}`);
+  const first = (tool: string, returned: string[]) => {
+    const e = recall({ tool, returned: [...returned] });
+    const told = readTrace(e).returned.map((r) => r.ref);
+    // What was read is not turned round: the page reads it at each drawing.
+    expect(e.returned).toEqual(returned);
+    return told;
+  };
+  expect(first("recall", [...refs].reverse())).toEqual(refs);
+  expect(first("reconstruct", refs)).toEqual(refs);
+});
+
+it("takes the candidates from the merged order when no gate is kept", () => {
+  const merged = {
+    fusion: ["mem:1", "mem:2", "mem:3"].map((ref) => ({ ref })),
+  };
+  const e = recall({ returned: ["mem:1"], trace: merged });
+  expect(stages(e)).toEqual([
+    ["candidates", 3, null],
+    ["returned", 1, -2],
+  ]);
+  expect(readTrace(e).left).toEqual([
+    { ref: "mem:2", note: "" },
+    { ref: "mem:3", note: "" },
+  ]);
+  // Then the amount left at the drop is the one the trace has.
+  e.trace = { ...merged, autocut: { kept: 2 } };
+  expect(stages(e)[1]).toEqual(["kept", 2, -1]);
 });
 
 it("reads a reconstruct from the recall it was made from", () => {
