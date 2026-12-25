@@ -1,0 +1,152 @@
+// Every Japanese text of the history screen. The tests refer to them by name, so that a
+// text can be reworded here alone.
+import { fmt } from "../format";
+
+const of = (n: number) => `${fmt(n)}件`;
+
+export const WORDS = {
+  title: "履歴",
+  back: "すべての履歴",
+  filter: "質問文、またはmem:12の形式で絞り込み",
+  kind: "種類",
+  agent: "エージェント",
+  all: "すべて",
+  allWrites: "書き込み",
+  clear: "絞り込みを解除",
+  reload: "再読み込み",
+  today: "今日",
+  yesterday: "昨日",
+  everyAgent: "すべてのエージェント",
+
+  loading: "履歴を読み込み中…",
+  loadingPage: "読み込み中…",
+  nothingYet: "履歴はありません",
+  noMatch: "一致する履歴はありません",
+  tooOld: "実行中のCPersonaのバージョンが古いため表示できません",
+  recallsOff: "想起の履歴は記録されていません",
+  dropped: "履歴に記録できなかった書き込みがあります",
+  moreFailed: "続きの読み込みに失敗しました",
+  pageFailed: "読み込みに失敗しました",
+
+  noQuestion: "質問なし",
+  deleted: "削除された記録",
+  unreadable: "削除されたか、表示できない記録",
+  profile: "プロフィール",
+  deep: "深い想起",
+  returnedIt: "返した",
+  candidateOnly: "候補のみ",
+
+  stagesTitle: "結果ができるまで",
+  stages: {
+    candidates: "候補",
+    passed: "ゲートを通過",
+    kept: "落ち込みで切った後",
+    returned: "返した記録",
+  },
+  items: "組み立てた項目",
+  left: "返さなかった候補",
+  none: "なし",
+  showAll: "すべて表示",
+  score: (score: string) => `スコア${score}`,
+  reserved: "別枠で追加",
+  belowGate: "しきい値未満",
+  reasons: {
+    score: (score: string, threshold: string) =>
+      `スコア${score}がしきい値${threshold}未満`,
+    gate: "品質のゲートで除外",
+    smallProfile: "記憶が少ないため除外",
+    unscored: "スコアがないため除外",
+    drop: "スコアの落ち込みで除外",
+    count: "件数の上限で除外",
+    bundled: "別の項目に統合",
+  },
+
+  question: "質問文",
+  change: "書き込みの内容",
+  content: "現在の内容",
+  records: "対象の記録",
+  recordHistory: "この記録の履歴",
+  wholeHistory: (ref: string) => `${ref}の履歴をすべて表示`,
+  restOfRefs: (n: number | null) =>
+    n === null
+      ? "一部の記録の番号は保存されていません"
+      : `その他${of(n)}の番号は保存されていません`,
+  notKept: "変更前の内容は履歴に保存されません",
+  gone: "この記録は削除されています",
+  sameExists: "同じ内容の記憶があるため、新しい記憶は保存していません",
+  truncated: "長さの上限を超えた部分は保存していません",
+
+  facts: {
+    via: "入口",
+    chars: "文字数",
+    lock: "ロック",
+    folder: "フォルダー",
+    declared: "宣言",
+    counts: "件数",
+    ops: "操作",
+    checks: "修復した項目",
+    skipped: "スキップ",
+  },
+  locked: "ロック中",
+  unlocked: "ロックなし",
+  lockedToo: "保存と同時にロック",
+  filed: "設定済み",
+  via: {
+    mcp: "AIアプリ(MCP)",
+    gateway: "AIアプリ(まとめたツール)",
+    batch: "一括操作(API)",
+    checkup: "点検コマンド",
+  } as Record<string, string>,
+
+  counted: {
+    memories: "記憶",
+    episodes: "エピソード",
+    profiles: "プロフィール",
+    entities: "エンティティ",
+    aliases: "別名",
+    mentions: "言及",
+    relations: "関係",
+    folders: "フォルダー",
+    retracted: "取り消し",
+    add: "追加",
+    update: "書き換え",
+    delete: "削除",
+  } as Record<string, string>,
+  count: of,
+
+  kinds: {
+    recall: "想起",
+    store: "保存",
+    update: "書き換え",
+    delete: "削除",
+    episode: "エピソード",
+    profile: "プロフィール",
+    lock: "ロック",
+    declare: "宣言",
+    folders: "整理",
+    merge: "統合",
+    import: "取り込み",
+    export: "書き出し",
+    repair: "修復",
+    batch: "一括",
+  },
+  /** What a tool did, where its kind is wider than that. */
+  tools: {
+    unlock_memory: "ロック解除",
+    delete_episode: "削除",
+  } as Record<string, string>,
+
+  done: {
+    profile: "プロフィールを更新",
+    declared: (what: string) => (what ? `${what}を宣言` : "宣言を更新"),
+    retracted: (n: string) => `宣言${n}を取り消し`,
+    folders: (n: string) => (n ? `${n}の記憶を整理` : "記憶を整理"),
+    copied: (from: string, to: string) => `${from}の記憶を${to}にコピー`,
+    moved: (from: string, to: string) => `${from}の記憶を${to}に移動`,
+    imported: (what: string) => (what ? `${what}を取り込み` : "取り込み"),
+    exported: (what: string) => (what ? `${what}を書き出し` : "書き出し"),
+    erased: (agent: string) => `${agent}のデータをすべて削除`,
+    repaired: (n: string) => (n ? `${n}を修復` : "修復"),
+    batch: (what: string) => what || "一括操作",
+  },
+};

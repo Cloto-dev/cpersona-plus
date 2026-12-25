@@ -85,7 +85,7 @@ export const MEMORY_SCREENS: MemoryEntry[] = [
   },
   {
     id: "history",
-    label: "想起の履歴",
+    label: "履歴",
     icon: (
       <>
         <path d="M3.5 10a6.5 6.5 0 1 0 2-4.7" />

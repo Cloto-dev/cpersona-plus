@@ -7,6 +7,7 @@ import { useConnections } from "./connections/status";
 import { Entities } from "./entities/Entities";
 import { fmt } from "./format";
 import { Graph } from "./graph/Graph";
+import { History } from "./history/History";
 import {
   ConnectionIcon,
   ListIcon,
@@ -201,6 +202,8 @@ export default function App() {
       ) : (
         <Empty onConnect={() => setView("conn")} />
       );
+    if (memoryScreen === "history")
+      return <History agents={loaded.data.agents.map((a) => a.id)} />;
     return <Placeholder title={screenTitle(view, memoryScreen, section)} />;
   };
 

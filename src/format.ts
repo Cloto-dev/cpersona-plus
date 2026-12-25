@@ -6,6 +6,24 @@ export const hm = (d: Date) => `${p2(d.getHours())}:${p2(d.getMinutes())}`;
 export const fmt = (n: number) => n.toLocaleString("en-US");
 export const ymd = (d: Date) => `${d.getFullYear()}-${md(d)}`;
 export const when = (d: Date) => `${md(d)} ${hm(d)}`;
+export const dateTime = (d: Date) => `${ymd(d)} ${hm(d)}`;
+
+/**
+ * The day of `d` as a heading: a name for today and for yesterday, the month and day
+ * within this year, else the whole date.
+ */
+export function dayName(
+  d: Date,
+  now: Date,
+  names: { today: string; yesterday: string },
+): string {
+  const day = ymd(d);
+  if (day === ymd(now)) return names.today;
+  // By the calendar, as a day is not 24 hours long where the clocks change.
+  const before = new Date(now.getFullYear(), now.getMonth(), now.getDate() - 1);
+  if (day === ymd(before)) return names.yesterday;
+  return d.getFullYear() === now.getFullYear() ? md(d) : day;
+}
 
 const STORED =
   /^(\d{4})-(\d{2})-(\d{2})(?:[T ](\d{2}):(\d{2})(?::(\d{2})(?:\.(\d{1,9}))?)?)?\s*(Z|[+-]\d{2}:?\d{2})?$/i;
@@ -32,6 +50,12 @@ export function parseStored(ts: string | null | undefined): Date | null {
 export const whenStored = (ts: string) => {
   const d = parseStored(ts);
   return d ? when(d) : ts;
+};
+
+/** A stored time as date and time of day; the text itself when it is not one. */
+export const dateTimeStored = (ts: string) => {
+  const d = parseStored(ts);
+  return d ? dateTime(d) : ts;
 };
 
 /** A stored time as its date; the text itself when it is not one. */

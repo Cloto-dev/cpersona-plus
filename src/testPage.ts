@@ -74,6 +74,7 @@ export class Part extends EventTarget {
 export function blankPage() {
   const page = Object.assign(new EventTarget(), {
     createElement: (name: string) => new Part(name.toUpperCase(), page),
+    createElementNS: (_: string, name: string) => new Part(name, page),
     /** Nothing here reads a selector; what is asked for is kept for the test to see. */
     asked: [] as string[],
     querySelector(selector: string) {

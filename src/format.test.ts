@@ -1,5 +1,12 @@
 import { describe, expect, it } from "vitest";
-import { fmt, parseStored, whenStored, ymdStored } from "./format";
+import {
+  dateTimeStored,
+  dayName,
+  fmt,
+  parseStored,
+  whenStored,
+  ymdStored,
+} from "./format";
 
 describe("parseStored", () => {
   it("reads a time without an offset as UTC, as CPersona does", () => {
@@ -63,4 +70,34 @@ describe("fmt", () => {
     expect(fmt(1284)).toBe("1,284");
     expect(fmt(9)).toBe("9");
   });
+});
+
+describe("dayName", () => {
+  const names = { today: "T", yesterday: "Y" };
+  // Local times: the tests run nine hours ahead of UTC.
+  const on = (d: string, now: string) =>
+    dayName(new Date(d), new Date(now), names);
+
+  it("changes at midnight, not after 24 hours", () => {
+    expect(on("2026-12-25T00:00:00", "2026-12-25T00:00:01")).toBe("T");
+    expect(on("2026-12-24T23:59:59", "2026-12-25T00:00:01")).toBe("Y");
+    expect(on("2026-12-24T00:00:00", "2026-12-25T23:59:59")).toBe("Y");
+    expect(on("2026-12-23T23:59:59", "2026-12-25T00:00:01")).toBe("12-23");
+  });
+
+  it("is of the local day, not of the day in UTC", () => {
+    expect(on("2026-12-24T15:30:00Z", "2026-12-25T03:00:00Z")).toBe("T");
+    expect(on("2026-12-24T14:30:00Z", "2026-12-25T03:00:00Z")).toBe("Y");
+  });
+
+  it("has the year only for another year than this", () => {
+    expect(on("2026-01-01T12:00:00", "2026-12-25T12:00:00")).toBe("01-01");
+    expect(on("2025-12-30T12:00:00", "2026-01-01T12:00:00")).toBe("2025-12-30");
+    expect(on("2025-12-31T12:00:00", "2026-01-01T12:00:00")).toBe("Y");
+  });
+});
+
+it("writes a stored time in full, in local time", () => {
+  expect(dateTimeStored("2026-12-24T15:05:00Z")).toBe("2026-12-25 00:05");
+  expect(dateTimeStored("sometime")).toBe("sometime");
 });
