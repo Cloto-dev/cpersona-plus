@@ -98,6 +98,23 @@ describe("the report", () => {
     ]);
   });
 
+  it("says of a fact that could not be had that it could not", () => {
+    const without = (fact: keyof Facts) =>
+      report({ ...FACTS, [fact]: undefined }, [fact]).split("\n");
+    expect(without("app")[0]).toBe(
+      "CPersona+ (取得失敗) / CPersona 2.7.1 / macOS 26.1 (arm64)",
+    );
+    expect(without("computer")[0]).toBe(
+      "CPersona+ 0.1.0 / CPersona 2.7.1 / OS (取得失敗)",
+    );
+    expect(without("setup")[1]).toBe("初回セットアップ: 取得失敗");
+    expect(without("apps")[3]).toBe("AIアプリとの接続: 取得失敗");
+    expect([without("stores")[2], without("stores")[4]]).toEqual([
+      "サービス: 取得失敗",
+      "記録先: 取得失敗",
+    ]);
+  });
+
   it("does not give the app's version as CPersona's", () => {
     expect(report({ app: "0.1.0", setup: { state: "not_set_up" } })).toBe(
       "CPersona+ 0.1.0\n初回セットアップ: 未完了",

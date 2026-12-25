@@ -32,6 +32,13 @@ const UNASKED: Known = {
   facts: { state: "asking", was: null },
 };
 
+/** The service answered, and not with what was asked for: not the same as no answer. */
+const OTHER_ANSWER: ApiError = {
+  kind: "http",
+  status: 200,
+  message: "not the answer to this question",
+};
+
 function failedHealth(e: unknown): Health {
   const error = asApiError(e);
   if (error.kind === "http" && error.status === 429) return { state: "busy" };
@@ -62,7 +69,7 @@ export function healthBoard(
     get<HealthAnswer>("health")
       .then((answer): Health => {
         // An answer without its list is not one that found nothing.
-        if (!Array.isArray(answer?.issues)) throw "no list of findings";
+        if (!Array.isArray(answer?.issues)) throw OTHER_ANSWER;
         return { state: "ready", answer, at: now() };
       })
       .catch(failedHealth)
@@ -76,10 +83,11 @@ export function healthBoard(
     const was = facts.state === "ready" ? facts.now : null;
     set({ facts: { state: "asking", was } });
     get<State>("state")
-      .then(
-        (now): Facts => ({ state: "ready", now }),
-        (e): Facts => ({ state: "failed", error: asApiError(e) }),
-      )
+      .then((now): Facts => {
+        if (!now || typeof now !== "object") throw OTHER_ANSWER;
+        return { state: "ready", now };
+      })
+      .catch((e): Facts => ({ state: "failed", error: asApiError(e) }))
       .then((facts) => reads.isLatest(ticket) && set({ facts }));
   };
 

@@ -172,7 +172,7 @@ export function Entities({ onConnect }: { onConnect: () => void }) {
   });
 
   const rows = list.shown.state === "ready" ? list.shown.rows : [];
-  const cut = list.shown.state === "ready" && !!list.shown.cut;
+  const cut = list.shown.state === "ready" && list.shown.cut;
   const rowsQuery = list.shown.state === "ready" ? list.shown.query : "";
 
   // The first name is chosen when the list first comes; a chosen name is kept current.
@@ -496,7 +496,7 @@ export function Entities({ onConnect }: { onConnect: () => void }) {
                   </button>
                 </div>
               )}
-              {cut && <Cut id="b-ent-more" onAgain={list.next} />}
+              {cut && <Cut id="b-ent-more" cut={cut} onAgain={list.next} />}
             </div>
           </div>
           <section className="cd en-card" aria-label="選択したエンティティ">
@@ -619,8 +619,12 @@ export function Entities({ onConnect }: { onConnect: () => void }) {
                           seen={lastRelation}
                         />
                       ))}
-                    {d && detail.cut === tab && (
-                      <Cut id="b-ent-part" onAgain={() => detail.next(tab)} />
+                    {d && detail.cut?.part === tab && (
+                      <Cut
+                        id="b-ent-part"
+                        cut={detail.cut.at}
+                        onAgain={() => detail.next(tab)}
+                      />
                     )}
                   </section>
                 </>

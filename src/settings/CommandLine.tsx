@@ -85,12 +85,15 @@ export function useCommandLine(): ReactNode {
   if (!inApp) return null;
   if (look === null)
     return (
-      <Row name={NAME} line="コマンドの確認に失敗しました" warn key="command">
+      <Row
+        name={NAME}
+        line={busy ? ASKING : "コマンドの確認に失敗しました"}
+        warn={!busy}
+        key="command"
+      >
         <HelpButton
-          help={again("b-cmd-again", () => {
-            setLook(undefined);
-            run("look", null);
-          })}
+          help={again("b-cmd-again", () => run("look", null))}
+          busy={busy}
         />
       </Row>
     );

@@ -26,6 +26,15 @@ body {
   background: none;
 }
 
+/* A button that waits for what it asked for keeps the keyboard, and looks as a disabled one. */
+.btn[aria-disabled="true"],
+.btn[aria-disabled="true"]:hover:not(:disabled) {
+  border: 1px solid var(--line-soft);
+  background: var(--base);
+  color: var(--faint);
+  cursor: default;
+}
+
 /* A row is a name, one line under it and what can be done with it. The line says the state,
    or in its place what is wrong, so the text has the row's width less the buttons'. */
 .row .acts {

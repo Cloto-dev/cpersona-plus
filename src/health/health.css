@@ -118,4 +118,11 @@
   .hl-group {
     grid-template-columns: minmax(0, 1fr);
   }
+  /* Nor do the findings stand in under the verdict, so that each has its one line. */
+  .hl-finding {
+    padding-left: 18px;
+  }
+  .hl-fact > .k2 {
+    width: 174px;
+  }
 }

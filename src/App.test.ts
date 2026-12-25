@@ -20,6 +20,23 @@ vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn() }));
 vi.mock("@tauri-apps/api/app", () => ({ getVersion: async () => "0.1.0" }));
 vi.mock("@tauri-apps/api/path", () => ({ homeDir: async () => "/h" }));
 vi.mock("@tauri-apps/api/event", () => ({ listen: async () => () => {} }));
+/** What the screens ask of the setup. */
+const sent = vi.hoisted((): object[] => []);
+vi.mock("./setup/useSetup", async (original) => {
+  const { useSetup } = await original<typeof import("./setup/useSetup")>();
+  return {
+    useSetup: (shown: boolean) => {
+      const { state, send } = useSetup(shown);
+      return {
+        state,
+        send: (event: Parameters<typeof send>[0]) => {
+          sent.push(event);
+          send(event);
+        },
+      };
+    },
+  };
+});
 // What draws on a canvas, which there is none of here.
 vi.mock("./background/flutedGallery", () => ({
   mountFlutedGallery: () => ({ setDark() {}, destroy() {} }),
@@ -147,12 +164,15 @@ const commands = (count: number): Record<string, unknown> => ({
 /** How the app's process and the service answer. */
 type World = "answers" | "holds nothing" | "fails";
 const asked: string[] = [];
+/** What answers otherwise than in that world, by its route or command. */
+let instead: Record<string, unknown> = {};
 const refusal = { kind: "http", status: 500, message: "no" };
 async function answer(world: World, command: string, said?: unknown) {
   const count = world === "answers" ? 1 : 0;
   const route =
     command === "api_get" ? (said as { route: string }).route : null;
   asked.push(route ?? command);
+  if ((route ?? command) in instead) return instead[route ?? command];
   const known = route ? routes(count)[route] : commands(count)[command];
   if (world === "fails" || known === undefined) throw refusal;
   return known;
@@ -161,6 +181,8 @@ async function answer(world: World, command: string, said?: unknown) {
 let end = async () => {};
 beforeEach(() => {
   asked.length = 0;
+  instead = {};
+  sent.length = 0;
   page.shown = true;
   platform.inApp = true;
   vi.useFakeTimers();
@@ -228,11 +250,20 @@ async function app(world: World) {
       for (const id of ids) {
         const target = place.find((p) => p.id === id);
         if (!target) throw new Error(`no ${id}`);
+        target.focus();
         await act(async () => {
           for (const hear of place.listeners) hear({ type: "click", target });
         });
       }
       await settle();
+    },
+    text: (id: string) => place.find((p) => p.id === id)?.textContent,
+    /** What has the keyboard, if that is still in the page. */
+    focused: () => {
+      const { activeElement: on } = document as unknown as {
+        activeElement?: Part;
+      };
+      return on?.isConnected ? on : null;
     },
     heading: () => place.find((p) => p.nodeName === "H1")?.textContent,
     /** What the main pane says besides its heading. */
@@ -281,6 +312,7 @@ it.each<[World, boolean]>([
 
 it("calls the screen of what was done to the store 履歴", async () => {
   const a = await app("answers");
+  expect(a.text("msub-history")).toBe("履歴");
   await a.open("nv-mem", "msub-history");
   expect(a.heading()).toBe("履歴");
 });
@@ -329,4 +361,32 @@ it("shows the store's state where the store's memories cannot be read, and else 
   await again();
   await a.open("msub-health");
   expect(a.heading()).toBe("CPersonaサービスに接続できません");
+});
+
+it("goes from the records without a vector to the process screen", async () => {
+  const lacking = { total: 1, without_embedding: 1 };
+  instead.state = { ...(routes(1).state as object), memories: lacking };
+  const a = await app("answers");
+  await a.open("msub-health");
+  await a.open("b-hl-process");
+  expect(a.heading()).toBe("プロセス");
+});
+
+it("opens the setup from the connections where that is what is missing", async () => {
+  instead.connections_status = APPS.map(({ id }) => ({
+    id,
+    present: true,
+    blocked: "not_set_up",
+  }));
+  const a = await app("answers");
+  await a.open("nv-conn", `b-su-${APPS[0].id}`);
+  expect(sent).toEqual([{ type: "enter" }]);
+});
+
+it("keeps the keyboard on the screen that is read again", async () => {
+  const a = await app("fails");
+  await a.open("b-retry");
+  const main = a.focused();
+  expect(main?.nodeName).toBe("MAIN");
+  expect(main?.textContent).toContain("データの読み込みに失敗しました");
 });

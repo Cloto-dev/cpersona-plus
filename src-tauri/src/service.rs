@@ -40,9 +40,11 @@ const MAX_RESPONSE: usize = 64 * 1024 * 1024;
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(1);
 const PROVE_TIMEOUT: Duration = Duration::from_secs(3);
 const READ_TIMEOUT: Duration = Duration::from_secs(60);
-/// The same for the store's health: the service answers only once every check has read the
-/// whole store, and until then it refuses another question for it.
-const HEALTH_TIMEOUT: Duration = Duration::from_secs(600);
+/// The same for the store's health. The service answers once every check has read the whole
+/// store, or says that it gave up after two minutes (`DASHBOARD_HEALTH_TIMEOUT_SECS` in its
+/// `server.py`). Until then it refuses another question for it, so this is long enough for
+/// it to be the one that gives up.
+const HEALTH_TIMEOUT: Duration = Duration::from_secs(150);
 
 /// How long the answer to a read of `route` is waited for.
 fn patience(route: &str) -> Duration {
@@ -941,7 +943,10 @@ pub(crate) mod tests {
 
     #[test]
     fn the_stores_health_alone_is_waited_for_longer_than_a_read() {
-        assert!(patience("health") >= Duration::from_secs(300));
+        // The service's own limit, and time for it to say that it was reached.
+        let gives_up = Duration::from_secs(120);
+        assert!(patience("health") >= gives_up + Duration::from_secs(20));
+        assert!(patience("health") <= gives_up * 2);
         for route in ["state", "overview", "memories", "instance"] {
             assert_eq!(patience(route), READ_TIMEOUT, "{route}");
         }

@@ -1,12 +1,17 @@
 // The store's state: first whether something is wrong with it, with every finding of the
 // service's own check, the worst first, and then the facts of the store. Nothing is put
 // right from here: records without a vector get one on the process screen.
-import { type ReactNode, useEffect, useState } from "react";
+import { type ReactNode, useEffect, useRef, useState } from "react";
 import { AgentMark } from "../agentMark";
 import type { ApiError } from "../api";
 import { again, HelpButton, Nothing } from "../Nothing";
 import { inApp } from "../platform";
-import type { Health as Checked, HealthBoard, Known } from "./board";
+import type {
+  Health as Checked,
+  Facts as FactsKnown,
+  HealthBoard,
+  Known,
+} from "./board";
 import {
   type AgentValues,
   agentsOf,
@@ -35,8 +40,9 @@ export function Health({
   useEffect(() => {
     board.open();
   }, [board]);
-  // Both ask the same service: when neither got an answer that is one thing to say.
-  const nothing = health.state === "failed" && facts.state === "failed";
+  // Both ask the same service: when it answers neither, that is one thing to say. What it
+  // could not do of each is two.
+  const nothing = unanswered(health) && unanswered(facts);
   const state = facts.state === "asking" ? facts.was : null;
   const shown = facts.state === "ready" ? facts.now : state;
   return (
@@ -73,6 +79,9 @@ export function Health({
     </main>
   );
 }
+
+const unanswered = (asked: Checked | FactsKnown) =>
+  asked.state === "failed" && asked.error.kind === "unreachable";
 
 const failure = (error: ApiError, other: string) =>
   error.kind === "unreachable" ? WORDS.unreachable : other;
@@ -226,6 +235,11 @@ function Rows({
 
 function Agents({ agents }: { agents: AgentValues[] }) {
   const [all, setAll] = useState(false);
+  // The button that showed the rest is gone, so the keyboard goes on from the first of them.
+  const next = useRef<HTMLTableRowElement>(null);
+  useEffect(() => {
+    if (all) next.current?.focus({ preventScroll: true });
+  }, [all]);
   const shown = all ? agents : agents.slice(0, FIRST_AGENTS);
   const rest = agents.length - shown.length;
   const cell = (n: number | null, text: (n: number) => string) =>
@@ -241,8 +255,13 @@ function Agents({ agents }: { agents: AgentValues[] }) {
           </tr>
         </thead>
         <tbody>
-          {shown.map((a) => (
-            <tr key={a.agent}>
+          {shown.map((a, i) => (
+            <tr
+              key={a.agent}
+              ref={i === FIRST_AGENTS ? next : undefined}
+              tabIndex={i === FIRST_AGENTS ? -1 : undefined}
+              style={i === FIRST_AGENTS ? { outline: "none" } : undefined}
+            >
               <td>
                 <span className="agn">
                   <AgentMark agent={a.agent} px={14} />

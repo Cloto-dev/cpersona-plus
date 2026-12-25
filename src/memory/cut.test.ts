@@ -8,6 +8,7 @@ import { useEntityDetail, useEntityList } from "../entities/useEntities";
 import { blankPage, Part } from "../testPage";
 import { Episodes } from "./Episodes";
 import { List } from "./List";
+import { usePaged } from "./usePaged";
 
 vi.hoisted(() => vi.stubGlobal("matchMedia", () => ({ matches: false })));
 vi.mock("../platform", () => ({ inApp: false }));
@@ -124,18 +125,76 @@ it.each([
     held = new Promise((go) => {
       come = go;
     });
+    target?.focus();
     await act(async () => {
       for (const hear of place.listeners) hear({ type: "click", target });
     });
-    // While it is on its way it has not failed.
-    expect(place.textContent).toMatch(/row 0/);
+    // While it is on its way it has not failed, and the keyboard stays.
+    expect(place.textContent).toMatch(/row 0.*確認中…再読み込み$/);
     expect(place.textContent).not.toContain(CUT);
+    const on = () =>
+      (document as unknown as { activeElement: Part }).activeElement;
+    expect([on().id, on().isConnected]).toEqual(["b-more", true]);
     await act(async () => come());
     expect(offsets).toEqual(["0", "1", "1"]);
     expect(place.textContent).toMatch(/row 0.*row 1/);
-    expect(place.textContent).not.toContain(CUT);
+    expect(place.textContent).not.toContain("再読み込み");
+    // It goes on from the first row that came.
+    expect(on().attributes["data-k"]).toMatch(/-2$/);
   },
 );
+
+it.each([
+  ["memories", List],
+  ["episodes", Episodes],
+])(
+  "does not say of a search's results that the list of %s was cut",
+  async (_, screen) => {
+    const search = {
+      query: "q",
+      ranked: { query: "q", rows: [], vector: "used" },
+      hit: null,
+      clear() {},
+      retry() {},
+    };
+    const place = new Part("DIV", document);
+    const root = createRoot(place as never);
+    const draw = (searches: boolean) =>
+      act(async () =>
+        root.render(
+          createElement(screen as typeof List, {
+            search: searches ? (search as never) : null,
+          }),
+        ),
+      );
+    end = () => act(async () => root.unmount());
+    await draw(false);
+    await act(async () => seen());
+    expect(place.textContent).toContain("続きの読み込みに失敗しました");
+    await draw(true);
+    expect(place.textContent).toContain("想起結果: 0件");
+    expect(place.textContent).not.toContain("続きの読み込みに失敗しました");
+  },
+);
+
+it("drops a page that fails only after the list was read anew", async () => {
+  let list = {} as ReturnType<typeof usePaged>;
+  await drawn(() => {
+    list = usePaged("memories");
+    return null;
+  });
+  let come = () => {};
+  held = new Promise((go) => {
+    come = go;
+  });
+  await act(async () => list.more());
+  held = null;
+  await act(async () => list.retry());
+  await act(async () => come());
+  expect(offsets).toEqual(["0", "1", "0"]);
+  expect(list.shown).toMatchObject({ state: "ready", total: 2 });
+  expect(list.shown).not.toHaveProperty("cut", true);
+});
 
 it("tells where the list of entities was cut, until its next page is asked for", async () => {
   let list = {} as ReturnType<typeof useEntityList>;
@@ -149,7 +208,13 @@ it("tells where the list of entities was cut, until its next page is asked for",
   expect([cut(), list.settled]).toEqual([true, true]);
   expect(offsets).toEqual(["0", "1"]);
   fails = false;
+  let come = () => {};
+  held = new Promise((go) => {
+    come = go;
+  });
   await act(async () => list.next());
+  expect(list.shown).toMatchObject({ cut: "again" });
+  await act(async () => come());
   expect([cut(), list.more]).toEqual([false, false]);
 });
 
@@ -179,6 +244,26 @@ it("asks once for the page a relation's other name may be on, where that page fa
   expect(offsets).toEqual(["0", "1", "1"]);
 });
 
+it("says that a part of an entity was cut only where that part is shown", async () => {
+  Object.assign(Part.prototype, { querySelector: () => null });
+  const place = await drawn(() => createElement(Entities, { onConnect() {} }));
+  const open = (tab: string) =>
+    act(async () => {
+      const target = place.find((p) => p.attributes["data-en-tab"] === tab);
+      for (const hear of place.listeners) hear({ type: "click", target });
+    });
+  const said = () => !!place.find((p) => p.id === "b-ent-part");
+  // The last row to be watched is then the last mention.
+  await open("relations");
+  await open("mentions");
+  await act(async () => seen());
+  expect(said()).toBe(true);
+  await open("relations");
+  expect(said()).toBe(false);
+  await open("mentions");
+  expect(said()).toBe(true);
+});
+
 it("tells which part of an entity was cut, and forgets it with the entity", async () => {
   const place = new Part("DIV", document);
   const root = createRoot(place as never);
@@ -188,12 +273,18 @@ it("tells which part of an entity was cut, and forgets it with the entity", asyn
   await draw(1);
   expect(of.cut).toBe(null);
   await act(async () => of.next("mentions"));
-  expect(of.cut).toBe("mentions");
+  expect(of.cut).toEqual({ part: "mentions", at: true });
   await draw(2);
   expect(of.cut).toBe(null);
   await act(async () => of.next("mentions"));
   fails = false;
+  let come = () => {};
+  held = new Promise((go) => {
+    come = go;
+  });
   await act(async () => of.next("mentions"));
+  expect(of.cut).toEqual({ part: "mentions", at: "again" });
+  await act(async () => come());
   expect(of.cut).toBe(null);
   expect(of.shown.state === "ready" && of.shown.detail.mentions.length).toBe(2);
 });

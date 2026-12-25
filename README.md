@@ -167,10 +167,12 @@ This screen shows what CPersona's own check finds wrong with the store, the wors
 under it the facts of the store: how many records it has and how many lack their embedding,
 its files, and what a calibration measured. The check only reads. It goes through the whole
 store, so it runs once when the screen is first opened after the window was, and then when
-you ask for it; until then the screen shows the last answer with its time. The app waits up
-to ten minutes for it. A finding of a newer CPersona that the app has no name for is shown by
-CPersona's own. Nothing is repaired from this screen: where records lack their embedding, a
-button opens the process screen.
+you ask for it; until then the screen shows the last answer with its time. CPersona gives a
+check up after two minutes, and the screen then says that it failed, as it does each time for
+a store that takes longer. Where CPersona does not say how many records a finding is about,
+neither does the screen. A finding of a newer CPersona that the app has no name for is shown
+by CPersona's own. Nothing is repaired from this screen: where records lack their embedding,
+a button opens the process screen.
 
 ## The embedding model
 

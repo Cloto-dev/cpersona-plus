@@ -1,6 +1,7 @@
 // A screen whose data is still being read: its title, and what is being read, over the
 // ledger the setup shows. How far it is is not known, so no amount is given.
 import { createContext, useContext, useEffect, useState } from "react";
+import { usePassedFocus } from "./passFocus";
 import { Leaves } from "./setup/Loader";
 import { Ledger } from "./setup/ledger";
 
@@ -50,9 +51,11 @@ export function Loading({ title, what }: { title: string; what: string }) {
       wait.screens--;
     };
   }, [wait]);
-  if (!told || !seen) return <main />;
+  // It can stand where the button was that asked for the read.
+  const main = usePassedFocus<HTMLElement>();
+  if (!told || !seen) return <main ref={main} />;
   return (
-    <main className={goesOn ? undefined : "in"}>
+    <main className={goesOn ? undefined : "in"} ref={main}>
       <h1>{title}</h1>
       <div aria-hidden="true">
         <Leaves ledger={wait.ledger} />

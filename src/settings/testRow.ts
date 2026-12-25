@@ -32,13 +32,17 @@ export async function drawRow(useRow: () => ReactNode) {
     /** Whether what the button opens is said to be open. */
     expanded: (id: string) =>
       place.find((p) => p.id === id)?.attributes["aria-expanded"],
-    /** The text of what has the keyboard; null when nothing was given it. */
-    focused: () =>
-      (page as { activeElement?: Part }).activeElement?.textContent ?? null,
+    /** The text of what has the keyboard; null when nothing was given it, or it was taken
+     *  away with what had it. */
+    focused: () => {
+      const { activeElement: on } = page as { activeElement?: Part };
+      return on?.isConnected ? on.textContent : null;
+    },
     /** The buttons' ids in order, with "-" for one that cannot be pressed. */
     ids: () =>
       all((p) => p.nodeName === "BUTTON").map(
-        (p) => p.id + (given(p).disabled ? "-" : ""),
+        (p) =>
+          p.id + (given(p).disabled || given(p)["aria-disabled"] ? "-" : ""),
       ),
     /** What is said as a problem, and whether it is announced. */
     warned: () =>
@@ -46,10 +50,12 @@ export async function drawRow(useRow: () => ReactNode) {
         said: p.textContent,
         alert: given(p).role === "alert",
       })),
-    press: (id: string) =>
+    /** `byKey`: from the keyboard, which is then at the button. */
+    press: (id: string, byKey = false) =>
       act(async () => {
         const target = place.find((p) => p.id === id);
         if (!target) throw new Error(`no ${id}`);
+        if (byKey) target.focus();
         const click = {
           type: "click",
           target,

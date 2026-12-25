@@ -229,14 +229,19 @@ it("says that the app could not look, and looks again at the press", async () =>
     await calls[0].refuse(why);
     expect(row.text()).toBe(`${NAME}${lost}再読み込み`);
     expect(row.warned()).toEqual([{ said: lost, alert: false }]);
+    await row.press("b-cmd-again", true);
+    expect(row.text()).toBe(`${NAME}確認中…再読み込み`);
+    expect([row.warned(), row.ids()]).toEqual([[], ["b-cmd-again-"]]);
+    // The keyboard stays at the button, which does nothing until the answer.
+    expect(row.focused()).toBe("再読み込み");
     await row.press("b-cmd-again");
-    expect(row.text()).toBe(`${NAME}確認中…`);
     expect(calls.map((c) => c.said)).toEqual([
       ["terminal_command"],
       ["terminal_command"],
     ]);
     await calls[1].answer(OURS);
     expect(row.text()).toBe(`${NAME}削除`);
+    expect(row.focused()).toBe(`${NAME}削除`);
     await row.leave();
   }
 });

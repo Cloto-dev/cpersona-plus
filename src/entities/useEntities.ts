@@ -4,6 +4,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { type ApiError, apiGet, asApiError } from "../api";
 import { appendPage } from "../memory/paging";
 import { PAGE } from "../memory/usePaged";
+import type { CutAt } from "../Nothing";
 import {
   appendBy,
   type EntityDetail,
@@ -24,7 +25,7 @@ export type ListState =
       rows: EntityRow[];
       query: string;
       /** The page after these could not be read. */
-      cut?: boolean;
+      cut?: CutAt;
     };
 
 const listQuery = (q: string, offset: number) => {
@@ -91,11 +92,9 @@ export function useEntityList(q: string) {
     if (shown.rows.length >= shown.total) return;
     const g = generation.current;
     asking.current = true;
-    const cut = (cut: boolean) =>
-      setShown((s) =>
-        s.state === "ready" && !!s.cut !== cut ? { ...s, cut } : s,
-      );
-    cut(false);
+    setShown((s) =>
+      s.state === "ready" && s.cut ? { ...s, cut: "again" } : s,
+    );
     apiGet<EntityPage>("entities", listQuery(q, shown.rows.length)).then(
       (page) => {
         if (g !== generation.current) return;
@@ -106,6 +105,7 @@ export function useEntityList(q: string) {
                 ...s,
                 total: page.total,
                 rows: appendPage(s.rows, page.rows),
+                cut: false,
               }
             : s,
         );
@@ -114,7 +114,7 @@ export function useEntityList(q: string) {
         // The rows already shown stay; scrolling back to the end asks again.
         if (g !== generation.current) return;
         asking.current = false;
-        cut(true);
+        setShown((s) => (s.state === "ready" ? { ...s, cut: true } : s));
       },
     );
   }, [q, shown]);
@@ -139,8 +139,11 @@ export type DetailState =
 export function useEntityDetail(id: number | null) {
   const [shown, setShown] = useState<DetailState>({ state: "loading" });
   const [mentioning, setMentioning] = useState<Mentioning | null>(null);
-  // The part whose next page could not be read.
-  const [cut, setCut] = useState<"mentions" | "relations" | null>(null);
+  // The part whose next page could not be read, and how that stands.
+  const [cut, setCut] = useState<{
+    part: "mentions" | "relations";
+    at: CutAt;
+  } | null>(null);
   const asking = useRef(false);
   const generation = useRef(0);
 
@@ -178,7 +181,7 @@ export function useEntityDetail(id: number | null) {
       if (have >= total) return;
       const g = generation.current;
       asking.current = true;
-      setCut(null);
+      setCut((c) => (c?.part === part ? { part, at: "again" } : null));
       apiGet<EntityPart>("entity", {
         id: String(id),
         part,
@@ -187,6 +190,7 @@ export function useEntityDetail(id: number | null) {
         (page) => {
           if (g !== generation.current) return;
           asking.current = false;
+          setCut(null);
           setShown((s) => {
             if (s.state !== "ready") return s;
             const d = s.detail;
@@ -212,7 +216,7 @@ export function useEntityDetail(id: number | null) {
         () => {
           if (g !== generation.current) return;
           asking.current = false;
-          setCut(part);
+          setCut({ part, at: true });
         },
       );
     },

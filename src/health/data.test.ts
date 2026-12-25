@@ -8,15 +8,7 @@ import {
   sizeText,
   verdictOf,
 } from "./data";
-import {
-  count,
-  FACTS,
-  FINDINGS,
-  GROUPS,
-  SEVERITY,
-  TABLES,
-  WORDS,
-} from "./words";
+import { count, FACTS, FINDINGS, GROUPS, SEVERITY, WORDS } from "./words";
 
 const found = (...issues: Issue[]) => findingsOf({ issues });
 
@@ -42,14 +34,39 @@ describe("the findings", () => {
     );
   });
 
-  it("have their number, by whichever name it goes", () => {
-    const n = (more: Partial<Issue>) =>
-      found({ type: "duplicate_content", severity: "warn", ...more })[0].count;
-    expect(n({ count: 3 })).toBe(3);
-    expect(n({ total_extra: 4 })).toBe(4);
-    expect(n({ unfiled: 5 })).toBe(5);
-    expect(n({ count: null })).toBe(null);
-    expect(n({})).toBe(null);
+  it("have a number only where the service tells one, or tells of each thing by itself", () => {
+    // As the service answers: these keys and no other, with null for what is not told.
+    const issue = (type: string, severity: string, count: number | null) => ({
+      check: "why",
+      type,
+      severity,
+      count,
+      hint: null,
+    });
+    const file = issue("file_reachable_by_other_accounts", "warn", null);
+    const index = issue("vector_index_unusable", "warn", null);
+    const unfiled = issue("folder_unfiled", "info", null);
+    expect(
+      found(
+        issue("duplicate_content", "warn", null),
+        index,
+        index,
+        file,
+        file,
+        issue("directory_reachable_by_other_accounts", "warn", null),
+        issue("null_embedding", "info", 170),
+        unfiled,
+        unfiled,
+      ).map(({ label, count }) => [label, count]),
+    ).toEqual([
+      [FINDINGS.duplicate_content, null],
+      [FINDINGS.vector_index_unusable, null],
+      [FINDINGS.file_reachable_by_other_accounts, 2],
+      [FINDINGS.directory_reachable_by_other_accounts, 1],
+      [FINDINGS.null_embedding, 170],
+      // Two projects with any number of records each, not two records.
+      [FINDINGS.folder_unfiled, null],
+    ]);
   });
 
   it("are one row where they are called the same, and else apart", () => {
@@ -57,24 +74,30 @@ describe("the findings", () => {
     expect(found(drift, drift, drift)).toEqual([
       { severity: "warn", label: FINDINGS.schema_object_drift, count: 3 },
     ]);
-    const index = { type: "vector_index_tail_grown", severity: "info" };
-    const label = FINDINGS.vector_index_tail_grown;
+    const bad = { type: "nonfinite_embedding", severity: "info" };
+    const label = FINDINGS.nonfinite_embedding;
     expect(
       found(
-        { ...index, table: "memories", count: 2 },
-        { ...index, table: "episodes", count: 5 },
-        { ...index, table: "episodes", count: 6 },
-        { ...index, table: "memories", count: 2, severity: "warn" },
+        { ...bad, count: 5 },
+        { ...bad, count: 6 },
+        { ...bad, count: 2, severity: "warn" },
       ),
     ).toEqual([
-      { severity: "warn", label: label + TABLES.memories, count: 2 },
-      { severity: "info", label: label + TABLES.memories, count: 2 },
-      { severity: "info", label: label + TABLES.episodes, count: 11 },
+      { severity: "warn", label, count: 2 },
+      { severity: "info", label, count: 11 },
     ]);
+    // A sum that lacks a part would be a wrong number.
+    for (const counts of [
+      [5, null, 6],
+      [null, 5, 6],
+    ])
+      expect(found(...counts.map((count) => ({ ...bad, count })))).toEqual([
+        { severity: "info", label, count: null },
+      ]);
   });
 
   it("have their own id where the app does not know them, and count as a problem where that is not told", () => {
-    expect(found({ type: "constructor", table: "memories" })).toEqual([
+    expect(found({ type: "constructor" })).toEqual([
       {
         severity: "warn",
         label: "constructor",

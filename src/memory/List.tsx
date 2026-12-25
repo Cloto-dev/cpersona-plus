@@ -78,7 +78,9 @@ export function List({
               line={search ? "一致する記憶はありません" : "記憶はありません"}
             />
           )}
-          {!search && shown.cut && <Cut id="b-more" onAgain={more} />}
+          {!search && shown.cut && (
+            <Cut id="b-more" cut={shown.cut} onAgain={more} />
+          )}
         </div>
       )}
     </main>

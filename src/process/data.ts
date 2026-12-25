@@ -245,7 +245,7 @@ export function notStarted(store: Store, verbs: Verbs, own: Own): Stuck | null {
 }
 
 /** Why no store is listed, and what helps: no service runs, and no AI app's settings have a
- *  CPersona here open one. */
+ *  CPersona here open one. One on the network can be in use all the same. */
 export function noStore({ needed, damaged }: Own): Stuck {
   if (needed)
     return {
@@ -254,7 +254,7 @@ export function noStore({ needed, damaged }: Own): Stuck {
         : "セットアップが未完了です",
       way: "setup",
     };
-  return { why: "CPersonaを使用するAIアプリがありません", way: "connections" };
+  return { why: "このPCで使用中の記録先はありません", way: "connections" };
 }
 
 /** The same of a service that runs an older CPersona than the app has. */

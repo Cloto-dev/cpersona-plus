@@ -74,12 +74,6 @@ export const AGENTS = {
   inherited: "全体の値",
 };
 
-/** What a finding is about, where it is told for the memories and the episodes apart. */
-export const TABLES: Record<string, string> = {
-  memories: "(記憶)",
-  episodes: "(エピソード)",
-};
-
 /** What each type of finding is called. */
 export const FINDINGS: Record<string, string> = {
   anonymous_source: "保存元が空の記憶",

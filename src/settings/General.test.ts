@@ -73,7 +73,10 @@ it("says that the settings could not be read, and reads them again at the press"
     new Promise((_, no) => {
       refuse = no;
     });
+  await row.press("b-general-again", true);
+  const asked = vi.mocked(invoke).mock.calls.length;
   await row.press("b-general-again");
+  expect(vi.mocked(invoke).mock.calls.length).toBe(asked);
   expect([row.text(), row.ids()]).toEqual([
     "起動確認中…再読み込み",
     ["b-general-again-"],
@@ -83,6 +86,8 @@ it("says that the settings could not be read, and reads them again at the press"
   answer = async () => ({ login: true, icon: true });
   await row.press("b-general-again");
   expect(row.text()).toBe(ROWS);
+  // The keyboard goes on from the first row that came.
+  expect(row.focused()).toBe("ログイン時に起動");
   // What was read stands when a later read fails.
   answer = () => Promise.reject("no");
   await act(async () => window.dispatchEvent(new Event("focus")));

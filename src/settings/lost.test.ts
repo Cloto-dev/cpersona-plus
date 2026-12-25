@@ -1,7 +1,7 @@
 // The sections that read more than one thing, where some of it cannot be read.
 import { getVersion } from "@tauri-apps/api/app";
 import { invoke } from "@tauri-apps/api/core";
-import { createElement } from "react";
+import { act, createElement } from "react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { type ApiError, apiGet } from "../api";
 import { Ways } from "../memory/Unavailable";
@@ -116,9 +116,59 @@ it("says that nothing could be found for the summary, once nothing was", async (
   held[0]();
   await row.draw();
   expect(row.text()).toContain(`${LOST}再読み込み`);
+  // Nor is a summary offered that says only that.
+  expect(row.text()).not.toContain("取得失敗");
+  expect(row.ids()).toEqual(["b-report-again", "b-copy-"]);
   vi.mocked(getVersion).mockResolvedValue("0.1.0");
   await row.press("b-report-again");
   expect(row.text()).toContain("CPersona+ 0.1.0");
+  await row.leave();
+});
+
+it("says in the summary what could not be found, and asks again for it", async () => {
+  vi.useFakeTimers();
+  const SOME = "一部の情報の取得に失敗しました";
+  const answers: Record<string, unknown> = {
+    computer: { system: "macOS", version: "26.1", arch: "arm64" },
+    provision_state: { state: { state: "ready", version: "2.7.0b1" } },
+  };
+  let held: Promise<void> | null = null;
+  vi.mocked(getVersion).mockImplementation(async () => {
+    await held;
+    return "0.1.0";
+  });
+  vi.mocked(invoke).mockImplementation((async (command: string) => {
+    await held;
+    if (command in answers) return answers[command];
+    throw "no";
+  }) as typeof invoke);
+  const row = await drawRow(() => createElement(Report));
+  await row.draw();
+  const LOST = [
+    "CPersona+ 0.1.0 / CPersona 2.7.0b1 / macOS 26.1 (arm64)",
+    "初回セットアップ: 完了",
+    "サービス: 取得失敗",
+    "AIアプリとの接続: 取得失敗",
+    "記録先: 取得失敗",
+  ].join("\n");
+  expect(row.text()).toContain(`${LOST}${SOME}再読み込み`);
+  expect(row.warned()).toEqual([{ said: SOME, alert: true }]);
+  expect(row.ids()).toEqual(["b-report-again", "b-copy"]);
+
+  answers.services = { home: "/h", stores: [] };
+  answers.connections_status = [];
+  let come = () => {};
+  held = new Promise((go) => {
+    come = go;
+  });
+  await row.press("b-report-again", true);
+  // What was found stands meanwhile.
+  expect(row.text()).toContain(`${LOST}確認中…再読み込み`);
+  expect(row.ids()).toEqual(["b-report-again-", "b-copy"]);
+  await act(async () => come());
+  await row.draw();
+  expect(row.text()).toContain("AIアプリとの接続: なし\n記録先: なし要約を");
   expect(row.ids()).toEqual(["b-copy"]);
+  expect(row.focused()).not.toBeNull();
   await row.leave();
 });

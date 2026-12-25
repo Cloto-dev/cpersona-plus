@@ -48,17 +48,27 @@ it("names the store the user chose, and has another one chosen", async () => {
 });
 
 it("reads the store again at the press", async () => {
-  let known = false;
-  vi.mocked(invoke).mockImplementation(async () => {
-    if (known) return { home: "/h", path: "/h/s.db" };
-    throw "no";
-  });
+  let answer = (): Promise<unknown> => Promise.reject("no");
+  vi.mocked(invoke).mockImplementation(() => answer());
   const row = await drawRow(() => createElement(StoreRow, { onChange() {} }));
   expect(row.ids()).toEqual(["b-store-again", "b-store-change"]);
-  known = true;
-  await row.press("b-store-again");
+  let come: (store: object) => void = () => {};
+  answer = () =>
+    new Promise((yes) => {
+      come = yes;
+    });
+  await row.press("b-store-again", true);
+  // Until the answer it says that it asks.
+  expect([row.text(), row.ids(), row.warned()]).toEqual([
+    "記録先確認中…再読み込み変更",
+    ["b-store-again-", "b-store-change"],
+    [],
+  ]);
+  await act(async () => come({ home: "/h", path: "/h/s.db" }));
   expect([row.text(), row.ids()]).toEqual([
     "記録先~/s.db変更",
     ["b-store-change"],
   ]);
+  // The keyboard goes to the row, not to the other button: a second press would open it.
+  expect(row.focused()).toBe("記録先~/s.db変更");
 });

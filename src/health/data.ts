@@ -9,7 +9,6 @@ import {
   GROUPS,
   SEVERITY,
   type Severity,
-  TABLES,
   WORDS,
 } from "./words";
 
@@ -55,16 +54,13 @@ export interface State {
   };
 }
 
-/** What /api/v1/health answers of one thing it found. */
+/** What /api/v1/health answers of one thing it found. It has more, which nothing here is
+ *  made of; what else CPersona's own check knows of a finding, it leaves out. */
 export interface Issue {
   type: string;
   severity?: string;
+  /** null where the check does not count, or counts under another name. */
   count?: number | null;
-  /** The same of copies, of which there are groups. */
-  total_extra?: number | null;
-  unfiled?: number | null;
-  /** The table it was found in, where each is looked at by itself. */
-  table?: string;
 }
 
 export interface HealthAnswer {
@@ -80,34 +76,39 @@ export interface Finding {
 /** A Map, as a type could be spelled like something every object has. */
 const NAMES = new Map(Object.entries(FINDINGS));
 
+/** Those told of one by one, each finding being of one file, folder, object or check. The
+ *  others are of records, of which one finding without a count can have any number. */
+const SINGLE = new Set([
+  "check_crashed",
+  "directory_reachable_by_other_accounts",
+  "file_reachable_by_other_accounts",
+  "schema_object_drift",
+]);
+
 const WORST: Severity[] = ["critical", "warn", "info"];
 
 /** One this app does not know counts as a problem: nothing says that it is none. */
 const severityOf = (issue: Issue): Severity =>
   WORST.find((s) => s === issue.severity) ?? "warn";
 
-/** What is called the same is one row: a check tells of each object or file by itself, and
- *  the row counts them. The worst comes first, else in the order they were told. */
+/** What is called the same is one row, as a check can tell of each file, agent or table by
+ *  itself. Its number is of what the name says, so there is none where one of them has none.
+ *  The worst comes first, else in the order they were told. */
 export function findingsOf({ issues }: HealthAnswer): Finding[] {
-  const rows = new Map<string, Finding & { of: number }>();
+  const rows = new Map<string, Finding>();
   for (const issue of issues) {
     const severity = severityOf(issue);
-    const name = NAMES.get(issue.type);
-    const table = (issue.table && TABLES[issue.table]) || "";
     // A finding of a newer CPersona has no name here, and is better told by its own than not.
-    const label = name ? name + table : issue.type;
-    const n = issue.count ?? issue.total_extra ?? issue.unfiled ?? null;
+    const label = NAMES.get(issue.type) ?? issue.type;
+    const n = issue.count ?? (SINGLE.has(issue.type) ? 1 : null);
     const key = `${severity} ${label}`;
     const row = rows.get(key);
-    if (!row) rows.set(key, { severity, label, count: n, of: 1 });
-    else {
-      row.of += 1;
-      row.count = row.count === null || n === null ? row.of : row.count + n;
-    }
+    if (!row) rows.set(key, { severity, label, count: n });
+    else row.count = row.count === null || n === null ? null : row.count + n;
   }
-  return [...rows.values()]
-    .map(({ severity, label, count }) => ({ severity, label, count }))
-    .sort((a, b) => WORST.indexOf(a.severity) - WORST.indexOf(b.severity));
+  return [...rows.values()].sort(
+    (a, b) => WORST.indexOf(a.severity) - WORST.indexOf(b.severity),
+  );
 }
 
 /** The answer to whether something is wrong. What is only to be known of is not. */

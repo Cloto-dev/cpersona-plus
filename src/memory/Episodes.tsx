@@ -82,7 +82,9 @@ export function Episodes({
               }
             />
           )}
-          {!search && shown.cut && <Cut id="b-more" onAgain={more} />}
+          {!search && shown.cut && (
+            <Cut id="b-more" cut={shown.cut} onAgain={more} />
+          )}
         </div>
       )}
     </main>

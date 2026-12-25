@@ -315,9 +315,25 @@ it("says that the list could not be read, and reads it again at the press", asyn
     // Still not there.
     await row.press("b-tools-again");
     expect(row.text()).toBe(`${NAME}${said}再読み込み`);
+    // Until the answer it says that it asks.
+    let refuse: (why: object) => void = () => {};
+    vi.mocked(apiGet).mockReturnValue(
+      new Promise((_, no) => {
+        refuse = no;
+      }),
+    );
+    await row.press("b-tools-again", true);
+    expect([row.text(), row.ids(), row.warned()]).toEqual([
+      `${NAME}確認中…再読み込み`,
+      ["b-tools-again-"],
+      [],
+    ]);
+    await act(async () => refuse(why));
+    expect(row.focused()).toBe("再読み込み");
     vi.mocked(apiGet).mockImplementation(answers);
     await row.press("b-tools-again");
     expect([row.text(), row.ids()]).toEqual([NAME, ["sw-tools"]]);
+    expect(row.focused()).toBe(NAME);
     await row.leave();
     // Before the first setup there need not be a service.
     vi.mocked(apiGet).mockRejectedValue(why);

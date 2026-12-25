@@ -110,8 +110,17 @@ it("does not take an answer without its findings for a store in order", async ()
   for (const answer of [null, {}, { issues: null }]) {
     board.open();
     await last("health").answer(answer);
-    expect(known.health.state).toBe("failed");
+    // The service did answer, so it is not said that it did not.
+    expect(known.health).toMatchObject({
+      state: "failed",
+      error: { kind: "http" },
+    });
   }
+  await last("state").answer(null);
+  expect(known.facts).toMatchObject({
+    state: "failed",
+    error: { kind: "http" },
+  });
 });
 
 it("forgets all of it as the window closes, and what was still to come", async () => {

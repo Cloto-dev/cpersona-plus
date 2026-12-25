@@ -5,6 +5,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { createContext, useContext, useEffect, useRef, useState } from "react";
 import type { ApiError } from "../api";
 import type { AppStatus } from "../connections/apps";
+import { usePassedFocus } from "../passFocus";
 import { inApp } from "../platform";
 import { failure, type Stores, serviceState, shortPath } from "../process/data";
 import { type Facts, followReach, type Why, whyOf } from "./reach";
@@ -220,6 +221,7 @@ export function Unreachable(props: {
 /** `main`: nothing else on the screen helps more. */
 const Retry = (props: { onRetry: () => void; main: boolean }) => (
   <button
+    ref={usePassedFocus<HTMLButtonElement>()}
     type="button"
     className={props.main ? "btn p" : "btn"}
     id="b-retry"

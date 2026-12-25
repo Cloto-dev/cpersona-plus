@@ -45,7 +45,8 @@ const screen = (more: Partial<Own> = {}) =>
 it("says why no store is there, and opens what helps", async () => {
   services = async () => NONE;
   for (const [is, line, way] of [
-    [{}, "CPersonaを使用するAIアプリがありません", "connections"],
+    // An AI app can use a CPersona on the network all the same.
+    [{}, "このPCで使用中の記録先はありません", "connections"],
     [{ needed: true }, "セットアップが未完了です", "setup"],
     [
       { needed: true, damaged: true },
