@@ -112,7 +112,7 @@ menu bar icon stands for the one you chose. For each it offers to pause the serv
 when an AI app next uses memory, to stop it until it is started, and to start it. A pause
 is the service's own stop request. Keeping a service stopped and starting it are
 `cpersona service hold` and `cpersona service start`, run with the CPersona the app set
-up; both are disabled while that version does not have the commands, and a service starts
+up; neither is offered while that version does not have the commands, and a service starts
 with the settings noted for its store, never the app's. A store without such settings can
 be neither started nor stopped from the app. Where the service cannot be started, the
 screen says why, and opens the setup if that helps. A store that only AI apps with a CPersona
@@ -182,8 +182,7 @@ list. Before that change, and while the short list is in use, the app looks for 
 in the instructions that Claude Code, Codex, Antigravity and Grok Build load in every
 project, and says in which app's file they are. It takes the names from CPersona itself.
 It reads those files on this computer only and keeps and sends nothing of them. It does not
-look at files they import, at further rules files, or at a project's own instructions, and
-says so.
+look at files they import, at further rules files, or at a project's own instructions.
 
 ## How the app connects AI apps
 
@@ -230,8 +229,8 @@ settings files above, from CPersona's running services and from what CPersona no
 last one of each store; it compares the settings inside the app and never shows their
 values. When only a program that is not in the table opened a store with such settings and
 its service has ended, the store is left to that program: an entry then names another one,
-and the memories in the two are not shared. The row says so before you connect when
-that begins a new store although one with your records is there.
+and the memories in the two are not shared. When connecting would begin a new
+store although one with your records is there, the app says so and asks before it connects.
 
 Before every change the settings file is copied to `settings-copies` in the app's data
 folder, which only you can open. **A copy holds everything the file held, so it can hold
@@ -253,7 +252,7 @@ disconnecting removes it before the entry goes. When it cannot be installed, the
 stays, and the row says that the plugin is missing and offers to install it. When it cannot
 be removed, the connection stays too, so that no hook sends the agent to tools it does not
 have. That is so when `~/.claude/settings.json` is not valid JSON, for one: Claude Code
-then removes no plugin, and the row names the file to correct.
+then removes no plugin, and the row names that file.
 
 The app writes no AI app's plugin folder. It keeps a marketplace named `cpersona-plus` in
 its own data folder and has each app install from it with that app's own command
@@ -269,7 +268,7 @@ not carry that command.
   CPersona the plugin was installed from. Disconnect both apps and connect them again to
   get newer ones.
 - **A CPersona plugin from another marketplace is removed first**, as both would remind the
-  agent; the row says so before you press, and one the row did not show is not removed.
+  agent; the app asks before it does, and one it did not ask about is not removed.
   One you turned off, or installed for a single project, is left alone.
 - **An `agent_id` you gave the plugin in Claude Code is kept**, whichever marketplace it
   came from. Claude Code drops it together with the plugin, so the app notes it in
@@ -314,7 +313,7 @@ that have a command, because such a command writes a whole entry: it would have 
 your API keys as arguments, which other programs can read, and would drop the rest of the
 entry.
 
-A switch is not offered, and the row says why, when
+A switch is not offered, and the row of an AI app that is not connected says why, when
 
 - the entry reaches a server over a network, is turned off (`enabled = false` or
   `"disabled": true`), or is held only by a folder's own settings;
@@ -350,8 +349,8 @@ with its settings.
 
 ## The `cpersona` command in a terminal
 
-The general settings say which `cpersona` a terminal opened now would find, by asking your
-shell for its `PATH`, and offer to add the app's own. No administrator rights are needed,
+The general settings look for the `cpersona` a terminal opened now would find, by asking
+your shell for its `PATH`, say when that is not the app's, and offer to add the app's own. No administrator rights are needed,
 and removing takes away only what the app added.
 
 - On macOS and Linux the app makes a link to its launcher in `~/.local/bin`, `~/bin`,
@@ -361,9 +360,9 @@ and removing takes away only what the app added.
 - On Windows it adds the launcher's folder to the end of your own `Path`.
 
 Another `cpersona`, installed with `uv tool`, pipx or pip for instance, is never replaced.
-The settings show where it is. When the app's own can be put before it on `PATH`, they say
-before you press that it then comes first; when it cannot, you have to remove the other one
-first.
+When the app's own can be put before it on `PATH`, the settings say where the other one is
+and that the app's then comes first, and ask before they add it. When it cannot, you have to
+remove the other one first.
 
 ## In the menu bar
 

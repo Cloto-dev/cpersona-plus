@@ -1,6 +1,5 @@
-/* The connections screen's own rules, moved here from the prototype's
-   stylesheet: the warning description, the approval steps under a row, and
-   the footer. What a switch does is shown as those steps are. */
+/* The connections screen's own rules: a line that says what is wrong, and the panel
+   under a row, with the approval steps or with what a press asks the user to agree to. */
 .d.w {
   color: var(--warn);
 }
@@ -26,16 +25,4 @@
 .help .acts {
   width: auto;
   justify-content: flex-start;
-}
-/* Three buttons are wider than their column. */
-[data-k^="cr-"] .acts {
-  flex-wrap: wrap;
-}
-.foot2 {
-  display: flex;
-  align-items: center;
-  gap: 16px;
-  padding: 4px 2px;
-  font-size: 13px;
-  color: var(--muted);
 }

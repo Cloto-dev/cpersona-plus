@@ -42,12 +42,12 @@ export function EmbeddingModel() {
     <>
       {status?.state === "unavailable" && (
         <p className="sub" style={{ margin: 0 }}>
-          インストール済みのCPersonaが対応していないため、埋め込みモデルを管理できません。
+          インストール済みのCPersonaが非対応のため、埋め込みモデルを管理できません
         </p>
       )}
       {status?.state === "not_set_up" && (
         <p className="sub" style={{ margin: 0 }}>
-          初回セットアップが完了していないため、埋め込みモデルを管理できません。
+          初回セットアップが未完了のため、埋め込みモデルを管理できません
         </p>
       )}
       <div className="box kv" style={{ border: "1px solid var(--line)" }}>
@@ -74,7 +74,7 @@ export function EmbeddingModel() {
       )}
       {asked.state === "failed" && (
         <Problem
-          text="埋め込みモデルの状態を確認できませんでした。"
+          text="埋め込みモデルの状態を確認できませんでした"
           detail={asked.detail}
         />
       )}

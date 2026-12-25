@@ -1,35 +1,36 @@
 // The process screen: the stores whose CPersona service runs, the stores an AI app's
 // MCP settings have CPersona open and the ones kept stopped, each with its service's
-// state and the buttons that stop and start it, as the design prototype lays them out,
-// and whether its records have their embeddings, where its CPersona tells;
-// and, in a box of its own, the embedding server, which is one for all of them. A store
-// that is only in CPersona's list of stores, such as a test store no AI app uses, is not
-// listed. The log is not there yet, so its buttons show and do nothing.
+// state and the buttons that stop and start it, and whether its records have their
+// embeddings, where its CPersona tells; and, in a box of its own, the embedding server,
+// which is one for all of them. Each is a row of one line and one button, and a menu for
+// what else can be done. A store that is only in CPersona's list of stores, such as a test
+// store no AI app uses, is not listed. The log is not there yet, so its item, last in a
+// menu that has others, cannot be pressed.
 
 import { invoke } from "@tauri-apps/api/core";
 import { useEffect, useRef, useState } from "react";
+import { Actions, type Press } from "../Actions";
 import { Loading } from "../Loading";
 import { inApp } from "../platform";
 import {
-  behind,
-  type Control,
   chosen,
   failure,
-  leftHeld,
+  type Line,
   looked,
-  notStarted,
   type Own,
   type ProcessState,
   pressed,
   type Screen,
+  type Store,
   type Stores,
-  SWORD,
   serviceControls,
-  serviceDescription,
+  serviceLine,
+  serviceRow,
   serviceState,
   serviceWord,
   shortPath,
   type Verb,
+  type Way,
 } from "./data";
 import { looks } from "./looks";
 import { type Answer, followVectors, vectorsRow } from "./vectors";
@@ -39,8 +40,8 @@ import "./process.css";
  *  not use, so an open screen does not keep an idle service from stopping. */
 const REFRESH_MS = 5000;
 
-/** The buttons that lead on from a service that cannot be started. */
-const WAYS = {
+/** The buttons for what helps a service. */
+const WAYS: Record<Way, string> = {
   setup: "セットアップを開く",
   renew: "アップデート",
   update: "アップデート",
@@ -55,11 +56,14 @@ export function Processes({
   own,
   onSetup,
   onConnections,
+  onModel,
 }: {
   own: Own;
   /** Opens the setup, or has the older CPersona replaced. */
   onSetup: () => void;
   onConnections: () => void;
+  /** Opens the settings of the embedding model. */
+  onModel: () => void;
 }) {
   const [screen, setScreen] = useState<Screen>({
     loading: inApp,
@@ -104,10 +108,36 @@ export function Processes({
   const home = data?.home ?? "";
   const verbs = data?.verbs ?? { hold: false, start: false };
   const current = chosen(stores, picked);
-  const stuck =
-    current && (behind(current, verbs, own) ?? notStarted(current, verbs, own));
   const embedding =
     data?.embedding && pressed(data.embedding, pressedFor[EMBEDDING]);
+  const notPaused = embedding && failure(embedding.act);
+
+  /** The service's row, whose button is what helps it, where something is wrong. */
+  const serviceOf = (store: Store) => {
+    const { way, ...line } = serviceRow(store, verbs, own);
+    const helps = {
+      renew: () => act(store.path, "start"),
+      update: onSetup,
+      setup: onSetup,
+      connections: onConnections,
+    };
+    const presses: Press[] = serviceControls(store, verbs).map(
+      ({ verb, to, ...button }) => ({
+        ...button,
+        id: `b-svc-${to}-${stores.indexOf(store)}`,
+        onPress: () => act(store.path, verb),
+      }),
+    );
+    if (way)
+      presses.unshift({
+        id: "b-svc-way",
+        label: WAYS[way],
+        disabled: store.act?.stage === "doing",
+        onPress: helps[way],
+      });
+    const [main, ...more] = presses;
+    return { ...line, main: main ?? null, more };
+  };
 
   return (
     <>
@@ -134,117 +164,51 @@ export function Processes({
       </div>
       {screen.loading ? (
         <Loading title="プロセス" what="サービスの状態を確認中…" />
-      ) : current ? (
+      ) : (
         <main>
-          <div>
-            <h1>プロセス</h1>
-            {/* One text node on each side of the path, as the prototype has it: a
-                space split off into its own node shifts the text by a pixel. */}
-            <p className="sub">
-              {"記録先 "}
-              <span className="mono2" style={{ fontSize: 13 }}>
-                {shortPath(current.path, home)}
-              </span>
-              {embedding
-                ? " のCPersonaサービスとCEmbeddingを管理します。"
-                : " のCPersonaサービスを管理します。"}
-            </p>
-          </div>
-          <div className="box">
-            <Row
-              name="CPersonaサービス"
-              description={serviceDescription(current)}
-              problems={[
-                failure(current.act),
-                leftHeld(current, verbs),
-                stuck?.why ?? null,
-              ]}
-              way={
-                stuck?.way && (
-                  <button
-                    type="button"
-                    className="btn"
-                    id="b-svc-way"
-                    onClick={() => {
-                      if (stuck.way === "connections") onConnections();
-                      else if (stuck.way === "renew")
-                        act(current.path, "start");
-                      else onSetup();
-                    }}
-                  >
-                    {WAYS[stuck.way]}
-                  </button>
-                )
-              }
-              state={serviceState(current)}
-              word={serviceWord(current)}
-              actions={[
-                ...serviceControls(current, verbs).map((c) =>
-                  controlButton(
-                    c,
-                    `b-svc-${c.to}-${stores.indexOf(current)}`,
-                    () => act(current.path, c.verb),
-                  ),
-                ),
-                logButton("svc"),
-              ]}
-            />
-            {/* Made anew for each store, so none shows what was said of another. */}
-            <Vectors
-              key={current.path}
-              store={current.path}
-              started={current.running ? (current.started_at ?? 0) : null}
-            />
-          </div>
-          {embedding && (
+          <h1>プロセス</h1>
+          {current && (
+            // Made anew for each store, so none shows what was said of another.
+            <div className="box" key={current.path}>
+              <Row
+                name="CPersonaサービス"
+                mark={serviceState(current)}
+                {...serviceOf(current)}
+                log="b-log-svc"
+              />
+              <Vectors
+                store={current.path}
+                started={current.running ? (current.started_at ?? 0) : null}
+                onModel={onModel}
+              />
+            </div>
+          )}
+          {current && embedding && (
             <div>
               <h2 className="shd">全記録先で共有</h2>
               <div className="box">
                 <Row
                   name="CEmbedding"
-                  description={serviceDescription(embedding)}
-                  problems={[failure(embedding.act)]}
-                  state={serviceState(embedding)}
-                  actions={[
-                    // Not the prototype's restart: the app only stops it, and the
-                    // next client that needs embeddings starts it again.
-                    embedding.running &&
-                      controlButton(
-                        {
-                          verb: "pause",
+                  mark={serviceState(embedding)}
+                  line={notPaused ?? serviceLine(embedding)}
+                  warn={!!notPaused}
+                  // Not the prototype's restart: the app only stops it, and the next
+                  // client that needs embeddings starts it again.
+                  main={
+                    embedding.running
+                      ? {
+                          id: "b-emb",
                           label: "一時停止",
-                          to: "stopped",
                           disabled: embedding.act?.stage === "doing",
-                        },
-                        "b-emb",
-                        () => act(EMBEDDING, "pause"),
-                      ),
-                    logButton("emb"),
-                  ]}
+                          onPress: () => act(EMBEDDING, "pause"),
+                        }
+                      : null
+                  }
+                  log="b-log-emb"
                 />
               </div>
             </div>
           )}
-          <div className="ex">
-            <b>待機中</b>
-            <span>
-              一定時間使用されないとサービスが自動で停止し、次に記憶を使用するときに自動で起動します。
-            </span>
-            <b>一時停止</b>
-            <span>
-              サービスを待機中にします。次に記憶を使用するときに自動で起動します。
-            </span>
-            <b>停止</b>
-            <span>
-              サービスを停止します。停止中はAIアプリから記憶を使用できず、AIアプリには停止中であることが通知されます。
-            </span>
-          </div>
-        </main>
-      ) : (
-        <main>
-          <div>
-            <h1>プロセス</h1>
-          </div>
         </main>
       )}
     </>
@@ -256,9 +220,11 @@ export function Processes({
 function Vectors({
   store,
   started,
+  onModel,
 }: {
   store: string;
   started: number | null;
+  onModel: () => void;
 }) {
   const [answer, setAnswer] = useState<Answer | null>(null);
   const following = useRef<ReturnType<typeof followVectors> | null>(null);
@@ -276,85 +242,52 @@ function Vectors({
 
   const row = vectorsRow(answer);
   if (!row) return null;
-  return (
-    <Row
-      name={row.name}
-      description={row.description}
-      problems={[row.problem]}
-      state={row.mark}
-      word={row.word}
-      actions={[
-        row.canAdd && (
-          <button
-            type="button"
-            className="btn"
-            id="b-vec-add"
-            key="add"
-            onClick={() => following.current?.press()}
-          >
-            今すぐ追加
-          </button>
-        ),
-      ]}
-    />
-  );
+  const presses: Record<"add" | "model", Press> = {
+    add: {
+      id: "b-vec-add",
+      label: "今すぐ追加",
+      onPress: () => following.current?.press(),
+    },
+    model: {
+      id: "b-vec-model",
+      label: "モデルの設定を開く",
+      onPress: onModel,
+    },
+  };
+  return <Row {...row} main={row.main && presses[row.main]} />;
 }
 
-// A row of a box. Each problem, where there is one, is said in a line of its own.
-// `word` stands beside the mark, the state's own unless the row has another, and `way` under
-// the problems, which it helps with.
-function Row(props: {
+// A row of a box: its name, its one line, with the mark of its state also beside a problem,
+// and its buttons. `log` is the id of the log's item in the menu.
+function Row({
+  name,
+  mark,
+  line,
+  warn,
+  main,
+  more = [],
+  log,
+}: Line & {
   name: string;
-  description: string | null;
-  problems: (string | null)[];
-  way?: React.ReactNode;
-  state: ProcessState;
-  word?: string;
-  actions: React.ReactNode[];
+  mark: ProcessState;
+  main: Press | null;
+  more?: Press[];
+  log?: string;
 }) {
+  const logs =
+    log && more.length
+      ? [{ id: log, label: "ログを表示", disabled: true, onPress: () => {} }]
+      : [];
   return (
-    <div className="row pr">
+    <div className="row">
       <div className="f1">
-        <div className="t">{props.name}</div>
-        {props.description && <div className="d">{props.description}</div>}
-        {props.problems.map(
-          (problem) =>
-            problem && (
-              <div className="d w" role="alert" key={problem}>
-                {problem}
-              </div>
-            ),
-        )}
-        {props.way && <div className="way">{props.way}</div>}
+        <div className="t">{name}</div>
+        <div className={warn ? "d w" : "d"} role={warn ? "alert" : undefined}>
+          <span className={`mk ${mark} svc`} />
+          {line}
+        </div>
       </div>
-      <div className="ps">
-        <span className={`mk ${props.state} svc`} />
-        <span>{props.word ?? SWORD[props.state]}</span>
-      </div>
-      <div className="acts w236">{props.actions}</div>
+      <Actions of={name} main={main} more={[...more, ...logs]} />
     </div>
-  );
-}
-
-function controlButton(control: Control, id: string, onClick: () => void) {
-  return (
-    <button
-      type="button"
-      className={control.primary ? "btn p" : "btn"}
-      id={id}
-      key={control.to}
-      disabled={control.disabled}
-      onClick={onClick}
-    >
-      {control.label}
-    </button>
-  );
-}
-
-function logButton(of: "svc" | "emb") {
-  return (
-    <button type="button" className="btn" id={`b-log-${of}`} key="log" disabled>
-      ログを表示
-    </button>
   );
 }

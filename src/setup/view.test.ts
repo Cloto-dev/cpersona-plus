@@ -60,13 +60,12 @@ const knew = {
 };
 /** What is said of a store that gets no model. */
 const SAID = {
-  words:
-    "インストールするCPersonaが非対応のため、埋め込みモデルはダウンロードされません。選択中の既存の記録先の検索はキーワード検索のみになります。",
-  others:
-    "インストールするCPersonaが非対応のため、埋め込みモデルはダウンロードされません。新規の記録先の検索はキーワード検索のみになります。",
+  words: "使用するCPersonaが非対応のため、検索はキーワード検索のみです",
+  /** Where the store is not there yet, not known, or set by another install. */
+  fresh:
+    "使用するCPersonaが非対応のため、新規の記録先の検索はキーワード検索のみです",
   /** Where a new store would be searched by meaning. */
-  elsewhere:
-    "検索の設定は同じ記録先を使用する別のAIアプリまたはサービスで指定済みのため、埋め込みモデルのダウンロードは不要です。",
+  elsewhere: "検索の設定が別のAIアプリで指定済みのため、ダウンロードは不要です",
 };
 const knows = (more: Partial<Setup>): Setup => ({
   ...initial(null),
@@ -130,7 +129,7 @@ describe("a row", () => {
         { app: "codex", left: "unapproved" },
       ),
     ).toEqual({
-      text: "Claude Code: MCPの設定は追加済みですが、プラグインのインストールに失敗しました。 Codex: フックが承認待ちです。Codexで/hooksを開いて承認してください。",
+      text: "Claude Code: プラグインのインストールに失敗しました\nCodex: Codexで/hooksを開き、フックを承認してください",
       warn: true,
     });
   });
@@ -168,7 +167,10 @@ describe("a row", () => {
           }),
         ).toMatchObject({
           status: "対象外",
-          note: { text: exists ? SAID[search] : SAID.others, warn: false },
+          note: {
+            text: exists && search === "words" ? SAID.words : SAID.fresh,
+            warn: false,
+          },
         });
     expect(rowView("check", run, knew)).toMatchObject({
       status: "対象外",
@@ -181,7 +183,7 @@ describe("a row", () => {
     expect(rowView("service", run, knew)).toMatchObject({
       status: "待機中",
       ok: false,
-      note: { text: "AIアプリが次に記憶を使用するときに自動で起動します。" },
+      note: { text: "次に記憶を使用する時に自動で起動します" },
     });
     // With no AI app connected, nothing starts it before one is.
     const alone = rowView(
@@ -190,7 +192,9 @@ describe("a row", () => {
       knew,
     );
     expect(alone).toMatchObject({ status: "未起動", ok: false });
-    expect(alone.note?.text).toMatch(/^AIアプリの接続後、/);
+    expect(alone.note?.text).toBe(
+      "AIアプリの接続後、記憶の使用時に自動で起動します",
+    );
   });
 
   it("warns with the reason, and the AI app it is about", () => {
@@ -203,11 +207,19 @@ describe("a row", () => {
     const view = rowView("apps", run, knew);
     expect(view.status).toBe("失敗");
     expect(view.note?.warn).toBe(true);
-    expect(view.note?.text).toMatch(/^Codex: コマンド/);
+    expect(view.note?.text).toBe(
+      "Codex: AIアプリのコマンドが見つからないため設定を変更していません",
+    );
     // A reason this build has no words for is still a failure.
     expect(problemText({ reason: "new", detail: "" })).toBe(
-      "処理が完了しませんでした。",
+      "処理が完了しませんでした",
     );
+    const setup = ["hash_mismatch", "does_not_start", "newer_installed"];
+    expect(setup.map((r) => problemText({ reason: r, detail: "" }))).toEqual([
+      "ダウンロードしたファイルが破損しています",
+      "インストールしたCPersonaの起動に失敗しました",
+      "より新しいCPersonaがインストール済みのため中止しました",
+    ]);
     // An app's settings can be busy too, which is not another setup.
     const busy = { reason: "busy", detail: "" };
     expect(problemText({ ...busy, app: "codex" })).toMatch(
@@ -256,7 +268,7 @@ describe("the heading of the step that runs", () => {
   it("says that the setup goes on only while it does", () => {
     expect(runHead(at("model"))).toEqual({
       title: "セットアップ中",
-      lead: expect.stringContaining("継続されます"),
+      lead: "完了まで数分かかりますが、画面を閉じても継続します",
     });
     const waiting = play(at("model"), { type: "offer", offer: model });
     expect(runHead(waiting)).toEqual({
@@ -280,7 +292,7 @@ describe("the heading of the step that runs", () => {
     const done = play(at("service"), { type: "done", job: "service" });
     expect(runHead(done)).toEqual({
       title: "セットアップ完了",
-      lead: expect.stringContaining("再起動すると"),
+      lead: "接続したAIアプリの再起動後にCPersonaを使用できます",
     });
     const alone = play(at("service"), {
       type: "absent",
@@ -289,11 +301,11 @@ describe("the heading of the step that runs", () => {
     });
     expect(runHead(alone)).toEqual({
       title: "セットアップ完了",
-      lead: expect.stringContaining("「接続」画面"),
+      lead: "左メニューの「接続」でAIアプリを接続後にCPersonaを使用できます",
     });
     // One that starts at its next use has an app to start it.
     const later = play(at("service"), { type: "absent", job: "service" });
-    expect(runHead(later).lead).toContain("再起動すると");
+    expect(runHead(later).lead).toContain("再起動後に");
   });
 
   it("does not speak of a connected app where there is none", () => {
@@ -308,11 +320,11 @@ describe("the heading of the step that runs", () => {
         why: "starts_on_use",
       }),
     ]) {
-      expect(runHead(run, app(false)).lead).toContain("「接続」画面");
+      expect(runHead(run, app(false)).lead).toContain("「接続」で");
       // One that was connected before the run is there.
-      expect(runHead(run, app(true)).lead).toContain("再起動すると");
+      expect(runHead(run, app(true)).lead).toContain("再起動後に");
       const connected: Run = { ...run, connected: ["code"] };
-      expect(runHead(connected, app(false)).lead).toContain("再起動すると");
+      expect(runHead(connected, app(false)).lead).toContain("再起動後に");
     }
   });
 
@@ -325,7 +337,7 @@ describe("the heading of the step that runs", () => {
     expect(rowView("service", run, knew)).toMatchObject({
       status: "停止中",
       ok: false,
-      note: { text: expect.stringContaining("「プロセス」画面で起動") },
+      note: { text: "サービスは停止中で、プロセス画面で起動できます" },
     });
   });
 
@@ -403,24 +415,24 @@ describe("the step for the model", () => {
     const words = { ...store, search: "words" as const };
     const without = knows({ store: words, keeping: "/new.db", model });
     expect(modelStep(without)).toEqual({ state: "absent" });
-    expect(noModel(goesOnWith(without))).toBe(SAID.others);
+    expect(noModel(goesOnWith(without))).toBe(SAID.fresh);
     const can = { ...words, search: "others" as const, embeds: true };
     const turning = knows({ store: can, keeping: "/new.db", model });
     expect(modelStep(turning).state).toBe("asking");
   });
 
-  it("says how the store that is used is searched, a new one or one that is there", () => {
+  it("says why it gets none", () => {
     for (const exists of [true, false]) {
       expect(noModel({ ...store, exists, search: "words" })).toBe(
-        exists ? SAID.words : SAID.others,
+        exists ? SAID.words : SAID.fresh,
       );
       // Another install's settings decide it, so only a new store is told of.
-      expect(noModel({ ...store, exists, search: "others" })).toBe(SAID.others);
+      expect(noModel({ ...store, exists, search: "others" })).toBe(SAID.fresh);
     }
     // The app's settings have it searched by meaning, but there is no model to do it.
     expect(noModel(store)).toBe(SAID.words);
-    expect(noModel("failed")).toBe(SAID.others);
-    // With a CPersona that can use the model, a new store is not one of keyword search only.
+    expect(noModel("failed")).toBe(SAID.fresh);
+    // With a CPersona that can use the model, it is the store's settings that leave it out.
     const embeds = { ...store, embeds: true };
     expect(noModel({ ...embeds, search: "others" })).toBe(SAID.elsewhere);
     expect(noModel(embeds)).toBe(SAID.words);
@@ -455,7 +467,7 @@ describe("the other steps", () => {
     ]);
     expect(first({ store: "failed" })).toEqual(["記録先", ""]);
     expect(lastUsed("2026-12-20T20:00:00+00:00")).toBe(
-      "最終使用日は2026-12-21です。",
+      "最終使用日は2026-12-21です",
     );
     expect(lastUsed(null)).toBe("");
   });
@@ -463,10 +475,10 @@ describe("the other steps", () => {
   it("name the AI apps that keep another store, where they are known", () => {
     for (const choice of ["existing", "new"] as const)
       expect(notShared(choice, ["cursor", "code"])).toBe(
-        "Claude Code、Cursorは別の記録先を使用中で、変更されません。選択した記録先とは記憶を共有しません。",
+        "別の記録先を使用中のAIアプリ(Claude Code、Cursor)とは記憶を共有しません",
       );
     expect(notShared("new", [])).toBe(
-      "別の記録先を使用するAIアプリは、新しい記録先と記憶を共有しません。",
+      "別の記録先を使用中のAIアプリとは記憶を共有しません",
     );
     // With the store that is there, memories are shared unless an app is known to be apart.
     expect(notShared("existing", [])).toBe("");
@@ -494,8 +506,16 @@ describe("the other steps", () => {
     const notes = (rows as AppRow[]).map(appNote);
     expect(notes[1]).toBe(notes[0]);
     expect(new Set(notes).size).toBe(8);
-    expect(notes[2]).toBe("このPCでは検出されませんでした。");
-    expect(notes[3]).toBe("MCPの設定を1行追加済みです。");
+    expect(notes[2]).toBe("このPCでは検出されませんでした");
+    expect(notes[3]).toBe("MCPの設定を1行追加済みです");
+    expect(notes[4]).toBe(
+      "CPersona+以外でインストールしたCPersonaを使用中です",
+    );
+    // Both send the user to the first step, each for its own reason.
+    expect(notes.slice(6, 8)).toEqual([
+      "同じ記録先の設定が異なるため、手順1で別の記録先を選択してください",
+      "記録先の前回の設定と異なるため、手順1で別の記録先を選択してください",
+    ]);
   });
 
   it("say of CPersona's plugin what connecting does, and what it removes", () => {
@@ -509,15 +529,19 @@ describe("the other steps", () => {
         blocked: null,
         plugin,
       } as AppRow);
-    const OFF = "MCPの設定1行とプラグインをインストールします。";
-    expect(note(null)).toBe("MCPの設定を1行追加します。");
+    const OFF = "MCPの設定1行とプラグインをインストールします";
+    expect(note(null)).toBe("MCPの設定を1行追加します");
     expect(note("absent")).toBe(OFF);
     expect(note("other")).toBe(
-      `${OFF}別の配布元からインストールされたCPersonaのプラグインは削除されます。`,
+      "別の配布元のCPersonaプラグインを削除し、CPersona+のプラグインをインストールします",
     );
-    const ON = "MCPの設定1行とプラグインをインストール済みです。";
+    // Its plugin alone, left by a connection that was taken away.
+    expect(note("installed")).toBe(
+      "MCPの設定はなく、CPersona+のプラグインのみインストール済みです",
+    );
+    const ON = "MCPの設定1行とプラグインをインストール済みです";
     expect(note("unapproved", true)).toBe(ON);
     // What the setup has no button for is left to the screen that connects the apps.
-    expect(note("absent", true)).toBe("MCPの設定を1行追加済みです。");
+    expect(note("absent", true)).toBe("MCPの設定を1行追加済みです");
   });
 });

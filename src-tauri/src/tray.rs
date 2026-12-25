@@ -200,9 +200,9 @@ fn tooltip(state: Option<State>) -> String {
 /// The process screen's line for an act that failed.
 fn failure(verb: Verb) -> &'static str {
     match verb {
-        Verb::Pause => "一時停止できませんでした。",
-        Verb::Hold => "停止できませんでした。",
-        Verb::Start => "起動できませんでした。",
+        Verb::Pause => "一時停止に失敗しました",
+        Verb::Hold => "停止に失敗しました",
+        Verb::Start => "起動に失敗しました",
     }
 }
 
@@ -1222,7 +1222,7 @@ mod tests {
         );
         let (said, line, ready) = service(Stage::Failed);
         assert_eq!(said[..2], named.map(String::from));
-        assert_eq!(said[2..], ["停止できませんでした。"]);
+        assert_eq!(said[2..], ["停止に失敗しました"]);
         assert_eq!((line.as_str(), ready), ("停止", true));
     }
 

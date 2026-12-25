@@ -2,13 +2,14 @@ import { describe, expect, it } from "vitest";
 import {
   type Checked,
   canShorten,
-  decidedText,
   type Instructions,
   otherList,
   pickShort,
   readToolSurface,
   saidOf,
   storeDecides,
+  type ToolSurface,
+  toolLine,
 } from "./toolSurface";
 
 const answer = {
@@ -51,17 +52,6 @@ describe("the store's tool list", () => {
       otherList({ surface, decided_by: "store_age", store_choice: null });
     expect([from("default"), from("full")]).toEqual(["full", "default"]);
   });
-
-  it("says what decided it, and that nothing can be changed here when that was not the store", () => {
-    const fixed = /で指定されているため、この画面では変更できません。$/;
-    expect(decidedText("connection")).toMatch(fixed);
-    expect(decidedText("server")).toMatch(fixed);
-    expect(decidedText("connection")).toMatch(/^AIアプリ/);
-    expect(decidedText("server")).toMatch(/^CPersonaサービス/);
-    // These follow the store's path.
-    expect(decidedText("store_choice")).toMatch(/^では個別に設定/);
-    expect(decidedText("store_age")).toMatch(/^では未設定のため、初期設定/);
-  });
 });
 
 const apps = (...found: Instructions[]): Checked => ({ apps: found });
@@ -101,13 +91,14 @@ describe("what the AI apps' instructions hold of the names the short list leaves
 
   it("claims only that a word is there, as a tool's name can be a word of its own", () => {
     const { title } = saidOf(apps(named("code", "recall"))) ?? {};
-    expect(title).toMatch(/ツール名と同じ語が見つかりました$/);
-    expect(title).not.toMatch(/呼び出/);
+    expect(title).toBe(
+      "指示ファイルに、短い一覧にないツール名と同じ語が見つかりました",
+    );
   });
 
   it("is a file that could not be read, never taken for nothing found", () => {
     const alone = saidOf(apps({ id: "code", state: "nothing" }, unreadable));
-    expect(alone?.title).toMatch(/指示ファイルの読み取りに失敗しました$/);
+    expect(alone?.title).toBe("一部の指示ファイルの読み取りに失敗しました");
     expect(alone?.warn).toBe(true);
     expect(alone?.apps).toEqual([{ name: "Codex", names: null }]);
     // Beside a name that was found, both are told.
@@ -116,23 +107,78 @@ describe("what the AI apps' instructions hold of the names the short list leaves
     expect(both?.apps.map((app) => app.names)).toEqual([["recall"], null]);
   });
 
-  it("names the apps that were looked at and says that projects' own files were not", () => {
-    const about = saidOf(apps(named("code", "recall"), unreadable))?.about;
-    expect(about).toContain("Claude Code、Codexの");
-    expect(about).toMatch(
-      /プロジェクト別の指示ファイルや参照先のファイルは対象外です。$/,
+  it("says that projects' own files were not looked at", () => {
+    expect(saidOf(apps(named("code", "recall"), unreadable))?.about).toBe(
+      "プロジェクト別の指示ファイルは確認していません。",
     );
   });
 
   it("is a check that failed, with the reason and without a word on what was looked at", () => {
     const said = saidOf(down);
     expect(said).toMatchObject({ warn: true, apps: [], about: null });
-    expect(said?.title).toMatch(/確認できませんでした$/);
+    expect(said?.title).toBe("指示ファイルを確認できませんでした");
     expect(said?.reason).toBe("CPersonaサービスに接続できません。");
     expect(
       saidOf({ failed: { kind: "http", status: 503, message: "stopping" } })
         ?.reason,
     ).toBe("エラー内容: stopping");
+  });
+});
+
+describe("the row's one line", () => {
+  const short: ToolSurface = {
+    surface: "default",
+    decided_by: "store_choice",
+    store_choice: "default",
+  };
+  const full: ToolSurface = { ...short, surface: "full", store_choice: "full" };
+  const found = saidOf(apps(named("code", "recall"), unreadable));
+  const NAMES = "AIアプリの指示ファイルに短い一覧にないツール名があります";
+
+  it("says nothing where the switch says it all", () => {
+    for (const s of [short, full])
+      expect(toolLine(s, null, false)).toEqual({
+        line: null,
+        warn: false,
+        details: false,
+      });
+  });
+
+  it("says why the switch is off limits, and what a change waits for", () => {
+    for (const decided_by of ["connection", "server"] as const)
+      expect(toolLine({ ...full, decided_by }, null, false)).toEqual({
+        line: "環境変数CPERSONA_TOOL_SURFACEで指定済みのため変更できません",
+        warn: false,
+        details: false,
+      });
+    expect(toolLine(full, null, true)).toEqual({
+      line: "AIアプリの次のセッションから反映されます",
+      warn: false,
+      details: false,
+    });
+  });
+
+  it("warns of names the short list leaves out, only while it is the one in use", () => {
+    const warning = { line: NAMES, warn: true, details: true };
+    expect(toolLine(short, found, false)).toEqual(warning);
+    // Before what else there is to say, which is no problem.
+    expect(toolLine(short, found, true)).toEqual(warning);
+    expect(toolLine({ ...short, decided_by: "server" }, found, false)).toEqual(
+      warning,
+    );
+    expect(toolLine(full, found, false).line).toBeNull();
+  });
+
+  it("says that a file could not be read or nothing was looked at, and claims no names", () => {
+    for (const [checked, line] of [
+      [apps(unreadable), "一部の指示ファイルの読み取りに失敗しました"],
+      [down, "指示ファイルを確認できませんでした"],
+    ] as const) {
+      const said = saidOf(checked);
+      const warning = { line, warn: true, details: true };
+      expect(toolLine(short, said, true)).toEqual(warning);
+      expect(toolLine(full, said, false).line).toBeNull();
+    }
   });
 });
 

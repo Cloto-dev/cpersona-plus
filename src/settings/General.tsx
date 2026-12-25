@@ -1,9 +1,10 @@
-// The settings screen's "general" section: whether the app starts at login and
-// whether it shows its icon. Both are the desktop app's, so a browser is offered
-// neither.
+// The first group of the settings screen's "general" section: whether the app starts at
+// login and whether it shows its icon. Both are the desktop app's, so a browser is
+// offered neither.
 import { invoke } from "@tauri-apps/api/core";
 import { useEffect, useRef, useState } from "react";
 import { inApp, onMac } from "../platform";
+import { Group, Row } from "./Row";
 import {
   type GeneralSettings,
   iconPlace,
@@ -59,18 +60,15 @@ export function General() {
 
   if (!now) return null;
   return (
-    <div className="box">
+    <Group title="起動">
       {switchRows(now, iconPlace(onMac)).map((row) => (
-        <div className="srow" key={row.setting}>
-          <div className="f1">
-            <div>{row.title}</div>
-            <div className="d">{row.description}</div>
-            {failed === row.setting && (
-              <div className="d w" role="alert">
-                設定を変更できませんでした。
-              </div>
-            )}
-          </div>
+        <Row
+          key={row.setting}
+          name={row.title}
+          line={row.line}
+          warn={row.warn}
+          failed={failed === row.setting}
+        >
           <button
             type="button"
             className="sw"
@@ -83,8 +81,8 @@ export function General() {
           >
             <i />
           </button>
-        </div>
+        </Row>
       ))}
-    </div>
+    </Group>
   );
 }

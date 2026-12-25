@@ -39,21 +39,6 @@ export const otherList = (s: ToolSurface): ToolChoice =>
 export const storeDecides = (s: ToolSurface) =>
   s.decided_by === "store_choice" || s.decided_by === "store_age";
 
-/** What decided the list, in words. When the store did, the sentence is about the store
- *  and follows its path. */
-export function decidedText(by: ToolSurface["decided_by"]): string {
-  switch (by) {
-    case "connection":
-      return "AIアプリのMCPの設定の環境変数CPERSONA_TOOL_SURFACEで指定されているため、この画面では変更できません。";
-    case "server":
-      return "CPersonaサービスの環境変数CPERSONA_TOOL_SURFACEで指定されているため、この画面では変更できません。";
-    case "store_choice":
-      return "では個別に設定されています。";
-    case "store_age":
-      return "では未設定のため、初期設定が適用されています。";
-  }
-}
-
 /** What an AI app's own instructions hold of the names the short list leaves out (the
  *  tool_surface_instructions command). */
 export type Instructions = { id: AppId } & (
@@ -73,7 +58,7 @@ export interface Said {
   apps: { name: string; names: string[] | null }[];
   /** Why nothing was looked at. */
   reason: string | null;
-  /** Which apps' files were looked at, and which files were not. */
+  /** Which files were not looked at. */
   about: string | null;
 }
 
@@ -109,8 +94,36 @@ export function saidOf(checked: Checked): Said | null {
     warn: !named,
     apps,
     reason: null,
-    about: `確認対象は${checked.apps.map((app) => name(app.id)).join("、")}の全プロジェクト共通の指示ファイルです。プロジェクト別の指示ファイルや参照先のファイルは対象外です。`,
+    about: "プロジェクト別の指示ファイルは確認していません。",
   };
+}
+
+/** Why the switch cannot be used. */
+export const DECIDED =
+  "環境変数CPERSONA_TOOL_SURFACEで指定済みのため変更できません";
+
+/** The row's one line, null where there is nothing to say; `details` where what the check
+ *  found can be shown beside it. That comes first, as an AI app fails at names in use. */
+export function toolLine(
+  s: ToolSurface,
+  found: Said | null,
+  /** The list was changed here just now. */
+  changed: boolean,
+): { line: string | null; warn: boolean; details: boolean } {
+  const say = (line: string | null, details = false) => ({
+    line,
+    warn: details,
+    details,
+  });
+  if (s.surface === "default" && found)
+    return say(
+      found.apps.some((app) => app.names)
+        ? "AIアプリの指示ファイルに短い一覧にないツール名があります"
+        : found.title,
+      true,
+    );
+  if (!storeDecides(s)) return say(DECIDED);
+  return say(changed ? "AIアプリの次のセッションから反映されます" : null);
 }
 
 /** Whether a change can end on the short list from another one: the short list itself, or

@@ -137,8 +137,8 @@ function Steps({ state }: { state: State }) {
   );
 }
 
-const EMPTY = "空の記録先を新規作成します。";
-const MADE = "前回のセットアップで作成済みの記録先です。";
+const EMPTY = "空の記録先を作成します";
+const MADE = "前回のセットアップで作成済みの記録先です";
 
 // With no store there yet the step only shows the one that is made: there is nothing to
 // choose.
@@ -149,16 +149,12 @@ export function StoreStep({ state, send }: { state: State; send: Send }) {
   return (
     <>
       <h2>{storeTitle(state)}</h2>
-      <p className="lead">記憶はこのPC内のファイルに保存されます。</p>
+      <p className="lead">記憶の保存先はこのPC内のファイルです</p>
       {store === "asking" && <p className="small">確認中…</p>}
       {store === "failed" && (
-        <p className="d w">記録先の情報を読み込めませんでした。</p>
+        <p className="d w">記録先の情報を読み込めませんでした</p>
       )}
-      {unkept && (
-        <p className="d w">
-          記録先の選択を保存できませんでした。「次へ」を押して再試行してください。
-        </p>
-      )}
+      {unkept && <p className="d w">記録先の選択の保存に失敗しました</p>}
       {known && (
         <div className="opts">
           {known.existing && choice ? (
@@ -171,7 +167,7 @@ export function StoreStep({ state, send }: { state: State; send: Send }) {
               >
                 <StoreText
                   title={STORES.existing}
-                  text={`既存の記録先が検出されました。${lastUsed(known.existing.last_used)}`}
+                  text={lastUsed(known.existing.last_used)}
                   path={shortPath(known.existing.path, known.home)}
                 />
               </StoreOption>
@@ -208,7 +204,7 @@ export function StoreStep({ state, send }: { state: State; send: Send }) {
 const StoreText = (props: { title: string; text: string; path: string }) => (
   <>
     <b>{props.title}</b>
-    <span className="d">{props.text}</span>
+    {props.text && <span className="d">{props.text}</span>}
     <span className="mono">{props.path}</span>
   </>
 );
@@ -241,16 +237,6 @@ function StoreOption(props: {
   );
 }
 
-const WHAT_FOR =
-  "埋め込みモデルは、検索語と表現が異なる、意味の近い記憶の検索に使用します。";
-const LEAD: Record<Exclude<ModelStep["state"], "absent">, string> = {
-  asking: WHAT_FOR,
-  later: WHAT_FOR,
-  ready: `${WHAT_FOR}ダウンロード済みです。`,
-  offer:
-    "表現が異なっても記憶を検索できるよう、埋め込みモデルをダウンロードします。ダウンロード中もCPersona+を使用できます。",
-};
-
 function EmbeddingStep(props: { model: ModelStep; store: State["store"] }) {
   const { model, store } = props;
   if (model.state === "absent")
@@ -267,7 +253,11 @@ function EmbeddingStep(props: { model: ModelStep; store: State["store"] }) {
   return (
     <>
       <h2>埋め込みモデル</h2>
-      <p className="lead">{LEAD[model.state]}</p>
+      <p className="lead">
+        {model.state === "ready"
+          ? "埋め込みモデルはダウンロード済みです"
+          : "検索語と表現が異なる記憶の検索に使用するモデルです"}
+      </p>
       <div className="kv">
         {rows.map(([name, value]) => (
           <Pair name={name} key={name}>
@@ -285,7 +275,7 @@ function EmbeddingStep(props: { model: ModelStep; store: State["store"] }) {
       {model.state === "asking" && <p className="small">確認中…</p>}
       {model.state === "later" && (
         <p className="small">
-          埋め込みモデルのサイズとダウンロード元は、CPersonaのインストール後に表示されます。許可するまでダウンロードは開始されません。
+          サイズとダウンロード元はインストール後に表示し、許可するまでダウンロードしません
         </p>
       )}
       {model.state === "offer" && model.said && (
@@ -311,11 +301,9 @@ function AppsStep({ state, send }: { state: State; send: Send }) {
   return (
     <>
       <h2>AIアプリとの接続</h2>
-      <p className="lead s">
-        接続するAIアプリを選択します。選択したアプリにはCPersona用の設定が1行追加され、書き換え前に元の設定のバックアップが作成されます。
-      </p>
+      <p className="lead s">接続するAIアプリを選択します</p>
       {apps === "failed" && (
-        <p className="d w">AIアプリの設定を読み込めませんでした。</p>
+        <p className="d w">AIアプリの設定を読み込めませんでした</p>
       )}
       {typeof apps !== "string" && (
         <div className="lst">

@@ -26,20 +26,68 @@ body {
   background: none;
 }
 
-/* A row with buttons beside its text. The window can be made narrower than the
-   prototype's; the text then takes a line of its own, with the state and the
-   buttons under it, instead of the little that these leave. */
-@media (max-width: 959px) {
-  .row:has(> .acts) {
-    flex-wrap: wrap;
-    row-gap: 10px;
-  }
-  .row:has(> .acts) > .f1 {
-    flex-basis: 100%;
-  }
-  .row > .acts,
-  .row > .acts.w236 {
-    flex: 1;
-    width: auto;
-  }
+/* A row is a name, one line under it and what can be done with it. The line says the state,
+   or in its place what is wrong, so the text has the row's width less the buttons'. */
+.row .acts {
+  width: auto;
+  margin-left: auto;
+}
+/* In a narrow window the buttons go under a text that has no room beside them, instead of
+   breaking it into lines. */
+.row:has(> .acts) {
+  flex-wrap: wrap;
+}
+.row:has(> .acts) > .f1 {
+  flex: 1 1 auto;
+}
+.row .d .mk {
+  display: inline-block;
+  margin-right: 7px;
+}
+
+/* The menu of what else can be done with a row (Actions.tsx). */
+.more {
+  position: relative;
+}
+.btn.dots {
+  width: 32px;
+  padding: 0;
+  justify-content: center;
+}
+.mlist {
+  position: absolute;
+  right: 0;
+  top: 36px;
+  z-index: 5;
+  min-width: 150px;
+  padding: 5px;
+  background: var(--raised);
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  box-shadow: 0 8px 24px var(--shadow);
+}
+.mlist button {
+  display: block;
+  width: 100%;
+  padding: 6px 10px;
+  border: 0;
+  border-radius: 5px;
+  background: none;
+  font-size: 13px;
+  text-align: left;
+  white-space: nowrap;
+}
+.mlist button:disabled {
+  color: var(--faint);
+}
+.mlist button:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--text) 6%, transparent);
+}
+
+/* The heading of a group of settings. */
+.gsh {
+  margin: 0;
+  padding: 0 2px 8px;
+  font-size: 13px;
+  font-weight: 600;
 }

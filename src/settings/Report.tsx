@@ -63,7 +63,7 @@ export function Report() {
       {inApp && (
         <>
           <p className="sub" style={{ margin: 0 }}>
-            動作に問題がある場合は、状態の要約を作成し、内容を確認してから手動で送信できます。要約に記憶の本文やパス内のユーザー名は含まれません。
+            自動では送信されず、記憶の本文とユーザー名は含まれません
           </p>
           {text && (
             <div className="box rep" ref={shown}>
@@ -72,7 +72,7 @@ export function Report() {
           )}
           {copied === "failed" && (
             <p className="d w" role="alert">
-              要約をコピーできませんでした。要約は選択されているため、ショートカットキー(⌘CまたはCtrl+C)でコピーしてください。
+              コピーに失敗したため、⌘CまたはCtrl+Cでコピーしてください
             </p>
           )}
         </>

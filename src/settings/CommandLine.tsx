@@ -1,17 +1,33 @@
-// The box of the settings screen's "general" section for the `cpersona` command in a
-// terminal: which one a terminal finds now, and the app's own to add or remove. Only the
-// desktop app can look, so a browser is offered nothing.
+// The settings screen's row for the `cpersona` command in a terminal: what is wrong with
+// the one a terminal finds now, and the app's own to add or remove. What only the user can
+// do opens under the row. Only the desktop app can look, so a browser is offered nothing.
 import { invoke } from "@tauri-apps/api/core";
-import { useCallback, useEffect, useRef, useState } from "react";
+import {
+  Fragment,
+  type ReactNode,
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+} from "react";
+import { Actions, type Press } from "../Actions";
 import { inApp } from "../platform";
-import { commandView, type Does, type Look } from "./terminalCommand";
+import { Panel, Row } from "./Row";
+import {
+  type Action,
+  commandView,
+  type Does,
+  type Look,
+} from "./terminalCommand";
+
+const NAME = "cpersonaコマンド";
 
 /** Each ends with what a terminal finds then; a refusal carries it too, when known. */
 export function ask(does: Does, at: string | null): Promise<Look> {
   switch (does) {
     case "look":
       return invoke<Look>("terminal_command");
-    // With what the screen showed, so another command that came since is not passed over.
+    // With what the screen has, so another command that came since is not passed over.
     case "add":
       return invoke<Look>("terminal_command_add", { at });
     case "remove":
@@ -19,11 +35,13 @@ export function ask(does: Does, at: string | null): Promise<Look> {
   }
 }
 
-export function CommandLine() {
+/** The row and what is open under it; null while there is none to show. */
+export function useCommandLine(): ReactNode {
   // undefined until the app has answered; null when it could not.
   const [look, setLook] = useState<Look | null | undefined>(undefined);
   const [busy, setBusy] = useState(true);
   const [failed, setFailed] = useState(false);
+  const [open, setOpen] = useState(false);
   const [copied, setCopied] = useState(false);
   const live = useRef(true);
   const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
@@ -31,12 +49,18 @@ export function CommandLine() {
   const run = useCallback((does: Does, at: string | null) => {
     setBusy(true);
     setFailed(false);
+    const found = (now: Look) => {
+      setLook(now);
+      // What the open panel says is not known to hold any more.
+      if (does !== "look" || !commandView(now).steps) setOpen(false);
+    };
     ask(does, at)
       .then(
-        (now) => live.current && setLook(now),
+        (now) => live.current && found(now),
         (now: Look | null) => {
           if (!live.current) return;
-          setLook((before) => now ?? (does === "look" ? null : before));
+          if (now) found(now);
+          else if (does === "look") setLook(null);
           setFailed(does !== "look");
         },
       )
@@ -53,7 +77,8 @@ export function CommandLine() {
   }, [run]);
 
   if (!inApp || look === null) return null;
-  const view = look && commandView(look);
+  if (!look) return <Row name={NAME} line="確認中…" key="command" />;
+  const { line, warn, main, more, steps } = commandView(look);
 
   function copy(text: string) {
     clearTimeout(timer.current);
@@ -67,48 +92,41 @@ export function CommandLine() {
     );
   }
 
+  const press = ({ label, id, does }: Action): Press =>
+    does === "steps"
+      ? { label, id, open, onPress: () => setOpen((o) => !o) }
+      : { label, id, disabled: busy, onPress: () => run(does, look.at) };
+
   return (
-    <div className="box" id="cmdline">
-      <div className="srow">
-        <div className="f1">
-          <div>cpersonaコマンド</div>
-          <div className="d">{view ? view.sentences.join("") : "確認中…"}</div>
-          {failed && (
-            <div className="d w" role="alert">
-              変更できませんでした。
-            </div>
-          )}
-        </div>
-        {view && (
-          <div className="btns">
-            {view.actions.map((a) => (
+    <Fragment key="command">
+      <Row name={NAME} line={line} warn={warn} failed={failed}>
+        <Actions of={NAME} main={main && press(main)} more={more.map(press)} />
+      </Row>
+      {steps && open && (
+        <Panel>
+          <p>{steps.text}</p>
+          {steps.code && (
+            <div className="code">
+              <span className="f1 mono2">{steps.code}</span>
               <button
                 type="button"
                 className="btn"
-                id={a.id}
-                key={a.id}
-                disabled={busy || a.disabled}
-                onClick={() => run(a.does, look.at)}
+                id="b-cmd-copy"
+                onClick={() => steps.code && copy(steps.code)}
               >
-                {a.label}
+                {copied ? "コピー済み" : "コピー"}
               </button>
-            ))}
-          </div>
-        )}
-      </div>
-      {view?.code && (
-        <div className="srow">
-          <div className="f1 mono2">{view.code}</div>
-          <button
-            type="button"
-            className="btn"
-            id="b-cmd-copy"
-            onClick={() => view.code && copy(view.code)}
-          >
-            {copied ? "コピー済み" : "コピー"}
-          </button>
-        </div>
+            </div>
+          )}
+          <Actions
+            of={NAME}
+            main={{
+              ...press(steps.next),
+              primary: steps.next.does === "add",
+            }}
+          />
+        </Panel>
       )}
-    </div>
+    </Fragment>
   );
 }

@@ -138,19 +138,19 @@ export function consentText(
   return `${what}中断した場合は続きから再開できます。`;
 }
 
-/** Why a download stopped, and what helps. */
+/** Why a download stopped. */
 export function failureText(reason: string): string {
   switch (reason) {
     case "network":
-      return "ネットワークの問題によりダウンロードが中断しました。ダウンロード済みのデータは保持されています。";
+      return "ネットワークの問題で中断しましたが、ダウンロード済みの分は保存済みです";
     case "hash_mismatch":
-      return "ダウンロードに失敗しました。ファイルが破損しています(SHA-256不一致)。再度ダウンロードしてください。";
+      return "ダウンロードしたファイルが破損しています(SHA-256不一致)";
     case "disk_full":
-      return "ディスクの空き容量が不足しているため、ダウンロードできませんでした。";
+      return "ディスクの空き容量が不足し、ダウンロードに失敗しました";
     case "permission":
-      return "保存先に書き込めないため、ダウンロードできませんでした。";
+      return "保存先に書き込めず、ダウンロードに失敗しました";
     default:
-      return "エラーが発生したため、ダウンロードできませんでした。";
+      return "ダウンロードに失敗しました";
   }
 }
 

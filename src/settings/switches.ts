@@ -1,5 +1,5 @@
 // The settings screen's "general" rows, worked out from the settings as the app's
-// process finds them. A row says only what holds in the state it is shown in.
+// process finds them.
 
 /** What the `general` command answers. null: the app cannot offer the setting. */
 export interface GeneralSettings {
@@ -15,7 +15,10 @@ export interface SwitchRow {
   /** The switch's id, by the prototype's name for it. */
   id: string;
   title: string;
-  description: string;
+  /** What is said under the title; null where the title says it all. */
+  line: string | null;
+  /** The line is a problem. */
+  warn: boolean;
   on: boolean;
   /** The switch cannot be used. */
   disabled: boolean;
@@ -33,8 +36,8 @@ export function switchRows(now: GeneralSettings, place: string): SwitchRow[] {
       setting: "login",
       id: "sw-login",
       title: "ログイン時に起動",
-      // Without its icon the app does not stay there: it opens its window.
-      description: `${now.icon ? `${place}に常駐します。` : ""}オフにしても、AIアプリでの記憶の使用には影響しません。`,
+      line: null,
+      warn: false,
       on: now.login,
       disabled: false,
     });
@@ -42,9 +45,11 @@ export function switchRows(now: GeneralSettings, place: string): SwitchRow[] {
     setting: "icon",
     id: "sw-tray",
     title: `${place}に表示`,
-    description: now.icon
-      ? `${place}からCPersonaサービスの状態の確認やCPersona+の終了ができます。`
-      : `${now.icon === null ? "アイコンの表示に失敗したか、非対応です。" : ""}ウィンドウを閉じるとCPersona+が終了します。`,
+    line:
+      now.icon === null
+        ? "アイコンの表示に失敗したか、非対応の環境です"
+        : "オフの場合、ウィンドウを閉じるとCPersona+が終了します",
+    warn: now.icon === null,
     on: now.icon === true,
     disabled: now.icon === null,
   });

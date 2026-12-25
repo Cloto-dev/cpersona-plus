@@ -40,30 +40,45 @@ describe("Settings", () => {
     expect(drawn("network", true)).not.toContain("gcap-n");
   });
 
-  it("lists what communicates with the outside, laid out as the prototype has it", () => {
+  it("groups the general section, with no line where the switch says it all", () => {
+    const html = drawn("general", true);
+    // Starting at login and the list of tools wait for an answer, and have no row before.
+    expect(
+      html.match(/<h2 class="gsh">[^<]*/g)?.map((h) => h.slice(16)),
+    ).toEqual(["グラフビュー", "CPersona"]);
+    expect(html).toContain(
+      '<div class="f1"><div>表示件数の上限</div></div><label class="numf">',
+    );
+    // The number and the switch are named without the heading.
+    expect(
+      html.split('aria-label="グラフビューの表示件数の上限"'),
+    ).toHaveLength(3);
+  });
+
+  it("lists what communicates with the outside, one line each", () => {
     const rows = [
       [
         "CPersonaのインストール",
-        "初回セットアップ・修復・アップデート時に、PythonとCPersonaをダウンロードします。",
+        "セットアップ・修復・アップデート時にPythonとCPersonaをダウンロードします",
       ],
       [
         "埋め込みモデルのダウンロード",
-        "許可したときのみ、Hugging Faceから約590MBがダウンロードされます。",
+        "許可した場合だけHugging Faceから約590MBをダウンロードします",
       ],
       [
         "外部の埋め込みサーバー",
-        "記録先の設定で外部の埋め込みサーバーを指定した場合のみ、記憶とエピソードの本文、検索語を送信します。初期設定では使用しません。",
+        "記録先の設定で指定した場合だけ、記憶とエピソードの本文と検索語を送信します",
       ],
       [
         "不具合報告・ソースコードへのリンク",
-        "リンクを選択するとブラウザで表示します。不具合報告の要約は自動送信しません。",
+        "リンクをブラウザで表示し、自動送信はしません",
       ],
     ].map(
       ([name, text]) =>
-        `<div class="tr"><div class="w">${name}</div><div class="f1 d">${text}</div></div>`,
+        `<div class="srow"><div class="f1"><div>${name}</div><div class="d path">${text}</div></div></div>`,
     );
     expect(drawn("network", true)).toBe(
-      `<main><h1>外部通信</h1><p class="sub" style="margin:0">CPersona+とCPersonaの外部との通信の一覧です。使用状況やクラッシュ報告は送信しません。</p><div class="box">${rows.join("")}</div></main>`,
+      `<main><h1>外部通信</h1><p class="sub" style="margin:0">使用状況とクラッシュ報告は送信しません</p><div class="box">${rows.join("")}</div></main>`,
     );
   });
 });

@@ -29,10 +29,21 @@ export class Part extends EventTarget {
   set nodeValue(text: string) {
     this.own = text;
   }
+  attributes: Record<string, string> = {};
   setAttribute(name: string, value: string) {
     if (name === "id") this.id = value;
+    this.attributes[name] = String(value);
   }
-  removeAttribute() {}
+  removeAttribute(name: string) {
+    delete this.attributes[name];
+  }
+  focus() {
+    Object.assign(this.ownerDocument, { activeElement: this });
+  }
+  contains(part: Part | null): boolean {
+    for (let p = part; p; p = p.parentNode) if (p === this) return true;
+    return false;
+  }
   insertBefore(child: Part, next: Part | null) {
     child.parentNode?.removeChild(child);
     child.parentNode = this;
@@ -63,6 +74,12 @@ export class Part extends EventTarget {
 export function blankPage() {
   const page = Object.assign(new EventTarget(), {
     createElement: (name: string) => new Part(name.toUpperCase(), page),
+    /** Nothing here reads a selector; what is asked for is kept for the test to see. */
+    asked: [] as string[],
+    querySelector(selector: string) {
+      page.asked.push(selector);
+      return null;
+    },
     createTextNode: (text: string) =>
       Object.assign(new Part("#text", page), { nodeType: 3, own: text }),
   });

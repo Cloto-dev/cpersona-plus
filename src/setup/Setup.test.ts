@@ -132,7 +132,7 @@ describe("an update", () => {
       done,
     );
     expect(drawn()).toContain("<h2>アップデート完了</h2>");
-    expect(drawn()).toContain("新しいバージョンのCPersonaが使用されます。");
+    expect(drawn()).toContain("新しいバージョンのCPersonaが使用されます");
     expect(drawn()).not.toContain("セットアップ");
   });
 });
@@ -161,7 +161,7 @@ describe("the step for the model", () => {
   it("offers the model before and after there is a CPersona to say what it fetches", () => {
     const before = step({}, { state: "not_set_up" });
     expect(before).toContain("bge-m3 (int8)");
-    expect(before).toContain("許可するまでダウンロードは開始されません。");
+    expect(before).toContain("許可するまでダウンロードしません");
     const offer = { host: "huggingface.co", total: 590348288 };
     const after = step({}, { state: "absent", offer });
     for (const said of ["bge-m3 (int8)", "約590MB", "huggingface.co"])
@@ -169,6 +169,17 @@ describe("the step for the model", () => {
     expect(after).toContain("ダウンロードして次へ");
     for (const html of [before, after])
       expect(html).not.toMatch(/キーワード|対象外|非対応/);
+  });
+
+  it("says in one line what it is for, or that it is there", () => {
+    const lead = (model: ModelAnswer) =>
+      step({}, model).match(/<p class="lead">([^<]*)</)?.[1];
+    const whatFor = "検索語と表現が異なる記憶の検索に使用するモデルです";
+    expect(lead({ state: "not_set_up" })).toBe(whatFor);
+    expect(lead(OFFER)).toBe(whatFor);
+    expect(lead({ state: "ready" })).toBe(
+      "埋め込みモデルはダウンロード済みです",
+    );
   });
 
   it("lets the user go on without the download, now and later", () => {
@@ -196,7 +207,7 @@ describe("the step for the model", () => {
     const declined = drawn(advance(offered, { type: "decline" }));
     expect(declined).toContain("未ダウンロード");
     expect(declined).toContain(
-      "「設定」画面で埋め込みモデルをダウンロードできます。",
+      "検索はキーワード検索のみで、設定画面からダウンロードできます",
     );
     expect(declined).not.toMatch(/b-setup-(decline|agree)/);
     // Only the checksum's row says so: the step for the model does not.
@@ -223,7 +234,7 @@ describe("the step for the model", () => {
     expect(html).toContain("対象外");
     expect(html).toContain("キーワード検索のみ");
     // It is CPersona that has no use for it, which is said of nothing else.
-    expect(html).toContain("インストールするCPersonaが非対応");
+    expect(html).toContain("使用するCPersonaが非対応");
     expect(html.split("非対応")).toHaveLength(2);
     expect(html).not.toContain("ダウンロードして次へ");
   });
@@ -276,7 +287,7 @@ describe("the step for the store", () => {
     };
     const html = drawn(showing(none));
     expect(html).toContain("<h2>記録先</h2>");
-    expect(html).toContain("空の記録先を新規作成します。");
+    expect(html).toContain("空の記録先を作成します");
     expect(html).toContain("~/.cpersona/memory.db");
     expect(html).not.toMatch(/<input|<label|class="opt on"|引き続き/);
   });
@@ -287,13 +298,30 @@ describe("the step for the store", () => {
     const [, there, made] = html.split("<label");
     expect(there).toMatch(/class="opt on" data-id="existing".*checked=""/);
     expect(there).toContain(
-      "既存の記録先が検出されました。最終使用日は2026-12-21です。",
+      '<b>既存の記録先を使用</b><span class="d">最終使用日は2026-12-21です</span>',
     );
     expect(there).toContain("~/.claude/cpersona.db");
     expect(made).toMatch(/class="opt" data-id="new"/);
     expect(made).not.toContain("checked");
     expect(made).toContain("~/.cpersona/memory.db");
     expect(html).not.toContain("引き続き");
+  });
+
+  it("leaves out the day where it is not known", () => {
+    const { existing } = found;
+    const unknown = existing && { ...existing, last_used: null };
+    const html = drawn(showing({ ...found, existing: unknown }));
+    expect(html).toContain('<b>既存の記録先を使用</b><span class="mono">');
+  });
+
+  it("says that the choice could not be kept, until it is made again", () => {
+    const said = '<p class="d w">記録先の選択の保存に失敗しました</p>';
+    const kept = showing(found);
+    const unkept = reduce(kept, { type: "unkept" });
+    expect(drawn(kept)).not.toContain(said);
+    expect(drawn(unkept as typeof kept)).toContain(said);
+    const again = reduce(unkept, { type: "pick-store", store: "new" });
+    expect(drawn(again as typeof kept)).not.toContain(said);
   });
 
   it("still offers both when the new one was made by a run that failed", () => {
@@ -305,7 +333,7 @@ describe("the step for the store", () => {
     expect(again).toMatch(/class="opt on" data-id="new".*checked=""/);
     expect(again).toContain("~/.cpersona/memory.db");
     // It can hold memories by now.
-    expect(again).toContain("前回のセットアップで作成済みの記録先です。");
+    expect(again).toContain("前回のセットアップで作成済みの記録先です");
     expect(html).not.toContain("空の記録先");
   });
 
@@ -330,7 +358,9 @@ describe("the step for the store", () => {
     const [, there, made] = html.split("<label");
     expect(there).not.toContain("checked");
     expect(made).toMatch(/class="opt on" data-id="new".*checked=""/);
-    expect(made).toContain("Cursorは別の記録先を使用中で、");
+    expect(made).toContain(
+      "別の記録先を使用中のAIアプリ(Cursor)とは記憶を共有しません",
+    );
     step()[0].props.onChange();
     expect(state.pickedStore).toBe("existing");
   });
@@ -347,7 +377,9 @@ describe("the step for the store", () => {
     const apart = existing && { ...existing, apart: ["cursor" as const] };
     const html = drawn(showing({ ...found, existing: apart }));
     const [, there, made] = html.split("<label");
-    expect(there).toContain("Cursorは別の記録先を使用中で、");
+    expect(there).toContain(
+      "別の記録先を使用中のAIアプリ(Cursor)とは記憶を共有しません",
+    );
     expect(made).not.toContain("引き続き");
   });
 });

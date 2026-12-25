@@ -3,6 +3,7 @@ import { act, createElement } from "react";
 import { createRoot } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { blankPage, Part } from "../testPage";
+import type { Embedding, Store } from "./data";
 import { Processes } from "./Process";
 import type { Answer, Said } from "./vectors";
 
@@ -12,6 +13,9 @@ vi.hoisted(() => vi.stubGlobal("matchMedia", () => ({ matches: false })));
 
 const A = "/a.db";
 const B = "/b.db";
+const SERVICE = "CPersonaサービス";
+const MODEL = "bge-m3 (int8)";
+const neither = { hold: false, start: false };
 const missing = (remaining: number): Said => ({
   kind: "counts",
   repairing: false,
@@ -22,6 +26,13 @@ const missing = (remaining: number): Said => ({
   remaining,
   failed: 0,
 });
+
+const has = (part: Part, name: string, value: string) =>
+  part.attributes[name] === value;
+const buttons = (part: Part): string[] =>
+  part.nodeName === "BUTTON"
+    ? [has(part, "disabled", "") ? `(${part.textContent})` : part.textContent]
+    : part.children.flatMap(buttons);
 
 let end = async () => {};
 beforeEach(() => {
@@ -38,20 +49,34 @@ afterEach(async () => {
   vi.useRealTimers();
 });
 
-/** The screen with the stores A and B, whose services run where `started` says when. */
+/** The screen with the stores A and B, whose services run where `started` says when, and A
+ *  as the rest of the second argument has it. */
 async function opened(
   started: Record<string, number | null>,
-  verbs = { hold: true, start: true },
-  old?: string,
-  behind?: string,
+  {
+    verbs = { hold: true, start: true },
+    outdated = false,
+    embedding = null,
+    acts = () => Promise.resolve(),
+    ...a
+  }: {
+    verbs?: { hold: boolean; start: boolean };
+    /** Whether the CPersona the app set up is older than the one it comes with. */
+    outdated?: boolean;
+    embedding?: Embedding | null;
+    /** What the app's process does when it is asked to act on a service. */
+    acts?: () => Promise<void>;
+  } & Partial<Store> = {},
 ) {
   let setups = 0;
   let connections = 0;
-  const own = { needed: !verbs.start, damaged: false, outdated: false };
+  let models = 0;
+  const own = { needed: !verbs.start, damaged: false, outdated };
   const props = {
     own,
     onSetup: () => setups++,
     onConnections: () => connections++,
+    onModel: () => models++,
   };
   const asked: { store: string; answer: (said: Said) => Promise<void> }[] = [];
   const added: unknown[] = [];
@@ -63,9 +88,9 @@ async function opened(
         stores: [A, B].map((path) => ({
           path,
           chosen: false,
-          old: path === old,
+          old: false,
           version: null,
-          behind: path === behind,
+          behind: false,
           running: started[path] !== null,
           started_at: started[path],
           last_used: null,
@@ -73,13 +98,14 @@ async function opened(
           holdable: true,
           startable: true,
           act: null,
+          ...(path === A && a),
         })),
-        embedding: null,
+        embedding,
         verbs,
       });
-    if (command === "service_act") {
-      acted.push(args);
-      return Promise.resolve();
+    if (command === "service_act" || command === "embedding_pause") {
+      acted.push(args ?? command);
+      return acts();
     }
     if (command === "vectors_add") {
       added.push(args);
@@ -110,10 +136,39 @@ async function opened(
     stores: () => asked.map((a) => a.store),
     setups: () => setups,
     connections: () => connections,
+    models: () => models,
     text: () => place.textContent,
     has: (id: string) => !!place.find((part) => part.id === id),
-    /** The next look at the services. */
-    look: () => act(async () => vi.advanceTimersByTimeAsync(5000)),
+    /** What the row called `name` shows. */
+    row: (name: string) => {
+      const row = place.find(
+        (p) => has(p, "class", "row") && p.textContent.startsWith(name),
+      );
+      const line = row?.find((p) => /^d( |$)/.test(p.attributes.class ?? ""));
+      if (!row || !line) throw new Error(`no ${name}`);
+      return {
+        line: line.textContent,
+        warns: has(line, "class", "d w") && has(line, "role", "alert"),
+        mark: line.children[0].attributes.class,
+        /** Those of the menu too once it is open. What cannot be pressed is in brackets. */
+        buttons: buttons(row),
+      };
+    },
+    /** The labels of the filled buttons. */
+    filled: () => {
+      const found: string[] = [];
+      place.find((p) => {
+        if (has(p, "class", "btn p")) found.push(p.textContent);
+        return false;
+      });
+      return found;
+    },
+    /** The next look at the services, which finds A changed so. */
+    look: (now: Partial<Store> = {}) =>
+      act(async () => {
+        Object.assign(a, now);
+        await vi.advanceTimersByTimeAsync(5000);
+      }),
     focus: () => act(async () => window.dispatchEvent(new Event("focus"))),
     click: (id: string) =>
       act(async () => {
@@ -129,7 +184,9 @@ it("shows what the service of the store that is shown says, and no other's", asy
   expect(s.stores()).toEqual([A]);
   expect(s.text()).not.toContain("埋め込み");
   await s.asked[0].answer(missing(7));
-  expect(s.text()).toContain("埋め込みのない記録が7件あり");
+  expect(s.row(MODEL).line).toBe(
+    "埋め込みのない記録が7件、自動追加は停止中です",
+  );
   await s.focus();
   await s.click("ps-1");
   expect(s.text(), "before B has answered").not.toContain("埋め込み");
@@ -137,20 +194,95 @@ it("shows what the service of the store that is shown says, and no other's", asy
   await s.asked[1].answer(missing(6));
   expect(s.text(), "a late answer of A").not.toContain("埋め込み");
   await s.asked[2].answer(missing(3));
-  expect(s.text()).toContain("埋め込みのない記録が3件あり");
+  expect(s.row(MODEL).line).toBe(
+    "埋め込みのない記録が3件、自動追加は停止中です",
+  );
   await s.focus();
   expect(s.stores(), "A is followed no more").toEqual([A, A, B, B]);
 });
 
+it("shows one button for a service, and the others once its menu is open", async () => {
+  const s = await opened({ [A]: 100, [B]: null }, { version: "2.7.0" });
+  expect(s.row(SERVICE)).toEqual({
+    line: "実行中、バージョン2.7.0",
+    warns: false,
+    mark: "mk running svc",
+    buttons: ["停止", "…"],
+  });
+  expect(s.filled()).toEqual([]);
+  await s.click("b-svc-stopped-0-more");
+  expect(s.row(SERVICE).buttons).toEqual([
+    "停止",
+    "…",
+    "一時停止",
+    "(ログを表示)",
+  ]);
+  await s.click("b-svc-stopped-0");
+  await s.click("b-svc-paused-0");
+  expect(s.acted).toEqual([
+    { verb: "pause", store: A },
+    { verb: "hold", store: A },
+  ]);
+  // The other store's row has a menu of its own.
+  await s.click("b-svc-stopped-0-more");
+  await s.click("ps-1");
+  expect(s.row(SERVICE).buttons).toEqual(["起動", "…"]);
+  expect(s.filled()).toEqual(["起動"]);
+});
+
+it("closes an open menu when the service stops, as another item would take the place", async () => {
+  const s = await opened({ [A]: 100, [B]: null });
+  await s.click("b-svc-stopped-0-more");
+  await s.look();
+  expect(s.row(SERVICE).buttons, "nothing changed").toEqual([
+    "停止",
+    "…",
+    "一時停止",
+    "(ログを表示)",
+  ]);
+  await s.look({ running: false });
+  expect(s.row(SERVICE).buttons).toEqual(["起動", "…"]);
+  await s.click("b-svc-paused-0-more");
+  expect(s.row(SERVICE).buttons).toEqual(["起動", "…", "停止", "(ログを表示)"]);
+});
+
+it("warns in the place of the line, beside the mark of the state", async () => {
+  const s = await opened(
+    { [A]: null, [B]: null },
+    { act: { verb: "start", stage: "failed" }, held: true },
+  );
+  expect(s.row(SERVICE)).toEqual({
+    line: "起動に失敗しました",
+    warns: true,
+    mark: "mk paused svc",
+    buttons: ["起動"],
+  });
+});
+
+it("offers nothing for a service that cannot be started for a lasting reason", async () => {
+  const s = await opened(
+    { [A]: null, [B]: null },
+    { startable: false, holdable: false },
+  );
+  expect(s.row(SERVICE)).toMatchObject({ warns: false, buttons: [] });
+});
+
 it("leads to the setup from a service that takes it to be started", async () => {
   const started: Record<string, number | null> = { [A]: 100, [B]: null };
-  const s = await opened(started, { hold: false, start: false });
-  const why = "CPersona+のセットアップが完了していないため";
-  expect([s.text().includes(why), s.has("b-svc-way")]).toEqual([false, false]);
+  const s = await opened(started, { verbs: neither });
+  const why = "セットアップが未完了のため起動できません";
+  expect(s.row(SERVICE)).toMatchObject({
+    line: "実行中",
+    buttons: ["一時停止"],
+  });
   // It is paused: what starts it again from here is not there.
   started[A] = null;
   await s.look();
-  expect(s.text()).toContain(why);
+  expect(s.row(SERVICE)).toMatchObject({
+    line: why,
+    warns: true,
+    buttons: ["セットアップを開く"],
+  });
   await s.click("b-svc-way");
   expect(s.setups()).toBe(1);
   await end();
@@ -160,12 +292,19 @@ it("leads to the setup from a service that takes it to be started", async () => 
 });
 
 it("leads to the connections from a store that only an old CPersona opens", async () => {
-  const s = await opened({ [A]: null, [B]: null }, undefined, A);
-  // In the list and in the row of the service.
-  expect(s.text()?.split("未起動").length).toBe(3);
-  expect(s.text()).toContain("サービスは自動で起動しません");
+  const s = await opened({ [A]: null, [B]: null }, { old: true });
+  expect(s.text()?.split("未起動").length, "in the list").toBe(2);
+  expect(s.row(SERVICE)).toMatchObject({
+    line: "AIアプリのCPersonaが2.7未満のため自動で起動しません",
+    warns: true,
+    buttons: ["AIアプリとの接続を開く", "…"],
+  });
   await s.click("b-svc-way");
   expect([s.connections(), s.setups()]).toEqual([1, 0]);
+  // It can be started all the same.
+  await s.click("b-svc-running-0-more");
+  await s.click("b-svc-running-0");
+  expect(s.acted).toEqual([{ verb: "start", store: A }]);
   await s.click("ps-1");
   expect(s.text()).not.toContain("2.7未満");
   expect(s.has("b-svc-way")).toBe(false);
@@ -174,9 +313,11 @@ it("leads to the connections from a store that only an old CPersona opens", asyn
 it("shows nothing of one store for another where neither service runs", async () => {
   const s = await opened({ [A]: null, [B]: null });
   await s.asked[0].answer({ kind: "stopped" });
-  expect(s.text()).toContain("埋め込みの状態を確認できません。");
+  expect(s.row(MODEL).line).toBe(
+    "サービスが実行中でないため埋め込みの状態を確認できません",
+  );
   await s.click("ps-1");
-  expect(s.text()).not.toContain("埋め込みの状態を確認できません。");
+  expect(s.text()).not.toContain("埋め込みの状態を確認できません");
   expect(s.stores()).toEqual([A, B]);
 });
 
@@ -204,7 +345,68 @@ it("has the missing ones of the store that is shown made with the button", async
   await s.asked[1].answer(missing(7));
   await s.click("b-vec-add");
   expect(s.added).toEqual([{ store: B }]);
-  expect(s.text()).toContain("修復・追加中");
+  expect(s.row(MODEL)).toEqual({
+    line: "修復・追加中、残り7件です",
+    warns: false,
+    mark: "mk running svc",
+    buttons: [],
+  });
+});
+
+it("leads to the model's settings from a store that has none, and only then", async () => {
+  const s = await opened({ [A]: 100, [B]: 100 });
+  await s.asked[0].answer(missing(7));
+  expect(s.row(MODEL).buttons).toEqual(["今すぐ追加"]);
+  await s.focus();
+  await s.asked[1].answer({ kind: "not_set_up" });
+  expect(s.row(MODEL)).toMatchObject({
+    warns: true,
+    mark: "mk paused svc",
+    buttons: ["モデルの設定を開く"],
+  });
+  await s.click("b-vec-model");
+  expect([s.models(), s.added.length]).toEqual([1, 0]);
+});
+
+it("offers to pause the embedding server while it runs, and no menu", async () => {
+  const embedding = { running: true, version: "0.10.0", act: null };
+  const s = await opened(
+    { [A]: 100, [B]: null },
+    { embedding, acts: () => new Promise(() => {}) },
+  );
+  expect(s.row("CEmbedding")).toEqual({
+    line: "実行中、バージョン0.10.0",
+    warns: false,
+    mark: "mk running svc",
+    buttons: ["一時停止"],
+  });
+  await s.click("b-emb");
+  await s.click("b-emb");
+  expect(s.acted, "pressed twice").toEqual(["embedding_pause"]);
+  expect(s.row("CEmbedding").buttons).toEqual(["(一時停止)"]);
+  await end();
+  const off = await opened(
+    { [A]: 100, [B]: null },
+    { embedding: { ...embedding, running: false } },
+  );
+  expect(off.row("CEmbedding")).toEqual({
+    line: "待機中",
+    warns: false,
+    mark: "mk stopped svc",
+    buttons: [],
+  });
+  await end();
+  const act = { verb: "pause", stage: "busy" } as const;
+  const busy = await opened(
+    { [A]: 100, [B]: null },
+    { embedding: { ...embedding, act } },
+  );
+  expect(busy.row("CEmbedding")).toEqual({
+    line: "埋め込みの追加中のため一時停止できませんでした",
+    warns: true,
+    mark: "mk running svc",
+    buttons: ["一時停止"],
+  });
 });
 
 it("asks nothing more once the screen is closed", async () => {
@@ -217,17 +419,98 @@ it("asks nothing more once the screen is closed", async () => {
 });
 
 it("has an older service replaced where the button says so", async () => {
-  const p = await opened({ [A]: 1, [B]: null }, undefined, undefined, A);
-  expect(p.text()).toContain("アップデートしてください");
-  await p.click("b-svc-way");
+  let over = () => {};
+  const p = await opened(
+    { [A]: 1, [B]: null },
+    {
+      behind: true,
+      version: "2.6.0",
+      acts: () =>
+        new Promise((done) => {
+          over = done;
+        }),
+    },
+  );
+  const old = {
+    line: "バージョンが古いため一部機能を使用できません",
+    warns: true,
+    mark: "mk running svc",
+    buttons: ["アップデート", "…"],
+  };
+  expect(p.row(SERVICE)).toEqual(old);
+  const update = async () => {
+    await p.click("b-svc-way");
+    // Meanwhile it keeps its place, and is not pressed twice.
+    await p.click("b-svc-way");
+    expect(p.row(SERVICE)).toEqual({
+      line: "実行中、バージョン2.6.0",
+      warns: false,
+      mark: "mk running svc",
+      buttons: ["(アップデート)", "…"],
+    });
+  };
+  await update();
   expect(p.acted).toEqual([{ verb: "start", store: A }]);
   expect([p.setups(), p.connections()]).toEqual([0, 0]);
+  // It could not be done, and the old one still runs.
+  await p.look({ act: { verb: "start", stage: "failed" } });
+  await act(async () => over());
+  expect(p.row(SERVICE)).toEqual({
+    ...old,
+    line: "アップデートに失敗しました",
+  });
+
+  await update();
+  expect(p.acted.length).toBe(2);
+  // The old one is gone: nothing that can be pressed takes the button's place.
+  const doing = { act: { verb: "start", stage: "doing" } } as const;
+  await p.look({ ...doing, running: false, behind: false, version: null });
+  expect(p.row(SERVICE)).toEqual({
+    line: "起動中",
+    warns: false,
+    mark: "mk starting svc",
+    buttons: ["(起動)"],
+  });
+  const fresh = {
+    line: "実行中、バージョン2.7.0",
+    warns: false,
+    mark: "mk running svc",
+  };
+  await p.look({ running: true, started_at: 2, version: "2.7.0" });
+  expect(p.row(SERVICE)).toEqual({ ...fresh, buttons: ["(停止)", "…"] });
+  await p.look({ act: null });
+  await act(async () => over());
+  expect(p.row(SERVICE)).toEqual({ ...fresh, buttons: ["停止", "…"] });
+});
+
+it("leads to the setup where the app's own CPersona is the older one", async () => {
+  const s = await opened(
+    { [A]: null, [B]: null },
+    { verbs: neither, outdated: true },
+  );
+  expect(s.row(SERVICE)).toEqual({
+    line: "CPersonaのバージョンが古いため起動と停止ができません",
+    warns: true,
+    mark: "mk stopped svc",
+    buttons: ["アップデート"],
+  });
+  await s.click("b-svc-way");
+  expect([s.setups(), s.connections(), s.acted]).toEqual([1, 0, []]);
+  await s.look({ running: true, behind: true });
+  expect(s.row(SERVICE)).toMatchObject({
+    line: "バージョンが古いため一部機能を使用できません",
+    buttons: ["アップデート", "…"],
+  });
+  await s.click("b-svc-way");
+  expect([s.setups(), s.connections(), s.acted]).toEqual([2, 0, []]);
 });
 
 it("leads to the setup from an older service no CPersona is there to replace", async () => {
-  const neither = { hold: false, start: false };
-  const p = await opened({ [A]: 1, [B]: null }, neither, undefined, A);
-  expect(p.text()).toContain("セットアップを完了してください");
+  const p = await opened(
+    { [A]: 1, [B]: null },
+    { verbs: neither, behind: true },
+  );
+  expect(p.row(SERVICE).buttons).toEqual(["セットアップを開く", "…"]);
   await p.click("b-svc-way");
   expect([p.setups(), p.acted.length]).toEqual([1, 0]);
 });

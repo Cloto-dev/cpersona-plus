@@ -2,7 +2,7 @@
 // about them, and what the row says.
 import { fmt } from "../format";
 import { modelName } from "../settings/embedding";
-import type { Act, ProcessState } from "./data";
+import type { Act, Line, ProcessState } from "./data";
 import { looks } from "./looks";
 
 /** What the store's service said of its embeddings, or why it did not. */
@@ -169,123 +169,112 @@ export function followVectors(
   };
 }
 
-export interface VectorsRow {
+export interface VectorsRow extends Line {
   /** What the row is called: the model, as each has its own embeddings. */
   name: string;
-  /** The mark of a service's state that stands for this one, and the word beside it. */
+  /** The mark of a service's state that stands for this one. */
   mark: ProcessState;
-  word: string;
-  description: string;
-  /** What came of the last press, where that is a problem. */
-  problem: string | null;
-  /** Whether the missing embeddings can be made now. */
-  canAdd: boolean;
-}
-
-function problem(press: Answer["press"]): string | null {
-  switch (press) {
-    case "failed":
-      return "埋め込みの追加を完了できませんでした。追加済みの埋め込みは保存されています。";
-    case "busy":
-      return "この記録先を修復中のため、埋め込みの追加を開始できません。完了後に再試行してください。";
-    default:
-      return null;
-  }
+  /** What its button does: make the missing embeddings, or open the model's settings. */
+  main: "add" | "model" | null;
 }
 
 /** The filled mark is for what is in order or at work, the bars for what goes on by itself
  *  later, and the ring for the rest. */
-function state(
-  answer: Answer,
-): Pick<VectorsRow, "mark" | "word" | "description"> {
+function state(answer: Answer): Pick<VectorsRow, "mark" | "line" | "warn"> {
   const { said, press } = answer;
   switch (said.kind) {
     case "stopped":
       return {
         mark: "paused",
-        word: "不明",
-        description:
-          "CPersonaサービスが実行中でないため、埋め込みの状態を確認できません。",
+        line: "サービスが実行中でないため埋め込みの状態を確認できません",
+        warn: false,
       };
     case "off":
       return {
         mark: "paused",
-        word: "無効",
-        description:
-          "この記録先では埋め込みが無効に設定されており、キーワード検索のみが使用されます。",
+        line: "この記録先の埋め込みは無効で、検索はキーワード検索のみです",
+        warn: false,
       };
     case "not_set_up":
       return {
         mark: "paused",
-        word: "未準備",
-        description:
-          "検索はキーワード検索のみです。「設定」画面の「埋め込みモデル」でダウンロードしてください。",
+        line: "埋め込みモデルが未ダウンロードで、検索はキーワード検索のみです",
+        warn: true,
       };
     case "counts":
       break;
     default:
       return {
         mark: "paused",
-        word: "読み取り不可",
-        description: "埋め込みの状態を取得できませんでした。",
+        line: "埋め込みの状態の取得に失敗しました",
+        warn: true,
       };
   }
   const left = fmt(said.remaining);
   if (said.repairing || press === "doing")
     return {
       mark: "running",
-      word: "修復・追加中",
-      description: `埋め込みのない記録は残り${left}件です。`,
+      line: `修復・追加中、残り${left}件です`,
+      warn: false,
     };
   // Before what the fill does: one that waits for the embedding server says so until it
   // looks again, also when a repair made the last ones meanwhile.
   if (said.remaining === 0)
-    return {
-      mark: "running",
-      word: "完了",
-      description: "すべての記憶とエピソードに埋め込みがあります。",
-    };
+    return { mark: "running", line: "埋め込み追加済み", warn: false };
   switch (resuming(answer) ? "queued" : said.fill) {
     case "running":
       return {
         mark: "running",
-        word: "追加中",
-        description: `${fmt(said.total)}件中${fmt(said.done)}件が完了しています。`,
+        line: `追加中、${fmt(said.total)}件中${fmt(said.done)}件完了`,
+        warn: false,
       };
     case "queued":
       return {
         mark: "stopped",
-        word: "追加待ち",
-        description: `残り${left}件を自動で追加します。`,
+        line: `追加待ち、残り${left}件です`,
+        warn: false,
       };
     case "paused_backend":
       return {
         mark: "stopped",
-        word: "中断中",
-        description: `埋め込みモデルが使用できないため中断しています(残り${left}件)。使用可能になると自動で再開します。`,
+        line: `埋め込みモデルが使用不可のため中断中、残り${left}件です`,
+        warn: true,
       };
     default:
-      return {
-        mark: "paused",
-        word: "未追加",
-        description: `埋め込みのない記録が${left}件あり、自動追加は停止中です。対象の記録はキーワード検索のみとなります。`,
-      };
+      // Those that failed are told of only here, where nothing is to make them any more.
+      return said.failed > 0
+        ? {
+            mark: "paused",
+            line: `${fmt(said.failed)}件の追加に失敗、未追加は合計${left}件です`,
+            warn: true,
+          }
+        : {
+            mark: "paused",
+            line: `埋め込みのない記録が${left}件、自動追加は停止中です`,
+            warn: false,
+          };
   }
 }
+
+/** What came of the last press, where that is a problem. It takes the state's place in the
+ *  line for as long as nothing makes the missing ones, as it stays until the next press. */
+const PROBLEM: Partial<Record<Act["stage"], string>> = {
+  failed: "追加が途中で失敗しましたが、追加済みの分は保存済みです",
+  busy: "記録先の修復中のため埋め込みを追加できませんでした",
+};
 
 /** The row, or null where the store's CPersona is not known to tell of its embeddings: one
  *  that does not has nothing to show, and one never read may be such a one. */
 export function vectorsRow(answer: Answer | null): VectorsRow | null {
   if (!answer?.known) return null;
   const { said, press } = answer;
-  const row = state(answer);
+  const problem = press && PROBLEM[press];
   const missing = said.kind === "counts" && said.remaining > 0;
-  if (missing && said.failed > 0)
-    row.description += `追加に失敗した記録が${fmt(said.failed)}件あります。`;
+  const canAdd = missing && !working(answer) && !resuming(answer);
   return {
-    ...row,
     name: answer.model ? modelName(answer.model) : "埋め込みモデル",
-    problem: problem(press),
-    canAdd: missing && !working(answer) && !resuming(answer),
+    ...state(answer),
+    ...(canAdd && problem && { line: problem, warn: true }),
+    main: canAdd ? "add" : said.kind === "not_set_up" ? "model" : null,
   };
 }

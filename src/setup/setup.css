@@ -5,6 +5,8 @@
   display: block;
   font-size: 12px;
   color: var(--muted);
+  /* Each AI app that something is left to do in has a line. */
+  white-space: pre-line;
 }
 .task .nt.w {
   color: var(--warn);

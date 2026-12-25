@@ -1,15 +1,5 @@
-// What the setup's screens say of each state, in the design prototype's words where it
-// has them.
-import {
-  APPS,
-  type AppId,
-  hasPlugin,
-  holds,
-  LINE_ON,
-  PLUGIN_ON,
-  STORE_SETTINGS,
-  STORE_SETTINGS_LAST,
-} from "../connections/apps";
+// What the setup's screens say of each state.
+import { APPS, type AppId, hasPlugin } from "../connections/apps";
 import { parseStored, ymd } from "../format";
 import { SWORD, shortPath } from "../process/data";
 import type { AppRow, ModelAnswer } from "./commands";
@@ -46,53 +36,48 @@ const modelName = (model?: string | null) =>
 /** Why something could not be done. */
 const REASONS: Record<string, string> = {
   installer_missing:
-    "インストール用プログラム(uv)が見つからないため、インストールできません。",
-  busy: "別のセットアップが実行中のため開始できません。",
-  network: "ネットワークの問題によりダウンロードできませんでした。",
-  hash_mismatch:
-    "ダウンロードしたファイルが破損しています。再試行してください。",
-  disk_full: "ディスクの空き容量が不足しています。",
-  permission: "ファイルまたはフォルダーへのアクセスが許可されていません。",
-  does_not_start: "インストールしたCPersonaが起動しません。",
-  newer_installed:
-    "このCPersona+に付属するCPersonaより新しいバージョンがインストール済みです。インストールを中止しました。",
+    "インストール用プログラム(uv)が見つからないため、インストールできません",
+  busy: "別のセットアップが実行中のため開始できません",
+  network: "ネットワークの問題によりダウンロードできませんでした",
+  hash_mismatch: "ダウンロードしたファイルが破損しています",
+  disk_full: "ディスクの空き容量が不足しています",
+  permission: "ファイルまたはフォルダーへのアクセスが許可されていません",
+  does_not_start: "インストールしたCPersonaの起動に失敗しました",
+  newer_installed: "より新しいCPersonaがインストール済みのため中止しました",
 };
 
-/** Why an AI app could not be connected, or cannot be: the words of the screen that
- *  connects the apps. */
+/** Why an AI app could not be connected, or cannot be. */
 const APP_REASONS: Record<string, string> = {
-  missing: "このPCでは検出されませんでした。",
-  unsupported: "使用中のOSはAIアプリとの接続に対応していません。",
-  unreadable: "設定ファイルを読み取れません。",
-  other_install:
-    "CPersona+以外でインストールされたCPersonaが設定済みのため、セットアップから接続できません。",
-  store_settings: `${STORE_SETTINGS}手順1で別の記録先を選択してください。`,
-  store_settings_last: `${STORE_SETTINGS_LAST}手順1で別の記録先を選択してください。`,
-  newer:
-    "記録先を使用中のCPersonaが、CPersona+に付属するCPersonaより新しいバージョンのため、接続できません。",
-  no_command: "コマンドが見つかりません。設定は変更されていません。",
-  no_copy:
-    "設定ファイルのバックアップを作成できませんでした。設定は変更されていません。",
-  failed: "設定の変更に失敗しました。",
+  missing: "このPCでは検出されませんでした",
+  unsupported: "使用中のOSではAIアプリと接続できません",
+  unreadable: "AIアプリの設定ファイルの読み取りに失敗しました",
+  other_install: "CPersona+以外でインストールしたCPersonaを使用中です",
+  store_settings:
+    "同じ記録先の設定が異なるため、手順1で別の記録先を選択してください",
+  store_settings_last:
+    "記録先の前回の設定と異なるため、手順1で別の記録先を選択してください",
+  newer: "使用中のCPersonaのバージョンが新しいため接続できません",
+  no_command: "AIアプリのコマンドが見つからないため設定を変更していません",
+  no_copy: "バックアップの作成に失敗したため設定を変更していません",
+  failed: "設定の変更に失敗しました",
 };
 
-/** What is left to do in the AI apps that were connected; null when there is nothing. */
+/** What is left to do in the AI apps that were connected, a line for each; null when there
+ *  is nothing. */
 function leftText({ still }: Run): string | null {
-  const text = ({ app, left }: Run["still"][number]) => {
-    const pend = APPS.find((a) => a.id === app)?.pend;
-    return left === "unapproved" && pend
-      ? pend
-      : "MCPの設定は追加済みですが、プラグインのインストールに失敗しました。";
-  };
+  const text = ({ app, left }: Run["still"][number]) =>
+    left === "unapproved"
+      ? `${nameOf(app)}で/hooksを開き、フックを承認してください`
+      : "プラグインのインストールに失敗しました";
   return still.length
-    ? still.map((s) => `${nameOf(s.app)}: ${text(s)}`).join(" ")
+    ? still.map((s) => `${nameOf(s.app)}: ${text(s)}`).join("\n")
     : null;
 }
 
 export function problemText({ reason, app }: Problem): string {
   if (app)
     return `${nameOf(app)}: ${APP_REASONS[reason] ?? APP_REASONS.failed}`;
-  return REASONS[reason] ?? "処理が完了しませんでした。";
+  return REASONS[reason] ?? "処理が完了しませんでした";
 }
 
 const UNAVAILABLE = "非対応";
@@ -102,17 +87,16 @@ const UNAVAILABLE = "非対応";
 const NOT_PART = "対象外";
 
 /** What is said where the setup gets no model: the installed CPersona or this build
- *  cannot fetch it, or nothing would use it. The store it is about, new or not, is then
- *  searched by words alone, unless it is set from elsewhere, or is not known. */
+ *  cannot fetch it, or nothing would use it. */
 export function noModel(store: Setup["store"]): string {
   // This CPersona can use the model, and it is this store that is set otherwise.
   if (typeof store !== "string" && store.search === "others" && store.embeds)
-    return "検索の設定は同じ記録先を使用する別のAIアプリまたはサービスで指定済みのため、埋め込みモデルのダウンロードは不要です。";
-  const about =
-    typeof store === "string" || store.search === "others" || !store.exists
-      ? "新規の記録先"
-      : "選択中の既存の記録先";
-  return `インストールするCPersonaが非対応のため、埋め込みモデルはダウンロードされません。${about}の検索はキーワード検索のみになります。`;
+    return "検索の設定が別のAIアプリで指定済みのため、ダウンロードは不要です";
+  // One set from elsewhere is searched as it is set, and of one that is not known nothing
+  // can be said.
+  const known =
+    typeof store !== "string" && store.exists && store.search !== "others";
+  return `使用するCPersonaが非対応のため、${known ? "" : "新規の記録先の"}検索はキーワード検索のみです`;
 }
 
 /** What a row says that this build or the installed CPersona cannot do: its status, and
@@ -128,29 +112,20 @@ function absent(
       return declined
         ? [
             "未ダウンロード",
-            "検索はキーワード検索のみです。「設定」画面で埋め込みモデルをダウンロードできます。",
+            "検索はキーワード検索のみで、設定画面からダウンロードできます",
           ]
         : [NOT_PART, noModel(store)];
     case "check":
       return [NOT_PART];
     case "apps":
-      return [UNAVAILABLE, "このCPersona+にはAIアプリ接続機能がありません。"];
+      return [UNAVAILABLE, "このCPersona+にはAIアプリ接続機能がありません"];
     case "service":
       if (why === "held")
-        return [
-          SWORD.paused,
-          "この記録先のサービスは停止中です。「プロセス」画面で起動してください。",
-        ];
+        return [SWORD.paused, "サービスは停止中で、プロセス画面で起動できます"];
       return why === "no_app"
-        ? [
-            "未起動",
-            "AIアプリの接続後、記憶の使用時にサービスが自動で起動します。",
-          ]
+        ? ["未起動", "AIアプリの接続後、記憶の使用時に自動で起動します"]
         : // A service that starts at its next use is what the app calls waiting.
-          [
-            SWORD.stopped,
-            "AIアプリが次に記憶を使用するときに自動で起動します。",
-          ];
+          [SWORD.stopped, "次に記憶を使用する時に自動で起動します"];
     default:
       return [UNAVAILABLE];
   }
@@ -267,12 +242,12 @@ export function runHead(
     if (finished(run))
       return {
         title: "アップデート完了",
-        lead: "CPersona+で接続したAIアプリを再起動すると、新しいバージョンのCPersonaが使用されます。",
+        lead: "CPersona+で接続したAIアプリを再起動すると、新しいバージョンのCPersonaが使用されます",
       };
     if (failed(run)) return { title: "アップデート失敗", lead: "" };
     return { title: "アップデート中", lead: "" };
   }
-  const again = "この画面を閉じても、次回CPersona+を開いたときに再開できます。";
+  const again = "この画面を閉じても、次回CPersona+を開いたときに再開できます";
   if (finished(run)) {
     const { service } = run.rows;
     // Another install can have the service run, or start it, without an app of ours.
@@ -283,8 +258,8 @@ export function runHead(
     return {
       title: "セットアップ完了",
       lead: unconnected
-        ? "左メニューの「接続」画面でAIアプリを接続すると、CPersonaを使用できます。"
-        : "接続したAIアプリを再起動すると、CPersonaを使用できます。",
+        ? "左メニューの「接続」でAIアプリを接続後にCPersonaを使用できます"
+        : "接続したAIアプリの再起動後にCPersonaを使用できます",
     };
   }
   if (failed(run)) return { title: "セットアップ失敗", lead: again };
@@ -292,7 +267,7 @@ export function runHead(
     title: "セットアップ中",
     lead: run.offer
       ? again
-      : "完了まで数分かかります。この画面を閉じてもセットアップは継続されます。",
+      : "完了まで数分かかりますが、画面を閉じても継続します",
   };
 }
 
@@ -409,12 +384,9 @@ export const storeTitle = (state: Setup) =>
  *  app is known; for the one that is there it is then empty. */
 export function notShared(choice: StoreChoice, apart: AppId[]): string {
   const names = APPS.filter((a) => apart.includes(a.id));
+  if (!names.length && choice !== "new") return "";
   const list = names.map((a) => a.name).join("、");
-  if (list)
-    return `${list}は別の記録先を使用中で、変更されません。選択した記録先とは記憶を共有しません。`;
-  return choice === "new"
-    ? "別の記録先を使用するAIアプリは、新しい記録先と記憶を共有しません。"
-    : "";
+  return `別の記録先を使用中のAIアプリ${list && `(${list})`}とは記憶を共有しません`;
 }
 
 /** What the setup's steps are named, and the line under each in the list of them. */
@@ -445,18 +417,30 @@ export const STORES: Record<StoreChoice, string> = {
   new: "新規作成",
 };
 
-/** The day a store was last used, for the sentence that says so. */
+/** The day a store was last used, in words; empty where it is not known. */
 export function lastUsed(at: string | null): string {
   const day = parseStored(at);
-  return day ? `最終使用日は${ymd(day)}です。` : "";
+  return day ? `最終使用日は${ymd(day)}です` : "";
+}
+
+/** What connecting an AI app adds to it, and what it removes. */
+function adds({ plugin }: AppRow): string {
+  if (!plugin) return "MCPの設定を1行追加します";
+  if (hasPlugin({ plugin }))
+    return "MCPの設定はなく、CPersona+のプラグインのみインストール済みです";
+  return plugin === "other"
+    ? "別の配布元のCPersonaプラグインを削除し、CPersona+のプラグインをインストールします"
+    : "MCPの設定1行とプラグインをインストールします";
 }
 
 /** What an AI app's row says at its step. */
 export function appNote(app: AppRow): string {
-  if (connectable(app))
-    return holds(false, { blocked: null, plugin: app.plugin });
+  if (connectable(app)) return adds(app);
   if (!app.present) return APP_REASONS.missing;
-  if (app.ours) return hasPlugin(app) ? PLUGIN_ON : LINE_ON;
+  if (app.ours)
+    return hasPlugin(app)
+      ? "MCPの設定1行とプラグインをインストール済みです"
+      : "MCPの設定を1行追加済みです";
   if (app.other) return APP_REASONS.other_install;
   if (app.unreadable) return APP_REASONS.unreadable;
   return APP_REASONS[app.blocked ?? ""] ?? APP_REASONS.failed;

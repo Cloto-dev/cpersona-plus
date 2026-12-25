@@ -148,6 +148,7 @@ export default function App() {
           filter={connectionFilter}
           damaged={damaged(setup.state)}
           onStore={() => setup.send({ type: "again" })}
+          onSetup={ways.setup}
         />
       );
     if (view !== "mem")
@@ -328,6 +329,10 @@ export default function App() {
               own={{ ...ways, outdated: setup.state.outdated }}
               onSetup={ways.setup}
               onConnections={ways.connections}
+              onModel={() => {
+                setView("set");
+                setSection("model");
+              }}
             />
           )}
           {view === "set" && (

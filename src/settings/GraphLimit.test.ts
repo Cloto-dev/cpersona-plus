@@ -46,9 +46,13 @@ it("keeps each switch, and leaves the rest of the setting", async () => {
 });
 
 it("says when a change could not be kept", async () => {
-  expect(await press("sw-gcap")).not.toContain("変更できませんでした");
+  const FAILED = "設定の変更に失敗しました";
+  expect(await press("sw-gcap")).not.toContain(FAILED);
+  kept = null;
   full = true;
-  expect(await press("sw-gcap")).toContain("設定を変更できませんでした。");
+  // Under the row whose switch it was.
+  expect(await press("sw-gcap")).toContain(`表示件数の上限${FAILED}件`);
+  expect(await press("sw-gprio")).toMatch(new RegExp(`優先する${FAILED}$`));
 });
 
 it("shows the number, which with its order means nothing without a limit", () => {

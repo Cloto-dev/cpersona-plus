@@ -30,7 +30,8 @@ const NOT: [RegExp, string][] = [
     "最新, 完了後, 再起動, 未満 and the like",
   ],
   [/することができ|が可能です/, "できます"],
-  [/(して|待って)います(…|$)/, "a noun and 中, for what goes on"],
+  // Not of a state that lasts: a damaged file, too little space.
+  [/(?<!破損|不足)(して|待って)います(…|$)/, "a noun and 中, for what goes on"],
   [/[（）]/, "()"],
   [
     /[\u3040-\u30ff\u4e00-\u9fff] [0-9A-Za-z(]|[0-9A-Za-z)] [\u3040-\u30ff\u4e00-\u9fff]/,
