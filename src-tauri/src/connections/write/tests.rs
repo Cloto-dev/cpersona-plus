@@ -2521,10 +2521,15 @@ fn try_the_apps(d: &mut Desk, there: Option<Vec<&str>>) {
         .root
         .join("the launcher")
         .join(format!("cpersona{ending}"));
-    let built = std::env::current_exe().unwrap();
-    let built = built.ancestors().nth(2).unwrap().join("examples");
+    // How far below the folder of the examples a test is differs between versions of cargo.
+    let test = std::env::current_exe().unwrap();
+    let mut examples = test.ancestors().map(|dir| dir.join("examples"));
+    let stand_in = examples.find_map(|dir| {
+        let program = dir.join(format!("stand-in{ending}"));
+        program.is_file().then_some(program)
+    });
     fs::create_dir_all(launcher.parent().unwrap()).unwrap();
-    fs::copy(built.join(format!("stand-in{ending}")), &launcher).unwrap();
+    fs::copy(stand_in.expect("cargo builds the examples"), &launcher).unwrap();
     d.places.launcher = Some(launcher);
     // Claude Code starts no server in a folder it was not told to trust, but the user's own.
     std::env::set_current_dir(&home).unwrap();

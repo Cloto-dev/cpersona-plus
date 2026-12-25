@@ -267,7 +267,8 @@ fn an_entry_an_earlier_build_switched_for_cursor_is_put_right_and_can_be_put_bac
     for with_arguments in [true, false] {
         let mut d = desk("switched-earlier");
         let link = d.program("theirs/cpersona");
-        fs::write(&link, script(&whole("/venv/bin/python"))).unwrap();
+        let python = whole(r"\venv\python.exe").replace('\\', SLASH);
+        fs::write(&link, script(&python)).unwrap();
         let mut before = d.theirs(serde_json::json!({"EMBEDDING_API_KEY": KEY}));
         if !with_arguments {
             before["command"] = link.to_str().unwrap().into();
