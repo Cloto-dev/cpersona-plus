@@ -49,7 +49,8 @@ const REASONS: Record<string, string> = {
 /** Why an AI app could not be connected, or cannot be. */
 const APP_REASONS: Record<string, string> = {
   missing: "このPCでは検出されませんでした",
-  unsupported: "使用中のOSではAIアプリと接続できません",
+  unsupported: "設定ファイルの場所を確認できないため接続できません",
+  not_opened: "AIアプリを一度起動すると接続できます",
   unreadable: "AIアプリの設定ファイルの読み取りに失敗しました",
   other_install: "CPersona+以外でインストールしたCPersonaを使用中です",
   store_settings:

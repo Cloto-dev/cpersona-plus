@@ -1477,6 +1477,71 @@ fn the_limit_holds_whatever_a_program_does_with_its_output() {
     }
 }
 
+/// The path of a store is among them, and a folder's name can have any of these characters.
+#[cfg(windows)]
+#[test]
+fn a_batch_file_is_given_the_arguments_as_they_are() {
+    let _programs = starts_programs();
+    let f = Fixture::bare("batch-arguments", Os::Windows);
+    let folder = f.root.join("a folder");
+    fs::create_dir_all(&folder).unwrap();
+    // As npm's passes them on.
+    fs::write(folder.join("tool.cmd"), "@echo %*\r\n").unwrap();
+    let set = r"CPERSONA_DB_PATH=C:\Users\A&B %OS% ^x! (1), y\memory.db";
+    let of_system = ["SystemRoot", "PATH", "PATHEXT", "ComSpec", "OS"];
+    let env = of_system.map(|name| (name.into(), std::env::var_os(name).unwrap()));
+    let call = Call {
+        program: folder.join("tool.cmd"),
+        args: ["mcp", "add", set].map(OsString::from).to_vec(),
+        env: env.to_vec(),
+        limit: Some(Duration::from_secs(60)),
+    };
+    let out = Host.run(&call, &mut |_| {}, &mut || {}).unwrap();
+    let said = String::from_utf8(out.stdout).unwrap();
+    assert_eq!(said.trim_end(), format!("mcp add \"{set}\""));
+}
+
+/// An AI app's command that npm installed is a batch file, which another program runs.
+#[cfg(windows)]
+#[test]
+fn what_a_batch_file_started_is_stopped_with_it_at_its_limit() {
+    let _programs = starts_programs();
+    let f = Fixture::bare("batch", Os::Windows);
+    let folder = f.root.join("a folder");
+    fs::create_dir_all(&folder).unwrap();
+    let write = |name: &str, lines: &str| fs::write(folder.join(name), lines).unwrap();
+    // It writes a file three seconds after it was started, in a program of its own.
+    write(
+        "later.cmd",
+        "@ping -n 4 127.0.0.1 >nul\r\n@echo x>\"%~dp0done\"\r\n",
+    );
+    write(
+        "tool.cmd",
+        "@echo said\r\n@cmd /c \"\"%~dp0later.cmd\"\"\r\n",
+    );
+    let done = folder.join("done");
+    let run = |limit: u64| {
+        let of_system = ["SystemRoot", "PATH", "PATHEXT", "ComSpec"];
+        let env = of_system.map(|name| (name.into(), std::env::var_os(name).unwrap()));
+        let call = Call {
+            program: folder.join("tool.cmd"),
+            args: Vec::new(),
+            env: env.to_vec(),
+            limit: Some(Duration::from_secs(limit)),
+        };
+        Host.run(&call, &mut |_| {}, &mut || {}).unwrap()
+    };
+    let out = run(60);
+    assert!(out.success && done.exists(), "{}", out.stderr);
+    fs::remove_file(&done).unwrap();
+
+    let out = run(1);
+    assert!(!out.success && out.stderr.contains("stopped after"));
+    assert!(String::from_utf8_lossy(&out.stdout).contains("said"));
+    std::thread::sleep(Duration::from_secs(6));
+    assert!(!done.exists(), "it went on after it was stopped");
+}
+
 #[cfg(unix)]
 #[test]
 fn the_computer_tells_a_folder_a_running_program_was_started_from() {
@@ -1621,7 +1686,19 @@ fn live() {
         "No local services recorded."
     );
 
-    remembers(&layout.launcher(), &env, &root.join("memory"));
+    remembers(&layout.launcher(), &[], &env, &root.join("memory"));
+    // As Cursor's entry starts it: that has to give it an argument.
+    let more = root.join("memory of another");
+    remembers(&layout.launcher(), &["stdio"], &env, &more);
+
+    // Of the command that uv makes for the package, as of one a user installed, it is told
+    // which CPersona it starts.
+    let release = fs::read_dir(layout.runtime()).unwrap().flatten();
+    let mut release = release.map(|e| layout.release(e.file_name().to_str().unwrap()));
+    let release = release.find(|release| release.python().exists()).unwrap();
+    let command = release.python().with_file_name(Os::HERE.exe("cpersona"));
+    let told = crate::connections::write::tests::version_told(&command, &env);
+    assert_eq!(told.as_ref(), Some(&wanted.cpersona), "{command:?}");
 
     // Ready: a second run asks nothing of uv.
     let calls = sys.0.get();
@@ -1667,9 +1744,10 @@ fn live() {
     let _ = fs::remove_dir_all(&root);
 }
 
-/// Uses memory as an AI app does, through the launcher: keeps a record and finds it again,
-/// in a home folder of its own under `dir`. Then stops the service that was started for it.
-fn remembers(launcher: &Path, env: &Env, dir: &Path) {
+/// Uses memory as an AI app does, through the launcher, which it gives `args`: keeps a
+/// record and finds it again, in a home folder of its own under `dir`. Then stops the
+/// service that was started for it.
+fn remembers(launcher: &Path, args: &[&str], env: &Env, dir: &Path) {
     const LIMIT: Duration = Duration::from_secs(120);
     fs::create_dir_all(dir).unwrap();
     let start = |args: &[&str]| {
@@ -1685,7 +1763,7 @@ fn remembers(launcher: &Path, env: &Env, dir: &Path) {
             .env("CPERSONA_UPDATE_CHECK", "0");
         command
     };
-    let mut relay = start(&[])
+    let mut relay = start(args)
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .spawn()

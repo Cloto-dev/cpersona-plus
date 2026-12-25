@@ -158,7 +158,7 @@ fn codex(dir: &Path, said: &[&str]) -> Option<()> {
     Some(())
 }
 
-/// Every file under `dir`, by its path there.
+/// Every file under `dir`, by its path there, with `/` on every system.
 fn files(dir: &Path) -> BTreeMap<String, Vec<u8>> {
     fn walk(root: &Path, dir: &Path, all: &mut BTreeMap<String, Vec<u8>>) {
         for path in fs::read_dir(dir)
@@ -175,7 +175,7 @@ fn files(dir: &Path) -> BTreeMap<String, Vec<u8>> {
                     .unwrap()
                     .to_str()
                     .unwrap()
-                    .to_owned();
+                    .replace(std::path::MAIN_SEPARATOR, "/");
                 all.insert(name, fs::read(&path).unwrap());
             }
         }
@@ -188,7 +188,12 @@ fn files(dir: &Path) -> BTreeMap<String, Vec<u8>> {
 impl Desk {
     /// A desk where CPersona is set up, with the parts of the plugin its package carries.
     pub fn with_package(name: &str) -> Desk {
-        let mut d = Desk::new(name);
+        Desk::new(name).packaged()
+    }
+
+    /// With the package of a CPersona that is set up.
+    pub fn packaged(self) -> Desk {
+        let mut d = self;
         d.write("release/cpersona/agent_hooks.py", "print('hook')\n");
         d.write("release/cpersona/skills/memory/SKILL.md", "Use it.\n");
         d.write(
@@ -834,7 +839,8 @@ fn hooks_that_start_another_launcher_are_no_plugin_and_connecting_writes_them_an
         assert_eq!(d.row(id).plugin, Some(Plugin::Absent), "{id}");
         assert_eq!(d.connect_all(id).unwrap().plugin, installed(id), "{id}");
         let hooks = String::from_utf8(files(&old)["cpersona/hooks/hooks.json"].clone()).unwrap();
-        assert!(hooks.contains(launcher.to_str().unwrap()), "{id}");
+        let named = Json::from(launcher.to_str().unwrap()).to_string();
+        assert!(hooks.contains(&named), "{id}: {hooks}");
 
         let name = |folder: &str| {
             let file = d.plugins_file(id);
@@ -857,7 +863,7 @@ fn hooks_that_start_another_launcher_are_no_plugin_and_connecting_writes_them_an
             fs::remove_file(link).unwrap();
         }
         // They name a marketplace of ours in another folder.
-        name("/old");
+        name(&whole("/old"));
         assert_eq!(d.row(id).plugin, Some(Plugin::Absent), "{id}");
         assert_eq!(d.connect_all(id).unwrap().plugin, installed(id), "{id}");
     }
@@ -976,7 +982,7 @@ fn nothing_is_removed_on_a_system_whose_places_were_not_confirmed() {
         let mut d = Desk::with_package(&format!("plugin-unconfirmed-{id}"));
         d.connect_all(id).unwrap();
         let ran = d.commands().len();
-        d.confirmed = false;
+        d.places.confirmed = false;
         assert_eq!(d.disconnect_all(id), Err(Reason::Unsupported), "{id}");
         assert_eq!(d.commands().len(), ran, "{id}");
         assert_eq!(d.plugins(id), [OURS], "{id}");
@@ -1064,6 +1070,31 @@ fn a_plain_windows_path_is_written_for_either_shell() {
         super::super::plugin::quoted_on_windows(r"C:\Users\A B\cpersona.exe"),
         r"& 'C:\Users\A B\cpersona.exe'"
     );
+    // PowerShell takes each of these for the end of the text, unless there are two.
+    assert_eq!(
+        super::super::plugin::quoted_on_windows("C:\\O\u{2019}Neil 'x'\u{201b}"),
+        "& 'C:\\O\u{2019}\u{2019}Neil ''x''\u{201b}\u{201b}'"
+    );
+}
+
+#[test]
+fn a_marketplace_that_cannot_be_written_anew_stays_as_it_was() {
+    let mut d = Desk::with_package("marketplace-stays");
+    d.connect_all("code").unwrap();
+    let before = files(&d.marketplace());
+    assert!(before.contains_key("cpersona/hooks/hooks.json"));
+    // The launcher moved, so the hooks have to be written anew.
+    d.places.launcher = Some(d.places.home.join("moved/cpersona"));
+    with_servers(&d.file("code"), |all| all.clear());
+    let blocked = d.write("marketplace.new", "a file where the folder should be");
+    assert!(d.connect_all("code").is_err());
+    assert_eq!(files(&d.marketplace()), before);
+    fs::remove_file(blocked).unwrap();
+    d.connect_all("code").unwrap();
+    assert_ne!(files(&d.marketplace()), before);
+    let left = fs::read_dir(&d.root).unwrap().flatten();
+    let mut left = left.map(|e| e.file_name().into_string().unwrap());
+    assert!(!left.any(|name| name.starts_with("marketplace.")));
 }
 
 #[test]

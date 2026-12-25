@@ -10,11 +10,20 @@ mod plugins;
 
 use super::*;
 use crate::provision::Output;
+pub(crate) use switch::version_told;
 
 /// The CPersona version the launcher starts.
 const OURS: &str = "2.7.0b1";
 const ALL: [&str; 6] = ["code", "codex", "desktop", "cursor", "agy", "grok"];
 const WITH_COMMAND: [&str; 4] = ["code", "codex", "agy", "grok"];
+
+const SYSTEMS: [Platform; 3] = [Platform::Mac, Platform::Linux, Platform::Windows];
+
+/// `path`, which begins with a slash, as a whole path of the system the tests run on: one
+/// of Windows has a drive too.
+fn whole(path: &str) -> String {
+    format!("{}{path}", if cfg!(windows) { "C:" } else { "" })
+}
 
 /// How the stand-in commands behave.
 #[derive(Clone, Copy, PartialEq)]
@@ -34,8 +43,9 @@ enum Behaves {
 
 struct Fake {
     behaves: Cell<Behaves>,
-    /// What the login shell prints.
-    shell_says: RefCell<String>,
+    /// The folders a terminal looks for commands in, as the login shell prints them, or as
+    /// Windows keeps them; empty when neither tells.
+    terminals: RefCell<Vec<PathBuf>>,
     /// Servers another program writes to a settings file while the shell starts.
     while_shell_starts: RefCell<Option<(PathBuf, Json)>>,
     /// The commands about plugins that fail and write nothing, by how they begin.
@@ -57,20 +67,25 @@ fn var<'c>(call: &'c Call, name: &str) -> Option<&'c OsStr> {
 /// The settings file the real command edits, by the environment it was given.
 fn settings_file(call: &Call, tool: &str) -> PathBuf {
     let home = PathBuf::from(var(call, "HOME").expect("a home"));
+    // Programs of Windows take the user's folder from this one.
+    if let Some(windows) = var(call, "USERPROFILE") {
+        assert_eq!(windows, home.as_os_str());
+    }
+    let moved = |name: &str, usual: &str| {
+        let to = var(call, name).map(PathBuf::from);
+        to.unwrap_or_else(|| home.join(usual))
+    };
     match tool {
-        "claude" => home.join(".claude.json"),
-        "codex" => {
-            let moved = var(call, "CODEX_HOME").map(PathBuf::from);
-            moved.unwrap_or(home.join(".codex")).join("config.toml")
-        }
+        "claude" => moved("CLAUDE_CONFIG_DIR", "").join(".claude.json"),
+        "codex" => moved("CODEX_HOME", ".codex").join("config.toml"),
         "agy" => home.join(".gemini/config/mcp_config.json"),
-        "grok" => home.join(".grok/config.toml"),
+        "grok" => moved("GROK_HOME", ".grok").join("config.toml"),
         other => panic!("no such command: {other}"),
     }
 }
 
-/// Edits the servers of a settings file, JSON or TOML, as JSON.
-fn with_servers(file: &Path, change: impl FnOnce(&mut serde_json::Map<String, Json>)) {
+/// A settings file, JSON or TOML, as JSON, and the name its servers are under.
+fn settings_in(file: &Path) -> (Json, &'static str) {
     let text = fs::read_to_string(file).unwrap_or_default();
     let toml = file.extension().is_some_and(|x| x == "toml");
     let key = if toml { "mcp_servers" } else { "mcpServers" };
@@ -83,13 +98,29 @@ fn with_servers(file: &Path, change: impl FnOnce(&mut serde_json::Map<String, Js
     if servers.is_null() {
         *servers = serde_json::json!({});
     }
-    change(servers.as_object_mut().unwrap());
+    (all, key)
+}
+
+/// Edits the servers of a settings file, JSON or TOML, as JSON.
+fn with_servers(file: &Path, change: impl FnOnce(&mut serde_json::Map<String, Json>)) {
+    let (mut all, key) = settings_in(file);
+    change(all[key].as_object_mut().unwrap());
+    let toml = key == "mcp_servers";
     fs::create_dir_all(file.parent().unwrap()).unwrap();
     let text = match toml {
         true => toml::to_string(&all).unwrap(),
         false => serde_json::to_string_pretty(&all).unwrap(),
     };
     fs::write(file, text).unwrap();
+}
+
+impl Fake {
+    /// Another program writes, while it is asked what a terminal has.
+    fn others_write(&self) {
+        if let Some((file, theirs)) = self.while_shell_starts.take() {
+            with_servers(&file, |all| all.extend(theirs.as_object().unwrap().clone()));
+        }
+    }
 }
 
 impl System for Fake {
@@ -107,12 +138,20 @@ impl System for Fake {
                 stderr: String::new(),
             })
         };
-        let tool = call.program.file_name().unwrap().to_str().unwrap();
+        // By its name without the ending it has on Windows.
+        let tool = call.program.file_stem().unwrap().to_str().unwrap();
+        // One package names Codex's program by the computer it is made for.
+        let tool = if tool.starts_with("codex-") {
+            "codex"
+        } else {
+            tool
+        };
         if tool == "shell" {
-            if let Some((file, theirs)) = self.while_shell_starts.take() {
-                with_servers(&file, |all| all.extend(theirs.as_object().unwrap().clone()));
-            }
-            return answer(true, &self.shell_says.borrow());
+            self.others_write();
+            let path = std::env::join_paths(self.terminals.borrow().iter()).unwrap();
+            // Between other lines of the user's shell files.
+            let path = path.to_str().unwrap();
+            return answer(true, &format!("welcome\ncpersona-plus-path={path}\nbye\n"));
         }
         if words(call).contains(&"-c") {
             let version = self.their_version.borrow();
@@ -191,6 +230,11 @@ impl System for Fake {
     fn in_use(&self, _dir: &Path) -> bool {
         panic!("not asked");
     }
+
+    fn kept_path(&self, _env: &Env) -> Option<Vec<PathBuf>> {
+        self.others_write();
+        Some(self.terminals.borrow().clone())
+    }
 }
 
 /// A temporary home where every AI app is installed, with no settings yet.
@@ -204,7 +248,6 @@ struct Desk {
     running: Vec<Record>,
     noted: Vec<Noted>,
     set_up: bool,
-    confirmed: bool,
     /// The package of the CPersona that is set up.
     package: Option<PathBuf>,
     env: Vec<(OsString, OsString)>,
@@ -212,23 +255,50 @@ struct Desk {
 
 impl Desk {
     fn new(name: &str) -> Desk {
+        Desk::on(Platform::HERE, name)
+    }
+
+    /// As [`Desk::new`], on a computer with this system.
+    fn on(on: Platform, name: &str) -> Desk {
         let root = std::env::temp_dir().join(format!("cpp-connect-{}-{name}", std::process::id()));
         let _ = fs::remove_dir_all(&root);
+        let desk = Desk::at(on, root);
+        for tool in ["claude", "codex", "agy", "grok"] {
+            // Of the shared folders of Linux Grok Build's is not taken from.
+            let own = on == Platform::Linux && tool == "grok";
+            let folder = if own { "home/.local/bin" } else { "bin" };
+            desk.program(&format!("{folder}/{tool}"));
+        }
+        desk
+    }
+
+    /// Takes the stand-ins for the AI apps' commands away.
+    fn without_commands(&self) {
+        fs::remove_dir_all(self.root.join("bin")).unwrap();
+        let _ = fs::remove_file(self.root.join("home/.local/bin/grok"));
+    }
+
+    /// As [`Desk::on`], in the folder `root` as it is, and without the AI apps' commands.
+    fn at(on: Platform, root: PathBuf) -> Desk {
+        // With the system's own slash alone, as CPersona+ names its launcher and its store.
+        let own = |path: PathBuf| -> PathBuf { path.components().collect() };
+        let root = own(root);
         let home = root.join("home");
         fs::create_dir_all(&home).unwrap();
         let desk = Desk {
             places: Places {
-                launcher: Some(home.join("Library/Application Support/app/bin/cpersona")),
-                home,
-                app_dirs: vec![root.join("Applications")],
-                bin_dirs: vec![root.join("bin")],
-                codex_home: None,
-                protected: Vec::new(),
+                launcher: Some(own(
+                    home.join("Library/Application Support/app/bin/cpersona")
+                )),
+                ..Places::under(on, &root, home)
             },
-            store: root.join("a, b=c \"d\"/memory.db").to_str().unwrap().into(),
+            store: own(root.join("a, b=c \"d\"/memory.db"))
+                .to_str()
+                .unwrap()
+                .into(),
             fake: Fake {
                 behaves: Cell::new(Behaves::Works),
-                shell_says: RefCell::new(String::new()),
+                terminals: RefCell::new(Vec::new()),
                 while_shell_starts: RefCell::new(None),
                 refuses: RefCell::new(Vec::new()),
                 their_version: RefCell::new(String::new()),
@@ -238,22 +308,33 @@ impl Desk {
             running: Vec::new(),
             noted: Vec::new(),
             set_up: true,
-            confirmed: true,
             package: None,
             env: Vec::new(),
             root,
         };
-        for tool in ["claude", "codex", "agy", "grok"] {
-            desk.program(&format!("bin/{tool}"));
+        for sign in match on {
+            Platform::Mac => ["Claude.app/x", "Cursor.app/x"],
+            Platform::Linux => [
+                "share/applications/com.anthropic.Claude.desktop",
+                "bin/cursor",
+            ],
+            // The other form of Claude Desktop there is one of the places that are told by
+            // what is in them (`claude_desktop_on_windows_is_read_where_it_is_kept_now`).
+            Platform::Windows => {
+                desk.write("home/AppData/Local/AnthropicClaude/claude.exe", "");
+                ["cursor/Cursor.exe", "x"]
+            }
+        } {
+            desk.write(&format!("Applications/{sign}"), "");
         }
-        fs::create_dir_all(desk.root.join("Applications/Claude.app")).unwrap();
-        fs::create_dir_all(desk.root.join("Applications/Cursor.app")).unwrap();
         desk
     }
 
-    /// Puts a program that can be started at `rel`.
+    /// Puts a program that can be started at `rel`, which has the ending it needs for that
+    /// on Windows.
     fn program(&self, rel: &str) -> PathBuf {
-        let path = self.write(rel, "");
+        let windows = self.places.on == Platform::Windows;
+        let path = self.write(&format!("{rel}{}", if windows { ".exe" } else { "" }), "");
         #[cfg(unix)]
         {
             use std::os::unix::fs::PermissionsExt;
@@ -295,7 +376,6 @@ impl Desk {
             places: &self.places,
             set_up: self.set_up,
             version: OURS,
-            confirmed: self.confirmed,
             store: &self.store,
             chosen: self.chosen.is_some(),
             running: &self.running,
@@ -305,6 +385,17 @@ impl Desk {
             package: self.package.as_ref().map(|dir| (dir.as_path(), "2.7.0")),
             shell: Some(Path::new("/some/shell")),
             env: &self.env,
+        })
+    }
+
+    /// As [`Desk::with`], on this computer itself.
+    fn with_host<T>(&self, shell: &Path, work: impl FnOnce(&Connector) -> T) -> T {
+        self.with(|c| {
+            work(&Connector {
+                sys: &Host,
+                shell: Some(shell),
+                ..*c
+            })
         })
     }
 
@@ -324,10 +415,11 @@ impl Desk {
     }
 
     fn file(&self, id: &str) -> PathBuf {
+        let desktop = self.places.config.join("Claude/claude_desktop_config.json");
         self.places.home.join(match id {
             "code" => ".claude.json",
             "codex" => ".codex/config.toml",
-            "desktop" => "Library/Application Support/Claude/claude_desktop_config.json",
+            "desktop" => desktop.to_str().unwrap(),
             "cursor" => ".cursor/mcp.json",
             "agy" => ".gemini/config/mcp_config.json",
             _ => ".grok/config.toml",
@@ -344,9 +436,8 @@ impl Desk {
 
     /// The servers of an app's settings, by name.
     fn servers(&self, id: &str) -> serde_json::Map<String, Json> {
-        let mut found = serde_json::Map::new();
-        with_servers(&self.file(id), |all| found = all.clone());
-        found
+        let (all, key) = settings_in(&self.file(id));
+        all[key].as_object().unwrap().clone()
     }
 
     /// The commands run, without the login shell.
@@ -408,8 +499,9 @@ fn uvx(env: Json) -> Json {
 
 #[test]
 fn connecting_adds_one_entry_with_the_launcher_and_the_store_and_disconnecting_removes_it() {
-    for id in ALL {
-        let d = Desk::new(&format!("round-{id}"));
+    let each = |on| ALL.map(|id| (on, id));
+    for (on, id) in SYSTEMS.into_iter().flat_map(each) {
+        let d = Desk::on(on, &format!("round-{on:?}-{id}"));
         d.settings(id, serde_json::json!({}));
         let before = fs::read(d.file(id)).unwrap();
         assert_eq!(d.row(id).blocked, None, "{id}");
@@ -425,6 +517,14 @@ fn connecting_adds_one_entry_with_the_launcher_and_the_store_and_disconnecting_r
             servers["cpersona"]["env"],
             serde_json::json!({DB_PATH: d.store})
         );
+        // Cursor alone cuts a command with no arguments at its spaces.
+        let args = match id {
+            "cursor" => serde_json::json!(["stdio"]),
+            "desktop" => serde_json::json!([]),
+            // Their own commands write what they do for none.
+            _ => Json::Null,
+        };
+        assert_eq!(servers["cpersona"]["args"], args, "{on:?} {id}");
         assert_eq!(servers["files"], serde_json::json!({"command": "npx"}));
         // What the file held before is kept.
         let kept = d.kept();
@@ -469,7 +569,7 @@ fn an_entry_carries_the_settings_the_app_gives_a_store_and_each_of_them() {
         let whole = [flag, "ONE=1", flag, "TWO=2"].map(OsString::from);
         assert!(said.windows(4).any(|w| w == whole), "{id}: {said:?}");
     }
-    let Ok(node) = entry(launcher, two()) else {
+    let Ok(node) = entry(launcher, &[], two()) else {
         panic!("no entry was made")
     };
     let entry = serde_json::to_value(node).unwrap();
@@ -689,7 +789,8 @@ fn what_blocks_connecting_after_the_setup_is_told_before_it() {
             refused(&d, id, Reason::StoreSettings);
         }
         // Another store's settings are in nobody's way.
-        let env = serde_json::json!({DB_PATH: "/another.db", "EMBEDDING_MODE": "http"});
+        let another = whole("/another.db");
+        let env = serde_json::json!({DB_PATH: another, "EMBEDDING_MODE": "http"});
         d.settings("code", serde_json::json!({"memory": uvx(env)}));
         let blocked = d.row("codex").blocked;
         assert_eq!(blocked, (!set_up).then_some(Reason::NotSetUp));
@@ -700,12 +801,12 @@ fn what_blocks_connecting_after_the_setup_is_told_before_it() {
 fn an_app_that_is_not_here_or_whose_places_were_not_confirmed_is_left_alone() {
     let d = Desk::new("missing");
     fs::remove_dir_all(d.root.join("Applications")).unwrap();
-    refused(&d, "desktop", Reason::Missing);
+    refused(&d, "cursor", Reason::Missing);
     assert_eq!(d.connect("nothing"), Err(Reason::Missing));
 
     for id in ALL {
         let mut d = Desk::new(&format!("unconfirmed-{id}"));
-        d.confirmed = false;
+        d.places.confirmed = false;
         refused(&d, id, Reason::Unsupported);
         d.settings(id, serde_json::json!({NAME: d.ours()}));
         let before = fs::read(d.file(id)).unwrap();
@@ -752,7 +853,8 @@ fn another_app_that_configures_the_same_store_blocks_connecting() {
     }
     // Another store, settings of the connection alone, one that is not set, and one
     // that is not CPersona's.
-    assert_eq!(blocked("configured", Some("/another.db"), mode), None);
+    let another = whole("/another.db");
+    assert_eq!(blocked("configured", Some(&another), mode), None);
     for with in [
         serde_json::json!({}),
         serde_json::json!({"CPERSONA_TOOL_SURFACE": "full"}),
@@ -785,8 +887,9 @@ fn service(store: &str, settings: &[&str]) -> Record {
 fn a_running_service_with_settings_the_entry_lacks_blocks_connecting() {
     // No app read here names the store: another program started its service.
     let mut d = Desk::new("service-configured");
+    let another = &whole("/another.db");
     d.running = vec![
-        service("/another.db", &[]),
+        service(another, &[]),
         service(&d.store, &[DB_PATH, "EMBEDDING_MODE"]),
     ];
     for id in ALL {
@@ -795,7 +898,7 @@ fn a_running_service_with_settings_the_entry_lacks_blocks_connecting() {
     // One started as CPersona+'s own entry starts it, and one of another store.
     d.running = vec![
         service(&d.store, &[DB_PATH]),
-        service("/another.db", &[DB_PATH, "EMBEDDING_MODE"]),
+        service(another, &[DB_PATH, "EMBEDDING_MODE"]),
     ];
     for id in ALL {
         assert!(d.connect(id).unwrap().app.ours, "{id}");
@@ -823,7 +926,7 @@ fn a_store_a_newer_cpersona_opens_blocks_connecting() {
     for (requirement, store) in [
         ("cpersona@2.7.0b1", d.store.as_str()),
         ("cpersona", &d.store),
-        ("cpersona@2.8.0", "/another.db"),
+        ("cpersona@2.8.0", &whole("/another.db")),
     ] {
         entry(&d, requirement, store);
         assert_eq!(d.row("cursor").blocked, None, "{requirement} {store}");
@@ -870,7 +973,7 @@ fn without_the_apps_command_nothing_is_changed() {
     for id in WITH_COMMAND {
         let d = Desk::new(&format!("no-command-{id}"));
         d.settings(id, serde_json::json!({}));
-        fs::remove_dir_all(d.root.join("bin")).unwrap();
+        d.without_commands();
         // A file of the command's name that cannot be started is not the command.
         #[cfg(unix)]
         for tool in ["claude", "codex", "agy", "grok"] {
@@ -907,72 +1010,302 @@ fn a_command_is_found_where_it_is_known_to_be_then_on_the_login_shells_path() {
         d.disconnect(id).unwrap();
         d.commands()[0].program.clone()
     };
-    for (id, tool, own) in [
-        ("code", "claude", "home/.claude/local/claude"),
+    let apps_own = "Applications/ChatGPT.app/Contents/Resources/codex-cli/bin/codex";
+    let packages = "home/AppData/Local/Microsoft/WinGet/Packages";
+    let source = "Microsoft.Winget.Source_8wekyb3d8bbwe";
+    let codexs = "codex-x86_64-pc-windows-msvc";
+    let of_winget = |id: &str, name: &str| format!("{packages}/{id}_{source}/{name}");
+    let mut cases = Vec::new();
+    for on in SYSTEMS {
+        cases.extend([
+            (on, "code", "claude", "home/.claude/local/claude".to_owned()),
+            (on, "agy", "agy", "home/.local/bin/agy".into()),
+            (on, "grok", "grok", "home/.grok/bin/grok".into()),
+        ]);
+    }
+    let local = |rel: &str| format!("home/AppData/Local/{rel}");
+    let npms = |name: &str| format!("home/AppData/Roaming/npm/{name}");
+    let ours = "node_modules/@anthropic-ai/claude-code/bin/claude";
+    cases.extend([
+        (Platform::Mac, "codex", "codex", apps_own.into()),
         (
+            Platform::Linux,
             "codex",
             "codex",
-            "Applications/ChatGPT.app/Contents/Resources/codex-cli/bin/codex",
+            "home/.local/bin/codex".into(),
         ),
-        ("agy", "agy", "home/.local/bin/agy"),
-        ("grok", "grok", "home/.grok/bin/grok"),
-    ] {
-        let d = Desk::new(&format!("found-{id}"));
-        fs::remove_dir_all(d.root.join("bin")).unwrap();
-        // Another line of the user's shell files, a folder relative to where this runs,
-        // and one that has no such command.
+        (
+            Platform::Linux,
+            "code",
+            "claude",
+            "home/.local/bin/claude".into(),
+        ),
+    ]);
+    cases.extend(
+        [
+            ("code", "claude", "home/.local/bin/claude".to_owned()),
+            ("code", "claude", npms(ours)),
+            ("code", "claude", npms("claude")),
+            (
+                "code",
+                "claude",
+                of_winget("Anthropic.ClaudeCode", "claude"),
+            ),
+            ("codex", "codex", local("Programs/OpenAI/Codex/bin/codex")),
+            ("codex", "codex", npms("codex")),
+            ("codex", "codex", of_winget("OpenAI.Codex", codexs)),
+            ("agy", "agy", local("agy/bin/agy")),
+            ("agy", "agy", of_winget("Google.AntigravityCLI", "agy")),
+            ("grok", "grok", npms("grok")),
+            ("grok", "grok", of_winget("xAI.GrokBuild", "grok")),
+        ]
+        .map(|(id, tool, own)| (Platform::Windows, id, tool, own)),
+    );
+    for (on, id, tool, own) in cases {
+        let d = Desk::on(on, &format!("found-{on:?}-{id}"));
+        d.without_commands();
+        // A folder relative to where this runs, and one that has no such command.
         let far = d.program(&format!("far/{tool}"));
-        *d.fake.shell_says.borrow_mut() = format!(
-            "welcome\ncpersona-plus-path=here:{}:{}\nbye\n",
-            d.root.join("none").display(),
-            d.root.join("far").display(),
-        );
+        *d.fake.terminals.borrow_mut() =
+            vec!["here".into(), d.root.join("none"), d.root.join("far")];
         d.settings(id, serde_json::json!({}));
         assert_eq!(program(&d, id), far, "{id}");
         let path = var(&d.commands()[0], "PATH").unwrap().to_owned();
         let dirs: Vec<PathBuf> = std::env::split_paths(&path).collect();
         assert!(dirs.contains(&d.root.join("far")), "{path:?}");
-        assert!(dirs.contains(&PathBuf::from("/usr/bin")), "{path:?}");
+        // Of the system the tests run on, whose way of joining folders is used.
+        let systems = dirs.contains(&PathBuf::from("/usr/bin"));
+        let wanted = cfg!(unix) && on != Platform::Windows;
+        assert_eq!(systems, wanted, "{on:?}: {path:?}");
         assert!(dirs.iter().all(|dir| dir.is_absolute()), "{path:?}");
 
-        let own = d.program(own);
-        assert_eq!(program(&d, id), own, "{id}");
+        let own = d.program(&own);
+        assert_eq!(program(&d, id), own, "{on:?} {id}");
+    }
+}
+
+/// The program that `id`'s command is, on a computer with this system and these programs,
+/// where a terminal looks in the folders `terminals`. `test` names the temporary folder.
+fn started(
+    test: &str,
+    (on, id): (Platform, &str),
+    programs: &[&str],
+    terminals: &[&str],
+) -> Option<String> {
+    let d = Desk::on(on, &format!("{test}-{on:?}-{id}"));
+    d.without_commands();
+    for program in programs {
+        d.write(program, "");
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let run = fs::Permissions::from_mode(0o755);
+            fs::set_permissions(d.root.join(program), run).unwrap();
+        }
+    }
+    *d.fake.terminals.borrow_mut() = terminals.iter().map(|dir| d.root.join(dir)).collect();
+    let command = match d.with(|c| c.command(id)) {
+        Ok(command) => command.unwrap(),
+        Err(reason) => {
+            assert_eq!(reason, Reason::NoCommand);
+            return None;
+        }
+    };
+    let program = command.program.strip_prefix(&d.root).unwrap();
+    Some(program.to_str().unwrap().replace('\\', "/"))
+}
+
+#[test]
+fn a_command_on_the_path_is_the_file_its_system_starts() {
+    let npm = ["nodes/claude", "nodes/claude.ps1", "nodes/claude.cmd"];
+    let found = |on, programs: &[&str]| started("ending", (on, "code"), programs, &["nodes"]);
+    let windows = |programs: &[&str]| found(Platform::Windows, programs);
+    assert_eq!(windows(&npm).as_deref(), Some("nodes/claude.cmd"));
+    assert_eq!(windows(&npm[..2]), None);
+    let both = ["nodes/claude.cmd", "nodes/claude.exe"];
+    assert_eq!(windows(&both).as_deref(), Some("nodes/claude.exe"));
+    let linux = found(Platform::Linux, &npm);
+    assert_eq!(linux.as_deref(), Some("nodes/claude"));
+}
+
+#[test]
+fn a_command_of_the_same_name_that_is_another_program_is_not_started() {
+    let snap = ["snap/bin/codex", "nodes/codex"];
+    let linux = |programs: &[&str]| {
+        let terminals = ["snap/bin", "nodes"];
+        started("snap", (Platform::Linux, "codex"), programs, &terminals)
+    };
+    assert_eq!(linux(&snap).as_deref(), Some("nodes/codex"));
+    assert_eq!(linux(&snap[..1]), None);
+    let apps = "home/AppData/Local/Microsoft/WindowsApps";
+    let old = format!("{apps}/Claude.exe");
+    let windows = |programs: &[&str]| {
+        let terminals = [apps, "nodes"];
+        started("store", (Platform::Windows, "code"), programs, &terminals)
+    };
+    assert_eq!(windows(&[&old]), None);
+    let both = windows(&[&old, "nodes/claude.exe"]);
+    assert_eq!(both.as_deref(), Some("nodes/claude.exe"));
+}
+
+#[test]
+fn a_copy_an_app_keeps_for_itself_is_started_only_without_another() {
+    for (on, copy, other) in [
+        (
+            Platform::Linux,
+            "Applications/lib/chatgpt/resources/codex",
+            "nodes/codex",
+        ),
+        (
+            Platform::Windows,
+            "home/AppData/Local/OpenAI/Codex/bin/3f2a/codex.exe",
+            "nodes/codex.exe",
+        ),
+    ] {
+        let found = |programs: &[&str]| started("copy", (on, "codex"), programs, &["nodes"]);
+        assert_eq!(found(&[copy]).as_deref(), Some(copy), "{on:?}");
+        assert_eq!(found(&[copy, other]).as_deref(), Some(other), "{on:?}");
     }
 }
 
 #[test]
-fn a_command_gets_the_home_whose_settings_were_read_and_nothing_else_of_this_apps() {
-    let mut d = Desk::new("environment");
-    d.env = [
-        ("USER", "someone"),
-        ("HOME", "/home/another"),
-        ("CLAUDE_CONFIG_DIR", "/elsewhere"),
-        ("CODEX_HOME", "/elsewhere"),
-        ("API_TOKEN", "fixture-token-value"),
-    ]
-    .map(|(k, v)| (k.into(), v.into()))
-    .to_vec();
-    d.places.codex_home = Some(d.root.join("codex"));
-    for id in WITH_COMMAND {
-        d.connect(id).unwrap();
+fn without_word_of_a_terminal_this_apps_own_path_is_looked_in_but_not_on_macos() {
+    for on in SYSTEMS {
+        let mut d = Desk::on(on, &format!("own-path-{on:?}"));
+        d.without_commands();
+        let far = d.program("far/claude");
+        d.env = vec![("PATH".into(), d.root.join("far").into())];
+        let found = d.with(|c| {
+            let asked = Connector {
+                sys: &Silent,
+                shell: None,
+                ..*c
+            };
+            asked
+                .command("code")
+                .map(|command| command.unwrap().program)
+        });
+        let wanted = match on {
+            Platform::Mac => Err(Reason::NoCommand),
+            _ => Ok(far),
+        };
+        assert_eq!(found, wanted, "{on:?}");
     }
-    assert!(d.root.join("codex/config.toml").exists());
-    let calls = d.fake.calls.borrow();
-    assert_eq!(calls.len(), 8, "the login shell and the command, each");
-    for call in calls.iter() {
-        let mut names: Vec<&str> = call.env.iter().map(|(n, _)| n.to_str().unwrap()).collect();
-        names.sort();
-        let shell = call.program == Path::new("/some/shell");
-        assert_eq!(
-            names,
-            if shell {
-                vec!["HOME", "PATH", "USER"]
-            } else {
-                vec!["CODEX_HOME", "HOME", "PATH", "USER"]
+}
+
+/// A system that tells nothing, and on which nothing is to be started.
+struct Silent;
+
+impl System for Silent {
+    fn run(
+        &self,
+        call: &Call,
+        _line: &mut dyn FnMut(&str),
+        _tick: &mut dyn FnMut(),
+    ) -> io::Result<Output> {
+        panic!("not to be started: {:?}", call.program);
+    }
+
+    fn in_use(&self, _dir: &Path) -> bool {
+        panic!("not asked");
+    }
+}
+
+/// Claude Desktop makes the folder for its settings when it is first opened, and goes by
+/// what is in it: a file made for it before that would have it stay in the wrong one.
+#[test]
+fn claude_desktop_is_connected_once_it_was_opened_and_only_where_it_reads() {
+    let d = Desk::on(Platform::Windows, "not-opened");
+    fs::remove_dir_all(d.root.join("home/AppData/Local/AnthropicClaude")).unwrap();
+    d.write("home/AppData/Local/Packages/Claude_pzs8sxrjxfjjc/x", "");
+    refused(&d, "desktop", Reason::NotOpened);
+    assert!(!d.root.join("home/AppData/Roaming").exists());
+    // Its first start makes the folder and no settings of its own yet.
+    let moved = "home/AppData/Local/Claude-Data/claude_pzs8sxrjxfjjc";
+    fs::create_dir_all(d.root.join(moved)).unwrap();
+    assert!(d.connect("desktop").unwrap().app.ours);
+    let file = d.root.join(moved).join("claude_desktop_config.json");
+    let written = fs::read_to_string(&file).unwrap();
+    assert!(written.contains(DB_PATH), "{written}");
+    assert!(!d.root.join("home/AppData/Roaming").exists());
+    // Where it cannot be told which one is read, what is there is left as it is.
+    let theirs = "home/AppData/Local/Packages/AnthropicPBC.Claude_fnn82j28hfe8t/x";
+    d.write(theirs, "");
+    assert_eq!(d.row("desktop").blocked, Some(Reason::Unsupported));
+    assert_eq!(d.disconnect("desktop"), Err(Reason::Unsupported));
+    assert_eq!(fs::read_to_string(&file).unwrap(), written);
+}
+
+#[test]
+fn a_command_gets_the_home_whose_settings_were_read_and_nothing_else_of_this_apps() {
+    for (on, kept) in [
+        (Platform::Mac, vec!["HOME", "PATH", "USER"]),
+        (
+            Platform::Linux,
+            vec!["HOME", "PATH", "USER", "XDG_CONFIG_HOME"],
+        ),
+        (
+            Platform::Windows,
+            vec![
+                "AppData",
+                "HOME",
+                "PATH",
+                "SystemRoot",
+                "USER",
+                "USERPROFILE",
+            ],
+        ),
+    ] {
+        let mut d = Desk::on(on, &format!("environment-{on:?}"));
+        d.env = [
+            ("USER", "someone"),
+            ("HOME", "/home/another"),
+            ("USERPROFILE", "/home/another"),
+            // Windows does not tell names apart by their case, and gives them in any.
+            ("SystemRoot", "/windows"),
+            ("AppData", "/roaming"),
+            ("XDG_CONFIG_HOME", "/config"),
+            ("CLAUDE_CONFIG_DIR", "/elsewhere"),
+            ("CODEX_HOME", "/elsewhere"),
+            ("GROK_HOME", "/elsewhere"),
+            ("API_TOKEN", "fixture-token-value"),
+        ]
+        .map(|(k, v)| (k.into(), v.into()))
+        .to_vec();
+        d.places.claude_home = Some(d.root.join("claude"));
+        d.places.codex_home = Some(d.root.join("codex"));
+        d.places.grok_home = Some(d.root.join("grok"));
+        for id in WITH_COMMAND {
+            d.connect(id).unwrap();
+        }
+        for file in [
+            "claude/.claude.json",
+            "codex/config.toml",
+            "grok/config.toml",
+        ] {
+            assert!(d.root.join(file).exists(), "{on:?}: {file}");
+        }
+        let calls = d.fake.calls.borrow();
+        // Windows itself tells what a terminal has.
+        let shells = if on == Platform::Windows { 0 } else { 4 };
+        assert_eq!(calls.len(), 4 + shells, "{on:?}");
+        for call in calls.iter() {
+            let mut names: Vec<&str> = call.env.iter().map(|(n, _)| n.to_str().unwrap()).collect();
+            names.sort();
+            let mut wanted = kept.clone();
+            if call.program != Path::new("/some/shell") {
+                wanted.extend(["CLAUDE_CONFIG_DIR", "CODEX_HOME", "GROK_HOME"]);
             }
-        );
-        assert_eq!(var(call, "HOME"), Some(d.places.home.as_os_str()));
-        assert!(call.limit.is_some(), "a command that hangs is stopped");
+            // Its updater would open a window there.
+            let agys = call.program.file_stem() == Some(OsStr::new("agy"));
+            if agys && on == Platform::Windows {
+                wanted.push("AGY_CLI_DISABLE_AUTO_UPDATE");
+            }
+            wanted.sort();
+            assert_eq!(names, wanted, "{on:?}: {:?}", call.program);
+            assert_eq!(var(call, "HOME"), Some(d.places.home.as_os_str()));
+            assert!(call.limit.is_some(), "a command that hangs is stopped");
+        }
     }
 }
 
@@ -1219,7 +1552,8 @@ fn what_is_checked_is_what_the_settings_hold_once_the_command_was_found() {
 /// `edited` with an entry `new` added.
 fn plus(text: &str) -> Result<String, Reason> {
     edited(text, |servers| {
-        servers.push(("new".into(), entry(Path::new("/l"), settings("/s"))?));
+        let new = entry(Path::new("/l"), &[], settings("/s"))?;
+        servers.push(("new".into(), new));
         Ok(())
     })
 }
@@ -1269,6 +1603,18 @@ fn every_other_value_keeps_its_place_and_its_text() {
         Ok(())
     });
     assert_eq!(back.unwrap(), text);
+}
+
+#[test]
+fn a_file_whose_lines_end_as_on_windows_keeps_them_so() {
+    let text = "{\n  \"a\": \"one\\ntwo\",\n  \"mcpServers\": {}\n}\n";
+    let as_windows = |text: &str| text.replace('\n', "\r\n");
+    let after = plus(text).unwrap();
+    assert!(after.contains("\"command\": \"/l\"") && !after.contains('\r'));
+    assert_eq!(plus(&as_windows(text)).unwrap(), as_windows(&after));
+    // A line that ended the other way is one of the many.
+    let mixed = as_windows(text).replacen("\r\n", "\n", 1);
+    assert_eq!(plus(&mixed).unwrap(), as_windows(&after));
 }
 
 #[test]
@@ -1416,7 +1762,7 @@ fn a_store_the_user_chose_is_named_whatever_else_there_is() {
         let path = d.places.home.join(".cpersona").join(name);
         path.to_str().unwrap().to_owned()
     };
-    let (first, second, third) = (own("memory.db"), own("memory-2.db"), own("memory-3.db"));
+    let (first, second) = (own("memory.db"), own("memory-2.db"));
     let offers = |existing: &str, new: &str| Offered {
         existing: Some(existing)
             .filter(|path| !path.is_empty())
@@ -1442,7 +1788,7 @@ fn a_store_the_user_chose_is_named_whatever_else_there_is() {
     #[cfg(unix)]
     {
         std::os::unix::fs::symlink(own("gone.db"), &second).unwrap();
-        assert_eq!(d.offered(), offers(&there, &third));
+        assert_eq!(d.offered(), offers(&there, &own("memory-3.db")));
         fs::remove_file(&second).unwrap();
     }
 
@@ -1479,7 +1825,7 @@ fn a_store_that_was_there_when_it_was_chosen_is_not_named_once_it_is_gone() {
     let mut d = Desk::new("chosen-gone");
     let store = |name: &str| d.write(name, "").to_str().unwrap().to_owned();
     let (mine, theirs) = (store("mine.db"), store("theirs.db"));
-    let own = d.places.home.join(".cpersona/memory.db");
+    let own = d.places.home.join(".cpersona").join("memory.db");
     let own = own.to_str().unwrap().to_owned();
     let uses = |path: &str| serde_json::json!({NAME: uvx(serde_json::json!({DB_PATH: path}))});
     d.settings("code", uses(&theirs));
@@ -1568,7 +1914,8 @@ fn a_store_an_app_uses_is_blocked_by_the_settings_its_last_service_had() {
     d.store = d.write("a.db", "").to_str().unwrap().to_owned();
     let env = serde_json::json!({DB_PATH: d.store});
     d.settings("code", serde_json::json!({"memory": uvx(env)}));
-    d.noted = vec![note("/another.db", Some(false)), note(&d.store, Some(true))];
+    let another = whole("/another.db");
+    d.noted = vec![note(&another, Some(false)), note(&d.store, Some(true))];
     assert_eq!(d.store_to_name(), d.store);
     refused(&d, "cursor", Reason::StoreSettingsLast);
     // A service that runs tells more than the last one did.
@@ -1625,7 +1972,7 @@ fn a_running_store_that_only_a_folders_settings_name_is_the_one_in_use() {
     assert_eq!(d.store_to_name(), tried);
     let entry = serde_json::json!({"command": "uvx", "args": ["cpersona"], "env": {DB_PATH: mine}});
     let folder = serde_json::json!({"mcpServers": {NAME: entry}});
-    let file = serde_json::json!({"projects": {"/work": folder}});
+    let file = serde_json::json!({"projects": {whole("/work"): folder}});
     fs::write(d.file("code"), file.to_string()).unwrap();
     assert_eq!(d.store_to_name(), mine);
     assert_eq!(d.offered().existing, Some(mine));
@@ -1666,7 +2013,7 @@ fn a_row_carries_no_path_and_no_setting() {
     d.settings(
         "cursor",
         serde_json::json!({NAME: uvx(serde_json::json!({
-            DB_PATH: "/home/someone/secret.db", "TOKEN": "fixture-token-value"
+            DB_PATH: whole("/home/someone/secret.db"), "TOKEN": "fixture-token-value"
         }))}),
     );
     assert_eq!(
@@ -1789,71 +2136,199 @@ fn a_server_known_by_its_address_is_neither_switched_nor_removed_nor_connected_b
     }
 }
 
-/// Connects and disconnects with each AI app's real command that is on this computer, the
-/// plugin of those that take one included, in a temporary home, found through a real login
-/// shell. Run by hand when an app changes its command:
+/// A folder with a folder for each way the AI apps' commands can be installed:
+/// `scripts/fetch-ai-apps.mjs` makes them. Each is a computer, with a home folder the
+/// commands are in and a file `apps` that names the apps they are of.
+const PREPARED: &str = "CPERSONA_PLUS_AI_APPS";
+
+/// Connects, switches, undoes and disconnects with each AI app's real command, the plugin
+/// of those that take one included, in a temporary home, and has the app itself say what it
+/// then has. Run by hand it takes the commands on this computer, when an app changes its own:
 /// `cargo test --locked connections::write::tests::live -- --ignored --nocapture`
-#[cfg(target_os = "macos")]
+/// With [`PREPARED`] it takes those that were fetched for it, and each has to be there.
 #[test]
 #[ignore = "runs the AI apps' own commands"]
 fn live() {
-    let mut d = Desk::with_package("live");
-    fs::remove_dir_all(d.root.join("bin")).unwrap();
-    let real = PathBuf::from(std::env::var_os("HOME").unwrap());
-    d.write(
-        "home/.zshrc",
-        &format!(
+    let Some(prepared) = std::env::var_os(PREPARED) else {
+        let mut d = Desk::new("live here").packaged();
+        d.without_commands();
+        // Where the user's shell looks, and the applications, which hold commands too.
+        let home = std::env::home_dir().unwrap();
+        let path = format!(
             "echo welcome\nexport PATH='{0}/.local/bin:{0}/.grok/bin:/opt/homebrew/bin':$PATH\n",
-            real.display()
-        ),
-    );
-    d.env = std::env::vars_os().collect();
-    // The ChatGPT app's own copy of Codex's command is one of the known places.
-    d.places.app_dirs.push("/Applications".into());
-    for id in WITH_COMMAND {
+            home.display()
+        );
+        for file in ["home/.zshrc", "home/.profile"] {
+            d.write(file, &path);
+        }
+        let real = Places::of_this_computer(home);
+        d.places.app_dirs.extend(real.app_dirs);
+        try_the_apps(&mut d, None);
+        return;
+    };
+    let mut ways = 0;
+    for way in fs::read_dir(prepared).unwrap().flatten() {
+        let root = way.path();
+        println!("{}", root.display());
+        let ids = fs::read_to_string(root.join("apps")).unwrap();
+        // What was fetched stays, so that the test can be run again.
+        let desk = Desk::at(Platform::HERE, root).packaged();
+        let mut d = std::mem::ManuallyDrop::new(desk);
+        try_the_apps(&mut d, Some(ids.split_whitespace().collect()));
+        ways += 1;
+    }
+    assert!(ways > 0, "nothing was fetched");
+}
+
+/// Each AI app in turn, with the commands `there` alone, or those that are found.
+fn try_the_apps(d: &mut Desk, there: Option<Vec<&str>>) {
+    // As the system has it, but for what tells where the user's own folders are.
+    let home = d.places.home.clone();
+    let own = [
+        "HOME",
+        "USERPROFILE",
+        "APPDATA",
+        "LOCALAPPDATA",
+        "XDG_CONFIG_HOME",
+        "XDG_DATA_HOME",
+        "XDG_CACHE_HOME",
+        "XDG_STATE_HOME",
+    ];
+    d.env = std::env::vars_os()
+        .filter(|(name, _)| !own.iter().any(|own| name.eq_ignore_ascii_case(own)))
+        .collect();
+    let (config, local) = (d.places.config.clone(), d.places.local.clone());
+    if cfg!(windows) {
+        d.env.push(("APPDATA".into(), config.clone().into()));
+        d.env.push(("LOCALAPPDATA".into(), local.clone().into()));
+    }
+    // On Windows these two can ask the system itself for the user's folder.
+    let (codex, grok) = (home.join(".codex"), home.join(".grok"));
+    for folder in [&config, &local, &codex, &grok] {
+        fs::create_dir_all(folder).unwrap();
+    }
+    d.places.codex_home = Some(codex);
+    d.places.grok_home = Some(grok);
+    // One that every system takes, with what would be cut or read as more than a name.
+    let store = d.root.join("a, b=c & 100%").join("memory.db");
+    d.store = store.to_str().unwrap().into();
+
+    let d = &*d;
+    let shell = login_shell();
+    for id in ALL {
+        let _ = fs::remove_file(d.file(id));
         d.settings(id, serde_json::json!({}));
-        let work = |change: fn(&Connector, &str) -> Result<Row, Failure>| {
-            d.with(|c| {
-                let connector = Connector {
-                    sys: &Host,
-                    shell: Some(Path::new("/bin/zsh")),
-                    ..*c
-                };
-                change(&connector, id).map_err(|f| f.reason)
-            })
-        };
-        match work(|c, id| c.connect(id, None)) {
-            Err(Reason::NoCommand) => {
-                println!("{id}: its command is not on this computer");
-                continue;
-            }
-            row => {
-                let row = row.unwrap();
-                assert!(row.app.ours, "{id}");
-                let takes_one = ["code", "codex"].contains(&id);
-                let plugin = takes_one.then(|| plugins::installed(id)).flatten();
-                assert_eq!(row.plugin, plugin, "{id}");
+        let own_command = WITH_COMMAND.contains(&id);
+        if own_command {
+            let found = d.with_host(&shell, |c| c.command(id).map(|c| c.unwrap().program));
+            let known = there.as_ref().is_none_or(|there| there.contains(&id));
+            match found {
+                Ok(program) => {
+                    println!("{id}: {}", program.display());
+                    let fetched = program.starts_with(&d.root);
+                    assert!(there.is_none() || (known && fetched), "{id}: {program:?}");
+                }
+                Err(reason) => {
+                    assert_eq!(reason, Reason::NoCommand, "{id}");
+                    assert!(there.is_none() || !known, "{id}: its command is not found");
+                    println!("{id}: its command is not here");
+                    continue;
+                }
             }
         }
+        let connect = || d.with_host(&shell, |c| c.connect(id, None).map_err(|f| f.reason));
+        let disconnect = || d.with_host(&shell, |c| c.disconnect(id).map_err(|f| f.reason));
+        // What the app itself says of the entry `name`, and whether it has our plugin.
+        let says = |name: &str, there: bool| {
+            if own_command {
+                let said = d.with_host(&shell, |c| said_by(c, id));
+                assert_eq!(lists(id, &said, name, d.launcher()), there, "{id}: {said}");
+            }
+        };
+
+        let row = connect().unwrap();
+        assert!(row.app.ours, "{id}");
+        let takes_one = ["code", "codex"].contains(&id);
+        let plugin = takes_one.then(|| plugins::installed(id)).flatten();
+        assert_eq!(row.plugin, plugin, "{id}");
         let entry = d.servers(id)[NAME].clone();
         assert_eq!(entry["command"], d.launcher(), "{id}");
         assert_eq!(entry["env"], serde_json::json!({DB_PATH: d.store}), "{id}");
+        says(NAME, true);
         if id == "code" {
             // Its command drops the agent_id with the plugin, and takes it back.
             d.set_agent_id(plugins::OURS, Some("a=b \"c\" 日本"));
-            work(|c, id| c.disconnect(id)).unwrap();
+            disconnect().unwrap();
             assert_eq!(d.agent_id(plugins::OURS), None);
-            work(|c, id| c.connect(id, None)).unwrap();
+            connect().unwrap();
             let kept = d.agent_id(plugins::OURS);
             assert_eq!(kept.as_deref(), Some("a=b \"c\" 日本"));
         }
-        let row = work(|c, id| c.disconnect(id)).unwrap();
+        let row = disconnect().unwrap();
         assert!(!row.app.ours, "{id}");
         assert_ne!(row.plugin, plugins::installed(id), "{id}");
         if row.plugin.is_some() {
             assert!(d.marketplaces(id).is_empty(), "{id}");
         }
         assert_eq!(d.servers(id).keys().collect::<Vec<_>>(), ["files"], "{id}");
-        println!("{id}: connected and disconnected");
+        says(NAME, false);
+
+        // An entry of another install, whose version its own words tell.
+        let mut theirs = uvx(serde_json::json!({DB_PATH: d.store}));
+        theirs["args"] = vec!["cpersona@2.6.7"].into();
+        d.settings(id, serde_json::json!({"memory": theirs}));
+        let before = fs::read(d.file(id)).unwrap();
+        says("memory", false);
+        let switch = || {
+            d.with_host(&shell, |c| {
+                let plan = c.plan(id).map_err(|f| f.reason)?;
+                c.switch(id, &plan).map_err(|f| f.reason)
+            })
+        };
+        assert!(switch().unwrap().app.ours, "{id}");
+        says("memory", true);
+        let undone = d.with_host(&shell, |c| c.undo(id).map_err(|f| f.reason));
+        assert!(undone.unwrap().app.other, "{id}");
+        assert_eq!(fs::read(d.file(id)).unwrap(), before, "{id}");
+        switch().unwrap();
+        assert!(!disconnect().unwrap().app.ours, "{id}");
+        assert_eq!(d.servers(id).keys().collect::<Vec<_>>(), ["files"], "{id}");
+        println!("{id}: connected, switched, put back and disconnected");
     }
+}
+
+/// What the app's own command lists of its servers.
+fn said_by(c: &Connector, id: &str) -> String {
+    let Ok(Some(Command { program, env })) = c.command(id) else {
+        panic!("{id}: its command was there");
+    };
+    let args: &[&str] = match id {
+        "codex" => &["mcp", "list", "--json"],
+        _ => &["mcp", "list"],
+    };
+    let call = Call {
+        program,
+        args: args.iter().map(OsString::from).collect(),
+        env,
+        limit: Some(COMMAND_LIMIT * 3),
+    };
+    let out = Host.run(&call, &mut |_| {}, &mut || {}).unwrap();
+    let said = String::from_utf8(out.stdout).unwrap();
+    assert!(out.success, "{id}: {said}{}", out.stderr);
+    said
+}
+
+/// Whether the app says that its server `name` starts `launcher`.
+fn lists(id: &str, said: &str, name: &str, launcher: &str) -> bool {
+    if id == "codex" {
+        let all: Vec<Json> = serde_json::from_str(said).unwrap();
+        let mut of_name = all.iter().filter(|server| server["name"] == name);
+        return of_name.any(|server| server["transport"]["command"] == launcher);
+    }
+    // One line for each server: `name: command` or a table's row.
+    let mut lines = said.lines().map(str::trim_start);
+    lines.any(|line| {
+        let rest = line.strip_prefix(name);
+        rest.is_some_and(|rest| rest.starts_with([':', ' ']) && rest.contains(launcher))
+    })
 }

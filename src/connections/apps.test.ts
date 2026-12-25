@@ -132,7 +132,9 @@ describe("rowView", () => {
         { state: "on" },
         { blocked: "unsupported", plugin: "absent" },
       ),
-    ).toBe("!使用中のOSではAIアプリと接続できません | 解除#b-dc-code-");
+    ).toBe(
+      "!設定ファイルの場所を確認できないため接続できません | 解除#b-dc-code-",
+    );
   });
 
   it("asks before another marketplace's plugin is removed", () => {
@@ -205,7 +207,7 @@ describe("rowView", () => {
       "セットアップを開く#b-su-code",
       `…${remove}`,
     ]);
-    // Nothing is changed on such a system.
+    // Nothing is changed where it is not known which file the app reads.
     expect(buttons("unsupported")).toEqual([`${remove}-`]);
   });
 
@@ -224,7 +226,10 @@ describe("rowView", () => {
     expect(row("newer")).toBe(
       "!使用中のCPersonaのバージョンが新しいため接続できません",
     );
-    expect(row("unsupported")).toBe("!使用中のOSではAIアプリと接続できません");
+    expect(row("unsupported")).toBe(
+      "!設定ファイルの場所を確認できないため接続できません",
+    );
+    expect(row("not_opened")).toBe("!AIアプリを一度起動すると接続できます");
     expect(row("unreadable")).toBe(
       "!AIアプリの設定ファイルの読み取りに失敗しました",
     );
@@ -317,7 +322,7 @@ describe("rowView", () => {
       "!同じ記録先を別のAIアプリが異なる設定で使用中のため接続できません | 記録先を変更#b-st-codex | …承認の手順#b-help | …解除#b-dc-codex",
     );
     expect(codex({ blocked: "unsupported" })).toBe(
-      "!使用中のOSではAIアプリと接続できません | 承認の手順#b-help | …解除#b-dc-codex-",
+      "!設定ファイルの場所を確認できないため接続できません | 承認の手順#b-help | …解除#b-dc-codex-",
     );
   });
 
@@ -429,7 +434,7 @@ describe("an entry of another install", () => {
     // With no way back there is none to lose, and 解除 acts at once.
     expect(on("changed")).toBe("接続済み | 解除#b-dc-cursor");
     expect(on("ready", { blocked: "unsupported" })).toBe(
-      "!使用中のOSではAIアプリと接続できません | 解除#b-dc-cursor-?",
+      "!設定ファイルの場所を確認できないため接続できません | 解除#b-dc-cursor-?",
     );
     // Disconnecting takes the switched entry with it, and the way back too.
     expect(

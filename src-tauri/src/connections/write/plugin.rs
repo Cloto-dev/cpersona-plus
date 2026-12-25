@@ -280,8 +280,9 @@ impl Connector<'_> {
     /// Removes the plugin and then the entry, both only where they are CPersona+'s.
     pub fn disconnect(&self, id: &str) -> Result<Row, Failure> {
         let command = self.command(id);
+        let placed = named(&apps(self.places), id)?.unplaced.is_none();
         // The other apps do not wait: a command about a plugin can take minutes.
-        if self.confirmed && self.takes_plugin(id)? {
+        if placed && self.takes_plugin(id)? {
             let _turn = marketplace_turn();
             self.remove_plugin(id, &command)?;
         }
@@ -426,19 +427,32 @@ impl Connector<'_> {
         let launcher = self.launcher().ok_or(Reason::NotSetUp)?;
         let files = marketplace_files(package, version, launcher).map_err(|_| Reason::Failed)?;
         // Whole, or not there: a folder of this name was written to its end.
-        let mut new = self.marketplace.as_os_str().to_os_string();
-        new.push(".new");
-        let new = PathBuf::from(new);
+        let beside = |ending: &str| {
+            let mut name = self.marketplace.as_os_str().to_os_string();
+            name.push(ending);
+            PathBuf::from(name)
+        };
+        let (new, old) = (beside(".new"), beside(".old"));
         let _ = fs::remove_dir_all(&new);
+        let _ = fs::remove_dir_all(&old);
         let written = files.iter().try_for_each(|(name, bytes)| {
             let file = new.join(name);
             fs::create_dir_all(file.parent().unwrap_or(&new))?;
             fs::write(file, bytes)
         });
-        let _ = fs::remove_dir_all(self.marketplace);
-        written
-            .and_then(|()| fs::rename(&new, self.marketplace))
-            .map_err(|_| Reason::Failed)
+        written.map_err(|_| Reason::Failed)?;
+        // The one that is there goes last: Claude Code runs its plugin from it, and Windows
+        // removes no file that is open.
+        let there = self.marketplace.exists();
+        if there {
+            rename_when(self.marketplace, &old, || Ok(()))?;
+        }
+        let done = rename_when(&new, self.marketplace, || Ok(()));
+        if done.is_err() && there {
+            let _ = rename_when(&old, self.marketplace, || Ok(()));
+        }
+        let _ = fs::remove_dir_all(&old);
+        done
     }
 }
 
@@ -567,12 +581,18 @@ fn hooks_running(run: impl Fn(&str) -> Json) -> Json {
 
 /// A program's path in a command line that both cmd and PowerShell may be given. A path
 /// with a character either reads something into is written for PowerShell, which Codex uses
-/// where there is one.
+/// where there is one. That takes the curly single quotes for the plain one, and a user's
+/// name can have one.
 pub(super) fn quoted_on_windows(path: &str) -> String {
     let plain = |c: char| c.is_alphanumeric() || matches!(c, '\\' | '/' | ':' | '.' | '-' | '_');
     match path.chars().all(plain) {
         true => path.to_owned(),
-        false => format!("& '{}'", path.replace('\'', "''")),
+        false => {
+            let quote = |c: char| matches!(c, '\'' | '\u{2018}'..='\u{201b}');
+            let whole = path.chars();
+            let whole = whole.flat_map(|c| quote(c).then_some(c).into_iter().chain([c]));
+            format!("& '{}'", whole.collect::<String>())
+        }
     }
 }
 

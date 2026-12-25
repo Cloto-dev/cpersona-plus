@@ -29,6 +29,7 @@ export type Plugin = "absent" | "other" | "unapproved" | "installed";
 export type Reason =
   | "missing"
   | "unsupported"
+  | "not_opened"
   | "unreadable"
   | "other_install"
   | "not_set_up"
@@ -275,7 +276,8 @@ const NOT_CHANGED = "設定の変更に失敗しました";
 
 /** What a row says for each reason; one that is not here is a plain failure. */
 const REASONS: Partial<Record<Reason, string>> = {
-  unsupported: "使用中のOSではAIアプリと接続できません",
+  unsupported: "設定ファイルの場所を確認できないため接続できません",
+  not_opened: "AIアプリを一度起動すると接続できます",
   unreadable: "AIアプリの設定ファイルの読み取りに失敗しました",
   other_install: "CPersona+以外でインストールしたCPersonaを使用中です",
   not_set_up: "初回セットアップが未完了のため接続できません",

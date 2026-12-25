@@ -252,8 +252,40 @@ pub fn same_file(a: &str, b: &str) -> bool {
     {
         match (fs::canonicalize(a), fs::canonicalize(b)) {
             (Ok(x), Ok(y)) => x == y,
-            _ => false,
+            // A store is named before its file is there, and its first use makes it.
+            _ => plain_on_windows(a) == plain_on_windows(b),
         }
+    }
+}
+
+/// A path of Windows in one spelling, for comparing: it takes either slash and any case,
+/// and has a longer form that begins with `\\?\`.
+#[cfg(any(windows, test))]
+fn plain_on_windows(path: &str) -> String {
+    let path = path.replace('/', "\\").to_lowercase();
+    let whole = match path.strip_prefix(r"\\?\") {
+        Some(rest) => match rest.strip_prefix(r"unc\") {
+            Some(share) => format!(r"\\{share}"),
+            None => rest.to_owned(),
+        },
+        None => path,
+    };
+    // What two slashes in a row or a `.` say, but for the two a network share begins with.
+    let (start, rest) = whole.split_at(if whole.starts_with(r"\\") { 2 } else { 0 });
+    let parts = rest.split('\\').filter(|part| !["", "."].contains(part));
+    start.to_owned() + &parts.collect::<Vec<_>>().join("\\")
+}
+
+/// Whether `text`, a line for a shell, has the path `path` in it as the system spells paths.
+pub fn has_path(text: &str, path: &str) -> bool {
+    #[cfg(windows)]
+    {
+        let plain = |text: &str| text.replace('/', "\\").to_lowercase();
+        plain(text).contains(&plain(path))
+    }
+    #[cfg(not(windows))]
+    {
+        text.contains(path)
     }
 }
 
@@ -1173,11 +1205,14 @@ mod tests {
     #[test]
     fn a_store_that_only_an_old_cpersona_opens_is_not_told_to_start_by_itself() {
         let f = Fixture::new("old");
-        let (a, link) = (f.store("a.db"), f.missing("link.db"));
+        let a = f.store("a.db");
+        // One file by another name: Windows tells names apart by their letters alone.
+        #[cfg(unix)]
+        let link = f.missing("link.db");
         #[cfg(unix)]
         std::os::unix::fs::symlink(&a, &link).unwrap();
         #[cfg(not(unix))]
-        fs::hard_link(&a, &link).unwrap();
+        let link = f.missing("A.DB");
         let state = |named: &[Named]| {
             let stores = look(&f.0, &Acts::default(), "2.7.0b1", Some(&a), |_| {
                 named.to_vec()
@@ -1192,6 +1227,45 @@ mod tests {
         assert_eq!(state(&both), (false, State::Paused));
         // No AI app read here names it: what opens it is not known.
         assert_eq!(state(&[]), (false, State::Paused));
+    }
+
+    #[test]
+    fn the_spellings_windows_takes_for_one_path_are_one() {
+        let plain = plain_on_windows(r"C:\Users\Ünï\.cpersona\memory.db");
+        for same in [
+            r"c:\users\ÜNÏ\.CPersona\Memory.db",
+            "C:/Users/Ünï/.cpersona/memory.db",
+            r"C:\Users\\Ünï\.\.cpersona\memory.db",
+            r"\\?\C:\Users\Ünï\.cpersona\memory.db",
+        ] {
+            assert_eq!(plain_on_windows(same), plain, "{same}");
+        }
+        for other in [
+            r"D:\Users\Ünï\.cpersona\memory.db",
+            r"C:\Users\Uni\.cpersona\memory.db",
+            r"C:\Users\Ünï\.cpersona\memory-2.db",
+            r"C:\Users\Ünï\cpersona\memory.db",
+        ] {
+            assert_ne!(plain_on_windows(other), plain, "{other}");
+        }
+        // A share is not the folder of its name on the drive.
+        let share = plain_on_windows(r"\\server\share\x");
+        assert_eq!(plain_on_windows(r"\\?\UNC\Server\share\x"), share);
+        assert_eq!(plain_on_windows("//server/share/x"), share);
+        assert_ne!(plain_on_windows(r"\server\share\x"), share);
+    }
+
+    #[test]
+    fn a_store_named_before_it_is_there_is_one_whatever_way_the_system_spells_it() {
+        let f = Fixture::new("not-there-yet");
+        let path = f.missing("new.db");
+        let other = path.replace(std::path::MAIN_SEPARATOR, "/").to_uppercase();
+        assert!(same_file(&path, &path));
+        assert_eq!(same_file(&path, &other), cfg!(windows));
+        assert!(!same_file(&path, &f.missing("other.db")));
+        let line = format!("CPERSONA_DB_PATH='{path}' exec uvx cpersona");
+        assert!(has_path(&line, &path));
+        assert_eq!(has_path(&line, &other), cfg!(windows));
     }
 
     #[test]

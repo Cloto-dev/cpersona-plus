@@ -1,3 +1,4 @@
-# The files the app compiles in and hands to uv, byte for byte the same on every
-# system the app is built on (their SHA-256 tells one setup from another).
-src-tauri/runtime/* text eol=lf
+# Text has the same line ends on every system: tests read the source, and the files the app
+# compiles in and hands to uv are byte for byte the same wherever it is built (their SHA-256
+# tells one setup from another).
+* text=auto eol=lf
