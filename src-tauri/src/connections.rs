@@ -239,24 +239,20 @@ impl Places {
         dir.iter().count() >= end.len() && last.all(|(is, end)| is.eq_ignore_ascii_case(end))
     }
 
-    /// Whether `program`, a command named `grok`, is another one: Debian and Homebrew each have
-    /// a package of that name. Theirs is in a shared folder itself or leads to that package.
-    /// Grok Build's leads from there to its own folder, or to what npm or Homebrew keeps for
-    /// it. Windows has neither of the two.
+    /// Whether `program`, a command named `grok`, is another one: Debian, Homebrew and npm
+    /// each have a package of that name that is not Grok Build. Its own leads to its folder,
+    /// which an install by npm fills too, or to what npm, Homebrew or winget keeps for it.
     fn is_another_grok(&self, program: &Path) -> bool {
         // With the links followed: one folder can have more names, as /bin has.
         let real = |path: &Path| fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
-        let shared = |path: &Path| {
-            let folder = path.parent().map(real);
-            let mut dirs = self.bin_dirs.iter().map(|dir| real(dir));
-            dirs.any(|dir| Some(dir) == folder)
-        };
         let leads_to = real(program);
-        let of_a_package = |part| part == "@xai-official" || part == "grok-build";
-        self.on != Platform::Windows
-            && (shared(program) || shared(&leads_to))
-            && !leads_to.starts_with(real(&self.grok_dir()))
-            && !leads_to.iter().any(of_a_package)
+        let own = [self.grok_dir(), self.home.join(".grok")];
+        let of_a_package = |part: std::path::Component| {
+            let part = part.as_os_str().to_string_lossy();
+            part == "@xai-official" || part == "grok-build" || part.starts_with("xAI.GrokBuild_")
+        };
+        !own.iter().any(|dir| leads_to.starts_with(real(dir)))
+            && !leads_to.components().any(of_a_package)
     }
 
     /// A path in an application's folder or bundle, in each folder that holds them.
@@ -1060,11 +1056,14 @@ fn antigravity(p: &Places) -> App {
 fn grok(p: &Places) -> App {
     let dir = p.grok_dir();
     let file = dir.join("config.toml");
-    let mut known = vec![dir.join("bin/grok")];
+    // Where it was installed before GROK_HOME was set, it stays.
+    let mut known = vec![dir.join("bin/grok"), p.home.join(".grok/bin/grok")];
     known.extend(p.commands("grok"));
-    known.retain(|command| !p.is_another_grok(command));
     known.extend(p.of_winget("xAI.GrokBuild", "grok"));
-    known.extend(p.of_npm("grok"));
+    known.retain(|command| {
+        let found = p.program(command);
+        !p.is_another_grok(found.as_deref().unwrap_or(command))
+    });
     App {
         id: "grok",
         present: file.exists() || p.has_command(&known),
@@ -1370,7 +1369,6 @@ mod tests {
                  Google.AntigravityCLI_Microsoft.Winget.Source_8wekyb3d8bbwe/agy.exe",
             ),
             ("grok", "home/.grok/bin/grok.exe"),
-            ("grok", "home/AppData/Roaming/npm/grok.cmd"),
             (
                 "grok",
                 "home/AppData/Local/Microsoft/WinGet/Packages/\
@@ -1417,6 +1415,8 @@ mod tests {
             (Platform::Linux, "Applications/Cursor.app/x"),
             // Another program of that name.
             (Platform::Linux, "bin/grok"),
+            (Platform::Linux, "home/.local/bin/grok"),
+            (Platform::Windows, "home/AppData/Roaming/npm/grok.cmd"),
             (Platform::Linux, "home/AppData/Roaming/npm/claude.cmd"),
             (Platform::Mac, "Applications/bin/cursor"),
         ] {
@@ -1801,15 +1801,17 @@ mod tests {
         assert_eq!(programs, [h.root.join(file("b"))]);
     }
 
-    /// Debian's own package puts its `grok` in the shared folder, and Homebrew links to its.
+    /// Debian's own package puts its `grok` in the shared folder, Homebrew links to its, and
+    /// npm has others by that name for a folder of the user's.
     #[cfg(unix)]
     #[test]
-    fn a_grok_in_a_shared_folder_is_grok_builds_only_when_it_leads_there() {
+    fn a_grok_is_grok_builds_only_when_it_leads_there() {
         use std::os::unix::fs::{PermissionsExt, symlink};
         for on in [Platform::Mac, Platform::Linux] {
             for (leads_to, theirs) in [
                 (None, false),
                 (Some("Cellar/grok/0.9.2/bin/grok"), false),
+                (Some("lib/node_modules/@else/grok-cli/dist/index.js"), false),
                 (Some("Caskroom/grok-build/2.0.25/agent-host"), true),
                 (Some("lib/node_modules/@xai-official/grok/bin/grok"), true),
                 (Some("home/.grok/downloads/grok-x"), true),
@@ -1826,18 +1828,16 @@ mod tests {
                 let what = format!("{on:?}: {leads_to:?}");
                 assert_eq!(p.is_another_grok(&command), !theirs, "{what}");
                 assert_eq!(h.status(&p, "grok").present, theirs, "{what}");
-                // The system can reach the same folder in another way.
-                let link = h.root.join("also");
-                symlink(h.root.join("bin"), &link).unwrap();
-                let real = fs::canonicalize(h.root.join("bin")).unwrap();
+                let own = h.root.join("home/.local/bin/grok");
+                fs::create_dir_all(own.parent().unwrap()).unwrap();
+                symlink(&program, &own).unwrap();
+                assert_eq!(p.is_another_grok(&own), !theirs, "{what}");
+                // A GROK_HOME that was set later does not move what is installed.
                 let p = Places {
-                    bin_dirs: vec![real],
+                    grok_home: Some(h.root.join("moved")),
                     ..p
                 };
-                assert_eq!(p.is_another_grok(&link.join("grok")), !theirs, "{what}");
-                // The user's own folder is no shared one.
-                let own = h.write("home/.local/bin/grok", "");
-                assert!(!p.is_another_grok(&own), "{what}");
+                assert_eq!(p.is_another_grok(&own), !theirs, "{what}");
             }
         }
     }

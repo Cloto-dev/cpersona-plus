@@ -274,9 +274,12 @@ impl Desk {
         let _ = fs::remove_dir_all(&root);
         let desk = Desk::at(on, root);
         for tool in ["claude", "codex", "agy", "grok"] {
-            // In a shared folder one of that name can be another program.
-            let own = on != Platform::Windows && tool == "grok";
-            let folder = if own { "home/.local/bin" } else { "bin" };
+            // Elsewhere one of that name can be another program.
+            let folder = if tool == "grok" {
+                "home/.grok/bin"
+            } else {
+                "bin"
+            };
             desk.program(&format!("{folder}/{tool}"));
         }
         desk
@@ -285,7 +288,7 @@ impl Desk {
     /// Takes the stand-ins for the AI apps' commands away.
     fn without_commands(&self) {
         fs::remove_dir_all(self.root.join("bin")).unwrap();
-        let _ = fs::remove_file(self.root.join("home/.local/bin/grok"));
+        let _ = fs::remove_dir_all(self.root.join("home/.grok/bin"));
     }
 
     /// As [`Desk::on`], in the folder `root` as it is, and without the AI apps' commands.
@@ -1142,7 +1145,6 @@ fn a_command_is_found_where_it_is_known_to_be_then_on_the_login_shells_path() {
             ("codex", "codex", local("Programs/OpenAI/Codex/bin/codex")),
             ("codex", "codex", npms("codex")),
             ("codex", "codex", of_winget("OpenAI.Codex", codexs)),
-            ("grok", "grok", npms("grok")),
             ("grok", "grok", of_winget("xAI.GrokBuild", "grok")),
         ]
         .map(|(id, tool, own)| (Platform::Windows, id, tool, own)),
@@ -1151,14 +1153,19 @@ fn a_command_is_found_where_it_is_known_to_be_then_on_the_login_shells_path() {
         let d = Desk::on(on, &format!("found-{on:?}-{id}"));
         d.without_commands();
         // A folder relative to where this runs, and one that has no such command.
-        let far = d.program(&format!("far/{tool}"));
+        let folder = if id == "grok" {
+            "far/@xai-official"
+        } else {
+            "far"
+        };
+        let far = d.program(&format!("{folder}/{tool}"));
         *d.fake.terminals.borrow_mut() =
-            vec!["here".into(), d.root.join("none"), d.root.join("far")];
+            vec!["here".into(), d.root.join("none"), d.root.join(folder)];
         d.settings(id, serde_json::json!({}));
         assert_eq!(program(&d, id), far, "{id}");
         let path = var(&d.commands()[0], "PATH").unwrap().to_owned();
         let dirs: Vec<PathBuf> = std::env::split_paths(&path).collect();
-        assert!(dirs.contains(&d.root.join("far")), "{path:?}");
+        assert!(dirs.contains(&d.root.join(folder)), "{path:?}");
         // Of the system the tests run on, whose way of joining folders is used.
         let systems = dirs.contains(&PathBuf::from("/usr/bin"));
         let wanted = cfg!(unix) && on != Platform::Windows;
@@ -1301,10 +1308,18 @@ fn a_command_of_the_same_name_that_is_another_program_is_not_started() {
 #[test]
 fn another_grok_on_the_path_is_not_started() {
     for on in [Platform::Mac, Platform::Linux] {
-        let grok = |programs: &[&str]| started("grok", (on, "grok"), programs, &["bin", "nodes"]);
+        let grok = |programs: &[&str]| {
+            started(
+                "grok",
+                (on, "grok"),
+                programs,
+                &["bin", "nodes", "@xai-official"],
+            )
+        };
         assert_eq!(grok(&["bin/grok"]), None, "{on:?}");
-        let both = grok(&["bin/grok", "nodes/grok"]);
-        assert_eq!(both.as_deref(), Some("nodes/grok"), "{on:?}");
+        let own = "@xai-official/grok";
+        let both = grok(&["bin/grok", "nodes/grok", own]);
+        assert_eq!(both.as_deref(), Some(own), "{on:?}");
     }
 }
 

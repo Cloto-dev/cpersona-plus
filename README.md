@@ -272,8 +272,8 @@ command is looked for where it is usually installed and on the `PATH` a terminal
 has: that of your login shell, or on Windows the one in the registry. When it is not found,
 nothing is changed and the row says so. A `claude` or `codex` installed as a snap is not
 used: those packages are not from the apps' makers and keep their settings in a home folder
-of their own. Neither is a `grok` in a shared folder that does not lead to Grok Build, as
-Debian and Homebrew have another program of that name. A file the app edits itself keeps
+of their own. Neither is a `grok` that does not lead to Grok Build, as Debian, Homebrew
+and npm have other programs of that name. A file the app edits itself keeps
 every other value as it is written and its permissions (on Windows its access list), and is
 replaced whole. The app gives up when another program changed the file meanwhile, and never
 writes a file it cannot read as JSON, comments in it included. After every change the
