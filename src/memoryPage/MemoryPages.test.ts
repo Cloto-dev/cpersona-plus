@@ -1,3 +1,5 @@
+// @ts-expect-error type error without @types/node package
+import { readFileSync } from "node:fs";
 import { act, createElement } from "react";
 import { createRoot } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
@@ -149,12 +151,34 @@ async function opened(first: Partial<Window> = {}) {
     ...(is(from) ? [from] : []),
     ...from.children.flatMap((c) => all(is, c)),
   ];
+  /** The `detail` of a press by a key is 0. Says whether the browser goes on with it. */
+  const hear = (
+    type: string,
+    target: Part | undefined,
+    detail: number,
+    timeStamp = 0,
+  ) => {
+    let stopped = false;
+    let goesOn = true;
+    const does = {
+      stopPropagation: () => {
+        stopped = true;
+      },
+      preventDefault: () => {
+        goesOn = false;
+      },
+    };
+    const hears = type === "click" ? place.listeners : place.hears[type];
+    for (const hear of hears)
+      if (!stopped) hear({ type, target, detail, timeStamp, ...does });
+    return goesOn;
+  };
   const click = (target: Part | undefined) =>
     act(async () => {
       if (!target) throw new Error("not there");
       // As a press in a browser does.
       target.focus();
-      for (const hear of place.listeners) hear({ type: "click", target });
+      hear("click", target, 0);
     });
   const buttons = () => all((p) => p.nodeName === "BUTTON", top());
   return {
@@ -172,6 +196,18 @@ async function opened(first: Partial<Window> = {}) {
       click(all((p) => p.attributes.class === "or", top())[n]),
     rows: () =>
       all((p) => p.attributes.class === "or", top()).map((p) => p.textContent),
+    /** Presses the button of the pointer where `target` is, for the `detail`th time in a
+     * row. Says whether the browser goes on to select what is there. */
+    point: async (target: Part | undefined, detail: number, at = 0) => {
+      const selects = await act(async () =>
+        hear("mousedown", target, detail, at),
+      );
+      await act(async () => hear("click", target, detail, at));
+      return selects;
+    },
+    hears: (type: string) => place.hears[type],
+    button: (id: string) => top().find((p) => p.id.startsWith(id)),
+    nth: (n: number) => all((p) => p.attributes.class === "or", top())[n],
     one: (name: string) =>
       top().find((p) => p.attributes.class?.split(" ").includes(name)),
     alone: () =>
@@ -352,6 +388,146 @@ it("gives the keyboard to the screen where the row is gone", async () => {
   await s.draw({ rows: [1] });
   await s.press("b-mem-back");
   expect(s.focused()).toBe(s.layers()[0].children[0]);
+});
+
+it("gives the keyboard to what scrolls in a page whose row is gone", async () => {
+  const s = await opened();
+  await s.row(0);
+  await s.row(0);
+  // As with the window, which reads all of it anew as it opens.
+  await s.draw({ ready: false });
+  await s.draw({ ready: true });
+  await s.press("b-mem-previous");
+  expect(s.one("mp-text")?.textContent).toBe("text 1");
+  expect(s.focused()).toBe(s.one("mp-in"));
+});
+
+it("has the keyboard again as the search bar closes", async () => {
+  const s = await opened();
+  const bar = document.createElement("DIV") as unknown as Part;
+  const rest = document.createElement("DIV") as unknown as Part;
+  for (const part of [bar, rest]) new Part("DIV", document).appendChild(part);
+  bar.id = "fs";
+  const field = new Part("INPUT", document);
+  bar.appendChild(field);
+  /** Opens the bar and closes it, with the keyboard on `last` by then. */
+  const search = async (last: Part | null = field) => {
+    await s.draw({ escapes: true });
+    if (last) last.focus();
+    else Object.assign(document, { activeElement: null });
+    await s.draw({ escapes: false });
+  };
+  // Nothing is over the list, which leaves the keyboard alone.
+  await search();
+  expect(s.focused()).toBe(field);
+  await s.row(0);
+  const text = s.one("mp-in");
+  await search();
+  expect(s.focused()).toBe(text);
+  // The bar can be gone by then, and the keyboard with it.
+  await search(null);
+  expect(s.focused()).toBe(text);
+  const copy = s.button("b-mem-copy");
+  copy?.focus();
+  await search();
+  expect(s.focused()).toBe(copy);
+  // What opened the bar is not in the page.
+  rest.focus();
+  await search();
+  expect(s.focused()).toBe(text);
+  await search(rest);
+  expect(s.focused()).toBe(rest);
+});
+
+it("takes the second press of a double click for nothing that the first has opened", async () => {
+  const s = await opened();
+  expect(await s.point(s.nth(0), 1)).toBe(true);
+  expect(s.layers()).toHaveLength(2);
+  // It selects no word there, either.
+  expect(await s.point(s.nth(0), 2)).toBe(false);
+  expect(await s.point(s.button("b-mem-graph"), 3)).toBe(false);
+  expect([s.layers().length, s.onGraph.mock.calls]).toEqual([2, []]);
+  // The next press is one again.
+  expect(await s.point(s.nth(0), 1)).toBe(true);
+  expect(s.layers()).toHaveLength(3);
+  await s.point(s.button("b-mem-previous"), 1);
+  await s.point(s.button("b-mem-back"), 2);
+  expect(s.layers()).toHaveLength(2);
+  await s.point(s.button("b-mem-back"), 1);
+  await s.point(s.nth(1), 2);
+  expect(s.layers()).toHaveLength(1);
+  // A key's press has none of the pointer before it.
+  await s.row(1);
+  await s.press("b-mem-back");
+  expect(s.layers()).toHaveLength(1);
+});
+
+it("keeps the second press from the graph, which hears it before it is known as one", async () => {
+  const s = await opened({ at: "network", screen: "network" });
+  /** Whether the press goes on to what is there. */
+  const down = async (timeStamp: number) => {
+    const press = { type: "pointerdown", target: s.nth(0), timeStamp };
+    const stopPropagation = vi.fn();
+    for (const hear of s.hears("pointerdown"))
+      hear({ ...press, stopPropagation });
+    return !stopPropagation.mock.calls.length;
+  };
+  await s.point(s.nth(0), 1, 1000);
+  await s.point(s.button("b-mem-back"), 1, 2000);
+  expect(s.layers()).toHaveLength(1);
+  expect([await down(2400), await down(2600)]).toEqual([false, true]);
+  // On the graph itself any two go on.
+  await s.point(s.nth(0).parentNode as Part, 1, 3000);
+  expect(await down(3100)).toBe(true);
+});
+
+it("selects a word at a double click in the page", async () => {
+  const s = await opened();
+  await s.row(0);
+  for (const n of [1, 2, 3])
+    expect(await s.point(s.one("mp-text"), n)).toBe(true);
+});
+
+it("says that the start of a similar memory is not all of it", async () => {
+  const start = async (content: string) => {
+    answers = (id, route) =>
+      route === "graph" ? around(2) : memory(id, { content });
+    const s = await opened();
+    await s.row(0);
+    const said = s.rows()[0].split("codex")[0];
+    await end();
+    return said;
+  };
+  const whole = "a".repeat(220);
+  expect(await start(whole)).toBe(whole);
+  expect(await start(`${whole}b`)).toBe(`${whole}…`);
+  // A character of two units is one, and is not cut in two.
+  const faces = "😀".repeat(220);
+  expect(await start(faces)).toBe(faces);
+  expect(await start(`a${faces}`)).toBe(`a${"😀".repeat(219)}…`);
+});
+
+it("has a line under its bar while the text goes under that", async () => {
+  const s = await opened();
+  await s.row(0);
+  const text = s.one("mp-in") as Part & { scrollTop: number };
+  const scroll = (to: number) =>
+    act(async () => {
+      text.scrollTop = to;
+      for (const hear of text.hears.scroll)
+        hear({ type: "scroll", target: text });
+      return text.attributes.class;
+    });
+  await scroll(9);
+  expect(s.one("scrolled")).toBe(text);
+  await scroll(0);
+  expect(s.one("scrolled")).toBeUndefined();
+});
+
+it("does not have what is under a page seen through it", () => {
+  // It is out of reach without this, but is drawn.
+  const css = readFileSync("src/memoryPage/memoryPage.css", "utf8");
+  expect(css).toMatch(/\.layer\[inert\] \{\s*visibility: hidden;/);
 });
 
 it("waits until the store can be read", async () => {

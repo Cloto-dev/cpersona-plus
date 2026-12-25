@@ -616,6 +616,26 @@ it("closes a memory for the results of a search, and names them on the next", as
   expect(a.text("b-mem-back")).toBe(PAGE.to.search);
 });
 
+it("leaves a memory open as the Escape key closes the bar over it", async () => {
+  const a = await app("answers");
+  await a.open("msub-list");
+  await a.press(opens(a));
+  const key = async (more: object) => {
+    const e = Object.assign(new Event("keydown", { cancelable: true }), more);
+    await act(async () => document.dispatchEvent(e));
+    await a.settle();
+  };
+  await key({ key: "k", metaKey: true });
+  expect(a.focused()?.id).toBe("fsq");
+  await key({ key: "Escape" });
+  expect(a.has("b-mem-back")).toBe(true);
+  // Closed, the bar gives the keyboard back, and the key is the page's.
+  await key({ key: "k", metaKey: true });
+  expect(a.focused()).toBe(a.part("mp-in"));
+  await key({ key: "Escape" });
+  expect(a.has("b-mem-back")).toBe(false);
+});
+
 it("opens an episode over their list and over the results of a search", async () => {
   instead.search = { total: 1, rows: [memory] };
   const a = await app("answers");

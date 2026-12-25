@@ -17,6 +17,12 @@ import "./memoryPage.css";
 const SAID = 2000;
 /** The letters of a similar memory that are drawn, of which its row shows two lines. */
 const START = 220;
+/** They fit in the row where it is wide enough, so that they go on is said by themselves. */
+function startOf(text: string): string {
+  // Whole characters, each of which is at most two units long.
+  const start = [...text.slice(0, 2 * START)].slice(0, START).join("");
+  return start.length < text.length ? `${start}…` : start;
+}
 
 export function MemoryPage(props: {
   kind: Kind;
@@ -48,8 +54,8 @@ export function MemoryPage(props: {
   const shown = read.state === "ready" ? read.data : null;
   const instead = WORDS.instead[kind];
   return (
-    <main className="mp">
-      <section
+    <div className="mp">
+      <main
         className={scrolled ? "mp-in scrolled" : "mp-in"}
         ref={text}
         tabIndex={-1}
@@ -125,8 +131,8 @@ export function MemoryPage(props: {
             says={{ ...instead, again: AGAIN }}
           />
         )}
-      </section>
-    </main>
+      </main>
+    </div>
   );
 }
 
@@ -184,11 +190,7 @@ function Similar(props: {
         <div className="box mp-similar">
           {read.data.rows.map((m) => (
             <div className="lr" key={m.id}>
-              <OpenRow
-                of={m}
-                text={m.content.slice(0, START)}
-                onOpen={props.onOpen}
-              />
+              <OpenRow of={m} text={startOf(m.content)} onOpen={props.onOpen} />
             </div>
           ))}
         </div>
