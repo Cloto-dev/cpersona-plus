@@ -1,4 +1,4 @@
-import type { OpenMemory } from "../memoryPage/useMemoryPages";
+import type { OpenRecord } from "../memoryPage/useMemoryPages";
 import type { MemoryTexts, Network } from "./data";
 
 export interface GraphCap {
@@ -41,7 +41,7 @@ export function mountGraph(
     /** The agent card's link to the agent's profile. */
     onProfile?: (agent: string) => void;
     /** The memory card's button that opens the memory. `from` finds that button again. */
-    onOpen?: OpenMemory;
+    onOpen?: OpenRecord;
     /** The search label's button that clears the search. */
     onClear?: () => void;
     cap: GraphCap;

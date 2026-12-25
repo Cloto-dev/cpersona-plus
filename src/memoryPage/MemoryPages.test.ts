@@ -1,7 +1,7 @@
 import { act, createElement } from "react";
 import { createRoot } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { apiGet, type Memory } from "../api";
+import { apiGet, type Episode, type Memory } from "../api";
 import { OpenRow } from "../memory/OpenRow";
 import { blankPage, Part } from "../testPage";
 import { copyText } from "./copy";
@@ -29,6 +29,20 @@ const memory = (id: number, more: Partial<Memory> = {}): Memory => ({
   locked: false,
   ...more,
 });
+const episode = (id: number, more: Partial<Episode> = {}): Episode => ({
+  id,
+  agent_id: "codex",
+  project_id: "",
+  channel: "",
+  start_time: null,
+  end_time: null,
+  created_at: "2026-12-25 03:00:00",
+  resolved: false,
+  keywords: "",
+  summary: `summary ${id}`,
+  ...more,
+});
+const SAYS = WORDS.instead.memory;
 
 let asked: string[] = [];
 /** What the service answers of a memory, and of what is around it. */
@@ -53,6 +67,7 @@ beforeEach(() => {
   vi.stubGlobal("window", window);
   vi.stubGlobal("document", page);
   asked = [];
+  opens = "open";
   answers = (id, route) => (route === "graph" ? around(3, 2) : memory(id));
   vi.mocked(apiGet).mockImplementation((async (
     route: string,
@@ -73,7 +88,7 @@ afterEach(async () => {
 
 interface Window {
   at: string;
-  screen: "list" | "overview" | "network";
+  screen: "list" | "episodes" | "overview" | "network";
   searched: boolean;
   escapes: boolean;
   ready: boolean;
@@ -81,8 +96,10 @@ interface Window {
   rows: number[];
 }
 let pages: Pages;
+/** What the rows of the screen open. */
+let opens: "open" | "openEpisode";
 const row = (id: number) => {
-  const does = { text: `row ${id}`, onOpen: pages.open };
+  const does = { text: `row ${id}`, onOpen: pages[opens] };
   return createElement(OpenRow, { key: id, of: memory(id), ...does });
 };
 const Screen = ({ rows }: { rows: number[] }) =>
@@ -352,7 +369,7 @@ it("says that the memory was deleted, and offers nothing to do with it", async (
   answers = () => refusal(404);
   const s = await opened();
   await s.row(0);
-  expect(s.text()).toBe(WORDS.to.list + WORDS.gone);
+  expect(s.text()).toBe(WORDS.to.list + SAYS.gone);
   expect(asked).toEqual(["memory 1"]);
 });
 
@@ -360,13 +377,13 @@ it("reads again what could not be read, and keeps the keyboard", async () => {
   answers = () => refusal(500);
   const s = await opened();
   await s.row(0);
-  expect(s.text()).toBe(`${WORDS.to.list}${WORDS.failed}再読み込み`);
+  expect(s.text()).toBe(`${WORDS.to.list}${SAYS.failed}再読み込み`);
   answers = (id, route) => (route === "graph" ? refusal(500) : memory(id));
   await s.press("b-mem-again");
   expect(s.focused()).toBe(s.one("mp-in"));
   expect(s.one("mp-text")?.textContent).toBe("text 1");
   // What failed now is only what is under it.
-  expect(s.text()).toMatch(`${WORDS.similar}${WORDS.failed}再読み込み`);
+  expect(s.text()).toMatch(`${WORDS.similar}${WORDS.similarFailed}再読み込み`);
   answers = (id, route) => (route === "graph" ? around(2) : memory(id));
   await s.press("b-mem-similar-again");
   expect(s.focused()).toBe(s.one("mp-in"));
@@ -377,9 +394,9 @@ it("says that it reads only where that takes a while", async () => {
   answers = () => new Promise(() => {});
   const s = await opened();
   await s.row(0);
-  expect(s.text()).toBe(WORDS.to.list + WORDS.loading);
+  expect(s.text()).toBe(WORDS.to.list + SAYS.loading);
   // The style that has it come late.
-  expect(s.one("pg-late")?.textContent).toBe(WORDS.loading);
+  expect(s.one("pg-late")?.textContent).toBe(SAYS.loading);
 });
 
 it("says why no similar memory is shown", async () => {
@@ -456,4 +473,110 @@ it("has the graph show the memory of the page that is open", async () => {
   await act(async () => pages.toGraph("network", 3));
   await act(async () => pages.drop());
   expect(pages.onGraph).toBeNull();
+});
+
+/** A window with the list of the episodes. */
+const listed = (first: Partial<Window> = {}) => {
+  opens = "openEpisode";
+  return opened({ at: "episodes", screen: "episodes", ...first });
+};
+
+it("opens an episode by the same rules, with nothing to do with the graph", async () => {
+  const summary = `<b>1</b>\n\n  ${"長".repeat(5000)}\nend`;
+  answers = (id) => episode(id, { summary });
+  vi.mocked(copyText).mockResolvedValue(true);
+  const s = await listed();
+  const under = s.layers()[0].children[0];
+  await s.row(1);
+  // Neither what is around it nor another record.
+  expect(asked).toEqual(["episode 7"]);
+  expect(s.inert()).toEqual([true, false]);
+  expect(s.focused()).toBe(s.one("mp-in"));
+  expect(s.one("mp-text")?.textContent).toBe(summary);
+  expect(s.one("mp-text")?.children).toEqual([]);
+  expect(s.bar()).toEqual([
+    WORDS.to.episodes,
+    expect.stringContaining(WORDS.copy),
+  ]);
+  expect(s.text()).not.toContain(WORDS.similar);
+  expect(s.one("mp-none")).toBeUndefined();
+  await s.press("b-mem-copy");
+  expect(copyText).toHaveBeenLastCalledWith(summary);
+  asked = [];
+  expect(await s.key()).toBe(true);
+  expect(s.inert()).toEqual([false]);
+  expect(s.layers()[0].children[0]).toBe(under);
+  expect(s.focused()?.textContent).toContain("row 7");
+  expect(asked).toEqual([]);
+  await s.row(0);
+  await s.draw({ searched: true });
+  expect(s.bar()[0]).toBe(WORDS.to.search);
+  await s.press("b-mem-back");
+  expect(s.focused()?.textContent).toContain("row 1");
+});
+
+it("says when the conversation was, and only what is known of it", async () => {
+  const start_time = "2026-12-24T23:10:00Z";
+  const end_time = "2026-12-25T01:20:00Z";
+  const s = await listed();
+  /** The line above the text, and the facts under it. */
+  const said = async (more: Partial<Episode>) => {
+    answers = (id) => episode(id, more);
+    await s.row(0);
+    const facts = s.one("mp-facts")?.children.map((p) => p.textContent);
+    const by = s.one("mp-by")?.textContent;
+    await s.press("b-mem-back");
+    return [by, ...(facts ?? [])];
+  };
+  const number = [WORDS.number, "ep:1"].join("");
+  expect(
+    await said({
+      start_time,
+      end_time,
+      keywords: "a, b  c",
+      project_id: "p",
+      channel: "c",
+    }),
+  ).toEqual([
+    `codex${WORDS.ended} 2026-12-25 10:20`,
+    `${WORDS.started}2026-12-25 08:10`,
+    `${WORDS.ended}2026-12-25 10:20`,
+    `${WORDS.keywords}a, b  c`,
+    `${WORDS.project}p`,
+    `${WORDS.channel}c`,
+    number,
+  ]);
+  expect(await said({ start_time })).toEqual([
+    `codex${WORDS.started} 2026-12-25 08:10`,
+    `${WORDS.started}2026-12-25 08:10`,
+    number,
+  ]);
+  // The time it was stored is not that of the conversation.
+  expect(await said({})).toEqual([
+    `codex${WORDS.stored} 2026-12-25 12:00`,
+    number,
+  ]);
+});
+
+it("says of an episode what became of it", async () => {
+  const says = WORDS.instead.episode;
+  const back = WORDS.to.episodes;
+  answers = () => refusal(404);
+  const s = await listed();
+  await s.row(0);
+  expect(s.text()).toBe(back + says.gone);
+  await s.press("b-mem-back");
+  let come: (e: Episode) => void = () => {};
+  answers = () => refusal(500);
+  await s.row(0);
+  expect(s.text()).toBe(`${back}${says.failed}再読み込み`);
+  answers = () =>
+    new Promise((yes) => {
+      come = yes as typeof come;
+    });
+  await s.press("b-mem-again");
+  expect(s.focused()).toBe(s.one("mp-in"));
+  expect(s.text()).toBe(back + says.loading);
+  await act(async () => come(episode(1)));
+  expect(s.one("mp-text")?.textContent).toBe("summary 1");
 });

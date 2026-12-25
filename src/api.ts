@@ -106,3 +106,8 @@ export interface EpisodeRow {
   keywords: string;
   snippet: string;
 }
+
+/** What /api/v1/episode answers: one episode in full. */
+export interface Episode extends Omit<EpisodeRow, "snippet"> {
+  summary: string;
+}

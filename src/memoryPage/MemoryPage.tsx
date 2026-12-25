@@ -1,16 +1,15 @@
-// One memory in full, as a page over the screen it was opened from: whose it is and when it
-// was stored, the whole text, the other facts, and the memories most like it.
+// One memory or one episode in full, as a page over the screen it was opened from: whose it
+// is and its time, the whole text, the other facts, and the memories most like a memory.
 import { useCallback, useEffect, useId, useRef, useState } from "react";
 import { AgentMark } from "../agentMark";
-import { apiGet, type Memory } from "../api";
-import { dateTimeStored, fmt } from "../format";
+import { apiGet } from "../api";
 import { OpenRow } from "../memory/OpenRow";
 import { AGAIN } from "../Nothing";
 import { Back, Reading, useTakenFocus } from "../pageParts";
-import { useAnswer, useRead } from "../useRead";
+import { useAnswer } from "../useRead";
 import { copyText } from "./copy";
-import { isGone, readSimilar } from "./data";
-import type { OpenMemory } from "./useMemoryPages";
+import { isGone, type Kind, readShown, readSimilar, type Shown } from "./data";
+import type { OpenRecord } from "./useMemoryPages";
 import { WORDS } from "./words";
 import "./memoryPage.css";
 
@@ -20,6 +19,7 @@ const SAID = 2000;
 const START = 220;
 
 export function MemoryPage(props: {
+  kind: Kind;
   id: number;
   /** How many pages it is over. They stay in the document, so its ids are its own. */
   depth: number;
@@ -28,12 +28,14 @@ export function MemoryPage(props: {
   /** Goes back to the page under it. */
   onPrevious: () => void;
   onLeave: () => void;
-  onOpen: OpenMemory;
+  onOpen: OpenRecord;
   onGraph: (id: number) => void;
 }) {
-  const { id, depth, screen, onLeave } = props;
+  const { kind, id, depth, screen, onLeave } = props;
   const own = (name: string) => (depth ? `${name}-${depth}` : name);
-  const { read, retry } = useRead<Memory>("memory", { id: String(id) });
+  const { read, retry } = useAnswer(
+    useCallback(() => readShown(apiGet, kind, id), [kind, id]),
+  );
   // The keyboard goes to what scrolls, so that the text can be read on with it at once.
   const text = useTakenFocus<HTMLElement>();
   const [scrolled, setScrolled] = useState(false);
@@ -43,14 +45,15 @@ export function MemoryPage(props: {
     text.current?.focus({ preventScroll: true });
     ask();
   };
-  const memory = read.state === "ready" ? read.data : null;
+  const shown = read.state === "ready" ? read.data : null;
+  const instead = WORDS.instead[kind];
   return (
     <main className="mp">
       <section
         className={scrolled ? "mp-in scrolled" : "mp-in"}
         ref={text}
         tabIndex={-1}
-        aria-labelledby={memory ? whose : undefined}
+        aria-labelledby={shown ? whose : undefined}
         onScroll={(e) => setScrolled(e.currentTarget.scrollTop > 0)}
       >
         <div className="mp-bar">
@@ -74,52 +77,52 @@ export function MemoryPage(props: {
             </Back>
           )}
           <span className="sp" />
-          {memory && (
-            <>
-              <Copy id={own("b-mem-copy")} text={memory.content} />
-              <button
-                type="button"
-                className="btn"
-                id={own("b-mem-graph")}
-                onClick={() => props.onGraph(id)}
-              >
-                {WORDS.onGraph}
-              </button>
-            </>
+          {shown && <Copy id={own("b-mem-copy")} text={shown.text} />}
+          {shown?.onGraph && (
+            <button
+              type="button"
+              className="btn"
+              id={own("b-mem-graph")}
+              onClick={() => props.onGraph(id)}
+            >
+              {WORDS.onGraph}
+            </button>
           )}
         </div>
-        {memory ? (
+        {shown ? (
           <>
             <article className="cd">
               <p className="mp-by" id={whose}>
                 <span className="agn">
-                  <AgentMark agent={memory.agent_id} px={14} />
-                  {memory.agent_id}
+                  <AgentMark agent={shown.agent} px={14} />
+                  {shown.agent}
                 </span>
                 <span>
-                  <span className="vh">{WORDS.stored} </span>
-                  {dateTimeStored(memory.timestamp)}
+                  <span className="vh">{shown.time.is} </span>
+                  {shown.time.at}
                 </span>
               </p>
-              <div className="mp-text">{memory.content}</div>
-              <Facts of={memory} />
+              <div className="mp-text">{shown.text}</div>
+              <Facts of={shown} />
             </article>
-            <Similar
-              id={id}
-              button={own("b-mem-similar-again")}
-              onOpen={props.onOpen}
-              again={again}
-            />
+            {shown.onGraph && (
+              <Similar
+                id={id}
+                button={own("b-mem-similar-again")}
+                onOpen={props.onOpen}
+                again={again}
+              />
+            )}
           </>
         ) : read.state === "failed" && isGone(read.error) ? (
           <p className="mp-gone" role="status">
-            {WORDS.gone}
+            {instead.gone}
           </p>
         ) : (
           <Reading
             failed={read.state === "failed" ? again(retry) : null}
             id={own("b-mem-again")}
-            says={READING}
+            says={{ ...instead, again: AGAIN }}
           />
         )}
       </section>
@@ -127,29 +130,13 @@ export function MemoryPage(props: {
   );
 }
 
-const READING = {
-  loading: WORDS.loading,
-  failed: WORDS.failed,
-  again: AGAIN,
-};
-
-function Facts({ of }: { of: Memory }) {
-  const facts: [string, string | null][] = [
-    [WORDS.recalls, fmt(of.recall_count)],
-    [
-      WORDS.lastRecalled,
-      of.last_recalled_at && dateTimeStored(of.last_recalled_at),
-    ],
-    [WORDS.lock, of.locked ? WORDS.locked : WORDS.unlocked],
-    [WORDS.project, of.project_id],
-    [WORDS.channel, of.channel],
-  ];
+function Facts({ of }: { of: Shown }) {
   return (
     <dl className="mp-facts">
-      {facts.map(
-        ([name, value]) =>
+      {of.facts.map(
+        ({ name, value, long }) =>
           value && (
-            <div key={name}>
+            <div key={name} className={long ? "long" : undefined}>
               <dt>{name}</dt>
               <dd>{value}</dd>
             </div>
@@ -157,17 +144,24 @@ function Facts({ of }: { of: Memory }) {
       )}
       <div>
         <dt>{WORDS.number}</dt>
-        <dd className="mono2">mem:{of.id}</dd>
+        <dd className="mono2">{of.number}</dd>
       </div>
     </dl>
   );
 }
 
+/** The page already says what is read, so what failed is only that this part did. */
+const READING = {
+  loading: WORDS.instead.memory.loading,
+  failed: WORDS.similarFailed,
+  again: AGAIN,
+};
+
 function Similar(props: {
   id: number;
   /** The id of the button that reads them again. */
   button: string;
-  onOpen: OpenMemory;
+  onOpen: OpenRecord;
   again: (ask: () => void) => () => void;
 }) {
   const { id } = props;

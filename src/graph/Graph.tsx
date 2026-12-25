@@ -7,7 +7,7 @@ import { useDark } from "../agentMark";
 import { type ApiError, apiGet, asApiError } from "../api";
 import { Loading } from "../Loading";
 import { Unavailable } from "../memory/Unavailable";
-import type { OpenMemory } from "../memoryPage/useMemoryPages";
+import type { OpenRecord } from "../memoryPage/useMemoryPages";
 import { again, Nothing } from "../Nothing";
 import { focusOn } from "../passFocus";
 import type { GraphSearch } from "../search/useSearch";
@@ -38,7 +38,7 @@ export function Graph({
   store: string;
   onProfile: (agent: string) => void;
   search?: GraphSearch | null;
-  onOpen: OpenMemory;
+  onOpen: OpenRecord;
   /** The memory to show in the middle, once there is a graph to show it in. */
   centre: { id: number } | null;
   onCentred: () => void;

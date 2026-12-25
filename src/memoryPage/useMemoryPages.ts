@@ -1,14 +1,17 @@
-// Which memories are open as pages, over the screen they were opened from. They belong to
-// that screen: with another one, or with the same one chosen again, none is open.
+// Which memories, or which episode, are open as pages, over the screen they were opened
+// from. They belong to that screen: with another one, or with the same one chosen again,
+// none is open.
 import { useCallback, useState } from "react";
+import type { Kind } from "./data";
 
 /** Finds what has the keyboard again when a page closes: the row it was opened from. */
 export type Origin = () => HTMLElement | null;
-export type OpenMemory = (id: number, from: Origin) => void;
+export type OpenRecord = (id: number, from: Origin) => void;
 
 export interface OpenedPage {
+  kind: Kind;
   id: number;
-  /** Tells apart two pages of one memory. */
+  /** Tells apart two pages of one record. */
   n: number;
   from: Origin;
 }
@@ -26,9 +29,11 @@ interface State {
 
 export interface MemoryPages extends Omit<State, "at"> {
   /** Opens a memory from the screen. */
-  open: OpenMemory;
+  open: OpenRecord;
+  /** Opens an episode from the screen. */
+  openEpisode: OpenRecord;
   /** Opens a memory from the page shown, which stays under it. */
-  next: OpenMemory;
+  next: OpenRecord;
   /** Goes back by one page. */
   back: () => void;
   /** Goes back to the screen. */
@@ -54,12 +59,16 @@ export function useMemoryPages(at: string): MemoryPages {
   const state = kept.at === at ? kept : nothingAt(at);
   if (state !== kept) setState(state);
 
-  const open = useCallback<OpenMemory>((id, from) => {
-    const page = { id, n: ++count, from };
+  const open = useCallback<OpenRecord>((id, from) => {
+    const page: OpenedPage = { kind: "memory", id, n: ++count, from };
     setState((s) => ({ ...s, pages: [page], origin: null }));
   }, []);
-  const next = useCallback<OpenMemory>((id, from) => {
-    const page = { id, n: ++count, from };
+  const openEpisode = useCallback<OpenRecord>((id, from) => {
+    const page: OpenedPage = { kind: "episode", id, n: ++count, from };
+    setState((s) => ({ ...s, pages: [page], origin: null }));
+  }, []);
+  const next = useCallback<OpenRecord>((id, from) => {
+    const page: OpenedPage = { kind: "memory", id, n: ++count, from };
     setState((s) => ({ ...s, pages: [...s.pages, page], origin: null }));
   }, []);
   /** Closes the pages from the `first` on. */
@@ -89,6 +98,7 @@ export function useMemoryPages(at: string): MemoryPages {
     [],
   );
   const { pages, origin, onGraph } = state;
-  const does = { open, next, back, leave, drop, toGraph, shownOnGraph };
+  const opens = { open, openEpisode, next };
+  const does = { ...opens, back, leave, drop, toGraph, shownOnGraph };
   return { pages, origin, onGraph, ...does };
 }

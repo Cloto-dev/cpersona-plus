@@ -1,7 +1,7 @@
 // The memory overview: what the store holds, as the design prototype shows it.
 import type { Overview as Data, OverviewRow } from "../api";
 import { fmt, ymdStored } from "../format";
-import type { OpenMemory } from "../memoryPage/useMemoryPages";
+import type { OpenRecord } from "../memoryPage/useMemoryPages";
 import { OpenRow } from "./OpenRow";
 
 /** How many memories each card lists. */
@@ -16,7 +16,7 @@ function MemoryItem({
   row: OverviewRow;
   prefix: string;
   recalls: boolean;
-  onOpen: OpenMemory;
+  onOpen: OpenRecord;
 }) {
   return (
     <div className="mi" data-k={`${prefix}${row.id}`}>
@@ -41,7 +41,7 @@ function Card(props: {
   );
 }
 
-export function Overview({ data, onOpen }: { data: Data; onOpen: OpenMemory }) {
+export function Overview({ data, onOpen }: { data: Data; onOpen: OpenRecord }) {
   const recent = data.recent.slice(0, ROWS);
   const recalled = data.recalled.slice(0, ROWS);
   const top = data.agents.length ? data.agents[0].count : 1;

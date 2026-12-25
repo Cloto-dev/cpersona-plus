@@ -1,7 +1,83 @@
-// What the page of a memory reads besides the memory: the memories most like it, which the
-// service finds by the stored vectors and joins to it as the graph's lines.
-import { type apiGet, asApiError, type Memory } from "../api";
+// What the page reads: the record it shows, and of a memory the ones most like it, which
+// the service finds by the stored vectors and joins to it as the graph's lines.
+import { type apiGet, asApiError, type Episode, type Memory } from "../api";
+import { dateTimeStored, fmt } from "../format";
 import type { GraphLink } from "../graph/data";
+import { episodeTime } from "../memory/episode";
+import { WORDS } from "./words";
+
+/** What a page can show, by the name of its route. */
+export type Kind = "memory" | "episode";
+
+/** A memory or an episode as the page shows it. */
+export interface Shown {
+  agent: string;
+  /** The time above the text, and what time it is. */
+  time: { is: string; at: string };
+  text: string;
+  /** What is known besides; those without a value are not shown. `long`: the value can be
+   * longer than the others and gets a line of its own. */
+  facts: { name: string; value: string | null; long?: boolean }[];
+  number: string;
+  /** Whether it is a point on the graph, with lines to the ones like it. */
+  onGraph: boolean;
+}
+
+const known = (stored: string | null) => stored && dateTimeStored(stored);
+
+function ofMemory(m: Memory): Shown {
+  return {
+    agent: m.agent_id,
+    time: { is: WORDS.stored, at: dateTimeStored(m.timestamp) },
+    text: m.content,
+    facts: [
+      { name: WORDS.recalls, value: fmt(m.recall_count) },
+      { name: WORDS.lastRecalled, value: known(m.last_recalled_at) },
+      { name: WORDS.lock, value: m.locked ? WORDS.locked : WORDS.unlocked },
+      { name: WORDS.project, value: m.project_id },
+      { name: WORDS.channel, value: m.channel },
+    ],
+    number: `mem:${m.id}`,
+    onGraph: true,
+  };
+}
+
+function ofEpisode(e: Episode): Shown {
+  const at = episodeTime(e);
+  return {
+    agent: e.agent_id,
+    time: {
+      is:
+        at === e.end_time
+          ? WORDS.ended
+          : at === e.start_time
+            ? WORDS.started
+            : WORDS.stored,
+      at: dateTimeStored(at),
+    },
+    text: e.summary,
+    facts: [
+      { name: WORDS.started, value: known(e.start_time) },
+      { name: WORDS.ended, value: known(e.end_time) },
+      { name: WORDS.keywords, value: e.keywords, long: true },
+      { name: WORDS.project, value: e.project_id },
+      { name: WORDS.channel, value: e.channel },
+    ],
+    number: `ep:${e.id}`,
+    onGraph: false,
+  };
+}
+
+export async function readShown(
+  get: typeof apiGet,
+  kind: Kind,
+  id: number,
+): Promise<Shown> {
+  const query = { id: String(id) };
+  return kind === "memory"
+    ? ofMemory(await get<Memory>(kind, query))
+    : ofEpisode(await get<Episode>(kind, query));
+}
 
 /** How many are shown. The service joins a memory to no more. */
 const MOST = 3;

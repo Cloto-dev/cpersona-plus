@@ -13,7 +13,7 @@
   visibility: hidden;
 }
 
-/* The page of one memory. */
+/* The page of one memory or one episode. */
 main.mp {
   position: absolute;
   inset: 0;
@@ -120,6 +120,9 @@ main.mp {
   display: grid;
   grid-template-columns: 92px minmax(0, 1fr);
   gap: 10px;
+}
+.mp-facts > .long {
+  grid-column: 1 / -1;
 }
 .mp-facts dt {
   color: var(--muted);

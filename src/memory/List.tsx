@@ -4,7 +4,7 @@
 import type { MemoryRow } from "../api";
 import { fmt } from "../format";
 import { Loading } from "../Loading";
-import type { OpenMemory } from "../memoryPage/useMemoryPages";
+import type { OpenRecord } from "../memoryPage/useMemoryPages";
 import { Cut, Nothing } from "../Nothing";
 import { SearchHead } from "../search/SearchHead";
 import { useHitScroll } from "../search/useHitScroll";
@@ -18,7 +18,7 @@ export function List({
   onOpen,
 }: {
   search?: ListSearch<MemoryRow> | null;
-  onOpen: OpenMemory;
+  onOpen: OpenRecord;
 }) {
   const { shown, retry, last, more } = usePaged<MemoryRow>("memories");
   const box = useHitScroll("rl", search?.hit);

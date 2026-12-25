@@ -77,6 +77,11 @@ const memory = {
 const routes = (count: number): Record<string, unknown> => {
   const some = <T>(row: T) => (count ? [row] : []);
   const counted = { total: count, without_embedding: 0 };
+  const times = {
+    start_time: null,
+    end_time: "2026-12-24T03:00:00Z",
+    created_at: memory.timestamp,
+  };
   return {
     overview: {
       db: DB,
@@ -95,7 +100,11 @@ const routes = (count: number): Record<string, unknown> => {
     memory: { ...memory, content: "all of a memory", last_recalled_at: null },
     episodes: {
       total: count,
-      rows: some({ ...memory, created_at: memory.timestamp }),
+      rows: some({ ...memory, ...times }),
+    },
+    episode: {
+      ...{ ...memory, ...times, keywords: "" },
+      summary: "all of an episode",
     },
     entities: {
       total: count,
@@ -605,6 +614,35 @@ it("closes a memory for the results of a search, and names them on the next", as
   expect(a.has("b-mem-back")).toBe(false);
   await a.press(opens(a));
   expect(a.text("b-mem-back")).toBe(PAGE.to.search);
+});
+
+it("opens an episode over their list and over the results of a search", async () => {
+  instead.search = { total: 1, rows: [memory] };
+  const a = await app("answers");
+  await a.open("msub-episodes");
+  const under = opens(a);
+  // When the conversation ended, not when it was stored, on its page too.
+  expect(under?.textContent).toContain("12-24 12:00");
+  asked.length = 0;
+  await a.press(under);
+  expect(a.part("mp-by")?.textContent).toContain("2026-12-24 12:00");
+  expect(asked).toEqual(["episode"]);
+  expect(a.text("b-mem-back")).toBe(PAGE.to.episodes);
+  expect(a.part("mp-text")?.textContent).toBe("all of an episode");
+  await a.open("b-mem-back");
+  expect(opens(a)).toBe(under);
+  expect(a.focused()).toBe(under);
+  await a.press(opens(a));
+  await a.open("msub-episodes");
+  expect(a.has("b-mem-back")).toBe(false);
+  await a.press(opens(a));
+  await a.open("nv-search");
+  a.type("fsq", "login");
+  await a.open("fsgo");
+  expect(a.has("b-mem-back")).toBe(false);
+  await a.press(opens(a));
+  expect(a.text("b-mem-back")).toBe(PAGE.to.search);
+  expect(a.part("mp-text")?.textContent).toBe("all of an episode");
 });
 
 it("reads a memory again as the window is opened again", async () => {

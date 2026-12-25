@@ -1,18 +1,18 @@
-// What a row that lists a memory is: a button that opens the memory's page.
+// What a row that lists a memory or an episode is: a button that opens its page.
 import type { ReactNode } from "react";
 import { AgentMark } from "../agentMark";
 import { whenStored } from "../format";
 import { Chevron } from "../icons";
-import type { OpenMemory } from "../memoryPage/useMemoryPages";
+import type { OpenRecord } from "../memoryPage/useMemoryPages";
 import "./rows.css";
 
 export function OpenRow(props: {
   of: { id: number; agent_id: string; timestamp: string };
-  /** The start of the memory. */
+  /** The start of its text. */
   text: string;
   /** What is said after the agent and the time. */
   children?: ReactNode;
-  onOpen: OpenMemory;
+  onOpen: OpenRecord;
 }) {
   const { id, agent_id, timestamp } = props.of;
   return (

@@ -214,7 +214,11 @@ export default function App() {
         return <List search={search.list} onOpen={pages.open} />;
       // As in the prototype, with no memory the episodes screen is the empty screen.
       case "episodes":
-        return any ? <Episodes search={search.episodes} /> : empty;
+        return any ? (
+          <Episodes search={search.episodes} onOpen={pages.openEpisode} />
+        ) : (
+          empty
+        );
       case "profiles":
         return any ? (
           <Profiles
@@ -385,7 +389,7 @@ export default function App() {
                   of={pages}
                   ready={loaded.state === "ready"}
                   screen={memoryScreen}
-                  searched={search.list !== null}
+                  searched={(search.list ?? search.episodes) !== null}
                   escapes={search.opened}
                   onGraph={(id) => {
                     pages.toGraph(placeOf("network"), id);

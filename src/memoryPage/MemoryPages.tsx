@@ -1,6 +1,7 @@
-// A screen, and over it the pages of the memories opened from it. What is under a page stays
-// as it is: it keeps its size and is only not seen, so a scroller keeps its place and a
-// canvas its picture, and nothing is read or drawn again when the page goes.
+// A screen, and over it the pages of the memories, or of the episode, opened from it. What
+// is under a page stays as it is: it keeps its size and is only not seen, so a scroller
+// keeps its place and a canvas its picture, and nothing is read or drawn again when the
+// page goes.
 import { type ReactNode, useEffect, useLayoutEffect, useRef } from "react";
 import { focusOn, mainIn } from "../passFocus";
 import type { MemoryScreen } from "../screens";
@@ -25,13 +26,13 @@ export function MemoryPages(props: {
   const pages = props.ready ? props.of.pages : [];
   const { screen } = props;
   const from =
-    screen === "network"
-      ? screen
-      : screen !== "list"
-        ? "overview"
-        : props.searched
-          ? "search"
-          : "list";
+    screen === "list" || screen === "episodes"
+      ? props.searched
+        ? "search"
+        : screen
+      : screen === "network"
+        ? screen
+        : "overview";
   const layers = useRef<HTMLDivElement>(null);
 
   // Back from a page: the keyboard goes to the row it was opened from.
@@ -60,9 +61,10 @@ export function MemoryPages(props: {
       <div className="layer" inert={pages.length > 0}>
         {props.children}
       </div>
-      {pages.map(({ id, n }, i) => (
+      {pages.map(({ kind, id, n }, i) => (
         <div className="layer" key={n} inert={i < pages.length - 1}>
           <MemoryPage
+            kind={kind}
             id={id}
             depth={i}
             screen={WORDS.to[from]}
