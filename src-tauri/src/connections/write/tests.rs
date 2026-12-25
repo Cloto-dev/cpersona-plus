@@ -15,7 +15,7 @@ pub(crate) use switch::version_told;
 /// The CPersona version the launcher starts.
 const OURS: &str = "2.7.0b1";
 const ALL: [&str; 6] = ["code", "codex", "desktop", "cursor", "agy", "grok"];
-const WITH_COMMAND: [&str; 4] = ["code", "codex", "agy", "grok"];
+const WITH_COMMAND: [&str; 3] = ["code", "codex", "grok"];
 
 const SYSTEMS: [Platform; 3] = [Platform::Mac, Platform::Linux, Platform::Windows];
 
@@ -194,7 +194,6 @@ impl System for Fake {
                 ],
             )
             | ("codex", ["mcp", "add", name, "--env", set, "--", program])
-            | ("agy", ["mcp", "add", "--env", set, name, program])
             | (
                 "grok",
                 [
@@ -210,7 +209,7 @@ impl System for Fake {
                 ],
             ) => (*name, Some((*set, *program))),
             ("claude" | "grok", ["mcp", "remove", "--scope", "user", name])
-            | ("codex" | "agy", ["mcp", "remove", name]) => (*name, None),
+            | ("codex", ["mcp", "remove", name]) => (*name, None),
             _ => return answer(false, "usage"),
         };
         with_servers(&settings_file(call, tool), |servers| match added {
@@ -539,7 +538,7 @@ fn connecting_adds_one_entry_with_the_launcher_and_the_store_and_disconnecting_r
         // Cursor alone cuts a command with no arguments at its spaces.
         let args = match id {
             "cursor" => serde_json::json!(["stdio"]),
-            "desktop" => serde_json::json!([]),
+            "desktop" | "agy" => serde_json::json!([]),
             // Their own commands write what they do for none.
             _ => Json::Null,
         };
@@ -1066,7 +1065,7 @@ fn without_the_apps_command_nothing_is_changed() {
         d.without_commands();
         // A file of the command's name that cannot be started is not the command.
         #[cfg(unix)]
-        for tool in ["claude", "codex", "agy", "grok"] {
+        for tool in ["claude", "codex", "grok"] {
             d.write(&format!("home/.local/bin/{tool}"), "");
         }
         let before = fs::read(d.file(id)).unwrap();
@@ -1109,7 +1108,6 @@ fn a_command_is_found_where_it_is_known_to_be_then_on_the_login_shells_path() {
     for on in SYSTEMS {
         cases.extend([
             (on, "code", "claude", "home/.claude/local/claude".to_owned()),
-            (on, "agy", "agy", "home/.local/bin/agy".into()),
             (on, "grok", "grok", "home/.grok/bin/grok".into()),
         ]);
     }
@@ -1144,8 +1142,6 @@ fn a_command_is_found_where_it_is_known_to_be_then_on_the_login_shells_path() {
             ("codex", "codex", local("Programs/OpenAI/Codex/bin/codex")),
             ("codex", "codex", npms("codex")),
             ("codex", "codex", of_winget("OpenAI.Codex", codexs)),
-            ("agy", "agy", local("agy/bin/agy")),
-            ("agy", "agy", of_winget("Google.AntigravityCLI", "agy")),
             ("grok", "grok", npms("grok")),
             ("grok", "grok", of_winget("xAI.GrokBuild", "grok")),
         ]
@@ -1494,19 +1490,19 @@ fn a_command_gets_the_home_whose_settings_were_read_and_nothing_else_of_this_app
         }
         let calls = d.fake.calls.borrow();
         // Windows itself tells what a terminal has.
-        let shells = if on == Platform::Windows { 0 } else { 4 };
-        assert_eq!(calls.len(), 4 + shells, "{on:?}");
+        let shells = if on == Platform::Windows {
+            0
+        } else {
+            WITH_COMMAND.len()
+        };
+        let commands = WITH_COMMAND.len();
+        assert_eq!(calls.len(), commands + shells, "{on:?}");
         for call in calls.iter() {
             let mut names: Vec<&str> = call.env.iter().map(|(n, _)| n.to_str().unwrap()).collect();
             names.sort();
             let mut wanted = kept.clone();
             if call.program != Path::new("/some/shell") {
                 wanted.extend(["CLAUDE_CONFIG_DIR", "CODEX_HOME", "GROK_HOME"]);
-            }
-            // Its updater would open a window there.
-            let agys = call.program.file_stem() == Some(OsStr::new("agy"));
-            if agys && on == Platform::Windows {
-                wanted.push("AGY_CLI_DISABLE_AUTO_UPDATE");
             }
             wanted.sort();
             assert_eq!(names, wanted, "{on:?}: {:?}", call.program);
@@ -2450,8 +2446,19 @@ fn live() {
 
 /// What the command `args` of the app `id` says, with its last line of errors.
 fn answer_of(c: &Connector, id: &str, args: &[&str]) -> (bool, String, String) {
-    let Ok(Some(Command { program, env, .. })) = c.command(id) else {
-        panic!("{id}: its command was there");
+    let (program, env) = match id {
+        "agy" => {
+            let mut env = c.env_for_programs(&c.search_path(c.terminal().as_ref()));
+            // Its updater opens a window on Windows.
+            env.push(("AGY_CLI_DISABLE_AUTO_UPDATE".into(), "true".into()));
+            (agy(c.places).unwrap(), env)
+        }
+        _ => {
+            let Ok(Some(Command { program, env, .. })) = c.command(id) else {
+                panic!("{id}: its command was there");
+            };
+            (program, env)
+        }
     };
     let call = Call {
         program,
@@ -2462,6 +2469,14 @@ fn answer_of(c: &Connector, id: &str, args: &[&str]) -> (bool, String, String) {
     let out = Host.run(&call, &mut |_| {}, &mut || {}).unwrap();
     let said = String::from_utf8(out.stdout).unwrap();
     (out.success, said, out.stderr)
+}
+
+/// Antigravity's command, which nothing here needs: it only tells what the app reads.
+fn agy(places: &Places) -> Option<PathBuf> {
+    let windows = places.on == Platform::Windows;
+    let own = windows.then(|| places.local.join("agy/bin/agy"));
+    let known = own.into_iter().chain(places.commands("agy"));
+    known.filter_map(|command| places.program(&command)).next()
 }
 
 /// Whether the app starts its server `name` and it answers; None for one that has no command
@@ -2547,6 +2562,9 @@ fn try_the_apps(d: &mut Desk, there: Option<Vec<&str>>) {
         let _ = fs::remove_file(d.file(id));
         settings(id, serde_json::json!({}));
         let own_command = WITH_COMMAND.contains(&id);
+        let asks_agy = agy(&d.places).is_some();
+        let fetched_agy = there.as_ref().is_some_and(|there| there.contains(&"agy"));
+        assert!(asks_agy || !fetched_agy, "agy was fetched and is not found");
         if own_command {
             let found = d.with_host(&shell, |c| c.command(id).map(|c| c.unwrap().program));
             let known = there.as_ref().is_none_or(|there| there.contains(&id));
@@ -2568,7 +2586,7 @@ fn try_the_apps(d: &mut Desk, there: Option<Vec<&str>>) {
         let disconnect = || d.with_host(&shell, |c| c.disconnect(id).map_err(|f| f.reason));
         // What the app itself says of the entry `name`, and whether it has our plugin.
         let says = |name: &str, there: bool| {
-            if own_command {
+            if own_command || (id == "agy" && asks_agy) {
                 let said = d.with_host(&shell, |c| said_by(c, id));
                 assert_eq!(lists(id, &said, name, d.launcher()), there, "{id}: {said}");
                 let started = || d.with_host(&shell, |c| starts(c, id, name, &said));

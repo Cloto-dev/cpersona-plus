@@ -1049,11 +1049,9 @@ fn antigravity(p: &Places) -> App {
         reads: vec![json_servers(&file)],
         file,
         unplaced: None,
-        cli: Some(Cli {
-            name: "agy",
-            known,
-            last: Vec::new(),
-        }),
+        // `agy` can add a server too, but the application comes without it, and any command
+        // of it can start its updater. All of Antigravity reads this one documented file.
+        cli: None,
         plugins: None,
         connector_seen: false,
     }

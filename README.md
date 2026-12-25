@@ -250,10 +250,10 @@ name that same path.
 | --- | --- | --- |
 | Claude Code | `claude mcp add` and `remove`, for the user | `~/.claude.json`, or in `CLAUDE_CONFIG_DIR` |
 | Codex | `codex mcp add` and `remove` | `~/.codex/config.toml`, or in `CODEX_HOME` |
-| Antigravity | `agy mcp add` and `remove` | `~/.gemini/config/mcp_config.json` |
 | Grok Build | `grok mcp add` and `remove`, for the user | `~/.grok/config.toml`, or in `GROK_HOME` |
 | Claude Desktop | the file itself | [depends on the system](#where-claude-desktop-keeps-its-settings) |
 | Cursor | the file itself | `~/.cursor/mcp.json` |
+| Antigravity | the file itself | `~/.gemini/config/mcp_config.json` |
 
 On Windows `~` is your user folder (`%USERPROFILE%`).
 

@@ -480,10 +480,6 @@ impl Connector<'_> {
         let program = program.ok_or(Reason::NoCommand)?;
         let mut env = self.env_for_programs(&path);
         env.extend(self.places.moved());
-        if id == "agy" && self.places.on == Platform::Windows {
-            // Any command of it can start its updater, which opens a window there.
-            env.push(("AGY_CLI_DISABLE_AUTO_UPDATE".into(), "true".into()));
-        }
         Ok(Some(Command {
             program,
             env,
@@ -661,13 +657,11 @@ pub(super) fn given(id: &str) -> &'static [&'static str] {
 
 /// The arguments with which each app's command adds an entry that carries `settings`. They
 /// differ in where those go: Claude Code's `-e` takes every word up to the next flag, so
-/// the name goes before it, and Antigravity's flags go before the name. Claude Code writes
-/// to the folder it runs in unless told `user`.
+/// the name goes before it. Claude Code writes to the folder it runs in unless told `user`.
 fn adding(id: &str, settings: &[(&str, String)], launcher: &Path) -> Vec<OsString> {
     let (before, flag, after): (&[&str], &str, &[&str]) = match id {
         "code" => (&["--scope", "user", NAME], "-e", &["--"]),
         "codex" => (&[NAME], "--env", &["--"]),
-        "agy" => (&[], "--env", &[NAME]),
         _ => (&["--scope", "user"], "--env", &[NAME, "--"]),
     };
     let set = settings.iter();
