@@ -57,6 +57,7 @@ async function opened(
     verbs = { hold: true, start: true },
     outdated = false,
     embedding = null,
+    remote = null,
     acts = () => Promise.resolve(),
     ...a
   }: {
@@ -64,6 +65,7 @@ async function opened(
     /** Whether the CPersona the app set up is older than the one it comes with. */
     outdated?: boolean;
     embedding?: Embedding | null;
+    remote?: boolean | null;
     /** What the app's process does when it is asked to act on a service. */
     acts?: () => Promise<void>;
   } & Partial<Store> = {},
@@ -90,6 +92,7 @@ async function opened(
           chosen: false,
           old: false,
           version: null,
+          memory: null,
           behind: false,
           running: started[path] !== null,
           started_at: started[path],
@@ -103,8 +106,8 @@ async function opened(
         embedding,
         verbs,
       });
-    if (command === "service_act" || command === "embedding_pause") {
-      acted.push(args ?? command);
+    if (command === "service_act") {
+      acted.push(args);
       return acts();
     }
     if (command === "vectors_add") {
@@ -116,7 +119,13 @@ async function opened(
     return new Promise<Answer>((heard) => {
       const answer = (said: Said) =>
         act(async () =>
-          heard({ said, known: true, model: "bge-m3-int8", press: null }),
+          heard({
+            said,
+            known: true,
+            model: "bge-m3-int8",
+            remote,
+            press: null,
+          }),
         );
       asked.push({ store, answer });
     });
@@ -138,6 +147,7 @@ async function opened(
     connections: () => connections,
     models: () => models,
     text: () => place.textContent,
+    find: (is: (part: Part) => boolean) => place.find(is),
     has: (id: string) => !!place.find((part) => part.id === id),
     /** What the row called `name` shows. */
     row: (name: string) => {
@@ -368,8 +378,21 @@ it("leads to the model's settings from a store that has none, and only then", as
   expect([s.models(), s.added.length]).toEqual([1, 0]);
 });
 
+/** The embedding server while it runs, under a CPersona that can hold and start it. */
+const RUNS: Embedding = {
+  running: true,
+  version: "0.10.0",
+  memory: null,
+  held: false,
+  holdable: true,
+  startable: true,
+  act: null,
+};
+const SERVER = "CEmbedding";
+
 it("offers to pause the embedding server while it runs, and no menu", async () => {
-  const embedding = { running: true, version: "0.10.0", act: null };
+  // All there is with a CPersona that has no command to hold it.
+  const embedding = { ...RUNS, holdable: false, startable: false };
   const s = await opened(
     { [A]: 100, [B]: null },
     { embedding, acts: () => new Promise(() => {}) },
@@ -380,9 +403,9 @@ it("offers to pause the embedding server while it runs, and no menu", async () =
     mark: "mk running svc",
     buttons: ["一時停止"],
   });
-  await s.click("b-emb");
-  await s.click("b-emb");
-  expect(s.acted, "pressed twice").toEqual(["embedding_pause"]);
+  await s.click("b-emb-stopped");
+  await s.click("b-emb-stopped");
+  expect(s.acted, "pressed twice").toEqual([{ verb: "pause", store: "" }]);
   expect(s.row("CEmbedding").buttons).toEqual(["(一時停止)"]);
   await end();
   const off = await opened(
@@ -407,6 +430,148 @@ it("offers to pause the embedding server while it runs, and no menu", async () =
     mark: "mk running svc",
     buttons: ["一時停止"],
   });
+});
+
+it("stops the embedding server only once the user agreed to what follows", async () => {
+  const s = await opened({ [A]: 100, [B]: null }, { embedding: RUNS });
+  expect(s.row(SERVER).buttons).toEqual(["停止", "…"]);
+  await s.click("b-emb-paused");
+  await s.click("b-emb-paused");
+  expect(s.text(), "pressed twice").toContain("CEmbeddingを停止しますか？");
+  expect(s.text()).toContain(
+    "起動するまで、すべての記録先で検索はキーワード検索のみになります。新しい記憶への埋め込みの追加も停止します",
+  );
+  await s.click("b-emb-hold-back");
+  expect(s.text()).not.toContain("しますか");
+  expect(s.acted).toEqual([]);
+  await s.click("b-emb-paused");
+  await s.click("b-emb-hold-on");
+  expect(s.acted).toEqual([{ verb: "hold", store: "" }]);
+  expect(s.text()).not.toContain("しますか");
+  // A pause ends with the next use, so it is not asked about, nor is a store's stop.
+  await s.click("b-emb-stopped-more");
+  expect(s.row(SERVER).buttons).toEqual([
+    "停止",
+    "…",
+    "一時停止",
+    "(ログを表示)",
+  ]);
+  await s.click("b-emb-stopped");
+  await s.click("b-svc-paused-0");
+  expect(s.acted.slice(1)).toEqual([
+    { verb: "pause", store: "" },
+    { verb: "hold", store: A },
+  ]);
+});
+
+it("takes the question back once the server was stopped by another program", async () => {
+  const embedding = { ...RUNS };
+  const s = await opened({ [A]: 100, [B]: null }, { embedding });
+  await s.click("b-emb-paused");
+  Object.assign(embedding, { running: false, held: true });
+  await s.look();
+  expect(s.text()).not.toContain("しますか");
+  // Nor does it come back by itself.
+  Object.assign(embedding, { running: true, held: false });
+  await s.look();
+  expect(s.text()).not.toContain("しますか");
+});
+
+it("starts an embedding server that is held or waits, and has the model's row asked anew", async () => {
+  const embedding = { ...RUNS, running: false, held: true };
+  let over = () => {};
+  const s = await opened(
+    { [A]: 100, [B]: null },
+    {
+      embedding,
+      acts: () =>
+        new Promise((done) => {
+          over = done;
+        }),
+    },
+  );
+  expect(s.row(SERVER)).toEqual({
+    line: "停止中、起動するまで検索はキーワード検索のみです",
+    warns: false,
+    mark: "mk paused svc",
+    buttons: ["起動"],
+  });
+  expect(s.filled()).toEqual(["起動"]);
+  await s.asked[0].answer({ kind: "held" });
+  expect(s.row(MODEL)).toEqual({
+    line: "CEmbeddingが停止中のため、検索はキーワード検索のみです",
+    warns: false,
+    mark: "mk paused svc",
+    buttons: [],
+  });
+  // Nor an empty place for them, which would go under the line in a narrow window.
+  const model = s.find(
+    (p) => has(p, "class", "row") && p.textContent.startsWith(MODEL),
+  );
+  expect(model?.children.length).toBe(1);
+  await s.click("b-emb-running");
+  expect(s.acted).toEqual([{ verb: "start", store: "" }]);
+  expect(s.row(SERVER)).toMatchObject({
+    line: "起動中",
+    buttons: ["(起動)"],
+  });
+  expect(s.asked.length, "not before it runs").toBe(1);
+  Object.assign(embedding, { running: true, held: false });
+  await act(async () => over());
+  expect(s.row(SERVER).line).toBe("実行中、バージョン0.10.0");
+  expect(s.asked.length).toBe(2);
+
+  await s.asked[1].answer(missing(0));
+
+  // One that waits can be stopped from the menu, which is asked about as well.
+  Object.assign(embedding, { running: false });
+  await s.look();
+  expect(s.asked.length, "a wait changes nothing").toBe(2);
+  expect(s.row(SERVER)).toMatchObject({
+    line: "待機中",
+    buttons: ["起動", "…"],
+  });
+  await s.click("b-emb-paused-more");
+  expect(s.row(SERVER).buttons).toEqual(["起動", "…", "停止", "(ログを表示)"]);
+  await s.click("b-emb-paused");
+  expect(s.text()).toContain("CEmbeddingを停止しますか？");
+});
+
+it("leads to the setup from a held embedding server only that can start", async () => {
+  const embedding = { ...RUNS, running: false, held: true, startable: false };
+  const s = await opened(
+    { [A]: 100, [B]: null },
+    { embedding, outdated: true },
+  );
+  expect(s.row(SERVER)).toMatchObject({
+    line: "CPersonaのバージョンが古いため起動と停止ができません",
+    warns: true,
+    buttons: ["アップデート"],
+  });
+  await s.click("b-emb-way");
+  expect([s.setups(), s.acted]).toEqual([1, []]);
+});
+
+it("says beside the model's name that another computer runs it", async () => {
+  const tagOf = async (remote: boolean | null) => {
+    const s = await opened(
+      { [A]: 100, [B]: null },
+      { remote, embedding: RUNS },
+    );
+    await s.asked[0].answer(missing(0));
+    const tag = s.find((p) => has(p, "class", "ptag"));
+    expect(s.text()).toContain("全記録先で共有(このPC)");
+    await end();
+    return tag;
+  };
+  const tag = await tagOf(true);
+  expect(tag?.textContent).toBe("リモート");
+  expect(tag?.nodeName).toBe("SPAN");
+  expect(tag?.parentNode?.textContent).toBe(`${MODEL}リモート`);
+  expect(tag?.attributes.title).toBe(
+    "埋め込みの計算は別のコンピューター上で行われます",
+  );
+  for (const no of [false, null]) expect(await tagOf(no)).toBeUndefined();
 });
 
 it("asks nothing more once the screen is closed", async () => {

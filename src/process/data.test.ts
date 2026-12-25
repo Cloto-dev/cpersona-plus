@@ -4,8 +4,11 @@ import {
   behind,
   type Control,
   chosen,
+  type Embedding,
+  embeddingRow,
   failure,
   looked,
+  memoryText,
   notStarted,
   ordered,
   pressed,
@@ -25,10 +28,21 @@ const store = (path: string, more: Partial<Store> = {}): Store => ({
   chosen: false,
   old: false,
   version: null,
+  memory: null,
   behind: false,
   running: false,
   started_at: null,
   last_used: null,
+  held: false,
+  holdable: true,
+  startable: true,
+  act: null,
+  ...more,
+});
+const server = (more: Partial<Embedding> = {}): Embedding => ({
+  running: false,
+  version: null,
+  memory: null,
   held: false,
   holdable: true,
   startable: true,
@@ -53,7 +67,7 @@ describe("the service's state", () => {
 
   it("reads 待機中 for an embedding server that does not run, however it stopped", () => {
     for (const a of [null, act("pause", "doing"), act("pause", "failed")]) {
-      const stopped = { running: false, version: null, act: a };
+      const stopped = server({ act: a });
       expect(SWORD[serviceState(stopped)]).toBe("待機中");
       expect(SWORD[serviceState({ ...stopped, running: true })]).toBe("実行中");
     }
@@ -111,11 +125,53 @@ describe("the service's state", () => {
   });
 
   it("does not say of the embedding server that a memory starts it", () => {
-    const server = { running: false, version: "0.10.0", act: null };
-    expect(serviceLine(server)).toBe("待機中");
-    expect(serviceLine({ ...server, running: true })).toBe(
+    const waits = server({ version: "0.10.0" });
+    expect(serviceLine(waits)).toBe("待機中");
+    expect(serviceLine({ ...waits, running: true })).toBe(
       "実行中、バージョン0.10.0",
     );
+  });
+
+  it("says what the stop of the embedding server means for the search", () => {
+    const held = server({ held: true });
+    expect(SWORD[serviceState(held)]).toBe("停止中");
+    expect(serviceLine(held)).toBe(
+      "停止中、起動するまで検索はキーワード検索のみです",
+    );
+    const starting = { ...held, act: act("start", "doing") };
+    expect(serviceLine(starting)).toBe("起動中");
+  });
+
+  it("has the memory in its line after the version, only while it runs", () => {
+    const memory = 1.4 * 1024 ** 3;
+    const known = { running: true, version: "0.9.3", memory };
+    for (const of of [store("/a.db", known), server(known)]) {
+      expect(serviceLine(of)).toBe("実行中、バージョン0.9.3、メモリ1.4GB");
+      expect(serviceLine({ ...of, version: null })).toBe("実行中、メモリ1.4GB");
+      expect(serviceLine({ ...of, memory: null })).toBe(
+        "実行中、バージョン0.9.3",
+      );
+      expect(serviceLine({ ...of, running: false })).not.toContain("メモリ");
+    }
+  });
+
+  it("writes memory in whole MB, and with one decimal from 1GB on", () => {
+    const mb = 1024 ** 2;
+    expect(
+      [270, 270.4, 270.6, 1000, 1023, 1023.6, 1024, 1484, 10240].map((n) =>
+        memoryText(n * mb),
+      ),
+    ).toEqual([
+      "270MB",
+      "270MB",
+      "271MB",
+      "1000MB",
+      "1023MB",
+      "1.0GB",
+      "1.0GB",
+      "1.4GB",
+      "10.0GB",
+    ]);
   });
 });
 
@@ -179,6 +235,105 @@ describe("the service's buttons", () => {
       labels(serviceControls(store("/a.db", { running: true, act: a }), both));
     expect(of(act("hold", "doing"))).toEqual(["(停止)", "(一時停止)"]);
     expect(of(act("hold", "failed"))).toEqual(["停止", "一時停止"]);
+  });
+});
+
+describe("the embedding server's row", () => {
+  const both = { hold: true, start: true };
+  const neither = { hold: false, start: false };
+  const fine = { needed: false, damaged: false, outdated: false };
+  const labels = (of: Embedding, verbs = both) =>
+    serviceControls(of, verbs).map((c) => c.label);
+  const row = (of: Embedding, own = fine) => embeddingRow(of, both, own);
+
+  it("has the buttons of a store's service, in every state", () => {
+    for (const more of [
+      { running: true },
+      {},
+      { held: true },
+      { held: true, act: act("start", "doing") },
+      { running: true, held: true },
+      { running: true, act: act("hold", "doing") },
+    ])
+      expect(serviceControls(server(more), both)).toEqual(
+        serviceControls(store("/a.db", more), both),
+      );
+    expect(labels(server({ running: true }))).toEqual(["停止", "一時停止"]);
+    expect(labels(server())).toEqual(["起動", "停止"]);
+    expect(labels(server({ held: true }))).toEqual(["起動"]);
+  });
+
+  it("offers the pause alone where CPersona has no command for it", () => {
+    const old = { holdable: false, startable: false };
+    // One that can hold a store's service need not be able to hold this one.
+    for (const verbs of [both, neither]) {
+      expect(labels(server({ ...old, running: true }), verbs)).toEqual([
+        "一時停止",
+      ]);
+      expect(labels(server(old), verbs)).toEqual([]);
+    }
+  });
+
+  it("warns of a server that runs although it is kept stopped, as for a store", () => {
+    const left = server({ running: true, held: true });
+    expect(row(left)).toEqual({
+      line: "停止の設定が残っているため一部のAIアプリで使用できません",
+      warn: true,
+      way: null,
+    });
+    expect(labels(left)).toEqual(["起動", "停止"]);
+    expect(row({ ...left, act: act("hold", "doing") }).warn).toBe(false);
+  });
+
+  it("says nothing is wrong with one that waits or is kept stopped", () => {
+    const outdated = { needed: true, damaged: false, outdated: true };
+    for (const own of [fine, outdated])
+      for (const of of [
+        server(),
+        server({ held: true }),
+        server({ startable: false }),
+      ])
+        expect(row(of, own)).toEqual({
+          line: serviceLine(of),
+          warn: false,
+          way: null,
+        });
+  });
+
+  it("leads on from one kept stopped that the app's CPersona cannot start", () => {
+    const stuck = server({ held: true, startable: false });
+    expect(row(stuck, { ...fine, outdated: true })).toEqual({
+      line: "CPersonaのバージョンが古いため起動と停止ができません",
+      warn: true,
+      way: "update",
+    });
+    expect(row(stuck, { ...fine, needed: true })).toEqual({
+      line: "セットアップが未完了のため起動できません",
+      warn: true,
+      way: "setup",
+    });
+    // Nothing in the app helps, or its CPersona has yet to say.
+    expect(row(stuck).warn).toBe(false);
+  });
+
+  it("says what came of the last act in the place of the state", () => {
+    const failed = server({ held: true, act: act("start", "failed") });
+    expect(row(failed)).toEqual({
+      line: "起動に失敗しました",
+      warn: true,
+      way: null,
+    });
+    // Also where something else is wrong, whose way out stays.
+    const stuck = { ...failed, startable: false };
+    expect(row(stuck, { ...fine, outdated: true })).toEqual({
+      line: "起動に失敗しました",
+      warn: true,
+      way: "update",
+    });
+    const busy = server({ running: true, act: act("pause", "busy") });
+    expect(row(busy).line).toBe(
+      "埋め込みの追加中のため一時停止できませんでした",
+    );
   });
 });
 

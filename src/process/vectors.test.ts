@@ -126,6 +126,28 @@ describe("the row of the embeddings", () => {
     ]);
   });
 
+  it("says that the user keeps the embedding server stopped, which is no problem", () => {
+    const line = "CEmbeddingが停止中のため、検索はキーワード検索のみです";
+    // Nothing can be added meanwhile, whatever came of the last press.
+    for (const press of [null, "failed", "busy", "doing"] as const) {
+      expect(read({ kind: "held" }, { press })).toEqual([line, false, null]);
+      expect(vectorsRow(answer({ kind: "held" }))?.mark).toBe("paused");
+    }
+  });
+
+  it("has a tag where another computer makes them, and only where that is said", () => {
+    const tag = (remote?: boolean | null) =>
+      vectorsRow(answer(counts(), { remote }))?.tag;
+    expect(tag(true)).toEqual({
+      label: "リモート",
+      title: "埋め込みの計算は別のコンピューター上で行われます",
+    });
+    for (const no of [false, null, undefined]) expect(tag(no)).toBeUndefined();
+    // It is of the model, whatever the row says of it.
+    const stopped = answer({ kind: "stopped" }, { remote: true });
+    expect(vectorsRow(stopped)?.tag?.label).toBe("リモート");
+  });
+
   it("tells a service that does not run from one that could not be read", () => {
     expect(read({ kind: "stopped" })).toEqual([
       "サービスが実行中でないため埋め込みの状態を確認できません",
@@ -387,6 +409,36 @@ describe("followVectors", () => {
     await f.say(counts());
     f.service(null);
     expect(f.asks()).toBe(4);
+  });
+
+  it("asks when the embedding server was held or started, and not at each look at it", async () => {
+    const f = follow();
+    f.service(100, false);
+    await f.say(counts({ remaining: 0 }));
+    f.service(100, true);
+    expect(f.asks()).toBe(2);
+    await f.say({ kind: "held" });
+    f.service(100, true);
+    expect(f.asks()).toBe(2);
+    f.service(100, false);
+    expect(f.asks()).toBe(3);
+  });
+
+  it("asks a few times more while the server is said to be kept stopped", async () => {
+    const f = follow();
+    f.service(100, true);
+    // As for an outage: the service can say so for a moment after the start.
+    for (const wait of PARKED_MS) {
+      const asks = f.asks();
+      await f.say({ kind: "held" });
+      await vi.advanceTimersByTimeAsync(wait - 1);
+      expect(f.asks()).toBe(asks);
+      await vi.advanceTimersByTimeAsync(1);
+      expect(f.asks()).toBe(asks + 1);
+    }
+    await f.say({ kind: "held" });
+    await vi.advanceTimersByTimeAsync(PARKED_MS[3] * 10);
+    expect(f.asks()).toBe(1 + PARKED_MS.length);
   });
 
   it("asks when the window gets the focus", async () => {

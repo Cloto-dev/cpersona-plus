@@ -46,6 +46,8 @@ struct Told {
     state: String,
     /// Null where CPersona does not know which model a configured server runs.
     model: Option<String>,
+    /// Whether another computer makes them. An earlier CPersona does not say.
+    remote: Option<bool>,
     repair_busy: bool,
     backfill: Backfill,
 }
@@ -75,10 +77,17 @@ pub enum Said {
     Off,
     /// The store is searched without them, as there is no model yet.
     NotSetUp,
+    /// The same while the user keeps the embedding server stopped.
+    Held {
+        #[serde(skip)]
+        model: Option<String>,
+    },
     Counts {
         /// The screen has it from [`Answer::model`], also while the service is stopped.
         #[serde(skip)]
         model: Option<String>,
+        #[serde(skip)]
+        remote: Option<bool>,
         repairing: bool,
         fill: Fill,
         /// Whether the embedding server is in use or starting. The fill says that it waits
@@ -99,6 +108,7 @@ fn read(state: &serde_json::Value) -> Said {
         return Said::Unreadable;
     };
     match (told.mode.as_str(), told.state.as_str()) {
+        (_, "held") => Said::Held { model: told.model },
         // The model was installed a moment ago, and the service has yet to take it up.
         // Until then it counts no record as one that lacks an embedding.
         ("none", "starting") => Said::Later,
@@ -106,6 +116,7 @@ fn read(state: &serde_json::Value) -> Said {
         ("none", _) | (_, "off") => Said::Off,
         _ => Said::Counts {
             model: told.model,
+            remote: told.remote,
             repairing: told.repair_busy,
             fill: told.backfill.state,
             server_ok: matches!(told.state.as_str(), "in_use" | "starting"),
@@ -165,8 +176,10 @@ fn add(records: &[Record], store: &str, wait: Duration) -> Result<(), Stage> {
 struct Known {
     /// Whether the store's CPersona told of them when it was last read.
     tells: bool,
-    /// The model it then named, where one is in use.
+    /// The model it then named, where one is in use, and whether that runs on another
+    /// computer.
     model: Option<String>,
+    remote: Option<bool>,
     /// What the button's last press does, or could not do.
     press: Option<Stage>,
 }
@@ -183,6 +196,7 @@ pub struct Answer {
     /// not say so, and one that stopped cannot be asked.
     known: bool,
     model: Option<String>,
+    remote: Option<bool>,
     press: Option<Stage>,
 }
 
@@ -190,15 +204,14 @@ impl Vectors {
     fn hear(&self, store: &str, said: Said) -> Answer {
         let mut stores = self.0.lock().unwrap();
         let of = stores.entry(store.to_owned()).or_default();
+        let mut tells = |tells, model: &Option<String>, remote| {
+            (of.tells, of.model, of.remote) = (tells, model.clone(), remote);
+        };
         match &said {
-            Said::Silent => {
-                *of = Known {
-                    press: of.press,
-                    ..Known::default()
-                }
-            }
-            Said::Off | Said::NotSetUp => (of.tells, of.model) = (true, None),
-            Said::Counts { model, .. } => (of.tells, of.model) = (true, model.clone()),
+            Said::Silent => tells(false, &None, None),
+            Said::Off | Said::NotSetUp => tells(true, &None, None),
+            Said::Held { model } => tells(true, model, None),
+            Said::Counts { model, remote, .. } => tells(true, model, *remote),
             Said::Stopped | Said::Later | Said::Unreadable => {}
         }
         // Whatever the press did not do was done since.
@@ -209,6 +222,7 @@ impl Vectors {
             said,
             known: of.tells,
             model: of.model.clone(),
+            remote: of.remote,
             press: of.press,
         }
     }

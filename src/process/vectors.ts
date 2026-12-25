@@ -18,6 +18,8 @@ export type Said =
   | { kind: "off" }
   /** The store is searched without them, as there is no model yet. */
   | { kind: "not_set_up" }
+  /** The same while the user keeps the embedding server stopped. */
+  | { kind: "held" }
   | {
       kind: "counts";
       repairing: boolean;
@@ -37,6 +39,8 @@ export interface Answer {
   known: boolean;
   /** The model that makes them, as it was last told; null where none is known. */
   model: string | null;
+  /** Whether another computer makes them; null where CPersona does not say. */
+  remote?: boolean | null;
   /** What the button's last press does, or could not do. */
   press: Act["stage"] | null;
 }
@@ -50,12 +54,13 @@ function working({ said, press }: Answer): boolean {
 }
 
 /** Whether the fill stopped for the embedding server, to look again by itself after a
- *  while. */
+ *  while. It does so too once a server that was kept stopped is started. */
 function parked({ said }: Answer): boolean {
   return (
-    said.kind === "counts" &&
-    said.fill === "paused_backend" &&
-    said.remaining > 0
+    said.kind === "held" ||
+    (said.kind === "counts" &&
+      said.fill === "paused_backend" &&
+      said.remaining > 0)
   );
 }
 
@@ -89,8 +94,9 @@ function changed(before: Said | undefined, now: Said): boolean {
 /**
  * Keeps what is known of a store's embeddings up to date for as long as the store is
  * shown. The question is use of the store's service, which has to read every vector for it.
- * So it is asked when the store is first shown, when its service was started or stopped,
- * when `page`, the window, gets the focus and after a press; and again and again only while
+ * So it is asked when the store is first shown, when its service was started or stopped or
+ * the embedding server was held or started, when `page`, the window, gets the focus and
+ * after a press; and again and again only while
  * embeddings are being made, or while the service puts it off. While the fill waits for the
  * embedding server it is asked a few times more, ever more rarely.
  */
@@ -108,6 +114,7 @@ export function followVectors(
   // Until the press has ended the app's process may not have heard of it yet.
   let adding = false;
   let service: number | null | undefined;
+  let without = false;
   let looking: ReturnType<typeof looks> | null = null;
 
   const now = (): Answer | null =>
@@ -142,10 +149,12 @@ export function followVectors(
   page.addEventListener("focus", lookNow);
 
   return {
-    /** The store's service is the one started at `started`, null while none runs. */
-    service(started: number | null) {
-      if (looking && started === service) return;
+    /** The store's service is the one started at `started`, null while none runs. `off`:
+     *  the user keeps the embedding server stopped, or it is only being started. */
+    service(started: number | null, off = false) {
+      if (looking && started === service && off === without) return;
       service = started;
+      without = off;
       if (looking) lookNow();
       else looking = looks(look, again);
     },
@@ -169,9 +178,22 @@ export function followVectors(
   };
 }
 
+/** A word beside a row's name, and what it means. */
+export interface Tag {
+  label: string;
+  title: string;
+}
+
+const REMOTE: Tag = {
+  label: "リモート",
+  title: "埋め込みの計算は別のコンピューター上で行われます",
+};
+
 export interface VectorsRow extends Line {
   /** What the row is called: the model, as each has its own embeddings. */
   name: string;
+  /** What is said beside the name. */
+  tag?: Tag;
   /** The mark of a service's state that stands for this one. */
   mark: ProcessState;
   /** What its button does: make the missing embeddings, or open the model's settings. */
@@ -200,6 +222,12 @@ function state(answer: Answer): Pick<VectorsRow, "mark" | "line" | "warn"> {
         mark: "paused",
         line: "埋め込みモデルが未ダウンロードで、検索はキーワード検索のみです",
         warn: true,
+      };
+    case "held":
+      return {
+        mark: "paused",
+        line: "CEmbeddingが停止中のため、検索はキーワード検索のみです",
+        warn: false,
       };
     case "counts":
       break;
@@ -273,6 +301,7 @@ export function vectorsRow(answer: Answer | null): VectorsRow | null {
   const canAdd = missing && !working(answer) && !resuming(answer);
   return {
     name: answer.model ? modelName(answer.model) : "埋め込みモデル",
+    ...(answer.remote && { tag: REMOTE }),
     ...state(answer),
     ...(canAdd && problem && { line: problem, warn: true }),
     main: canAdd ? "add" : said.kind === "not_set_up" ? "model" : null,

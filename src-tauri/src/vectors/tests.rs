@@ -31,6 +31,7 @@ fn told(mode: &str, state: &str, fill: &str) -> serde_json::Value {
 fn counts(fill: Fill, remaining: u64) -> Said {
     Said::Counts {
         model: Some("bge-m3-int8".into()),
+        remote: None,
         repairing: false,
         fill,
         server_ok: true,
@@ -87,6 +88,45 @@ fn a_store_without_embeddings_is_told_from_one_that_has_them_all() {
 }
 
 #[test]
+fn a_store_whose_embedding_server_the_user_stopped_is_told_from_any_other() {
+    let vectors = Vectors::default();
+    let held = read(&state(told("local", "held", "paused_backend")));
+    let model = Some("bge-m3-int8".to_owned());
+    assert_eq!(held, Said::Held { model });
+    // It is no problem to tell of, and the model keeps its name.
+    assert_eq!(
+        serde_json::to_value(vectors.hear(STORE, held)).unwrap(),
+        json!({
+            "said": {"kind": "held"},
+            "known": true, "model": "bge-m3-int8", "remote": null, "press": null,
+        })
+    );
+}
+
+#[test]
+fn whether_another_computer_makes_them_is_passed_on_as_it_was_said() {
+    let vectors = Vectors::default();
+    let heard = |said| vectors.hear(STORE, said).remote;
+    let mut says = told("http", "in_use", "idle");
+    // An earlier CPersona does not say, and one without embeddings says null.
+    assert_eq!(heard(read(&state(says.clone()))), None);
+    for remote in [Some(true), Some(false), None] {
+        says["remote"] = json!(remote);
+        assert_eq!(heard(read(&state(says.clone()))), remote);
+    }
+    // It goes with the model's name, also while the service cannot be asked.
+    says["remote"] = json!(true);
+    let named = || read(&state(says.clone()));
+    assert_eq!(heard(named()), Some(true));
+    assert_eq!(heard(Said::Stopped), Some(true));
+    let held = || read(&state(told("local", "held", "idle")));
+    for without in [Said::Off, Said::NotSetUp, Said::Silent, held()] {
+        assert_eq!(heard(named()), Some(true));
+        assert_eq!(heard(without), None);
+    }
+}
+
+#[test]
 fn a_server_that_cannot_be_used_is_told_from_one_that_is_starting() {
     for (state_of_it, ok) in [
         ("in_use", true),
@@ -121,7 +161,7 @@ fn why_something_failed_does_not_leave_this_process() {
                 "kind": "counts", "repairing": false, "fill": "idle", "server_ok": false,
                 "done": 10, "total": 30, "remaining": 20, "failed": 2,
             },
-            "known": true, "model": "bge-m3-int8",
+            "known": true, "model": "bge-m3-int8", "remote": null,
             "press": null,
         })
     );

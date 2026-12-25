@@ -29,6 +29,8 @@ export interface Store {
   old: boolean;
   /** The CPersona version its service runs; known only while it runs. */
   version: string | null;
+  /** The memory it takes, in bytes; known only while it runs. */
+  memory: number | null;
   /** That is older than the newest CPersona the app has. */
   behind: boolean;
   running: boolean;
@@ -50,6 +52,12 @@ export interface Store {
 export interface Embedding {
   running: boolean;
   version: string | null;
+  memory: number | null;
+  /** Whether the user keeps it stopped. */
+  held: boolean;
+  /** Whether the CPersona the app set up has the commands that hold it and start it. */
+  holdable: boolean;
+  startable: boolean;
   act: Act | null;
 }
 
@@ -68,8 +76,7 @@ export type ProcessState = "running" | "stopped" | "paused" | "starting";
 // The word for each. Two read the other way round than they are named: "stopped" waits for
 // the next use, which starts it, whether it was paused or went without use for a while, and
 // "paused" is the held stop, which lasts until the service is started. The embedding server
-// takes the same words, not the prototype's 停止中: it is for the next client that needs it
-// to start it, so it only ever waits. No other row says 待機中 of something else.
+// takes the same words. No other row says 待機中 of something else.
 export const SWORD: Record<ProcessState, string> = {
   running: "実行中",
   stopped: "待機中",
@@ -90,41 +97,63 @@ export function serviceWord(store: Store): string {
  * The state of a store's service, or of the embedding server. One that runs is said to
  * run even when its store is held: an AI app of an older CPersona, which does not know the
  * hold, started it. One that does not run and is not held starts again when it is next
- * used; the embedding server cannot be held.
+ * used.
  */
-export function serviceState(of: Store | Embedding): ProcessState {
+export function serviceState(
+  of: Pick<Store, "running" | "act" | "held">,
+): ProcessState {
   if (of.running) return "running";
   if (of.act?.verb === "start" && of.act.stage === "doing") return "starting";
-  return "held" in of && of.held ? "paused" : "stopped";
+  return of.held ? "paused" : "stopped";
 }
 
-/** What the wait and the stop mean for a store. The embedding server waits for more than the
- *  next use of a memory, so nothing is said of its wait. */
+/** What the wait and the stop mean for a store. */
 const NEXT: Partial<Record<ProcessState, string>> = {
   stopped: "次に記憶を使用する時に自動で起動します",
   paused: "起動するまでAIアプリから記憶を使用できません",
 };
 
+/** The embedding server's row while the user keeps it stopped. It waits for more than the
+ *  next use of a memory, so nothing is said of its wait. */
+const EMBEDDING_HELD = "停止中、起動するまで検索はキーワード検索のみです";
+
+/** What the confirmation asks before the embedding server is stopped, and what follows. */
+export const HOLD_ASKS = "CEmbeddingを停止しますか？";
+export const HOLD_MEANS =
+  "起動するまで、すべての記録先で検索はキーワード検索のみになります。新しい記憶への埋め込みの追加も停止します";
+
+/** Memory as the system's monitor writes it, in powers of 1024: whole MB, and from 1GB on
+ *  GB with one decimal. */
+export function memoryText(bytes: number): string {
+  const mb = Math.round(bytes / 1024 ** 2);
+  return mb < 1024 ? `${mb}MB` : `${(bytes / 1024 ** 3).toFixed(1)}GB`;
+}
+
 /** The line of the service's or the embedding server's row while nothing is wrong: its
- *  state, with the version, which is known while it runs. */
+ *  state, with the version and the memory, which are known while it runs. */
 export function serviceLine(of: Store | Embedding): string {
   const state = serviceState(of);
   if (state === "running")
-    return of.version
-      ? `${SWORD.running}、バージョン${of.version}`
-      : SWORD.running;
-  if (!("held" in of)) return SWORD[state];
+    return [
+      SWORD.running,
+      of.version && `バージョン${of.version}`,
+      of.memory && `メモリ${memoryText(of.memory)}`,
+    ]
+      .filter(Boolean)
+      .join("、");
+  if (!("path" in of))
+    return state === "paused" ? EMBEDDING_HELD : SWORD[state];
   const word = serviceWord(of);
   const next = word === UNSTARTED ? null : NEXT[state];
   return next ? `${word}、${next}` : word;
 }
 
-/** Whether a service runs although its store is kept stopped: an AI app of a CPersona that
- *  does not know the hold started it. The apps of one that does are still refused it. While
- *  the app stops the service the two can differ only for a moment. */
-function runsWhileHeld(store: Store): boolean {
-  const stopping = store.act?.stage === "doing" && store.act.verb !== "start";
-  return store.running && store.held && !stopping;
+/** Whether a service runs although it is kept stopped: an AI app of a CPersona that does not
+ *  know the hold started it. The apps of one that does still go without it. While the app
+ *  stops the service the two can differ only for a moment. */
+function runsWhileHeld(of: Store | Embedding): boolean {
+  const stopping = of.act?.stage === "doing" && of.act.verb !== "start";
+  return of.running && of.held && !stopping;
 }
 
 /** What `of` is once the user has pressed a button for `verb`: the app's process does
@@ -161,15 +190,19 @@ export interface Control {
 }
 
 /**
- * What can be done with the service, the most wanted first. A pause is asked of the service
- * itself; holding and starting take a CPersona that can (`verbs`) and a store it would do it
- * for, and are left out without. While the app is at work on the service, none can be
+ * What can be done with a store's service or the embedding server, the most wanted first. A
+ * pause is asked of the service itself; holding and starting take a CPersona that can
+ * (`verbs`, and for the embedding server what it says itself) and a store it would do it for,
+ * and are left out without. While the app is at work on the service, none can be
  * pressed. A service that runs while its store is held has the
  * held store's button to start it, which lifts the hold, in the place of the pause, which
  * would not.
  */
-export function serviceControls(store: Store, verbs: Verbs): Control[] {
-  const disabled = store.act?.stage === "doing";
+export function serviceControls(
+  of: Store | Embedding,
+  verbs: Verbs,
+): Control[] {
+  const disabled = of.act?.stage === "doing";
   const pause: Control = {
     verb: "pause",
     label: "一時停止",
@@ -187,16 +220,16 @@ export function serviceControls(store: Store, verbs: Verbs): Control[] {
   const can: Record<Verb, boolean> = {
     pause: true,
     // One that could not be started again from here is not offered to be stopped.
-    hold: verbs.hold && store.holdable && (store.running || store.startable),
-    start: verbs.start && store.startable,
+    hold: verbs.hold && of.holdable && (of.running || of.startable),
+    start: verbs.start && of.startable,
   };
-  const of: Record<ProcessState, Control[]> = {
-    running: runsWhileHeld(store) && can.start ? [start, hold] : [hold, pause],
+  const offered: Record<ProcessState, Control[]> = {
+    running: runsWhileHeld(of) && can.start ? [start, hold] : [hold, pause],
     paused: [start],
     starting: [start],
     stopped: [start, hold],
   };
-  return of[serviceState(store)].filter((c) => can[c.verb]);
+  return offered[serviceState(of)].filter((c) => can[c.verb]);
 }
 
 /** How the app's own CPersona stands, which is what starts and stops the services: whether
@@ -221,7 +254,11 @@ interface Stuck {
 /** Why the service of `store`, which does not run, is not started by itself, or cannot be
  *  from here. Nothing is said of one whose settings CPersona does not know: its next use
  *  starts it, as any that waits. Nor of one whose CPersona was not asked yet. */
-export function notStarted(store: Store, verbs: Verbs, own: Own): Stuck | null {
+export function notStarted(
+  store: Pick<Store, "running" | "act" | "held" | "old" | "startable">,
+  verbs: Verbs,
+  own: Own,
+): Stuck | null {
   const state = serviceState(store);
   if (state === "running" || state === "starting") return null;
   if (!verbs.start && own.outdated && store.startable)
@@ -279,6 +316,12 @@ const notReplaced = ({ running, behind, act }: Store): string | null =>
     ? "アップデートに失敗しました"
     : null;
 
+/** The hold is left while the service runs. */
+const leftHeld = (of: Store | Embedding): string | null =>
+  runsWhileHeld(of)
+    ? "停止の設定が残っているため一部のAIアプリで使用できません"
+    : null;
+
 /** The one line of a row, and whether it says what is wrong. */
 export interface Line {
   line: string;
@@ -302,12 +345,39 @@ export function serviceRow(
       : (notReplaced(store) ??
         failure(store.act) ??
         stuck?.why ??
-        // The hold is left while the service runs.
-        (runsWhileHeld(store)
-          ? "停止の設定が残っているため一部のAIアプリで使用できません"
-          : null));
+        leftHeld(store));
   return {
     line: problem ?? serviceLine(store),
+    warn: problem !== null,
+    way: stuck?.way ?? null,
+  };
+}
+
+/**
+ * The same of the embedding server. One that waits is started by the next client that needs
+ * it, so nothing is wrong there. One kept stopped is not, and where the app's CPersona has no
+ * command to start it either, the row leads to one that has.
+ */
+export function embeddingRow(
+  embedding: Embedding,
+  verbs: Verbs,
+  own: Own,
+): Line & { way: Way | null } {
+  const { held, startable, act } = embedding;
+  const stuck =
+    held && !(verbs.start && startable)
+      ? notStarted(
+          { ...embedding, old: false, startable: true },
+          { hold: false, start: false },
+          own,
+        )
+      : null;
+  const problem =
+    act?.stage === "doing"
+      ? null
+      : (failure(act) ?? stuck?.why ?? leftHeld(embedding));
+  return {
+    line: problem ?? serviceLine(embedding),
     warn: problem !== null,
     way: stuck?.way ?? null,
   };

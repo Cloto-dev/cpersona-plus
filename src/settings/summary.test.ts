@@ -11,6 +11,7 @@ const store = (path: string, more: Partial<Store> = {}): Store => ({
   chosen: false,
   old: false,
   version: null,
+  memory: null,
   behind: false,
   running: false,
   started_at: null,

@@ -102,3 +102,46 @@ export function Panel(props: {
     </div>
   );
 }
+
+/** Asks before what a press would do, under the row it is for. It can stay until that is
+ *  done: its buttons then wait and keep the keyboard. */
+export function Confirm(props: {
+  asks: string;
+  /** What follows from it. */
+  means: string;
+  agree: string;
+  /** The ids of its two buttons. */
+  back: string;
+  on: string;
+  busy?: boolean;
+  onCancel: () => void;
+  onAgree: () => void;
+}) {
+  const { busy } = props;
+  return (
+    <Panel focus>
+      <div>{props.asks}</div>
+      <p>{props.means}</p>
+      <div className="btns">
+        <button
+          type="button"
+          className="btn"
+          id={props.back}
+          aria-disabled={busy || undefined}
+          onClick={busy ? undefined : props.onCancel}
+        >
+          キャンセル
+        </button>
+        <button
+          type="button"
+          className="btn p"
+          id={props.on}
+          aria-disabled={busy || undefined}
+          onClick={busy ? undefined : props.onAgree}
+        >
+          {props.agree}
+        </button>
+      </div>
+    </Panel>
+  );
+}
