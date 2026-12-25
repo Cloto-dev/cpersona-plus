@@ -176,4 +176,50 @@ describe("a memory to show in the middle", () => {
       ["search", [1], "other", [], false],
     ]);
   });
+
+  /** How the last search was told: with the view staying or not. */
+  const stayed = () => mounted.told[mounted.told.length - 1][4];
+
+  it("does not stay for the same search applied anew", async () => {
+    await draw(search({ query: "q" }));
+    await act(async () => come());
+    await draw({ centre: null });
+    await draw(search({ query: "q", lit: lit("q") }));
+    expect(stayed()).toBe(true);
+    // Asked for again, it can have other results.
+    await draw(search({ query: "q", lit: { ...lit("q"), ids: [1, 2] } }));
+    expect(stayed()).toBe(false);
+    await draw(search({}));
+    await draw(search({ query: "q", lit: lit("q") }));
+    expect(stayed()).toBe(false);
+    // Nor where its results were there as the memory was shown.
+    await draw({ centre: { id: 1 } });
+    await draw({ centre: null });
+    await draw(search({ query: "q", lit: { ...lit("q"), ids: [1, 2] } }));
+    expect(stayed()).toBe(false);
+    // Nor where it was cleared before they came.
+    await draw({ centre: { id: 1 }, ...search({ query: "r" }) });
+    await draw({ centre: null });
+    await draw(search({}));
+    await draw(search({ query: "r", lit: lit("r") }));
+    expect(stayed()).toBe(false);
+  });
+
+  it("stays where the results shown yet are those of the search before", async () => {
+    await draw(search({ query: "r", lit: lit("q") }));
+    await act(async () => come());
+    await draw({ centre: null });
+    await draw(search({ query: "r", lit: lit("r") }));
+    expect(stayed()).toBe(true);
+  });
+
+  it("does not stay in a graph drawn again, which does not have it in the middle", async () => {
+    await draw(search({ query: "q" }));
+    await act(async () => come());
+    await draw({ centre: null });
+    const error = { kind: "http", status: 500, message: "" } as const;
+    await draw(search({ query: "q", error }));
+    await draw(search({ query: "q", lit: lit("q") }));
+    expect(stayed()).toBe(false);
+  });
 });

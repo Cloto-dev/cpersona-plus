@@ -1305,7 +1305,7 @@ import { WORDS } from "../memoryPage/words";
       const ui = {
         boxW: 276, boxH: 142, lastSlot: -1,
         lastLeft: -999, lastTop: -999, lastZoom: "", lastPos: "",
-        placedRect: null
+        placedRect: null, away: false
       };
 
       /* pressing an agent point opens a card beside it in the memory card's look, with a link to the profile
@@ -1362,6 +1362,8 @@ import { WORDS } from "../memoryPage/words";
           ui.placedRect = null;
           return;
         }
+        /* the card is made anew, also as the text of its memory comes: the button that has the keyboard keeps it */
+        const at = document.activeElement, act = at && calloutEl.contains(at) ? at.dataset.mnact : null;
         const vio = isRecalled(n);
         calloutEl.classList.toggle("is-vio", vio);
         calloutEl.classList.toggle("is-drag", !!s.drag);
@@ -1381,6 +1383,7 @@ import { WORDS } from "../memoryPage/words";
           const tx = calloutEl.querySelector(".mn-tx");
           tx.textContent = n.recallCount == null ? (s.unread ? TXT.unread : TXT.reading) : clipContent(m ? m.content : "");
           calloutEl.classList.add("open");
+          if (act) calloutEl.querySelector(`[data-mnact=${act}]`).focus({ preventScroll: true });
           ui.boxW = calloutEl.offsetWidth || 276;
           ui.boxH = calloutEl.offsetHeight || 130;
           const lh = parseFloat(getComputedStyle(tx).lineHeight) || 22;
@@ -1537,6 +1540,16 @@ import { WORDS } from "../memoryPage/words";
           const near = focus ? s.adj.get(focus.id) : null;
           const lit = n => focus ? (n === focus || near.has(n.id)) : (!s.search || s.hub(n) || s.search.has(n.id));
 
+          /* the best place for a card is another one at each step of a move, so the card is away while the view moves and
+             comes as a chosen point's does once it is there. It is only not seen: its button can have the keyboard */
+          const away = s.move.going;
+          if (away !== ui.away) {
+            ui.away = away; ui.lastSlot = -1;
+            calloutEl.style.opacity = away ? "0" : "";
+            calloutEl.style.pointerEvents = away ? "none" : "";
+            if (!away) { anim.selT = now; s.redraw(); }
+          }
+
           /* the agents' label boxes, worked out first (the label of the memory pointed at keeps clear of them) */
           const hubRects = [];
           const many = (s.drawCap ?? s.memTotal ?? s.nodes.length) > 1000;   /* a large store: a name on a dense cloud is cut out of it, below */
@@ -1596,7 +1609,7 @@ import { WORDS } from "../memoryPage/words";
           hubRects.push({ x: topEl.offsetLeft, y: topEl.offsetTop, w: topEl.offsetWidth, h: topEl.offsetHeight });
 
           /* where the chosen memory's readout goes */
-          const placed = solveCallout(s, hubRects);
+          const placed = away ? null : solveCallout(s, hubRects);
           const avoidRects = placed ? hubRects.concat([placed.r]) : hubRects;
 
           /* 1. the dashboard's picture as it is (OriginalPicture) */
@@ -1826,7 +1839,7 @@ import { WORDS } from "../memoryPage/words";
           }
 
           /* the chosen memory: corner brackets that close on it, and a bent leader line */
-          if (s.sel && (s.sel.kind === "memory" || s.sel.kind === "agent") && placed) {
+          if (s.sel && (s.sel.kind === "memory" || s.sel.kind === "agent") && (placed || away)) {
             const n = s.sel;
             const sx = n.x * k + vx, sy = n.y * k + vy;
             const isAg = n.kind === "agent";
@@ -1847,6 +1860,7 @@ import { WORDS } from "../memoryPage/words";
             }
 
             /* the bent leader line (bracket end, then a 45° bend, then the horizontal base line) */
+            if (placed) {
             const dir = placed.attachLeft ? 1 : -1;
             const startX = clamp(sx + dir * (half + 2), 10, s.W - 10);
             const startY = clamp(sy, 10, s.H - 10);
@@ -1892,6 +1906,7 @@ import { WORDS } from "../memoryPage/words";
             const dx = red || v ? 0 : (1 - cs) * 5 * dir;
             calloutEl.style.transform = Math.abs(dx) > 0.05 ? `translateX(${dx.toFixed(2)}px)` : "none";
             calloutEl.style.opacity = cs < 0.999 ? (0.35 + 0.65 * cs).toFixed(3) : "1";
+            }
           }
 
           /* the memory pointed at (the only full-strength square when nothing is chosen; ink corner brackets only while one is) */

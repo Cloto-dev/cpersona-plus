@@ -80,6 +80,7 @@ describe("a move of the view", () => {
   it("is there at once where motion is reduced", () => {
     const { core, move } = graph(true);
     move.go(() => ({ k: 2, x: 100, y: -10 }), 400);
+    expect(move.going).toBe(false);
     expect(core.view).toEqual({ k: 2, x: 100, y: -10 });
     expect(core.redraw).toHaveBeenCalledTimes(1);
     expect(frames).toEqual([]);
@@ -99,6 +100,27 @@ describe("a move of the view", () => {
     frame(16);
     expect(core.view.x).toBe(130);
     expect(frames).toEqual([]);
+  });
+
+  it("says that it goes on until it is there or is stopped, which is drawn", () => {
+    const { core, move, settling } = graph();
+    const to = () => ({ k: 1, x: 100, y: 0 });
+    settling.on = true;
+    expect(move.going).toBe(false);
+    move.go(to, 400);
+    expect(move.going).toBe(true);
+    frame(399);
+    expect(move.going).toBe(true);
+    // From here on it only follows.
+    frame(1);
+    expect(move.going).toBe(false);
+    core.redraw.mockClear();
+    move.stop();
+    expect(core.redraw).not.toHaveBeenCalled();
+    move.go(to, 400);
+    move.stop();
+    expect(move.going).toBe(false);
+    expect(core.redraw).toHaveBeenCalledTimes(1);
   });
 
   it("gives way to the next one, and ends with the graph", () => {

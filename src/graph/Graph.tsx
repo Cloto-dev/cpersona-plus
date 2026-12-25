@@ -106,13 +106,23 @@ export function Graph({
   const lit = search?.lit ?? null;
   // The graph last searched, so a graph never searched is left as it was drawn.
   const searched = useRef<MountedGraph | null>(null);
-  // The query that was applied as a memory was shown in the middle. Its results can come
-  // after that, and then do not take the user away from the memory.
+  // The query whose results were still to come as a memory was shown in the middle. As
+  // they come they do not take the user away from the memory; it is only for that once, as
+  // the query can be applied anew.
   const stays = useRef<{ graph: MountedGraph; query: string } | null>(null);
+  const query = search?.query ?? "";
+  // biome-ignore lint/correctness/useExhaustiveDependencies: forgets the query as another is applied
+  useEffect(
+    () => () => {
+      stays.current = null;
+    },
+    [query],
+  );
   useEffect(() => {
     if (!graph || failed) return;
     const { current: at } = stays;
     const stay = at?.graph === graph && at.query === lit?.query;
+    if (stay) stays.current = null;
     if (lit) graph.search(lit.ids, lit.query, lit.notes, stay);
     else if (searched.current === graph) graph.search([], "");
     searched.current = lit ? graph : null;
@@ -125,11 +135,11 @@ export function Graph({
     if (graph && !failed && pickId != null) graph.pick(pickId);
   }, [graph, pickId, pickN, failed]);
 
-  const query = search?.query ?? "";
+  const litQuery = lit?.query;
   // After the search, which else would move the view to its results.
   useEffect(() => {
     if (!graph || !centre) return;
-    stays.current = { graph, query };
+    stays.current = litQuery === query ? null : { graph, query };
     graph.centre(centre.id);
     onCentred();
     // The button that asked for it is gone. Something else can have the keyboard by now.
@@ -138,7 +148,7 @@ export function Graph({
     const card = pane.current?.querySelector<HTMLElement>("[data-mnact=open]");
     const to = card ?? pane.current?.parentElement;
     if (to) focusOn(to);
-  }, [graph, centre, onCentred, query]);
+  }, [graph, centre, onCentred, query, litQuery]);
 
   if (loaded.state === "failed")
     return (

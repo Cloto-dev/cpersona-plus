@@ -51,13 +51,19 @@ export function mover(
   settling: () => boolean,
 ) {
   let turn = 0;
+  let going = false;
   return {
+    /** Whether the view is on its way. Once there it can still follow what moves. */
+    get going() {
+      return going;
+    },
     /** Moves to where `to` says, which is asked in each frame, as what it follows may move. */
     go(to: () => View, ms: number) {
       const t = ++turn;
       core.autoFit = false;
       core.panV = null;
-      if (still()) {
+      going = !still();
+      if (!going) {
         Object.assign(core.view, to());
         core.redraw();
         return;
@@ -72,6 +78,7 @@ export function mover(
         core.view.k = from.k + (end.k - from.k) * e;
         core.view.x = from.x + (end.x - from.x) * e;
         core.view.y = from.y + (end.y - from.y) * e;
+        going = u < 1;
         core.redraw();
         if (u < 1 || settling()) requestAnimationFrame(frame);
       };
@@ -79,6 +86,9 @@ export function mover(
     },
     stop() {
       turn++;
+      if (!going) return;
+      going = false;
+      core.redraw();
     },
   };
 }
