@@ -202,7 +202,7 @@ look at files they import, at further rules files, or at a project's own instruc
 The history shows what was written to a store. What was asked of it is there only when the
 store records its recalls, which is off at first, as the text of each question is kept with
 them in the store. The settings turn it on and off for a store, where its CPersona has that
-choice, and say while it is on how many of the newest recalls are kept. Turning it off adds
+choice, and say that the questions are kept and how many of the newest. Turning it off adds
 no more and leaves those that are there. Where `CPERSONA_RECALL_LOG` is set for CPersona,
 that decides. The settings then show whether recalls are recorded and that they cannot
 change it, and not how many are kept.

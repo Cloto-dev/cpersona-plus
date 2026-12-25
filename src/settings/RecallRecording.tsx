@@ -8,8 +8,9 @@ import { decidedBy, Row, Switch } from "./Row";
 import { type Recording, readRecording } from "./recording";
 import { LostRow, reset, type Setting, useStoreChoice } from "./storeChoice";
 
-export const NAME = "想起履歴の記録";
-/** What is kept while it is on. */
+export const NAME = "想起の記録";
+/** What is kept while it is on, said before it is turned on too: that the questions' texts
+ * are kept is what the user decides on. */
 export const KEEPS = (n: number) =>
   `オンの間、想起の質問文を新しい${fmt(n)}件まで保存します`;
 export const FAILURE = "現在の設定の取得に失敗しました";
@@ -46,7 +47,7 @@ export function useRecallRecording(unset = false): ReactNode {
   return (
     <Row
       name={NAME}
-      line={mine ? recalls && KEEPS(recalls_kept) : DECIDED}
+      line={mine ? KEEPS(recalls_kept) : DECIDED}
       failed={failed}
       key="recalls"
     >

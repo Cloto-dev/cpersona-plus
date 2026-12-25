@@ -68,20 +68,20 @@ const chosen = (choice: boolean | null, of = "/s.db") => [
   { store: of, route: "recalls", choice },
 ];
 
-it("reads the recording with one row, and shows it off without a word", async () => {
+it("reads the recording with one row, and says before it is on what would be kept", async () => {
   const row = await drawRow(useRecallRecording);
   expect(vi.mocked(apiGet).mock.calls).toEqual([
     ["recalls", { kind: "all", limit: "1" }],
     ["instance"],
   ]);
   expect([row.text(), row.ids(), row.on("sw-recalls")]).toEqual([
-    NAME,
+    `${NAME}${KEEPS(200)}`,
     ["sw-recalls"],
     false,
   ]);
 });
 
-it("is turned on and off, and says while it is on what is kept and how much", async () => {
+it("is turned on and off, and says either way what is kept and how much", async () => {
   const row = await drawRow(useRecallRecording);
   await row.press("sw-recalls");
   expect(sent).toEqual([chosen(true)]);
@@ -92,14 +92,17 @@ it("is turned on and off, and says while it is on what is kept and how much", as
   expect(sent).toEqual([chosen(true), chosen(false)]);
   // Off, but by the store's own choice, which can be taken back.
   expect([row.text(), row.ids(), row.on("sw-recalls")]).toEqual([
-    `${NAME}…`,
+    `${NAME}${KEEPS(200)}…`,
     ["b-recalls-reset-more", "sw-recalls"],
     false,
   ]);
   await row.press("b-recalls-reset-more", true);
   await row.press("b-recalls-reset", true);
   expect(sent[2]).toEqual(chosen(null));
-  expect([row.text(), row.ids()]).toEqual([NAME, ["sw-recalls"]]);
+  expect([row.text(), row.ids()]).toEqual([
+    `${NAME}${KEEPS(200)}`,
+    ["sw-recalls"],
+  ]);
   // The menu went with its last item, and the keyboard is still in the row, where it was.
   expect(row.focused()).toBe("");
 });
@@ -202,7 +205,10 @@ it("says that it could not be read, and reads it again at the press", async () =
     expect(row.warned()).toEqual(warns ? [{ said, alert: false }] : []);
     recording = works;
     await row.press("b-recalls-again", true);
-    expect([row.text(), row.ids()]).toEqual([NAME, ["sw-recalls"]]);
+    expect([row.text(), row.ids()]).toEqual([
+      `${NAME}${KEEPS(200)}`,
+      ["sw-recalls"],
+    ]);
     await row.leave();
     // Before the first setup there need not be a service.
     recording = () => {
