@@ -2,6 +2,7 @@
 // what else was done with the record. The history keeps no text, so the text of before a
 // change cannot be shown.
 import { dateTimeStored } from "../format";
+import { useRead } from "../useRead";
 import {
   type HistoryPage,
   type HistoryRow,
@@ -30,7 +31,6 @@ import {
   theRecord,
   unnamed,
 } from "./rows";
-import { useRead } from "./useRead";
 import { WORDS } from "./words";
 
 /** How many rows of a record's history its page shows. */
@@ -191,7 +191,7 @@ function RecordHistory({
         <div className="box hi-rows">
           <Rows rows={read.data.rows} current={current} onOpen={onOpen} />
           {read.data.next !== null && (
-            <div className="hi-line">
+            <div className="pg-line">
               <button type="button" className="lnk" onClick={() => onRef(of)}>
                 {WORDS.wholeHistory(of)}
               </button>

@@ -1,6 +1,7 @@
 // One recall: how the result was formed, what it returned, and what it did not and why, as
 // the service kept its trace.
 import { dateTimeStored, fmt } from "../format";
+import { useRead } from "../useRead";
 import type { RecallRow } from "./data";
 import {
   Agent,
@@ -14,7 +15,6 @@ import {
 } from "./parts";
 import { cutTitle, rowText, took } from "./rows";
 import { type Judged, type RecallDetail, readTrace, type Stage } from "./trace";
-import { useRead } from "./useRead";
 import { WORDS } from "./words";
 
 export function RecallPage({
