@@ -138,7 +138,7 @@ function Steps({ state }: { state: State }) {
 }
 
 const EMPTY = "空の記録先を新規作成します。";
-const MADE = "以前の「新規作成」で作成された記録先です。";
+const MADE = "前回のセットアップで作成済みの記録先です。";
 
 // With no store there yet the step only shows the one that is made: there is nothing to
 // choose.
@@ -156,7 +156,7 @@ export function StoreStep({ state, send }: { state: State; send: Send }) {
       )}
       {unkept && (
         <p className="d w">
-          記録先の選択を保存できませんでした。もう一度選択して「次へ」を押すと再試行できます。
+          記録先の選択を保存できませんでした。「次へ」を押して再試行してください。
         </p>
       )}
       {known && (
@@ -242,11 +242,11 @@ function StoreOption(props: {
 }
 
 const WHAT_FOR =
-  "異なる表現でも意味の近い記憶を検索できるようにするモデルです。";
+  "埋め込みモデルは、検索語と表現が異なる、意味の近い記憶の検索に使用します。";
 const LEAD: Record<Exclude<ModelStep["state"], "absent">, string> = {
   asking: WHAT_FOR,
   later: WHAT_FOR,
-  ready: `${WHAT_FOR}ダウンロードは完了しています。`,
+  ready: `${WHAT_FOR}ダウンロード済みです。`,
   offer:
     "表現が異なっても記憶を検索できるよう、埋め込みモデルをダウンロードします。ダウンロード中もCPersona+を使用できます。",
 };
@@ -402,7 +402,7 @@ function Task(props: { id: RowId; state: State; run: Run; send: Send }) {
             id="b-setup-decline"
             onClick={() => send({ type: "decline" })}
           >
-            ダウンロードせずに続ける
+            ダウンロードせずに続行
           </button>
           <button
             type="button"
@@ -476,7 +476,7 @@ export function Buttons(props: { state: State; model: ModelStep; send: Send }) {
               send({ type: "next", agreed: false, declined: true })
             }
           >
-            ダウンロードせずに進む
+            ダウンロードせずに続行
           </button>
         )}
       </div>

@@ -80,12 +80,10 @@ export function Unavailable({
   return (
     <main>
       <div>
-        <h1>{onClear ? "検索に失敗しました" : "記憶を読み込めませんでした"}</h1>
-        <p className="sub">
-          {onClear
-            ? "CPersonaサービスは応答しましたが、エラーを返しました。下の「エラー内容」を確認してください。"
-            : "CPersonaサービスは応答しましたが、エラーが返されたため記憶を読み込めませんでした。"}
-        </p>
+        <h1>
+          {onClear ? "検索に失敗しました" : "データの読み込みに失敗しました"}
+        </h1>
+        <p className="sub">CPersonaサービスでエラーが発生しました。</p>
       </div>
       <div className="box">
         <div className="row">
@@ -107,36 +105,36 @@ export function reachText(why: Why, needed: boolean): string {
     case "stopped":
       switch (serviceState(why.store)) {
         case "starting":
-          return " のサービスは起動中です。起動後も記憶が表示されないときは、「再読み込み」を押してください。";
+          return " のサービスは起動処理中です。起動後も表示されない場合は、再読み込みしてください。";
         case "paused":
-          return ` のサービスは停止中です。起動するまでAIアプリも記憶を使用できません。${
+          return ` のサービスは停止中です。AIアプリでも記憶を使用できません。${
             why.can
-              ? "「起動」を押してサービスを起動すると、記憶が表示されます。"
+              ? "起動すると記憶が表示されます。"
               : needed
-                ? "CPersona+のセットアップが完了していないか、インストールされたCPersonaが破損しているため、CPersona+から起動できません。起動するには、先にCPersona+のセットアップが必要です。"
+                ? "CPersona+から起動するには、セットアップまたは修復が必要です。"
                 : ""
           }`;
         default:
           if (why.store.old)
-            return " のサービスは起動していません。使用するAIアプリのCPersonaが2.7より前でサービス非対応のため、自動では起動しません。「起動」を押すと今すぐ起動し、記憶が表示されます。";
-          return " のサービスは待機中です。AIアプリが次に記憶を使用すると自動で起動します。「起動」を押すと今すぐ起動し、記憶が表示されます。";
+            return " のサービスは未起動です。AIアプリのCPersonaが2.7未満のため、自動起動には対応していません。起動すると記憶が表示されます。";
+          return " のサービスは待機中です。AIアプリが次に記憶を使用するときに自動で起動するほか、「起動」で起動できます。";
       }
     case "no-service":
-      return `AIアプリに設定されたCPersonaでは、CPersona+が接続できるサービスを確認できませんでした。サービスはCPersonaのバージョン2.7以降で使用できます。${
+      return `AIアプリのCPersonaが2.7未満のため、接続できるサービスがありません。${
         needed ? "CPersona+のセットアップ後、" : ""
-      }「接続」画面でCPersona+に付属するCPersonaに切り替えると、AIアプリが次に記憶を使用したあと、記憶を表示できます。`;
+      }「接続」画面でCPersona+に付属するCPersonaに切り替えると、次の記憶の使用後に表示されます。`;
     case "remote":
-      return "AIアプリに設定されているのはネットワーク上のCPersonaのみで、このバージョンのCPersona+ではその記憶を表示できません。AIアプリでは引き続き使用できます。";
+      return "AIアプリはネットワーク上のCPersonaに接続しています。CPersona+での記憶の表示には対応していませんが、AIアプリでは使用できます。";
     case "unset":
-      return `CPersona+のセットアップが完了していないため、サービスを起動できません。セットアップ完了後、接続したAIアプリが記憶を使用すると記憶が表示されます。${
+      return `CPersona+のセットアップが完了していないため、記憶を表示できません。セットアップ後、AIアプリで記憶を使用してください。${
         why.connector
-          ? "claude.aiのコネクターでCPersonaを使用している場合、その記憶はこのバージョンのCPersona+では表示できません。"
+          ? "claude.aiのコネクターで使用中のCPersonaの記憶は対象外です。"
           : ""
       }`;
     case "damaged":
-      return "CPersona+でインストールされたCPersonaが正常に起動しないため、サービスを起動できません。セットアップで修復できます。修復後、接続したAIアプリが記憶を使用すると記憶が表示されます。";
+      return "インストールしたCPersonaが正常に起動しません。セットアップで修復してください。";
     case "unknown":
-      return "このPCでCPersonaサービスが起動していないか、応答していません。CPersonaを接続したAIアプリが記憶を使用すると自動で起動し、起動後に「再読み込み」を押すと再接続され、記憶が表示されます。";
+      return "CPersonaサービスが未起動、または応答がありません。AIアプリで記憶を使用すると自動で起動するため、起動後に再読み込みしてください。";
   }
 }
 

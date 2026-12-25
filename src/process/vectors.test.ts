@@ -61,7 +61,7 @@ describe("the row of the embeddings", () => {
     for (const fill of ["idle", "disabled"] as const)
       expect(read(counts({ fill }))).toEqual([
         "未追加",
-        "埋め込みのない記録が1,234件あります。自動追加は停止しており、これらの記録はキーワード検索でのみ見つかります。",
+        "埋め込みのない記録が1,234件あり、自動追加は停止中です。対象の記録はキーワード検索のみとなります。",
         true,
       ]);
   });
@@ -71,20 +71,16 @@ describe("the row of the embeddings", () => {
       read(
         counts({ fill: "running", done: 1000, total: 5000, remaining: 4000 }),
       ),
-    ).toEqual([
-      "追加中",
-      "埋め込みが自動で追加されています。5,000件のうち1,000件が完了しています。",
-      false,
-    ]);
+    ).toEqual(["追加中", "5,000件中1,000件が完了しています。", false]);
     expect(read(counts({ fill: "queued" }))).toEqual([
       "追加待ち",
-      "埋め込みの追加を待機しています。残り1,234件です。",
+      "残り1,234件を自動で追加します。",
       false,
     ]);
     // Nothing runs while the fill waits for the embedding server.
     expect(read(counts({ fill: "paused_backend" }))).toEqual([
       "中断中",
-      "埋め込みモデルを使用できないため、追加が中断されています。残り1,234件で、使用可能になると自動で再開されます。",
+      "埋め込みモデルが使用できないため中断しています(残り1,234件)。使用可能になると自動で再開します。",
       true,
     ]);
   });
@@ -92,7 +88,7 @@ describe("the row of the embeddings", () => {
   it("does not say that a server which is starting cannot be used", () => {
     expect(read(counts({ fill: "paused_backend", server_ok: true }))).toEqual([
       "追加待ち",
-      "埋め込みの追加を待機しています。残り1,234件です。",
+      "残り1,234件を自動で追加します。",
       false,
     ]);
     // Where no fill waits for it, nothing else makes them.
@@ -101,8 +97,8 @@ describe("the row of the embeddings", () => {
 
   it("says that a repair runs, whatever the fill does", () => {
     const repairing = [
-      "修復中",
-      "記録先の修復が実行されています。進捗は不明で、残り1,234件です。",
+      "修復・追加中",
+      "埋め込みのない記録は残り1,234件です。",
       false,
     ];
     for (const fill of ["idle", "queued", "paused_backend"] as const)
@@ -122,7 +118,7 @@ describe("the row of the embeddings", () => {
   it("says that a store has no model yet, and where one is to be had", () => {
     expect(read({ kind: "not_set_up" })).toEqual([
       "未準備",
-      "埋め込みの準備が未完了のため、現在はキーワード検索のみが使用されます。埋め込みモデルは設定の「埋め込みモデル」でダウンロードできます。",
+      "検索はキーワード検索のみです。「設定」画面の「埋め込みモデル」でダウンロードしてください。",
       false,
     ]);
   });
@@ -130,12 +126,12 @@ describe("the row of the embeddings", () => {
   it("tells a service that does not run from one that could not be read", () => {
     expect(read({ kind: "stopped" })).toEqual([
       "不明",
-      "CPersonaサービスが停止しているため、状態は不明です。",
+      "CPersonaサービスが実行中でないため、埋め込みの状態を確認できません。",
       false,
     ]);
     expect(read({ kind: "unreadable" })).toEqual([
       "読み取り不可",
-      "CPersonaサービスは実行中ですが、状態を読み取れませんでした。",
+      "埋め込みの状態を取得できませんでした。",
       false,
     ]);
   });
@@ -167,7 +163,7 @@ describe("the row of the embeddings", () => {
     expect(said("failed")).toBe(failed);
     expect(said("failed", { kind: "stopped" })).toBe(failed);
     expect(said("busy")).toBe(
-      "別の修復が実行中のため、追加を開始できませんでした。後ほど再試行してください。",
+      "この記録先を修復中のため、埋め込みの追加を開始できません。完了後に再試行してください。",
     );
     expect(said("doing")).toBeNull();
     expect(said(null)).toBeNull();
@@ -414,13 +410,13 @@ describe("followVectors", () => {
     f.service(100);
     await f.say(counts());
     f.press();
-    expect(f.word()).toBe("修復中");
+    expect(f.word()).toBe("修復・追加中");
     f.press();
     expect(f.adds(), "pressed twice").toBe(1);
     // The app had not heard of the press when it answered.
     expect(f.asks()).toBe(2);
     await f.say(counts());
-    expect(f.word()).toBe("修復中");
+    expect(f.word()).toBe("修復・追加中");
     await vi.advanceTimersByTimeAsync(ASK_AGAIN_MS);
     expect(f.asks()).toBe(3);
     await f.say(counts({ repairing: true }), { press: "doing" });
@@ -460,7 +456,7 @@ describe("followVectors", () => {
     const f = follow();
     f.service(100);
     await f.say(counts(), { press: "doing" });
-    expect(f.word()).toBe("修復中");
+    expect(f.word()).toBe("修復・追加中");
     await vi.advanceTimersByTimeAsync(ASK_AGAIN_MS);
     expect(f.asks()).toBe(2);
   });

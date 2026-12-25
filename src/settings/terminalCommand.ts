@@ -49,7 +49,7 @@ function found({ finds, at, by }: Look): string {
     case "ours":
       return `ターミナルではCPersona+のcpersona(${at})が使用されます。`;
     case "another":
-      return `ターミナルでは別のcpersona(${at}${by ? `、${TOOLS[by].name}` : ""})が使用されます。`;
+      return `ターミナルでは、CPersona+以外でインストールされたCPersonaのcpersonaコマンド(${at}${by ? `、${TOOLS[by].name}` : ""})が使用されています。`;
     case "nothing":
       return "ターミナルでcpersonaコマンドが見つかりません。";
     case "unknown":
@@ -65,7 +65,7 @@ export function commandView(look: Look): CommandView {
   // known, nothing is said of it.
   if (look.added && (look.finds === "nothing" || look.finds === "another"))
     sentences.push(
-      "CPersona+が追加したコマンドはターミナルで使用されていません。",
+      "CPersona+のcpersonaコマンドは追加済みですが、ターミナルでは無効です。",
     );
   if (look.finds === "unknown") {
     actions.push(LOOK);
@@ -76,19 +76,19 @@ export function commandView(look: Look): CommandView {
     } else if (look.place) {
       sentences.push(
         look.finds === "another"
-          ? `「追加」を押すと、CPersona+のcpersonaが${look.place}に配置され、別のcpersonaより優先されます。`
-          : `「追加」を押すと${look.place}に配置されます。`,
+          ? `${look.place}に追加し、CPersona+のcpersonaコマンドを優先して使用します。既存のコマンドは削除しません。`
+          : `${look.place}に追加し、ターミナルでcpersonaコマンドを使用できるようにします。`,
       );
       actions.push(ADD);
     } else if (look.finds === "another") {
       sentences.push(
-        "CPersona+のcpersonaを使用するには、先に別のcpersonaを削除してください。",
+        "CPersona+のcpersonaコマンドを使用するには、既存のcpersonaをアンインストールしてから「再確認」を押してください。",
       );
       if (look.by) code = TOOLS[look.by].uninstall;
       actions.push(LOOK);
     } else if (look.line) {
       sentences.push(
-        `PATHに書き込み可能なフォルダーがないため追加できません。下の1行を${look.line.file}に追記してください。`,
+        `使用できる追加先がないため、cpersonaコマンドを自動で追加できません。下の1行を${look.line.file}に追記してから、「再確認」を押してください。`,
       );
       code = look.line.text;
       actions.push(LOOK);

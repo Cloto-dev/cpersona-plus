@@ -42,7 +42,7 @@ export function EmbeddingModel() {
     <>
       {status?.state === "unavailable" && (
         <p className="sub" style={{ margin: 0 }}>
-          現在のCPersonaは埋め込みモデルの管理機能に対応していません。
+          インストール済みのCPersonaが対応していないため、埋め込みモデルを管理できません。
         </p>
       )}
       {status?.state === "not_set_up" && (

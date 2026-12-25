@@ -31,7 +31,7 @@ const OTHER = {
 describe("commandView", () => {
   it("offers to add the command where a terminal finds none, and says where", () => {
     expect(box({})).toBe(
-      "ターミナルでcpersonaコマンドが見つかりません。「追加」を押すと~/.local/binに配置されます。 | 追加#add",
+      "ターミナルでcpersonaコマンドが見つかりません。~/.local/binに追加し、ターミナルでcpersonaコマンドを使用できるようにします。 | 追加#add",
     );
   });
 
@@ -49,14 +49,15 @@ describe("commandView", () => {
 
   it("says before the press that the app's comes before another one", () => {
     expect(box({ ...OTHER, by: "uv", place: "~/bin" })).toBe(
-      "ターミナルでは別のcpersona(~/.local/bin/cpersona、uv tool)が使用されます。「追加」を押すと、CPersona+のcpersonaが~/binに配置され、別のcpersonaより優先されます。 | 追加#add",
+      "ターミナルでは、CPersona+以外でインストールされたCPersonaのcpersonaコマンド(~/.local/bin/cpersona、uv tool)が使用されています。~/binに追加し、CPersona+のcpersonaコマンドを優先して使用します。既存のコマンドは削除しません。 | 追加#add",
     );
   });
 
   it("leaves another one that comes first to the user, with how to remove it when known", () => {
     const end =
-      "が使用されます。CPersona+のcpersonaを使用するには、先に別のcpersonaを削除してください。";
-    const start = "ターミナルでは別のcpersona(~/.local/bin/cpersona";
+      "が使用されています。CPersona+のcpersonaコマンドを使用するには、既存のcpersonaをアンインストールしてから「再確認」を押してください。";
+    const start =
+      "ターミナルでは、CPersona+以外でインストールされたCPersonaのcpersonaコマンド(~/.local/bin/cpersona";
     expect(box({ ...OTHER, by: "uv" })).toBe(
       `${start}、uv tool)${end} | uv tool uninstall cpersona | 再確認#look`,
     );
@@ -68,14 +69,14 @@ describe("commandView", () => {
 
   it("does not let removing the app's own read as removing the other", () => {
     expect(box({ ...OTHER, added: true })).toBe(
-      "ターミナルでは別のcpersona(~/.local/bin/cpersona)が使用されます。CPersona+が追加したコマンドはターミナルで使用されていません。CPersona+のcpersonaを使用するには、先に別のcpersonaを削除してください。 | 再確認#look | 削除#remove",
+      "ターミナルでは、CPersona+以外でインストールされたCPersonaのcpersonaコマンド(~/.local/bin/cpersona)が使用されています。CPersona+のcpersonaコマンドは追加済みですが、ターミナルでは無効です。CPersona+のcpersonaコマンドを使用するには、既存のcpersonaをアンインストールしてから「再確認」を押してください。 | 再確認#look | 削除#remove",
     );
   });
 
   it("gives the line to add where the app has no place", () => {
     const line = { text: 'export PATH="$PATH:$HOME/x"', file: "~/.zshrc" };
     expect(box({ place: null, line })).toBe(
-      `ターミナルでcpersonaコマンドが見つかりません。PATHに書き込み可能なフォルダーがないため追加できません。下の1行を~/.zshrcに追記してください。 | ${line.text} | 再確認#look`,
+      `ターミナルでcpersonaコマンドが見つかりません。使用できる追加先がないため、cpersonaコマンドを自動で追加できません。下の1行を~/.zshrcに追記してから、「再確認」を押してください。 | ${line.text} | 再確認#look`,
     );
   });
 
@@ -84,7 +85,7 @@ describe("commandView", () => {
       "ターミナルでcpersonaコマンドが見つかりません。初回セットアップが完了していないため追加できません。";
     expect(box({ set_up: false, place: null })).toBe(`${text} | 追加#add-`);
     expect(box({ set_up: false, place: null, added: true })).toBe(
-      "ターミナルでcpersonaコマンドが見つかりません。CPersona+が追加したコマンドはターミナルで使用されていません。初回セットアップが完了していないため追加できません。 | 追加#add- | 削除#remove",
+      "ターミナルでcpersonaコマンドが見つかりません。CPersona+のcpersonaコマンドは追加済みですが、ターミナルでは無効です。初回セットアップが完了していないため追加できません。 | 追加#add- | 削除#remove",
     );
   });
 

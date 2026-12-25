@@ -129,7 +129,7 @@ it("shows what the service of the store that is shown says, and no other's", asy
   expect(s.stores()).toEqual([A]);
   expect(s.text()).not.toContain("埋め込み");
   await s.asked[0].answer(missing(7));
-  expect(s.text()).toContain("埋め込みのない記録が7件あります。");
+  expect(s.text()).toContain("埋め込みのない記録が7件あり");
   await s.focus();
   await s.click("ps-1");
   expect(s.text(), "before B has answered").not.toContain("埋め込み");
@@ -137,7 +137,7 @@ it("shows what the service of the store that is shown says, and no other's", asy
   await s.asked[1].answer(missing(6));
   expect(s.text(), "a late answer of A").not.toContain("埋め込み");
   await s.asked[2].answer(missing(3));
-  expect(s.text()).toContain("埋め込みのない記録が3件あります。");
+  expect(s.text()).toContain("埋め込みのない記録が3件あり");
   await s.focus();
   expect(s.stores(), "A is followed no more").toEqual([A, A, B, B]);
 });
@@ -163,20 +163,20 @@ it("leads to the connections from a store that only an old CPersona opens", asyn
   const s = await opened({ [A]: null, [B]: null }, undefined, A);
   // In the list and in the row of the service.
   expect(s.text()?.split("未起動").length).toBe(3);
-  expect(s.text()).toContain("サービス非対応のため、自動では起動しません");
+  expect(s.text()).toContain("サービスは自動で起動しません");
   await s.click("b-svc-way");
   expect([s.connections(), s.setups()]).toEqual([1, 0]);
   await s.click("ps-1");
-  expect(s.text()).not.toContain("サービス非対応");
+  expect(s.text()).not.toContain("2.7未満");
   expect(s.has("b-svc-way")).toBe(false);
 });
 
 it("shows nothing of one store for another where neither service runs", async () => {
   const s = await opened({ [A]: null, [B]: null });
   await s.asked[0].answer({ kind: "stopped" });
-  expect(s.text()).toContain("状態は不明です。");
+  expect(s.text()).toContain("埋め込みの状態を確認できません。");
   await s.click("ps-1");
-  expect(s.text()).not.toContain("状態は不明です。");
+  expect(s.text()).not.toContain("埋め込みの状態を確認できません。");
   expect(s.stores()).toEqual([A, B]);
 });
 
@@ -204,7 +204,7 @@ it("has the missing ones of the store that is shown made with the button", async
   await s.asked[1].answer(missing(7));
   await s.click("b-vec-add");
   expect(s.added).toEqual([{ store: B }]);
-  expect(s.text()).toContain("修復中");
+  expect(s.text()).toContain("修復・追加中");
 });
 
 it("asks nothing more once the screen is closed", async () => {

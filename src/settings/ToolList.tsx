@@ -132,7 +132,7 @@ export function ToolList() {
         <div className="f1">
           <div>ツールの一覧を短縮</div>
           <div className="d">
-            AIアプリが最初に読み込むツールの説明量が約3分の1になり、次のセッションから反映されます。一覧にないツールもCPersonaの別の経路から使用できます。
+            AIアプリが読み込むツールの説明量が約3分の1になり、次のセッションから反映されます。一覧にないツールはread_ops、write_ops、destructive_opsから使用できます。
           </div>
         </div>
         {inApp && (
@@ -230,7 +230,7 @@ function Found({ said, picked }: { said: Said | null; picked: Picked | null }) {
           {said && (
             <>
               <div className="d" style={{ marginTop: 8 }}>
-                短い一覧では、一覧外のツールを名前で直接呼び出す指示は動作しません。該当する指示は、CPersonaのread_ops、write_ops、destructive_opsのいずれかを使用するように書き換えてください。
+                短い一覧にないツールは名前で呼び出せません。指示ファイルの該当箇所をread_ops(読み取り)、write_ops(書き込み)、destructive_ops(削除など)の呼び出しに変更してください。
               </div>
               {said.about && <div className="d">{said.about}</div>}
             </>

@@ -130,7 +130,7 @@ const FAILED: Record<Verb, string> = {
  *  what holds now, as it stays until the next one. */
 export function failure(act: Act | null): string | null {
   if (act?.stage === "busy")
-    return "記憶の埋め込みを計算中のため、CEmbeddingを一時停止できませんでした。";
+    return "埋め込みの追加中のため、CEmbeddingを一時停止できませんでした。";
   return act?.stage === "failed" ? FAILED[act.verb] : null;
 }
 
@@ -139,10 +139,8 @@ export function failure(act: Act | null): string | null {
 export function leftHeld(store: Store, verbs: Verbs): string | null {
   if (!runsWhileHeld(store)) return null;
   const left =
-    "「停止」が解除されておらず、サービスは実行中ですが、記憶を使用できないAIアプリがあります。";
-  return verbs.start
-    ? `${left}「起動」ボタンを押すと停止が解除されます。`
-    : left;
+    "停止の設定が残ったままサービスが実行中のため、一部のAIアプリで記憶を使用できません。";
+  return verbs.start ? `${left}「起動」で停止の設定を解除できます。` : left;
 }
 
 /** A button of a row. `to` is the state it leads to, which its id carries. */
@@ -224,12 +222,12 @@ export function notStarted(
   if (!start || store.act?.stage === "doing") return null;
   if (start.disabled && !verbs.start && own.outdated && store.startable)
     return {
-      why: "インストール済みのCPersonaが古いため、CPersona+からサービスを起動・停止できません。アップデートすると起動・停止できます。",
+      why: "インストール済みのCPersonaのバージョンが古いため、CPersona+からサービスを起動・停止できません。",
       way: "update",
     };
   if (store.old && !store.held && !(start.disabled && own.needed))
     return {
-      why: "この記録先を使用するAIアプリのCPersonaが2.7より前でサービス非対応のため、自動では起動しません。CPersonaを2.7以降にアップデートするか、「接続」画面でCPersona+付属のCPersonaに切り替えると、サービスを使用できます。",
+      why: "AIアプリのCPersonaが2.7未満のため、サービスは自動で起動しません。アップデートするか、「接続」画面でCPersona+に付属するCPersonaに切り替えてください。",
       way: "connections",
     };
   if (!start.disabled) return null;
@@ -237,27 +235,27 @@ export function notStarted(
     if (!own.needed) return null;
     const why = own.damaged
       ? "CPersona+でインストールされたCPersonaが正常に起動しないため、サービスを起動できません。セットアップで修復できます。"
-      : "CPersona+のセットアップが完了していないため、サービスを起動できません。先にセットアップが必要です。";
+      : "CPersona+のセットアップが完了していないため、サービスを起動できません。";
     return { why, way: "setup" };
   }
   // CPersona starts a store with the settings its last service had, and has none noted of it.
   const last = store.last_used
-    ? "この記録先が前回どの設定で使われたか確認できないため、サービスを起動できません。"
+    ? "この記録先の前回使用時の設定が不明なため、CPersona+からサービスを起動できません。"
     : "";
   return {
-    why: `${last}この記録先を使用するAIアプリが次に記憶を使用すると、サービスは自動で起動します。`,
+    why: `${last}AIアプリが次に記憶を使用すると、サービスは自動で起動します。`,
     way: null,
   };
 }
 
 /** What the row of a store says whose service runs an older CPersona than the app has, and
  *  what replaces it: a start with the one the app set up, that one replaced or set up first,
- *  or, where its settings are not known, the end of the AI apps that use the older one. */
+ *  or, where its settings are not known, a newer one in the AI apps that use it. */
 export function behind(
   store: Store,
   verbs: Verbs,
   own: Own,
-): { why: string; way: "renew" | "update" | "setup" | null } | null {
+): { why: string; way: "renew" | "update" | "setup" | "connections" } | null {
   if (!store.running || !store.behind || store.act?.stage === "doing")
     return null;
   if (own.outdated || (verbs.start && store.startable))
@@ -271,8 +269,8 @@ export function behind(
       way: "setup",
     };
   return {
-    why: "古いCPersonaサービスの自動更新に失敗しました。使用中のAIアプリを終了し、約30分後にCPersona+を再起動してください。",
-    way: null,
+    why: "実行中のCPersonaのバージョンが古く、一部機能が使用できない場合があります。AIアプリのCPersonaをアップデートするか、「接続」画面でCPersona+に付属するCPersonaに切り替えてください。",
+    way: "connections",
   };
 }
 

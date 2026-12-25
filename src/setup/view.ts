@@ -33,7 +33,7 @@ const mb = (bytes: number) => Math.floor(bytes / 1e6);
 
 /** An amount in words, as far as it is known. */
 function amount({ done, total, unit }: Amount): string {
-  if (unit === "packages") return `${done}/${total}個`;
+  if (unit === "packages") return `パッケージ${done}/${total}`;
   return total === null ? `${mb(done)} MB` : `${mb(done)} / ${mb(total)} MB`;
 }
 
@@ -46,33 +46,34 @@ const modelName = (model?: string | null) =>
 /** Why something could not be done. */
 const REASONS: Record<string, string> = {
   installer_missing:
-    "このCPersona+にはPythonのインストールに必要なuvが同梱されていません。",
+    "インストール用プログラム(uv)が見つからないため、インストールできません。",
   busy: "別のセットアップが実行中のため開始できません。",
   network: "ネットワークの問題によりダウンロードできませんでした。",
   hash_mismatch:
-    "ダウンロードしたファイルのSHA-256が正しい値と一致しませんでした。",
+    "ダウンロードしたファイルが破損しています。再試行してください。",
   disk_full: "ディスクの空き容量が不足しています。",
   permission: "ファイルまたはフォルダーへのアクセスが許可されていません。",
   does_not_start: "インストールしたCPersonaが起動しません。",
   newer_installed:
-    "CPersona+の対応バージョンより新しいCPersonaがインストール済みです。",
+    "このCPersona+に付属するCPersonaより新しいバージョンがインストール済みです。インストールを中止しました。",
 };
 
 /** Why an AI app could not be connected, or cannot be: the words of the screen that
  *  connects the apps. */
 const APP_REASONS: Record<string, string> = {
   missing: "このPCでは検出されませんでした。",
-  unsupported: "このOSでは接続機能に非対応です。",
+  unsupported: "使用中のOSはAIアプリとの接続に対応していません。",
   unreadable: "設定ファイルを読み取れません。",
-  other_install: "CPersona+以外でインストールされたCPersonaが設定済みです。",
-  store_settings: `${STORE_SETTINGS}最初の手順に戻り、別の記録先を選択すると接続できます。`,
-  store_settings_last: `${STORE_SETTINGS_LAST}最初の手順に戻り、別の記録先を選択すると接続できます。`,
+  other_install:
+    "CPersona+以外でインストールされたCPersonaが設定済みのため、セットアップから接続できません。",
+  store_settings: `${STORE_SETTINGS}手順1で別の記録先を選択してください。`,
+  store_settings_last: `${STORE_SETTINGS_LAST}手順1で別の記録先を選択してください。`,
   newer:
-    "CPersona+付属のものより新しいバージョンのCPersonaが記録先を使用しているため、接続できません。",
-  no_command: "設定用コマンドが見つかりません。設定は変更されていません。",
+    "記録先を使用中のCPersonaが、CPersona+に付属するCPersonaより新しいバージョンのため、接続できません。",
+  no_command: "コマンドが見つかりません。設定は変更されていません。",
   no_copy:
     "設定ファイルのバックアップを作成できませんでした。設定は変更されていません。",
-  failed: "設定を変更できませんでした。再試行すると成功する場合があります。",
+  failed: "設定の変更に失敗しました。",
 };
 
 /** What is left to do in the AI apps that were connected; null when there is nothing. */
@@ -81,7 +82,7 @@ function leftText({ still }: Run): string | null {
     const pend = APPS.find((a) => a.id === app)?.pend;
     return left === "unapproved" && pend
       ? pend
-      : "プラグインをインストールできませんでした。MCPの設定は追加済みです。";
+      : "MCPの設定は追加済みですが、プラグインのインストールに失敗しました。";
   };
   return still.length
     ? still.map((s) => `${nameOf(s.app)}: ${text(s)}`).join(" ")
@@ -106,12 +107,12 @@ const NOT_PART = "対象外";
 export function noModel(store: Setup["store"]): string {
   // This CPersona can use the model, and it is this store that is set otherwise.
   if (typeof store !== "string" && store.search === "others" && store.embeds)
-    return "選択中の記録先の検索方法は、別のAIアプリまたは動作中のサービスの設定に従います。そのため、このセットアップでは埋め込みモデルをダウンロードしません。";
+    return "検索の設定は同じ記録先を使用する別のAIアプリまたはサービスで指定済みのため、埋め込みモデルのダウンロードは不要です。";
   const about =
     typeof store === "string" || store.search === "others" || !store.exists
       ? "新規の記録先"
       : "選択中の既存の記録先";
-  return `現在のCPersonaでは、初回セットアップで埋め込みモデルをインストールできません。${about}の記憶はキーワード検索のみです。`;
+  return `インストールするCPersonaが非対応のため、埋め込みモデルはダウンロードされません。${about}の検索はキーワード検索のみになります。`;
 }
 
 /** What a row says that this build or the installed CPersona cannot do: its status, and
@@ -127,7 +128,7 @@ function absent(
       return declined
         ? [
             "未ダウンロード",
-            "記憶の検索はキーワード検索のみとなります。埋め込みモデルは、後から「設定」画面でダウンロードできます。",
+            "検索はキーワード検索のみです。「設定」画面で埋め込みモデルをダウンロードできます。",
           ]
         : [NOT_PART, noModel(store)];
     case "check":
@@ -138,12 +139,12 @@ function absent(
       if (why === "held")
         return [
           SWORD.paused,
-          "この記録先のサービスは停止されているため、起動していません。左メニューの「プロセス」画面で起動できます。",
+          "この記録先のサービスは停止中です。「プロセス」画面で起動してください。",
         ];
       return why === "no_app"
         ? [
             "未起動",
-            "接続したAIアプリが記憶を使用するときに、サービスが自動で起動します。",
+            "AIアプリの接続後、記憶の使用時にサービスが自動で起動します。",
           ]
         : // A service that starts at its next use is what the app calls waiting.
           [
@@ -306,7 +307,7 @@ export function statusLine(run: Run): {
   if (run.plan.update && (!id || failed(run))) return quiet(runHead(run).title);
   if (!id) return quiet("セットアップが完了しました");
   if (failed(run)) return quiet("セットアップに失敗しました");
-  if (run.offer) return quiet("埋め込みモデルのダウンロード許可を待機中");
+  if (run.offer) return quiet("埋め込みモデルのダウンロード許可待ち");
   const row = run.rows[id];
   if (id === "check") return { text: NOW[id], meta: "SHA-256", violet: true };
   if (id === "apps" && run.app)
@@ -410,9 +411,9 @@ export function notShared(choice: StoreChoice, apart: AppId[]): string {
   const names = APPS.filter((a) => apart.includes(a.id));
   const list = names.map((a) => a.name).join("、");
   if (list)
-    return `${list}は引き続き別の記録先を使用し、設定は変更されません。選択した記録先とは記憶が共有されません。`;
+    return `${list}は別の記録先を使用中で、変更されません。選択した記録先とは記憶を共有しません。`;
   return choice === "new"
-    ? "別の記録先を使用するAIアプリは設定が変更されず、引き続きその記録先を使用します。選択した記録先とは記憶が共有されません。"
+    ? "別の記録先を使用するAIアプリは、新しい記録先と記憶を共有しません。"
     : "";
 }
 
@@ -428,9 +429,7 @@ export function steps(state: Setup): { label: string; sub: string }[] {
     { label: storeTitle(state), sub: choice ? STORES[choice] : "" },
     {
       label: "埋め込みモデル",
-      sub: none
-        ? "今回は対象外"
-        : ((known && sizeOf(known)) ?? "bge-m3 (int8)"),
+      sub: none ? "対象外" : ((known && sizeOf(known)) ?? "bge-m3 (int8)"),
     },
     { label: "AIアプリとの接続", sub: "AIアプリを選択" },
     {

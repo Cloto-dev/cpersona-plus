@@ -34,7 +34,7 @@ export function switchRows(now: GeneralSettings, place: string): SwitchRow[] {
       id: "sw-login",
       title: "ログイン時に起動",
       // Without its icon the app does not stay there: it opens its window.
-      description: `${now.icon ? `${place}に常駐します。` : ""}CPersona+を閉じていても、AIアプリが記憶を使用するときにCPersonaが起動します。`,
+      description: `${now.icon ? `${place}に常駐します。` : ""}オフにしても、AIアプリでの記憶の使用には影響しません。`,
       on: now.login,
       disabled: false,
     });
@@ -43,8 +43,8 @@ export function switchRows(now: GeneralSettings, place: string): SwitchRow[] {
     id: "sw-tray",
     title: `${place}に表示`,
     description: now.icon
-      ? `${place}から状態の確認と終了ができます。`
-      : `${now.icon === null ? "この環境はアイコンの表示に対応していません。" : ""}アイコンが表示されないため、ウィンドウを閉じるとCPersona+が終了します。`,
+      ? `${place}からCPersonaサービスの状態の確認やCPersona+の終了ができます。`
+      : `${now.icon === null ? "アイコンの表示に失敗したか、非対応です。" : ""}ウィンドウを閉じるとCPersona+が終了します。`,
     on: now.icon === true,
     disabled: now.icon === null,
   });

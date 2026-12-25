@@ -300,7 +300,7 @@ fn menu_entries(shown: &Shown) -> [Vec<Entry>; 3] {
     };
     let mut service = vec![says(match shown.state {
         Some(state) => format!("CPersonaサービス: {}", word(state)),
-        None => "CPersonaサービスに接続できません".into(),
+        None => "表示する記録先なし".into(),
     })];
     let mut window = vec![does("管理画面を開く", Action::Open, true)];
     if let Some(control) = &shown.control {
@@ -1146,8 +1146,8 @@ mod tests {
             (without(&[running("/a.db")]), "CPersonaサービス: 実行中"),
             (without(&[store("/a.db")]), "CPersonaサービス: 待機中"),
             (without(&[held("/a.db")]), "CPersonaサービス: 停止中"),
-            (without(&[]), "CPersonaサービスに接続できません"),
-            (show(&[]), "CPersonaサービスに接続できません"),
+            (without(&[]), "表示する記録先なし"),
+            (show(&[]), "表示する記録先なし"),
         ] {
             assert_eq!(
                 lines(&now),

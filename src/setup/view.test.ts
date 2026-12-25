@@ -61,12 +61,12 @@ const knew = {
 /** What is said of a store that gets no model. */
 const SAID = {
   words:
-    "現在のCPersonaでは、初回セットアップで埋め込みモデルをインストールできません。選択中の既存の記録先の記憶はキーワード検索のみです。",
+    "インストールするCPersonaが非対応のため、埋め込みモデルはダウンロードされません。選択中の既存の記録先の検索はキーワード検索のみになります。",
   others:
-    "現在のCPersonaでは、初回セットアップで埋め込みモデルをインストールできません。新規の記録先の記憶はキーワード検索のみです。",
+    "インストールするCPersonaが非対応のため、埋め込みモデルはダウンロードされません。新規の記録先の検索はキーワード検索のみになります。",
   /** Where a new store would be searched by meaning. */
   elsewhere:
-    "選択中の記録先の検索方法は、別のAIアプリまたは動作中のサービスの設定に従います。そのため、このセットアップでは埋め込みモデルをダウンロードしません。",
+    "検索の設定は同じ記録先を使用する別のAIアプリまたはサービスで指定済みのため、埋め込みモデルのダウンロードは不要です。",
 };
 const knows = (more: Partial<Setup>): Setup => ({
   ...initial(null),
@@ -111,7 +111,7 @@ describe("a row", () => {
     });
     expect(rowView("cpersona", packages, knew)).toMatchObject({
       label: "CPersona 2.7.0b1",
-      status: "13/39個",
+      status: "パッケージ13/39",
       bar: 13 / 39,
     });
   });
@@ -130,7 +130,7 @@ describe("a row", () => {
         { app: "codex", left: "unapproved" },
       ),
     ).toEqual({
-      text: "Claude Code: プラグインをインストールできませんでした。MCPの設定は追加済みです。 Codex: フックが承認待ちです。Codexで/hooksを開いて承認してください。",
+      text: "Claude Code: MCPの設定は追加済みですが、プラグインのインストールに失敗しました。 Codex: フックが承認待ちです。Codexで/hooksを開いて承認してください。",
       warn: true,
     });
   });
@@ -190,7 +190,7 @@ describe("a row", () => {
       knew,
     );
     expect(alone).toMatchObject({ status: "未起動", ok: false });
-    expect(alone.note?.text).toMatch(/^接続したAIアプリが/);
+    expect(alone.note?.text).toMatch(/^AIアプリの接続後、/);
   });
 
   it("warns with the reason, and the AI app it is about", () => {
@@ -203,14 +203,16 @@ describe("a row", () => {
     const view = rowView("apps", run, knew);
     expect(view.status).toBe("失敗");
     expect(view.note?.warn).toBe(true);
-    expect(view.note?.text).toMatch(/^Codex: .+コマンド/);
+    expect(view.note?.text).toMatch(/^Codex: コマンド/);
     // A reason this build has no words for is still a failure.
     expect(problemText({ reason: "new", detail: "" })).toBe(
       "処理が完了しませんでした。",
     );
     // An app's settings can be busy too, which is not another setup.
     const busy = { reason: "busy", detail: "" };
-    expect(problemText({ ...busy, app: "codex" })).toMatch(/^Codex: 設定を/);
+    expect(problemText({ ...busy, app: "codex" })).toMatch(
+      /^Codex: 設定の変更/,
+    );
     expect(problemText(busy)).toContain("別のセットアップ");
   });
 });
@@ -242,7 +244,7 @@ describe("the line under the table", () => {
     expect(statusLine(stopped).text).toBe("セットアップに失敗しました");
     const waiting = play(at("model"), { type: "offer", offer: model });
     expect(statusLine(waiting).text).toBe(
-      "埋め込みモデルのダウンロード許可を待機中",
+      "埋め込みモデルのダウンロード許可待ち",
     );
     expect(rowView("model", waiting, knew).status).toBe("許可待ち");
     // A step not yet begun is not given the word for a service that waits for its use.
@@ -382,7 +384,7 @@ describe("the step for the model", () => {
       expect(modelStep(state)).toEqual({ state: "absent" });
       expect(steps(state).map((s) => s.sub)).toEqual([
         "既存の記録先を使用",
-        "今回は対象外",
+        "対象外",
         "AIアプリを選択",
         "Python・CPersona",
       ]);
@@ -461,10 +463,10 @@ describe("the other steps", () => {
   it("name the AI apps that keep another store, where they are known", () => {
     for (const choice of ["existing", "new"] as const)
       expect(notShared(choice, ["cursor", "code"])).toBe(
-        "Claude Code、Cursorは引き続き別の記録先を使用し、設定は変更されません。選択した記録先とは記憶が共有されません。",
+        "Claude Code、Cursorは別の記録先を使用中で、変更されません。選択した記録先とは記憶を共有しません。",
       );
     expect(notShared("new", [])).toBe(
-      "別の記録先を使用するAIアプリは設定が変更されず、引き続きその記録先を使用します。選択した記録先とは記憶が共有されません。",
+      "別の記録先を使用するAIアプリは、新しい記録先と記憶を共有しません。",
     );
     // With the store that is there, memories are shared unless an app is known to be apart.
     expect(notShared("existing", [])).toBe("");

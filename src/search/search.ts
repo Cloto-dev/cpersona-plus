@@ -190,7 +190,7 @@ export function results(
   const undrawn = rows.filter((r) => !drawn.has(r.id)).length;
   if (undrawn)
     said.unshift(
-      `グラフビューには新しい記憶のみが表示されるため、検索結果のうち${undrawn}件は表示されていません。`,
+      `グラフビューの対象は最新の記憶のみのため、検索結果のうち${undrawn}件は表示されていません。`,
     );
   return {
     query,

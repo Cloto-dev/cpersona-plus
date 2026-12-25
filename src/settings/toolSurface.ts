@@ -44,10 +44,11 @@ export const storeDecides = (s: ToolSurface) =>
 export function decidedText(by: ToolSurface["decided_by"]): string {
   switch (by) {
     case "connection":
+      return "AIアプリのMCPの設定の環境変数CPERSONA_TOOL_SURFACEで指定されているため、この画面では変更できません。";
     case "server":
-      return "CPersonaサービスまたは接続設定のCPERSONA_TOOL_SURFACEで指定されているため、この画面では変更できません。";
+      return "CPersonaサービスの環境変数CPERSONA_TOOL_SURFACEで指定されているため、この画面では変更できません。";
     case "store_choice":
-      return "の設定として選択されています。";
+      return "では個別に設定されています。";
     case "store_age":
       return "では未設定のため、初期設定が適用されています。";
   }
@@ -104,11 +105,11 @@ export function saidOf(checked: Checked): Said | null {
   return {
     title: named
       ? "指示ファイルに、短い一覧にないツール名と同じ語が見つかりました"
-      : "読み取れない指示ファイルがあるため確認できませんでした",
+      : "一部の指示ファイルの読み取りに失敗しました",
     warn: !named,
     apps,
     reason: null,
-    about: `確認対象は${checked.apps.map((app) => name(app.id)).join("、")}の全プロジェクト共通の指示ファイルのみです。プロジェクト別の指示ファイルと、指示ファイルから読み込まれる別のファイルは未確認です。`,
+    about: `確認対象は${checked.apps.map((app) => name(app.id)).join("、")}の全プロジェクト共通の指示ファイルです。プロジェクト別の指示ファイルや参照先のファイルは対象外です。`,
   };
 }
 

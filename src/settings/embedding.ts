@@ -91,9 +91,9 @@ export function checkText(
     case "damaged":
       return problem("SHA-256不一致(破損)");
     case "incomplete":
-      return problem("ファイル不足");
+      return problem("ファイルの欠落またはサイズ不一致");
     case "outdated":
-      return problem("現在のCPersonaが使用するモデルと異なります");
+      return problem("使用中のCPersonaに対応しないモデル");
     default:
       return plain(
         s.received > 0
@@ -133,9 +133,9 @@ export function consentText(
 ): string {
   const what =
     offer.host !== null && offer.total !== null
-      ? `${offer.host}から${sizeText(offer.total)}の埋め込みモデルをダウンロードします。`
+      ? `${offer.host}からダウンロードします。サイズは${sizeText(offer.total)}です。`
       : `${offer.statement} `;
-  return `${what}中断しても再開できます。`;
+  return `${what}中断した場合は続きから再開できます。`;
 }
 
 /** Why a download stopped, and what helps. */
@@ -144,7 +144,7 @@ export function failureText(reason: string): string {
     case "network":
       return "ネットワークの問題によりダウンロードが中断しました。ダウンロード済みのデータは保持されています。";
     case "hash_mismatch":
-      return "ダウンロードしたファイルのSHA-256が一致しなかったため、ファイルは削除されました。再度ダウンロードしてください。";
+      return "ダウンロードに失敗しました。ファイルが破損しています(SHA-256不一致)。再度ダウンロードしてください。";
     case "disk_full":
       return "ディスクの空き容量が不足しているため、ダウンロードできませんでした。";
     case "permission":

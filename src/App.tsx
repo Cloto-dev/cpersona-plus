@@ -24,7 +24,7 @@ import { type Loaded, overviewLoader } from "./memory/loading";
 import { Overview } from "./memory/Overview";
 import { renewal } from "./memory/renew";
 import { Unavailable, Ways } from "./memory/Unavailable";
-import { inApp, overlaidTitleBar } from "./platform";
+import { inApp, onMac, overlaidTitleBar } from "./platform";
 import { Processes } from "./process/Process";
 import { Profiles } from "./profiles/Profiles";
 import {
@@ -227,8 +227,8 @@ export default function App() {
               className="srch"
               title={
                 search.refused
-                  ? "実行中のCPersonaのバージョンはこの検索機能に非対応のため、検索できません。"
-                  : "検索(⌘K)"
+                  ? "実行中のCPersonaのバージョンが古いため、検索を使用できません。"
+                  : `検索(${onMac ? "⌘K" : "Ctrl+K"})`
               }
               aria-keyshortcuts="Meta+K Control+K"
               disabled={!search.open}

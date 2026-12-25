@@ -56,8 +56,10 @@ describe("the store's tool list", () => {
     const fixed = /で指定されているため、この画面では変更できません。$/;
     expect(decidedText("connection")).toMatch(fixed);
     expect(decidedText("server")).toMatch(fixed);
+    expect(decidedText("connection")).toMatch(/^AIアプリ/);
+    expect(decidedText("server")).toMatch(/^CPersonaサービス/);
     // These follow the store's path.
-    expect(decidedText("store_choice")).toMatch(/^の設定として選択/);
+    expect(decidedText("store_choice")).toMatch(/^では個別に設定/);
     expect(decidedText("store_age")).toMatch(/^では未設定のため、初期設定/);
   });
 });
@@ -105,7 +107,7 @@ describe("what the AI apps' instructions hold of the names the short list leaves
 
   it("is a file that could not be read, never taken for nothing found", () => {
     const alone = saidOf(apps({ id: "code", state: "nothing" }, unreadable));
-    expect(alone?.title).toMatch(/^読み取れない指示ファイル/);
+    expect(alone?.title).toMatch(/指示ファイルの読み取りに失敗しました$/);
     expect(alone?.warn).toBe(true);
     expect(alone?.apps).toEqual([{ name: "Codex", names: null }]);
     // Beside a name that was found, both are told.
@@ -118,7 +120,7 @@ describe("what the AI apps' instructions hold of the names the short list leaves
     const about = saidOf(apps(named("code", "recall"), unreadable))?.about;
     expect(about).toContain("Claude Code、Codexの");
     expect(about).toMatch(
-      /プロジェクト別の指示ファイルと、指示ファイルから読み込まれる別のファイルは未確認です。$/,
+      /プロジェクト別の指示ファイルや参照先のファイルは対象外です。$/,
     );
   });
 

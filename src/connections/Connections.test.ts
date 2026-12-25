@@ -174,14 +174,14 @@ describe("Connections", () => {
       ["cursor", "switch"],
     ]);
     // Who stays on another install is said before that, where there is one.
-    const OTHERS = "同じ記録先を使用する別の設定(";
+    const OTHERS = "同じ記録先を使用する";
     expect(shown.says).not.toContain(OTHERS);
     // And always that there can be one the app cannot see.
-    expect(shown.says).toContain("アプリが確認できない設定やプログラム");
+    expect(shown.says).toContain("CPersona+が検出できない接続");
     const others: AppId[] = ["codex"];
     expect(
       screen(conns(), noted({ plan: { ...plan, others } })).says,
-    ).toContain(`${OTHERS}Codex)`);
+    ).toContain(`${OTHERS}Codexの設定`);
     // So it is beside the MCP line.
     const beside = screen(
       conns("cursor"),
@@ -220,7 +220,7 @@ describe("Connections", () => {
   it("reads the settings for the approval, and says when it is not there yet", async () => {
     const waiting = conns();
     waiting[1] = { state: "pending" };
-    const notYet = "Codexのフックは未承認です。";
+    const notYet = "CodexのCPersonaのフックが未承認です。";
     const looks: (() => void)[] = [];
     const look = () => new Promise<void>((done) => looks.push(done));
     const shown = () => screen(waiting, undefined, look);

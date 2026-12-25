@@ -139,7 +139,7 @@ describe("rowView", () => {
     // A connected app without the plugin, or with another one, has no plugin of ours.
     for (const dir of ["on", "off"] as const) {
       expect(row(dir, "on", "absent")).toBe(
-        "MCPの設定1行は追加済みです。プラグインが未インストールです。",
+        "MCPの設定は追加済みです。プラグインが未インストールです。",
       );
       expect(row(dir, "on", "other")).toMatch(
         /^別の配布元のCPersonaプラグインがインストール済みです。/,
@@ -158,7 +158,7 @@ describe("rowView", () => {
       "MCPの設定1行とプラグインをインストールします。別の配布元からインストールされたCPersonaのプラグインは削除されます。 | 未接続 | 接続#b-cn-code*",
     );
     expect(row("on")).toBe(
-      "別の配布元のCPersonaプラグインがインストール済みです。「プラグイン切り替え」で削除し、CPersona+のプラグインをインストールします。 | 接続済み | プラグイン切り替え#b-pl-code | 解除#b-dc-code",
+      "別の配布元のCPersonaプラグインがインストール済みです。切り替えると既存のプラグインを削除し、CPersona+のプラグインに置き換えます。 | 接続済み | プラグイン切り替え#b-pl-code | 解除#b-dc-code",
     );
   });
 
@@ -166,16 +166,15 @@ describe("rowView", () => {
     const row = (state: "on" | "off", note: Omit<Note, "blocked">) =>
       drawn("codex", { state }, false, { blocked: null, ...note });
     expect(row("on", { plugin: "absent" })).toBe(
-      "MCPの設定1行は追加済みです。プラグインが未インストールです。 | 接続済み | インストール#b-pl-codex | 解除#b-dc-codex",
+      "MCPの設定は追加済みです。プラグインが未インストールです。 | 接続済み | インストール#b-pl-codex | 解除#b-dc-codex",
     );
     expect(row("on", { plugin: "absent", failed: "plugin" })).toBe(
-      "!プラグインをインストールできませんでした。MCPの設定は追加済みです。 | 接続済み | インストール#b-pl-codex | 解除#b-dc-codex",
+      "!MCPの設定は追加済みですが、プラグインのインストールに失敗しました。 | 接続済み | インストール#b-pl-codex | 解除#b-dc-codex",
     );
     expect(row("off", { plugin: "installed" })).toBe(
       "MCPの設定はなく、CPersona+のプラグインのみインストール済みです。 | 未接続 | 接続#b-cn-codex* | 解除#b-dc-codex",
     );
-    const stays =
-      "!プラグインを削除できませんでした。再試行すると成功する場合があります。";
+    const stays = "!プラグインの削除に失敗しました。";
     expect(
       row("on", { plugin: "installed", failed: "plugin", asked: "off" }),
     ).toBe(`${stays} | 接続済み | 解除#b-dc-codex`);
@@ -193,7 +192,9 @@ describe("rowView", () => {
         blocked: "unsupported",
         plugin: "absent",
       }),
-    ).toBe("このOSでは接続機能に非対応です。 | 接続済み | 解除#b-dc-code-");
+    ).toBe(
+      "使用中のOSはAIアプリとの接続に対応していません。 | 接続済み | 解除#b-dc-code-",
+    );
   });
 
   it("tells a removal that stopped after the plugin was gone as no failed install", () => {
@@ -205,7 +206,7 @@ describe("rowView", () => {
         asked: "off",
       }),
     ).toBe(
-      "!設定を変更できませんでした。再試行すると成功する場合があります。 | 接続済み | インストール#b-pl-code | 解除#b-dc-code",
+      "!設定の変更に失敗しました。 | 接続済み | インストール#b-pl-code | 解除#b-dc-code",
     );
   });
 
@@ -218,7 +219,7 @@ describe("rowView", () => {
         asked: "off",
       }),
     ).toBe(
-      "!設定ファイル(~/.claude/settings.json)を読み取れないため、変更しませんでした。 | 接続済み | 解除#b-dc-code",
+      "!~/.claude/settings.jsonを読み取れないため、解除に失敗しました。変更は行われていません。 | 接続済み | 解除#b-dc-code",
     );
   });
 
@@ -259,10 +260,10 @@ describe("rowView", () => {
         asked: "on",
       });
     expect(row("on", "plugin")).toBe(
-      "!プラグインをインストールできませんでした。MCPの設定は追加済みです。別の配布元のCPersonaプラグインがインストール済みです。「プラグイン切り替え」で削除し、CPersona+のプラグインをインストールします。 | 接続済み | プラグイン切り替え#b-pl-code | 解除#b-dc-code",
+      "!MCPの設定は追加済みですが、プラグインのインストールに失敗しました。別の配布元のCPersonaプラグインがインストール済みです。切り替えると既存のプラグインを削除し、CPersona+のプラグインに置き換えます。 | 接続済み | プラグイン切り替え#b-pl-code | 解除#b-dc-code",
     );
     expect(row("off", "failed")).toBe(
-      "!設定を変更できませんでした。再試行すると成功する場合があります。MCPの設定1行とプラグインをインストールします。別の配布元からインストールされたCPersonaのプラグインは削除されます。 | 未接続 | 接続#b-cn-code*",
+      "!設定の変更に失敗しました。MCPの設定1行とプラグインをインストールします。別の配布元からインストールされたCPersonaのプラグインは削除されます。 | 未接続 | 接続#b-cn-code*",
     );
   });
 
@@ -276,13 +277,13 @@ describe("rowView", () => {
       "CPersona+の初回セットアップが完了していません。 | 未接続 | 接続#b-cn-cursor-",
     );
     expect(row("store_settings")).toBe(
-      "別のAIアプリまたは動作中のサービスが追加設定(埋め込みの設定など)を付けて同じ記録先を使用しているため、接続できません。設定が一致しない接続はCPersonaに拒否されます。「記録先を変更」で別の記録先を選択すると接続できます。 | 未接続 | 接続#b-cn-cursor- | 記録先を変更#b-st-cursor",
+      "別のAIアプリまたは実行中のサービスが、同じ記録先を異なる設定(埋め込みなど)で使用しているため、接続できません。「記録先を変更」で別の記録先を選択してください。 | 未接続 | 接続#b-cn-cursor- | 記録先を変更#b-st-cursor",
     );
     expect(row("store_settings_last")).toBe(
-      "この記録先は前回、追加設定(埋め込みの設定など)付きで使用されました。設定が一致しない接続はCPersonaに拒否される場合があるため、接続できません。「記録先を変更」で別の記録先を選択すると接続できます。 | 未接続 | 接続#b-cn-cursor- | 記録先を変更#b-st-cursor",
+      "この記録先の前回使用時の設定(埋め込みなど)がCPersona+の設定と異なるため、接続できません。「記録先を変更」で別の記録先を選択してください。 | 未接続 | 接続#b-cn-cursor- | 記録先を変更#b-st-cursor",
     );
     expect(row("unsupported")).toBe(
-      "このOSでは接続機能に非対応です。 | 未接続 | 接続#b-cn-cursor-",
+      "使用中のOSはAIアプリとの接続に対応していません。 | 未接続 | 接続#b-cn-cursor-",
     );
     // A file that cannot be read is something wrong, so that one is a warning.
     expect(row("unreadable")).toBe(
@@ -290,21 +291,23 @@ describe("rowView", () => {
     );
     expect(
       drawn("cursor", { state: "on" }, false, { blocked: "unsupported" }),
-    ).toBe("このOSでは接続機能に非対応です。 | 接続済み | 解除#b-dc-cursor-");
+    ).toBe(
+      "使用中のOSはAIアプリとの接続に対応していません。 | 接続済み | 解除#b-dc-cursor-",
+    );
   });
 
   it("warns of a change that did not happen, and offers it again", () => {
     const row = (state: "on" | "off", failed: Reason) =>
       drawn("codex", { state }, false, { blocked: null, failed });
     expect(row("off", "no_command")).toBe(
-      "!Codexの設定用コマンドが見つかりません。設定は変更されていません。 | 未接続 | 接続#b-cn-codex*",
+      "!Codexのコマンドが見つかりません。設定は変更されていません。 | 未接続 | 接続#b-cn-codex*",
     );
     expect(row("off", "no_copy")).toBe(
       "!設定ファイルのバックアップを作成できませんでした。設定は変更されていません。 | 未接続 | 接続#b-cn-codex*",
     );
     for (const reason of ["failed", "changed", "busy"] as const)
       expect(row("on", reason)).toBe(
-        "!設定を変更できませんでした。再試行すると成功する場合があります。 | 接続済み | 解除#b-dc-codex",
+        "!設定の変更に失敗しました。 | 接続済み | 解除#b-dc-codex",
       );
     // What holds now is said rather than what went wrong before.
     expect(
@@ -365,7 +368,7 @@ describe("an entry of another install", () => {
     expect(new Set(said).size).toBe(8);
     expect(said.every((s) => s.endsWith("。"))).toBe(true);
     expect(said[4]).toBe(
-      "同じ記録先が別の設定でも使用されているため切り替えられません。切り替えるとCPersonaが一方の接続を拒否します。",
+      "別のAIアプリまたは実行中のサービスが、同じ記録先を異なる設定で使用しているため、切り替えられません。",
     );
     // The entry is another app's, whose servers this one takes: that row says more.
     expect(why("other_install")).toBe("");
@@ -396,13 +399,13 @@ describe("an entry of another install", () => {
     const DONE = "CPersona+に付属するCPersonaに切り替え済みです。";
     // What it was switched from may be older than what has used the store since.
     expect(on("ready")).toBe(
-      `${DONE}「元に戻す」で前のCPersonaに戻せます。前のバージョンによっては記録先を正しく読み取れない場合があります。 | 接続済み | 元に戻す#b-un-cursor | 解除#b-dc-cursor`,
+      `${DONE}「元に戻す」を実行すると、切り替え前のCPersonaが古い場合に記録先の読み取りに失敗する場合があります。 | 接続済み | 元に戻す#b-un-cursor | 解除#b-dc-cursor`,
     );
     expect(on("changed")).toBe(
-      `${DONE}切り替え後に設定ファイルが変更されたため、元の設定には戻せません。 | 接続済み | 解除#b-dc-cursor`,
+      `${DONE}切り替え後に設定ファイルが変更されたか、プラグインがインストールされたため、切り替え前の設定に戻せません。 | 接続済み | 解除#b-dc-cursor`,
     );
     expect(on("ready", { blocked: "unsupported" })).toBe(
-      "このOSでは接続機能に非対応です。 | 接続済み | 解除#b-dc-cursor-",
+      "使用中のOSはAIアプリとの接続に対応していません。 | 接続済み | 解除#b-dc-cursor-",
     );
     expect(on(null)).toMatch(/^MCPの設定を1行追加済みです。/);
   });
@@ -451,14 +454,14 @@ describe("an entry of another install", () => {
       /切り替え済みです。.+プラグインが未インストールです。.+「元に戻す」は使用できなくなります。 \| 接続済み \| 元に戻す#b-un-code \| インストール#b-pl-code \| 解除#b-dc-code$/,
     );
     expect(code({ plugin: "other" })).toMatch(
-      /切り替え済みです。.+「プラグイン切り替え」で削除し、.+ \| プラグイン切り替え#b-pl-code \| 解除#b-dc-code$/,
+      /切り替え済みです。.+切り替えると既存のプラグインを削除し、.+ \| プラグイン切り替え#b-pl-code \| 解除#b-dc-code$/,
     );
     // With no way back there is none to lose.
     expect(code({ plugin: "absent", undo: "changed" })).not.toContain(
       "使用できなくなります",
     );
     expect(code({ plugin: "installed", undo: "changed" })).not.toContain(
-      "プラグイン",
+      "未インストール",
     );
   });
 
@@ -477,7 +480,7 @@ describe("an entry of another install", () => {
     const row = (state: "off" | "on") =>
       drawn("cursor", { state }, false, { blocked: null, newStore: true });
     expect(row("off")).toBe(
-      "MCPの設定を1行追加します。既存の記録先は追加の設定を付けて使用されていたため、接続すると新規の記録先が使用されます。既存の記録先は削除されません。 | 未接続 | 接続#b-cn-cursor*",
+      "MCPの設定を1行追加します。既存の記録先には追加設定があるため、接続後は新しい空の記録先を使用します。既存の記憶はこのAIアプリから使用できませんが、削除されません。 | 未接続 | 接続#b-cn-cursor*",
     );
     expect(row("on")).not.toContain("新規の記録先");
   });
@@ -491,9 +494,9 @@ describe("an entry of another install", () => {
         asked,
       });
     expect(failed("undo")).toBe(
-      "!切り替え後に設定ファイルが変更されたため、元の設定には戻せません。 | 接続済み | 解除#b-dc-cursor",
+      "!切り替え後に設定ファイルが変更されたか、プラグインがインストールされたため、切り替え前の設定に戻せません。 | 接続済み | 解除#b-dc-cursor",
     );
-    expect(failed("off")).toContain("再試行すると");
+    expect(failed("off")).toContain("設定の変更に失敗しました。");
   });
 
   it("is told of and can be switched while Codex waits for the approval", () => {
@@ -570,9 +573,9 @@ describe("planLines", () => {
       "現在のCPersona: 2.6.7(uvxで起動)",
       "切り替え後のCPersona: 2.7.0b1(CPersona+付属)",
       "記録先: /Users/someone/memory.db",
-      "そのまま残る設定: EMBEDDING_API_KEY、timeout",
+      "変更されない設定: EMBEDDING_API_KEY、timeout",
     ]);
-    expect(lines({ keeps: [] })[4]).toBe("そのまま残る設定: なし");
+    expect(lines({ keeps: [] })[4]).toBe("変更されない設定: なし");
     expect(lines({ starts: "checkout" })[1]).toBe(
       "現在のCPersona: 2.6.7(ソースコードから起動)",
     );
@@ -584,7 +587,7 @@ describe("othersText", () => {
     expect(othersText(PLAN)).toBe(null);
     const said = othersText({ ...PLAN, others: ["grok", "code"] });
     expect(said).toMatch(
-      /^同じ記録先を使用する別の設定\(Claude Code、Grok Build\)は/,
+      /^同じ記録先を使用するClaude Code、Grok Buildの設定は/,
     );
     expect(said).toMatch(/あわせて切り替えることを推奨します。$/);
   });
@@ -615,7 +618,7 @@ describe("an app that may load CPersona through another's settings", () => {
       "CPersona+の初回セットアップが完了していません。 | 未接続 | 接続#b-cn-grok-",
     );
     expect(through("off", { failed: "failed" })).toBe(
-      "!設定を変更できませんでした。再試行すると成功する場合があります。 | 未接続 | 接続#b-cn-grok*",
+      "!設定の変更に失敗しました。 | 未接続 | 接続#b-cn-grok*",
     );
   });
 });

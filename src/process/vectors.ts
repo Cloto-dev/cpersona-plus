@@ -187,7 +187,7 @@ function problem(press: Answer["press"]): string | null {
     case "failed":
       return "埋め込みの追加を完了できませんでした。追加済みの埋め込みは保存されています。";
     case "busy":
-      return "別の修復が実行中のため、追加を開始できませんでした。後ほど再試行してください。";
+      return "この記録先を修復中のため、埋め込みの追加を開始できません。完了後に再試行してください。";
     default:
       return null;
   }
@@ -204,7 +204,8 @@ function state(
       return {
         mark: "paused",
         word: "不明",
-        description: "CPersonaサービスが停止しているため、状態は不明です。",
+        description:
+          "CPersonaサービスが実行中でないため、埋め込みの状態を確認できません。",
       };
     case "off":
       return {
@@ -218,7 +219,7 @@ function state(
         mark: "paused",
         word: "未準備",
         description:
-          "埋め込みの準備が未完了のため、現在はキーワード検索のみが使用されます。埋め込みモデルは設定の「埋め込みモデル」でダウンロードできます。",
+          "検索はキーワード検索のみです。「設定」画面の「埋め込みモデル」でダウンロードしてください。",
       };
     case "counts":
       break;
@@ -226,16 +227,15 @@ function state(
       return {
         mark: "paused",
         word: "読み取り不可",
-        description:
-          "CPersonaサービスは実行中ですが、状態を読み取れませんでした。",
+        description: "埋め込みの状態を取得できませんでした。",
       };
   }
   const left = fmt(said.remaining);
   if (said.repairing || press === "doing")
     return {
       mark: "running",
-      word: "修復中",
-      description: `記録先の修復が実行されています。進捗は不明で、残り${left}件です。`,
+      word: "修復・追加中",
+      description: `埋め込みのない記録は残り${left}件です。`,
     };
   // Before what the fill does: one that waits for the embedding server says so until it
   // looks again, also when a repair made the last ones meanwhile.
@@ -250,25 +250,25 @@ function state(
       return {
         mark: "running",
         word: "追加中",
-        description: `埋め込みが自動で追加されています。${fmt(said.total)}件のうち${fmt(said.done)}件が完了しています。`,
+        description: `${fmt(said.total)}件中${fmt(said.done)}件が完了しています。`,
       };
     case "queued":
       return {
         mark: "stopped",
         word: "追加待ち",
-        description: `埋め込みの追加を待機しています。残り${left}件です。`,
+        description: `残り${left}件を自動で追加します。`,
       };
     case "paused_backend":
       return {
         mark: "stopped",
         word: "中断中",
-        description: `埋め込みモデルを使用できないため、追加が中断されています。残り${left}件で、使用可能になると自動で再開されます。`,
+        description: `埋め込みモデルが使用できないため中断しています(残り${left}件)。使用可能になると自動で再開します。`,
       };
     default:
       return {
         mark: "paused",
         word: "未追加",
-        description: `埋め込みのない記録が${left}件あります。自動追加は停止しており、これらの記録はキーワード検索でのみ見つかります。`,
+        description: `埋め込みのない記録が${left}件あり、自動追加は停止中です。対象の記録はキーワード検索のみとなります。`,
       };
   }
 }

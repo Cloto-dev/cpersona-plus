@@ -115,15 +115,15 @@ it("starts a store that is kept stopped, and reads the memories then", async () 
 it("says of a paused store that it also starts by itself", async () => {
   const s = await shown({ stores: [{}], apps: [{ ours: true }] });
   expect(s.text).toContain("待機中です。");
-  expect(s.text).toContain("自動で起動します。");
+  expect(s.text).toContain("自動で起動するほか、「起動」で起動できます。");
   expect(s.offers()).toEqual(["b-na-start"]);
 });
 
 it("does not say that a store only an old CPersona opens starts by itself", async () => {
   const on = { stores: [{ old: true }], apps: [{ local: "old" as const }] };
   const s = await shown(on);
-  expect(s.text).toContain("自動では起動しません。");
-  expect(s.text).not.toMatch(/待機中|自動で起動します/);
+  expect(s.text).toContain("自動起動には対応していません。");
+  expect(s.text).not.toMatch(/待機中|自動で起動する/);
   expect(s.offers()).toEqual(["b-na-start"]);
 });
 
@@ -141,7 +141,7 @@ it("offers the setup for a store kept stopped that nothing here can start", asyn
     const on = { stores: [{ held: true }], apps, can: false };
     const s = await shown(on, true, UNREACHABLE, damaged);
     expect(s.text).toContain("停止中です。");
-    expect(s.text).toContain("セットアップが必要です。");
+    expect(s.text).toContain("セットアップまたは修復が必要です。");
     expect(s.offers()).toEqual(["b-na-setup"]);
     await end();
   }
@@ -159,7 +159,7 @@ it("offers the setup for a store kept stopped that nothing here can start", asyn
 it("offers the setup and the switch for another install without a service", async () => {
   const apps = [{ other: true, local: "old" as const }];
   const s = await shown({ apps }, true);
-  expect(s.text).toContain("バージョン2.7以降");
+  expect(s.text).toContain("2.7未満のため");
   expect(s.text).not.toContain("自動で起動");
   expect(s.offers()).toEqual(["b-na-setup", "b-na-conn"]);
   await s.click("b-na-setup");
@@ -175,8 +175,8 @@ it("offers the setup and the switch for another install without a service", asyn
 it("says of a CPersona on a server that it goes on being used", async () => {
   const apps = [{ other: true, remote: "set" as const }];
   const s = await shown({ apps }, true);
-  expect(s.text).toContain("表示できません。");
-  expect(s.text).toContain("引き続き使用できます。");
+  expect(s.text).toContain("記憶の表示には対応していません");
+  expect(s.text).toContain("AIアプリでは使用できます。");
   expect(s.offers()).toEqual([]);
 });
 
@@ -187,15 +187,15 @@ it("offers the setup where nothing is set up, and claims no connector", async ()
   expect(s.offers()).toEqual(["b-na-setup"]);
   await end();
   const seen = await shown({ apps: [{ remote: "seen" }] }, true);
-  expect(seen.text).toContain("コネクターでCPersonaを使用している場合");
+  expect(seen.text).toContain("コネクターで使用中のCPersona");
   expect(seen.offers()).toEqual(["b-na-setup"]);
 });
 
 it("says that a CPersona that was set up has to be repaired", async () => {
   const apps = [{ ours: true }];
   const s = await shown({ apps }, true, UNREACHABLE, true);
-  expect(s.text).toContain("正常に起動しない");
-  expect(s.text).toContain("修復できます。");
+  expect(s.text).toContain("正常に起動しません");
+  expect(s.text).toContain("修復してください。");
   expect(s.text).not.toContain("完了していない");
   expect(s.offers()).toEqual(["b-na-setup"]);
 });
@@ -203,7 +203,7 @@ it("says that a CPersona that was set up has to be repaired", async () => {
 it("says what it said of anything else", async () => {
   const s = await shown({ apps: [{ ours: true }] });
   expect(s.text).toContain(
-    "起動していないか、応答していません。CPersonaを接続したAIアプリが記憶を使用すると自動で起動し、",
+    "CPersonaサービスが未起動、または応答がありません。AIアプリで記憶を使用すると自動で起動するため、",
   );
   expect(s.offers()).toEqual([]);
 });

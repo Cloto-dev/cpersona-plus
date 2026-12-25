@@ -27,7 +27,7 @@ export function EntitiesEmpty({ onConnect }: { onConnect: () => void }) {
           エンティティは、エージェントが宣言する人・プロジェクト・場所などの名前です。同じ対象に関する記憶の関連付けに使用されます。
         </p>
         <p className="en-ask">
-          エージェントに次のように指示してください。
+          接続したAIアプリで次のように指示すると、エンティティを追加できます。
           <br />
           「CarolineとMelanieは友達だと記憶してください」
         </p>

@@ -256,8 +256,8 @@ export function planLines(
     { label: "切り替え後のCPersona", value: `${plan.to}(CPersona+付属)` },
     { label: "記録先", value: plan.store, id: true },
     plan.keeps.length
-      ? { label: "そのまま残る設定", value: plan.keeps.join("、"), id: true }
-      : { label: "そのまま残る設定", value: "なし" },
+      ? { label: "変更されない設定", value: plan.keeps.join("、"), id: true }
+      : { label: "変更されない設定", value: "なし" },
   ];
 }
 
@@ -265,7 +265,7 @@ export function planLines(
 export function othersText(plan: Plan): string | null {
   const names = APPS.filter((a) => plan.others.includes(a.id));
   return names.length
-    ? `同じ記録先を使用する別の設定(${names.map((a) => a.name).join("、")})は、切り替え後も現在のCPersonaを起動します。CPersonaのバージョンが異なると記録先を正しく読み取れない場合があるため、あわせて切り替えることを推奨します。`
+    ? `同じ記録先を使用する${names.map((a) => a.name).join("、")}の設定は今回の切り替え対象外です。CPersonaのバージョンが異なると記録先の読み取りに失敗する場合があるため、あわせて切り替えることを推奨します。`
     : null;
 }
 
@@ -277,25 +277,24 @@ export function removable(conns: Conn[], notes: Note[]): AppId[] {
   );
 }
 
-const NOT_CHANGED =
-  "設定を変更できませんでした。再試行すると成功する場合があります。";
+const NOT_CHANGED = "設定の変更に失敗しました。";
 
 const NO_WAY_BACK =
-  "切り替え後に設定ファイルが変更されたため、元の設定には戻せません。";
+  "切り替え後に設定ファイルが変更されたか、プラグインがインストールされたため、切り替え前の設定に戻せません。";
 
 /** Why the chosen store is in the way of connecting: what uses it now, or used it last, gives
  *  it settings an entry does not carry. */
 export const STORE_SETTINGS =
-  "別のAIアプリまたは動作中のサービスが追加設定(埋め込みの設定など)を付けて同じ記録先を使用しているため、接続できません。設定が一致しない接続はCPersonaに拒否されます。";
+  "別のAIアプリまたは実行中のサービスが、同じ記録先を異なる設定(埋め込みなど)で使用しているため、接続できません。";
 export const STORE_SETTINGS_LAST =
-  "この記録先は前回、追加設定(埋め込みの設定など)付きで使用されました。設定が一致しない接続はCPersonaに拒否される場合があるため、接続できません。";
+  "この記録先の前回使用時の設定(埋め込みなど)がCPersona+の設定と異なるため、接続できません。";
 
 function why(app: AiApp, reason: Reason, note: Note): string {
   switch (reason) {
     case "missing":
       return "このPCでは検出されませんでした。";
     case "unsupported":
-      return "このOSでは接続機能に非対応です。";
+      return "使用中のOSはAIアプリとの接続に対応していません。";
     case "unreadable":
       return "設定ファイルを読み取れません。";
     case "other_install":
@@ -303,15 +302,15 @@ function why(app: AiApp, reason: Reason, note: Note): string {
     case "not_set_up":
       return "CPersona+の初回セットアップが完了していません。";
     case "store_settings":
-      return `${STORE_SETTINGS}「記録先を変更」で別の記録先を選択すると接続できます。`;
+      return `${STORE_SETTINGS}「記録先を変更」で別の記録先を選択してください。`;
     case "store_settings_last":
-      return `${STORE_SETTINGS_LAST}「記録先を変更」で別の記録先を選択すると接続できます。`;
+      return `${STORE_SETTINGS_LAST}「記録先を変更」で別の記録先を選択してください。`;
     case "remote":
       return "ネットワーク上のCPersonaに接続する設定のため、切り替えの対象外です。";
     case "not_told":
-      return "この設定や同じ記録先を使用する別の設定に、記録先・起動方法・設定内容を確認できないものがあるため切り替えの対象外です。";
+      return "この設定、または同じ記録先を使用する別の設定の内容を確認できないため、切り替えられません。";
     case "newer":
-      return "CPersona+付属のものより新しいバージョンのCPersonaが記録先を使用しているため、接続できません。";
+      return "記録先を使用中のCPersonaが、CPersona+に付属するCPersonaより新しいバージョンのため、接続できません。";
     case "damaged":
       return "CPersona+でインストールしたCPersonaが正常に起動しません。左メニューの「セットアップ」で修復できます。";
     case "unversioned":
@@ -319,20 +318,18 @@ function why(app: AiApp, reason: Reason, note: Note): string {
     case "folder_only":
       return "特定のフォルダーでのみ有効な設定のため、切り替えの対象外です。";
     case "turned_off":
-      return "この設定は無効化されているため、切り替えの対象外です。有効にすると再度確認できます。";
+      return "AIアプリ側でこの設定が無効になっているため、切り替えられません。";
     case "no_command":
-      return `${app.name}の設定用コマンドが見つかりません。設定は変更されていません。`;
+      return `${app.name}のコマンドが見つかりません。設定は変更されていません。`;
     case "no_copy":
       return "設定ファイルのバックアップを作成できませんでした。設定は変更されていません。";
     case "plugin":
       if (note.asked !== "off")
-        return "プラグインをインストールできませんでした。MCPの設定は追加済みです。";
+        return "MCPの設定は追加済みですが、プラグインのインストールに失敗しました。";
       // The plugin can be gone, and only its marketplace be left.
-      return hasPlugin(note)
-        ? "プラグインを削除できませんでした。再試行すると成功する場合があります。"
-        : NOT_CHANGED;
+      return hasPlugin(note) ? "プラグインの削除に失敗しました。" : NOT_CHANGED;
     case "plugin_settings":
-      return "設定ファイル(~/.claude/settings.json)を読み取れないため、変更しませんでした。";
+      return "~/.claude/settings.jsonを読み取れないため、解除に失敗しました。変更は行われていません。";
     case "changed":
       return note.asked === "undo" ? NO_WAY_BACK : NOT_CHANGED;
     case "busy":
@@ -350,7 +347,7 @@ export function hasPlugin({ plugin }: Pick<Note, "plugin">): boolean {
 const LACKS: Partial<Record<Plugin, string>> = {
   absent: "プラグインが未インストールです。",
   other:
-    "別の配布元のCPersonaプラグインがインストール済みです。「プラグイン切り替え」で削除し、CPersona+のプラグインをインストールします。",
+    "別の配布元のCPersonaプラグインがインストール済みです。切り替えると既存のプラグインを削除し、CPersona+のプラグインに置き換えます。",
 };
 
 /** What a row says of what is there, and of what connecting does. */
@@ -360,9 +357,7 @@ export function holds(connected: boolean, note: Note): string {
   if (connected) {
     const lacks = plugin && LACKS[plugin];
     if (lacks)
-      return (
-        (plugin === "absent" ? "MCPの設定1行は追加済みです。" : "") + lacks
-      );
+      return (plugin === "absent" ? "MCPの設定は追加済みです。" : "") + lacks;
     return plugin ? PLUGIN_ON : LINE_ON;
   }
   if (lender)
@@ -376,7 +371,7 @@ export function holds(connected: boolean, note: Note): string {
 
 /** What connecting comes to when the store used until now is one an entry cannot open. */
 const NEW_STORE =
-  "既存の記録先は追加の設定を付けて使用されていたため、接続すると新規の記録先が使用されます。既存の記録先は削除されません。";
+  "既存の記録先には追加設定があるため、接続後は新しい空の記録先を使用します。既存の記憶はこのAIアプリから使用できませんが、削除されません。";
 
 /** Why the entry of another install cannot be switched to the app's own CPersona, where
  * that is not what the row says already. */
@@ -384,11 +379,11 @@ function whyNoSwitch(app: AiApp, note: Note): string {
   const reason = note.switchBlocked;
   if (!reason || reason === "other_install") return "";
   if (reason === "store_settings")
-    return "同じ記録先が別の設定でも使用されているため切り替えられません。切り替えるとCPersonaが一方の接続を拒否します。";
+    return "別のAIアプリまたは実行中のサービスが、同じ記録先を異なる設定で使用しているため、切り替えられません。";
   if (reason === "store_settings_last")
-    return "この記録先は前回、別の設定で使用されました。切り替えると、CPersonaが接続を拒否する場合があるため、切り替えできません。";
+    return "この記録先の前回使用時の設定がこのAIアプリの設定と異なるため、切り替えられません。";
   if (reason === "newer")
-    return "CPersona+に付属するものより新しいCPersonaがこの記録先を使用しているため、切り替えられません。";
+    return "記録先を使用中のCPersonaが、CPersona+に付属するCPersonaより新しいバージョンのため、切り替えられません。";
   return why(app, reason, note);
 }
 
@@ -407,7 +402,7 @@ const restText = (app: AiApp, note: Note) =>
  * whether that can be undone, and of an entry of another install that is still there. */
 function onText(app: AiApp, note: Note): string {
   const line = {
-    ready: `${SWITCHED}「元に戻す」で前のCPersonaに戻せます。前のバージョンによっては記録先を正しく読み取れない場合があります。`,
+    ready: `${SWITCHED}「元に戻す」を実行すると、切り替え前のCPersonaが古い場合に記録先の読み取りに失敗する場合があります。`,
     changed: SWITCHED + NO_WAY_BACK,
   };
   const lacks = (note.plugin && LACKS[note.plugin]) ?? "";

@@ -174,7 +174,7 @@ describe("the step for the model", () => {
   it("lets the user go on without the download, now and later", () => {
     const after = step({}, { state: "absent", offer: { host: "h", total: 1 } });
     expect(after).toContain('id="b-setup-skip"');
-    expect(after).toContain("ダウンロードせずに進む");
+    expect(after).toContain("ダウンロードせずに続行");
     // Where the button to go on downloads nothing, there is nothing to go on without.
     expect(step({}, { state: "not_set_up" })).not.toContain("b-setup-skip");
     const run = { ...begun({ apps: [], agreed: false }) };
@@ -191,12 +191,16 @@ describe("the step for the model", () => {
         }),
       );
     expect(drawn(offered)).toMatch(
-      /id="b-setup-decline"[^>]*>ダウンロードせずに続ける<.*id="b-setup-agree"/,
+      /id="b-setup-decline"[^>]*>ダウンロードせずに続行<.*id="b-setup-agree"/,
     );
     const declined = drawn(advance(offered, { type: "decline" }));
     expect(declined).toContain("未ダウンロード");
-    expect(declined).toContain("後から「設定」画面でダウンロードできます。");
-    expect(declined).not.toMatch(/b-setup-(decline|agree)|今回は対象外/);
+    expect(declined).toContain(
+      "「設定」画面で埋め込みモデルをダウンロードできます。",
+    );
+    expect(declined).not.toMatch(/b-setup-(decline|agree)/);
+    // Only the checksum's row says so: the step for the model does not.
+    expect(declined.split("対象外")).toHaveLength(2);
   });
 
   it("takes a press of the button to go on without it once, as no agreement", () => {
@@ -216,9 +220,12 @@ describe("the step for the model", () => {
 
   it("says that the setup leaves it out where nothing would use it", () => {
     const html = step({ search: "words", embeds: false }, { state: "absent" });
-    expect(html).toContain("今回は対象外");
+    expect(html).toContain("対象外");
     expect(html).toContain("キーワード検索のみ");
-    expect(html).not.toMatch(/非対応|ダウンロードして次へ/);
+    // It is CPersona that has no use for it, which is said of nothing else.
+    expect(html).toContain("インストールするCPersonaが非対応");
+    expect(html.split("非対応")).toHaveLength(2);
+    expect(html).not.toContain("ダウンロードして次へ");
   });
 });
 
@@ -298,7 +305,7 @@ describe("the step for the store", () => {
     expect(again).toMatch(/class="opt on" data-id="new".*checked=""/);
     expect(again).toContain("~/.cpersona/memory.db");
     // It can hold memories by now.
-    expect(again).toContain("以前の「新規作成」で作成された記録先です。");
+    expect(again).toContain("前回のセットアップで作成済みの記録先です。");
     expect(html).not.toContain("空の記録先");
   });
 
@@ -323,7 +330,7 @@ describe("the step for the store", () => {
     const [, there, made] = html.split("<label");
     expect(there).not.toContain("checked");
     expect(made).toMatch(/class="opt on" data-id="new".*checked=""/);
-    expect(made).toContain("Cursorは引き続き別の記録先を使用し、");
+    expect(made).toContain("Cursorは別の記録先を使用中で、");
     step()[0].props.onChange();
     expect(state.pickedStore).toBe("existing");
   });
@@ -340,7 +347,7 @@ describe("the step for the store", () => {
     const apart = existing && { ...existing, apart: ["cursor" as const] };
     const html = drawn(showing({ ...found, existing: apart }));
     const [, there, made] = html.split("<label");
-    expect(there).toContain("Cursorは引き続き別の記録先を使用し、");
+    expect(there).toContain("Cursorは別の記録先を使用中で、");
     expect(made).not.toContain("引き続き");
   });
 });

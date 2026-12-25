@@ -61,8 +61,8 @@ describe("the model's state in words", () => {
     expect(seen[3].text).toBe("未ダウンロード");
     const [damaged, incomplete, outdated] = seen.map((s) => s.text);
     expect(damaged).toMatch(/^SHA-256不一致.*破損/);
-    expect(incomplete).toContain("ファイル不足");
-    expect(outdated).toContain("現在のCPersonaが使用するモデルと異なります");
+    expect(incomplete).toContain("ファイルの欠落またはサイズ不一致");
+    expect(outdated).toContain("使用中のCPersonaに対応しないモデル");
   });
 
   it("says how much of a download that stopped is there", () => {
@@ -125,12 +125,12 @@ describe("amounts", () => {
 describe("what is offered", () => {
   it("asks to agree to a host, a size and that it can continue", () => {
     expect(consentText(OFFER)).toBe(
-      "huggingface.coから約590MBの埋め込みモデルをダウンロードします。中断しても再開できます。",
+      "huggingface.coからダウンロードします。サイズは約590MBです。中断した場合は続きから再開できます。",
     );
     // What the app cannot read, it does not make up: the user reads the sentence itself.
     for (const missing of [{ host: null }, { total: null }])
       expect(consentText({ ...OFFER, ...missing })).toBe(
-        "This fetches the embedding model bge-m3-int8. 中断しても再開できます。",
+        "This fetches the embedding model bge-m3-int8. 中断した場合は続きから再開できます。",
       );
   });
 
@@ -185,7 +185,7 @@ describe("what is offered", () => {
     // Each names its own cause, and what helps where something does.
     expect(failureText("network")).toContain("ネットワークの問題");
     expect(failureText("hash_mismatch")).toMatch(
-      /SHA-256が一致しなかった.*再度ダウンロード/,
+      /SHA-256不一致.*再度ダウンロード/,
     );
     expect(failureText("disk_full")).toContain("空き容量が不足");
     expect(failureText("permission")).toContain("書き込めない");

@@ -108,7 +108,7 @@ export function Connections({
                   <ol>
                     <li>Codexを開き、/hooksを入力します。</li>
                     <li>CPersonaのフックを選択して承認します。</li>
-                    <li>承認後、下のボタンを押します。</li>
+                    <li>承認後に「承認を確認」を押してください。</li>
                   </ol>
                   <div>
                     <button
@@ -124,7 +124,7 @@ export function Connections({
                   </div>
                   {help === "looked" && (
                     <div className="d w" role="status">
-                      Codexのフックは未承認です。
+                      CodexのCPersonaのフックが未承認です。
                     </div>
                   )}
                 </div>
@@ -147,12 +147,12 @@ export function Connections({
                     ))}
                   </div>
                   <p>
-                    設定ファイルのバックアップが作成され、この設定の起動方法のみが書き換えられます。記録先は変更されず、現在のCPersonaと保存済みの記憶は削除されません。
+                    この設定の起動方法のみを変更します。現在のCPersonaと保存済みの記憶は削除されません。設定ファイルのバックアップは自動で作成されます。
                     {app.name}を再起動すると、切り替えが有効になります。
                   </p>
                   {others && <p>{others}</p>}
                   <p>
-                    アプリが確認できない設定やプログラムが同じ記録先を別の設定で使用している場合、切り替え後にCPersonaがどちらか一方の接続を拒否する場合があります。
+                    CPersona+が検出できない接続が同じ記録先を異なる設定で使用中の場合、切り替え後に一方の接続が拒否される場合があります。
                   </p>
                   <div className="acts">
                     <button
@@ -195,7 +195,7 @@ export function Connections({
           すべての接続を解除
         </button>
         <span>
-          削除されるのはCPersona+が追加したMCPの設定、切り替えたMCPの設定、CPersona+のプラグインのみです。書き換え前に元の設定のバックアップが作成されます。
+          CPersona+が追加または切り替えたMCPの設定と、CPersona+のプラグインを削除します。事前に設定ファイルのバックアップを作成します。
         </span>
       </div>
     </main>

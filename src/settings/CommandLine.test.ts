@@ -190,7 +190,9 @@ it("looks when it is shown, and asks nothing in a browser", async () => {
   show();
   expect(calls.map((c) => c.said)).toEqual([["terminal_command"]]);
   await calls[0].answer(NOTHING);
-  expect(box().html).toContain("「追加」を押すと~/.local/binに配置されます。");
+  expect(box().html).toContain(
+    "~/.local/binに追加し、ターミナルでcpersonaコマンドを使用できるようにします。",
+  );
   expect(box().ids).toEqual(["b-cmd-add"]);
 
   held.cells = [];
@@ -222,7 +224,7 @@ it("says that a change was refused, and shows what a terminal finds instead", as
   box().press("b-cmd-add");
   await calls[1].refuse(ANOTHER);
   expect(box().html).toContain(FAILED);
-  expect(box().html).toContain("別のcpersona(~/x/cpersona)");
+  expect(box().html).toContain("cpersonaコマンド(~/x/cpersona)");
 
   // The next press is from what is shown now, and takes the old failure away.
   box().press("b-cmd-add");
@@ -232,7 +234,7 @@ it("says that a change was refused, and shows what a terminal finds instead", as
   // Without an answer of what is found, what was shown stays.
   await calls[2].refuse(null);
   expect(box().html).toContain(FAILED);
-  expect(box().html).toContain("別のcpersona(~/x/cpersona)");
+  expect(box().html).toContain("cpersonaコマンド(~/x/cpersona)");
   expect(box().ids).toEqual(["b-cmd-add"]);
 });
 

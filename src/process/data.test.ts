@@ -183,8 +183,10 @@ describe("a service of an older CPersona", () => {
       expect(way(older, verbs, { ...fine, outdated: true })).toBe("update");
     expect(way(older, neither, { ...fine, needed: true })).toBe("setup");
     const unknown = { ...older, startable: false };
-    expect(way(unknown, both, fine)).toBeNull();
-    expect(behind(unknown, both, fine)?.why).toContain("AIアプリを終了");
+    expect(way(unknown, both, fine)).toBe("connections");
+    expect(behind(unknown, both, fine)?.why).toContain(
+      "AIアプリのCPersonaをアップデート",
+    );
     expect(behind(older, both, fine)?.why).toContain(
       "アップデートしてください",
     );
@@ -217,7 +219,7 @@ describe("a service that cannot be started from here", () => {
     for (const more of [{}, { held: true }, unknown]) {
       const s = store("/a.db", more);
       expect(notStarted(s, neither, unset)).toEqual({
-        why: "CPersona+のセットアップが完了していないため、サービスを起動できません。先にセットアップが必要です。",
+        why: "CPersona+のセットアップが完了していないため、サービスを起動できません。",
         way: "setup",
       });
       expect(notStarted(s, neither, broken)).toEqual({
@@ -228,10 +230,9 @@ describe("a service that cannot be started from here", () => {
   });
 
   it("says when it starts, where CPersona would not start this store", () => {
-    const next =
-      "この記録先を使用するAIアプリが次に記憶を使用すると、サービスは自動で起動します。";
+    const next = "AIアプリが次に記憶を使用すると、サービスは自動で起動します。";
     expect(notStarted(store("/a.db", unknown), both, fine)).toEqual({
-      why: `この記録先が前回どの設定で使われたか確認できないため、サービスを起動できません。${next}`,
+      why: `この記録先の前回使用時の設定が不明なため、CPersona+からサービスを起動できません。${next}`,
       way: null,
     });
     const fresh = store("/a.db", { startable: false, last_used: null });
@@ -242,7 +243,7 @@ describe("a service that cannot be started from here", () => {
     const outdated = { ...fine, outdated: true };
     for (const more of [{}, { held: true }, { old: true }])
       expect(notStarted(store("/a.db", more), neither, outdated)).toEqual({
-        why: "インストール済みのCPersonaが古いため、CPersona+からサービスを起動・停止できません。アップデートすると起動・停止できます。",
+        why: "インストール済みのCPersonaのバージョンが古いため、CPersona+からサービスを起動・停止できません。",
         way: "update",
       });
     // Neither would the newer one start a store it knows no settings of.
@@ -264,7 +265,7 @@ describe("a service that cannot be started from here", () => {
   it("says that nothing starts it, where only an old CPersona opens the store", () => {
     const old = store("/a.db", { old: true });
     const why = {
-      why: "この記録先を使用するAIアプリのCPersonaが2.7より前でサービス非対応のため、自動では起動しません。CPersonaを2.7以降にアップデートするか、「接続」画面でCPersona+付属のCPersonaに切り替えると、サービスを使用できます。",
+      why: "AIアプリのCPersonaが2.7未満のため、サービスは自動で起動しません。アップデートするか、「接続」画面でCPersona+に付属するCPersonaに切り替えてください。",
       way: "connections",
     };
     // Whether it can be started from here or not.
@@ -309,7 +310,7 @@ describe("a service that runs although its store is kept stopped", () => {
 
   it("says that some AI apps are refused, and can be started, which lifts the hold", () => {
     expect(leftHeld(left, both)).toBe(
-      "「停止」が解除されておらず、サービスは実行中ですが、記憶を使用できないAIアプリがあります。「起動」ボタンを押すと停止が解除されます。",
+      "停止の設定が残ったままサービスが実行中のため、一部のAIアプリで記憶を使用できません。「起動」で停止の設定を解除できます。",
     );
     expect(labels(left, both)).toEqual([
       ["起動", "start", false],
@@ -319,7 +320,7 @@ describe("a service that runs although its store is kept stopped", () => {
 
   it("names no button and keeps the pause where CPersona cannot start it", () => {
     expect(leftHeld(left, neither)).toBe(
-      "「停止」が解除されておらず、サービスは実行中ですが、記憶を使用できないAIアプリがあります。",
+      "停止の設定が残ったままサービスが実行中のため、一部のAIアプリで記憶を使用できません。",
     );
     expect(labels(left, neither)).toEqual([
       ["一時停止", "pause", false],
@@ -355,7 +356,7 @@ describe("what the app does to a service", () => {
     expect(failure(act("hold", "failed"))).toBe("停止できませんでした。");
     expect(failure(act("start", "failed"))).toBe("起動できませんでした。");
     expect(failure(act("pause", "busy"))).toBe(
-      "記憶の埋め込みを計算中のため、CEmbeddingを一時停止できませんでした。",
+      "埋め込みの追加中のため、CEmbeddingを一時停止できませんでした。",
     );
     expect(failure(act("pause", "doing"))).toBeNull();
     expect(failure(null)).toBeNull();

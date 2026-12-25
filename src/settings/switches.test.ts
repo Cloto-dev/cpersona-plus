@@ -19,16 +19,16 @@ describe("the general rows", () => {
 
   it("promise the icon only while there is one", () => {
     expect(row("login", true, true)?.description).toBe(
-      "メニューバーに常駐します。CPersona+を閉じていても、AIアプリが記憶を使用するときにCPersonaが起動します。",
+      "メニューバーに常駐します。オフにしても、AIアプリでの記憶の使用には影響しません。",
     );
     expect(row("icon", true, true)?.description).toBe(
-      "メニューバーから状態の確認と終了ができます。",
+      "メニューバーからCPersonaサービスの状態の確認やCPersona+の終了ができます。",
     );
     for (const icon of [false, null]) {
       for (const r of rows(true, icon))
         expect(r.description).not.toContain("メニューバー");
       expect(row("icon", true, icon)?.description).toContain(
-        "アイコンが表示されないため、ウィンドウを閉じるとCPersona+が終了します。",
+        "ウィンドウを閉じるとCPersona+が終了します。",
       );
     }
   });
@@ -37,7 +37,7 @@ describe("the general rows", () => {
     const icon = row("icon", false, null);
     expect(icon).toMatchObject({ on: false, disabled: true });
     expect(icon?.description).toMatch(
-      /^この環境はアイコンの表示に対応していません。/,
+      /^アイコンの表示に失敗したか、非対応です。/,
     );
     expect(row("icon", false, false)?.description).not.toContain("この環境");
   });
