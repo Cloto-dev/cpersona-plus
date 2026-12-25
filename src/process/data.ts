@@ -262,16 +262,16 @@ export function behind(
     return null;
   if (own.outdated || (verbs.start && store.startable))
     return {
-      why: "実行中のサービスのCPersonaが付属のものより古いため、一部の機能を使用できない場合があります。「アップデート」を押すと、サービスが新しいCPersonaに切り替えられます。",
+      why: "実行中のCPersonaのバージョンが古いため、一部の機能が使用できない場合があります。アップデートしてください。",
       way: own.outdated ? "update" : "renew",
     };
   if (own.needed)
     return {
-      why: "実行中のサービスのCPersonaが古く、付属のものが未インストールのため、一部の機能を使用できない場合があります。セットアップを完了すると切り替えられます。",
+      why: "実行中のCPersonaのバージョンが古いため、一部の機能が使用できない場合があります。セットアップを完了してください。",
       way: "setup",
     };
   return {
-    why: "サービスの自動切り替えができませんでした。古いCPersonaを使用しているAIアプリを終了し、しばらくしてからCPersona+を開き直すと切り替えられます。",
+    why: "古いCPersonaサービスの自動更新に失敗しました。使用中のAIアプリを終了し、約30分後にCPersona+を再起動してください。",
     way: null,
   };
 }

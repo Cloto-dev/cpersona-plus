@@ -218,7 +218,7 @@ it("asks nothing more once the screen is closed", async () => {
 
 it("has an older service replaced where the button says so", async () => {
   const p = await opened({ [A]: 1, [B]: null }, undefined, undefined, A);
-  expect(p.text()).toContain("付属のものより古いため");
+  expect(p.text()).toContain("アップデートしてください");
   await p.click("b-svc-way");
   expect(p.acted).toEqual([{ verb: "start", store: A }]);
   expect([p.setups(), p.connections()]).toEqual([0, 0]);
@@ -227,7 +227,7 @@ it("has an older service replaced where the button says so", async () => {
 it("leads to the setup from an older service no CPersona is there to replace", async () => {
   const neither = { hold: false, start: false };
   const p = await opened({ [A]: 1, [B]: null }, neither, undefined, A);
-  expect(p.text()).toContain("セットアップを完了すると");
+  expect(p.text()).toContain("セットアップを完了してください");
   await p.click("b-svc-way");
   expect([p.setups(), p.acted.length]).toEqual([1, 0]);
 });

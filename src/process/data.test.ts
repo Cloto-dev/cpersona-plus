@@ -186,10 +186,10 @@ describe("a service of an older CPersona", () => {
     expect(way(unknown, both, fine)).toBeNull();
     expect(behind(unknown, both, fine)?.why).toContain("AIアプリを終了");
     expect(behind(older, both, fine)?.why).toContain(
-      "「アップデート」を押すと",
+      "アップデートしてください",
     );
     expect(behind(older, neither, { ...fine, needed: true })?.why).toContain(
-      "セットアップを完了すると",
+      "セットアップを完了してください",
     );
   });
 
