@@ -7,14 +7,16 @@ installed another way.
 Connections work on macOS only so far. On Windows and Linux the rows show what was found and
 connect nothing, until the places of the settings have been checked on those systems.
 
-Three words are used throughout:
+An AI app's settings list the servers it gets tools from. They are called MCP servers, after the
+Model Context Protocol they are reached by, and CPersona is one. Two words are used throughout:
 
-- An **entry** is one MCP server in an AI app's settings.
-- A **store** is the database file that holds the memories.
+- An **entry** is one such server in the settings: its name, and the command that starts it or the
+  address it is at.
 - The **launcher** is the program that starts [the CPersona this app
   installed](setup.md#where-the-app-puts-cpersona).
 
-The app's **data folder** is `~/Library/Application Support/dev.cloto.cpersona-plus` on macOS.
+[Words used in these pages](setup.md#words-used-in-these-pages) explains *store* and *service*. The
+app's **data folder** is `~/Library/Application Support/dev.cloto.cpersona-plus` on macOS.
 [Privacy and files](privacy.md#the-apps-data-folder) lists what is in it.
 
 ## Connecting and disconnecting
@@ -65,9 +67,18 @@ Every entry names a store, because without one CPersona opens a file in whatever
 app starts it in. The entry names the store you [chose in the setup](setup.md#choosing-the-store).
 
 Without such a choice, or when the existing store you chose is gone, the app takes a store that is
-in use or was used before, so that the AI apps share one memory. Only when it finds none to take
-does it name one of its own in `~/.cpersona`. The comment on `store_to_name` in
-[`write.rs`](../src-tauri/src/connections/write.rs) gives the exact order.
+in use or was used before, so that the AI apps share one memory. It is the first of these that there
+is:
+
+1. A store that the AI apps' settings name, if its file is there or an entry of CPersona+'s own names
+   it: the one whose service runs, or else the last used of them.
+2. The store whose service runs, one that a single folder's settings name before others. If no
+   settings name it, and CPersona noted another store as used after it with no settings besides its
+   path, that other one is taken.
+3. A store that the AI apps' settings name although its file is not there.
+4. The last store that CPersona noted as used with no settings besides its path, if its file is there.
+5. One of CPersona+'s own: `~/.cpersona/memory.db`, or `memory-2.db` and so on when CPersona noted
+   other settings for that name.
 
 The screen 「プロセス」 (Processes) lists the store. Look there when an AI app's settings name a
 store whose file is gone, for instance because its drive is not connected: the new entry can name
@@ -78,9 +89,12 @@ so and asks before it connects.
 
 ### When an AI app cannot be connected
 
-The row says why. Besides an unfinished setup and a settings file that cannot be read, there are
-three reasons:
+The row says why. On macOS these are the reasons:
 
+- **The AI app was not found on this computer.** The row says 「未検出」 (Not found).
+- **Its settings file cannot be read.**
+- **The app's setup is not finished, or the CPersona it installed no longer starts.** The row then has
+  the button 「セットアップを開く」 (Open the setup). The setup also repairs that CPersona.
 - **The AI app already has an entry for a CPersona installed another way.** The app adds none
   beside it, and offers to [switch that entry](#switching-from-another-install) instead.
 - **The store is opened with settings the new entry does not carry**, such as `EMBEDDING_MODE`.
@@ -132,16 +146,17 @@ Claude Code and Codex and connect them again.
 
 ### Another CPersona plugin
 
-A CPersona plugin from another marketplace is removed before the app's own is installed, as both
-would remind the agent. The app asks first, and does not remove one it did not ask about. One you
-turned off, or installed for a single project, is left alone.
+A marketplace is a source an AI app installs plugins from. A CPersona plugin from another marketplace
+than the app's is removed before the app's own is installed, as both would remind the agent. The app
+asks first, and does not remove one it did not ask about. One you turned off, or installed for a
+single project, is left alone.
 
 ### The `agent_id` in Claude Code
 
-An `agent_id` you gave the plugin in Claude Code is kept, whichever marketplace the plugin came
-from. Claude Code drops it together with the plugin, so the app notes it in `code-agent-id` in its
-data folder before it removes one. It gives it to the plugin it installs next, also when you
-disconnected in between.
+CPersona keeps each agent's memories under a name, the `agent_id`. One you gave the
+plugin in Claude Code is kept, whichever marketplace the plugin came from. Claude Code drops it
+together with the plugin, so the app notes it in `code-agent-id` in its data folder before it removes
+one. It gives it to the plugin it installs next, also when you disconnected in between.
 
 There are two exceptions:
 
@@ -171,11 +186,14 @@ and neither switches nor removes it. An entry counts as such when both are true:
 An entry that starts another program on this computer does not count as a CPersona because of
 such a name, unless the name is exactly `cpersona`.
 
-**A connector of a claude.ai account** is not in the settings of an AI app. Claude Code notes the
-names of those it has seen in `~/.claude.json`, which is not documented, and the app cannot tell
-whether a connector is still there. One with `cpersona` in its name has two effects only: the setup
-does not open by itself, and the memory screens say that they cannot show the memories of such a
-CPersona if you use one.
+**A connector of a claude.ai account** is not in the settings of an AI app. The app knows of one only
+because Claude Code notes the names of those it has seen in `~/.claude.json`. That note is not
+documented, and it does not tell whether the connector is still there.
+
+A connector with `cpersona` in its name therefore has two effects only:
+
+- The setup does not open by itself.
+- The memory screens say that they cannot show the memories of such a CPersona, if you use one.
 
 Neither a server's address nor a connector's name is shown or logged.
 

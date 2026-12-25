@@ -3,11 +3,7 @@
 This page covers what the app says when it cannot show your memories or cannot start or stop CPersona,
 what helps, and where to look next.
 
-Two words are used throughout:
-
-- A **store** is the database file that holds the memories.
-- A **service** is the CPersona program that runs in the background for one store. The AI apps and
-  this app reach the store through it.
+[Words used in these pages](setup.md#words-used-in-these-pages) explains *store* and *service*.
 
 ## When no service answers
 
@@ -29,8 +25,8 @@ also say why, as far as the app can tell, and offer what helps.
 - **"Has no service"** means that the AI apps' settings name a CPersona before 2.7, or that no service
   was ever noted for their store. A version that is not known is not called old.
 - **Only one store counts.** The memory screens read from the service of the store you
-  [chose in the setup](setup.md#choosing-the-store) and no other. Before you made a choice they read
-  from the one found last.
+  [chose in the setup](setup.md#choosing-the-store) and no other. If you have not chosen one, they
+  read from the service that was started last, and stay with it while it runs.
 - **The app looks for the reason** when the screen opens and after a start, and once more when the
   CPersona it set up had not yet said what it can do. Looking does not count as use of a service.
 
@@ -50,6 +46,7 @@ data failed), and the error is shown under it.
 | 「インストールしたCPersonaの起動に失敗しました」 | The CPersona the app set up no longer starts | Press 「セットアップを開く」, which repairs it |
 | 「AIアプリのCPersonaが2.7未満のため自動で起動しません」 | The AI apps that use the store have a CPersona without a service | Press 「AIアプリとの接続を開く」 and switch them |
 | 「停止の設定が残っているため一部のAIアプリで使用できません」 | You stopped the service, and an AI app with an older CPersona started it all the same. Those with a newer one are still refused | Press 「起動」 to end the stop for all |
+| 「アップデートに失敗しました」 | A newer service was to take the place of an older one, and did not start. The older one still runs | Press 「アップデート」 again, and look at [the log](#the-services-log) |
 | 「一時停止に失敗しました」, 「停止に失敗しました」, 「起動に失敗しました」 | The last pause, stop or start did not work | Try again, and look at [the log](#the-services-log) |
 | 「埋め込みの追加中のため一時停止できませんでした」 | The embedding server was not paused, as a service is having embeddings made | Wait until they are made |
 

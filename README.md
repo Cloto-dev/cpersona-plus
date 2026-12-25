@@ -21,18 +21,20 @@ It sets CPersona up, connects it to the AI apps on your computer, and shows what
 
 ## Why CPersona+
 
-CPersona is a server that AI apps talk to, and by itself it is set up with commands and settings
-files. This app does that part for you.
+CPersona is a server that AI apps talk to over MCP, the Model Context Protocol, which many of them
+share for reaching tools. By itself it is set up with commands and settings files. This app does that
+part for you.
 
 - **No Python to install.** The app installs CPersona and a Python of its own into its own folder, and
   leaves any Python you have alone.
 - **Your AI apps, connected with a button.** Claude Code, Codex, Antigravity, Grok Build, Claude Desktop
   and Cursor, on macOS so far. The app copies an AI app's settings before it changes them.
-- **See what is remembered.** Browse the memories, episodes and profiles of every agent, and a graph
-  of how the memories relate.
-- **Works with the memories you have.** If CPersona is there already, the app offers its store first. It
-  can also switch an AI app from another install to its own CPersona, and names what changes before it
-  does.
+- **See what is remembered.** Browse the memories of every agent, its episodes (summaries of past
+  sessions) and its profile (what it knows of you and your projects in general), and a graph of how the
+  memories relate.
+- **Works with the memories you have.** If CPersona is there already, the app offers its store, the
+  file that holds your memories, first. It can also switch an AI app from another install to its own
+  CPersona, and names what changes before it does.
 - **Your memories are a file on your computer.** The app sends no usage data and no crash reports, and
   [Privacy and files](docs/privacy.md) lists what does communicate with the outside.
 - **Memory works without the app.** Closing or quitting it does not stop CPersona, and your AI apps go on
@@ -99,7 +101,7 @@ flowchart LR
   meaning needs. Without it, memories are searched by keyword, as they are with 2.7.0b1 as the app sets
   it up.
 - **The two have versions of their own.** Each version of the app installs one exact version of
-  CPersona, the one it was tested with.
+  CPersona, the one it was tested with, and each release will name that version.
 
 ## Documentation
 

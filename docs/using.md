@@ -4,15 +4,8 @@ This page covers what you can do once CPersona is [set up](setup.md) and
 [connected](connecting.md): stopping and starting it, checking the state of your store, choosing the
 tools AI apps are shown, recording recalls, and the icon in the menu bar.
 
-Three words are used throughout:
-
-- A **store** is the database file that holds the memories.
-- A **service** is the CPersona program that runs in the background for one store. The AI apps and
-  this app reach the store through it.
-- An **embedding** is the vector a search by meaning needs for a record. The **embedding server**
-  makes them.
-
-The app installs CPersona 2.7.0b1 now. Where something needs a newer one, this page says so.
+[Words used in these pages](setup.md#words-used-in-these-pages) explains *store*, *service* and
+*embedding*, and says which version of CPersona the app installs now.
 
 ## Stopping and starting
 
@@ -24,7 +17,9 @@ The app installs CPersona 2.7.0b1 now. Where something needs a newer one, this p
 | 「起動中」 (Starting) | The app is starting it. |
 | 「待機中」 (Waiting) | It does not run, and starts when an AI app next uses memory. |
 | 「停止中」 (Stopped) | You stopped it. AI apps cannot use memory until you start it. |
-| 「未起動」 (Not started) | It does not run, and the AI apps that use the store have a CPersona before 2.7, which has no service to start. |
+| 「未起動」 (Not started) | It does not run, and only AI apps with a CPersona before 2.7 use the store. Those versions have no service to start. |
+
+When the app does not know which CPersona one of the AI apps has, it says 「待機中」, not 「未起動」.
 
 There are three things you can do to a service. The one wanted most is a button, and the others are
 in the 「…」 menu beside it.
@@ -58,7 +53,8 @@ set otherwise. Looking at its state in the app does not count as use.
   know of the stop. AI apps with a newer one are still refused it. The screen says so, and 「起動」
   ends the stop for all of them.
 
-[When something does not work](troubleshooting.md#messages-on-the-process-screen) lists the messages.
+[When something does not work](troubleshooting.md#messages-on-the-process-screen) explains the messages
+a service's row can show.
 
 ### How much memory a service takes
 
@@ -111,7 +107,7 @@ match has to be, found.
   「プロセスを開く」 (Open processes) leads to the screen that can add them.
 - **It goes through the whole store**, so it runs once when you first open the screen after opening
   the window, and then when you press 「再確認」 (Check again). Until then the last answer stays, with
-  its time.
+  its time. After a check that gave no answer, opening the screen again starts another.
 - **CPersona gives a check up after two minutes.** The screen then says that it failed, and does so
   each time for a store that takes longer.
 - Where CPersona does not say how many records a finding is about, neither does the screen. A finding
@@ -119,17 +115,25 @@ match has to be, found.
 
 ## The tools AI apps are shown
 
-CPersona can show AI apps a short list of its tools instead of all of them. 「ツールの一覧を短縮」
-(Shorten the list of tools), under 「設定」 (Settings) → 「CPersona」, chooses that for the store. It
-takes effect with an AI app's next session. The row is not there with CPersona 2.7.0b1, which does not
-have the choice.
+CPersona can show AI apps a short list of its tools instead of all of them. Which one a store begins
+with depends on its age:
+
+- **A new store has the short list**, from CPersona 2.7.0b1 on.
+- **A store made by an older CPersona keeps the full one**, as instructions written for it may name any
+  of the tools.
+
+「ツールの一覧を短縮」 (Shorten the list of tools), under 「設定」 (Settings) → 「CPersona」, shows which list
+the store has and changes it. A change takes effect with an AI app's next session. With CPersona
+2.7.0b1 the row is not there: a store has its list by the rule above, and the app cannot show or change
+it.
 
 An AI app whose own settings name a list (`CPERSONA_TOOL_SURFACE`) gets that one instead.
 
 **Instructions you wrote can stop working with the short list.** An AI app can call by name only the
-tools its list shows. Before you change to the short list, and while it is in use, the app looks for
-the names that are left out in the instructions that Claude Code, Codex, Antigravity and Grok Build
-load in every project. It says which AI app's file has them.
+tools its list shows. Where the settings have the row, the app looks for the names that are left out
+before you change to the short list, and while it is in use. It looks in the instructions that
+Claude Code, Codex, Antigravity and Grok Build load in every project, and says which AI app's file has
+them.
 
 The app takes the names from CPersona itself. It reads those files on this computer only, and keeps
 and sends nothing of them. It does not look at
@@ -168,7 +172,13 @@ settings again.
 ## In the menu bar
 
 The app stays in the menu bar (the tray on Windows and Linux) when you close its window. Its icon
-stands for the store you chose in the setup, or without a choice for one whose service runs, if any.
+stands for one store: the one you chose in the setup. If you have not chosen one, it is the first of
+these that there is:
+
+1. the store whose service runs, and of several the one started last;
+2. one whose service the app is starting;
+3. one you keep stopped;
+4. the one used last.
 
 | Icon | The service of that store |
 | --- | --- |

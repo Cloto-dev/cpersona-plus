@@ -3,13 +3,15 @@
 This page covers how the app installs CPersona and updates it, how you choose where your memories are
 kept, how the embedding model is downloaded, and how to use the `cpersona` command in a terminal.
 
-Two words are used throughout:
+## Words used in these pages
 
 - A **store** is the database file that holds the memories.
 - A **service** is the CPersona program that runs in the background for one store. The AI apps and
   this app reach the store through it.
+- An **embedding** is the vector a search by meaning needs for a record. The **embedding server**
+  makes them.
 
-The app installs CPersona 2.7.0b1 now. Where something needs a newer one, this page says so.
+The app installs CPersona 2.7.0b1 now. Where something needs a newer one, the pages say so.
 
 ## The four steps
 
@@ -134,9 +136,9 @@ you use.
 
 ### When the setup offers the model
 
-The app gives a store only its path. For such a store CPersona makes embeddings, the vectors a search
-by meaning needs, when the `cembedding` package is installed beside it and you agreed to the model. So
-the setup offers the model when the app's own list of packages, `uv.lock`, has `cembedding`.
+The app gives a store only its path. For such a store CPersona makes embeddings when the
+`cembedding` package is installed beside it and you agreed to the model. So the setup offers the model
+when the app's own list of packages, `uv.lock`, has `cembedding`.
 
 It does not offer the model for a store that gets other settings from elsewhere: from another install,
 from an entry that was [switched from one](connecting.md#switching-from-another-install), or from a

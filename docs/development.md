@@ -1,7 +1,8 @@
 # Development
 
 This page covers running the app from its source, the checks a change has to pass, building
-installers, and moving to another version of CPersona, Python or uv.
+installers, moving to another version of CPersona, Python or uv, and how the CPersona the app installs
+differs from one you install yourself.
 
 The app is a [Tauri 2](https://tauri.app/) shell, written in Rust, around screens written in React and
 TypeScript. The screens are in `src/`, and the Rust side is in `src-tauri/`.
@@ -30,6 +31,13 @@ The search shows results in the order CPersona's recall gives them to an AI, whi
 at `/api/v1/search?sort=relevance`. CPersona 2.7.0b1, the version the app installs, does not have that
 order yet. With a service that lacks it the search button is disabled, and it works once the running
 service has it.
+
+The button that adds missing embeddings, 「今すぐ追加」 (Add now) on the process screen, asks the service
+at `POST /api/v1/repair`.
+
+[Which store a new entry names](connecting.md#which-store-a-new-entry-names) is decided by
+`store_to_name` in [`write.rs`](../src-tauri/src/connections/write.rs), whose comment gives the reasons
+for the order.
 
 ## Checks
 
@@ -120,10 +128,12 @@ from an install of its own.
 
 ### The Windows launcher keeps two Python settings
 
-How to solve this is not decided yet. On macOS and Linux the launcher, the file AI apps start CPersona
-with, is a script that drops `PYTHONHOME` and `PYTHONPATH`. On Windows it is a copy of the
-`cpersona.exe` that uv makes, which cannot drop them. When such a setting stops CPersona from starting,
-the setup's start check reports that, and the setup does not switch to the new version.
+`PYTHONHOME` and `PYTHONPATH` in a user's environment can make the installed Python load files from
+another one. On macOS and Linux the launcher, the file AI apps start CPersona with, is a script that
+drops both. On Windows it is a copy of the `cpersona.exe` that uv makes, which cannot drop them.
+
+When such a setting stops CPersona from starting, the setup's start check reports that, and the setup
+does not switch to the new version. How to have the Windows launcher drop them is not decided yet.
 
 ## Contributing
 

@@ -29,8 +29,8 @@ not in that list.
   but no text of a memory and not your user name, and it is not sent.
 
 The app also looks into the AI apps' settings and, for one feature, into their instructions. What it
-reads there is not sent, and it does not show the values of settings. [Connecting AI
-apps](connecting.md) and [the tools AI apps are shown](using.md#the-tools-ai-apps-are-shown) say what
+reads there is not sent. Of the values in those settings it shows only the store's path. [Connecting
+AI apps](connecting.md) and [the tools AI apps are shown](using.md#the-tools-ai-apps-are-shown) say what
 it looks for.
 
 ## Where your memories are
@@ -89,7 +89,7 @@ These are in your home folder on every system. `~` is `%USERPROFILE%` on Windows
 | `settings.json` | The store you chose, whether the icon is hidden, and which copy of the app starts at login |
 | `settings-copies/` | Copies of the AI apps' settings files from before each change. **They can hold other servers' tokens.** Only you can open the folder |
 | `marketplace/` | [CPersona's plugin](connecting.md#cpersonas-plugin), from which Claude Code and Codex install it |
-| `code-agent-id` | The `agent_id` of a plugin that was removed from Claude Code, for the next one |
+| `code-agent-id` | The `agent_id`, the name an agent's memories are kept under, from a plugin that was removed from Claude Code. The next plugin gets it |
 
 The last three are made on macOS only, as the app changes AI apps' settings only there so far.
 
@@ -141,7 +141,10 @@ in the data folder.
    apps).
 2. In the settings, turn off 「ログイン時に起動」 and remove the `cpersona` command, if you use them.
 3. Quit the AI apps and pause the services on the screen 「プロセス」 (Processes), then quit CPersona+.
-4. Delete the app, its data folder and the other places above.
+4. Delete the app and [its data folder](#the-apps-data-folder). On macOS, also delete the three places
+   in `~/Library/WebKit`, `~/Library/Caches` and `~/Library/Preferences` that the table under
+   [Other places](#other-places) names. Leave the AI apps' own settings files: step 1 took the app's
+   entries out of them.
 5. Delete `~/.cembedding` if nothing else uses it.
 6. **Only if you want to lose the memories too**, delete the stores and `~/.cpersona`. This cannot be
    undone. An install of CPersona that is not the app's uses the same folder.
