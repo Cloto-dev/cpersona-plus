@@ -39,13 +39,16 @@ interface Place {
 }
 
 /** `agents`: the ids of those the store has memories of. `chosen`: changes when the user
- * chooses the history in the side list, which shows the list also from one of its pages. */
+ * chooses the history in the side list, which shows the list also from one of its pages.
+ * `onRecording`: opens the setting that has recalls recorded, where the user can change it. */
 export function History({
   agents,
   chosen = 0,
+  onRecording,
 }: {
   agents: string[];
   chosen?: number;
+  onRecording?: () => void;
 }) {
   const [listed, setListed] = useState<Listed>({ state: "loading" });
   const [list] = useState(() => pager((q) => apiGet("recalls", q), setListed));
@@ -142,6 +145,7 @@ export function History({
       onNarrow={(part) => narrow({ ...filter, q: text.trim(), ...part })}
       onMore={list.more}
       onOpen={openRow}
+      onRecording={listed.choosable ? onRecording : undefined}
     />
   );
 }
@@ -169,6 +173,7 @@ function List(props: {
   onNarrow: (part: Partial<Filter>) => void;
   onMore: () => void;
   onOpen: (row: HistoryRow) => void;
+  onRecording?: () => void;
 }) {
   const { listed, filter, text, place, main } = props;
   const { rows, next } = listed;
@@ -198,7 +203,19 @@ function List(props: {
         {empty && <p className="sub">{WORDS.nothingYet}</p>}
         {listed.dropped > 0 && <p className="sub hi-warn">{WORDS.dropped}</p>}
         {!empty && !listed.recalls && showsRecalls(listed.filter) && (
-          <p className="sub">{WORDS.recallsOff}</p>
+          <p className="sub hi-off">
+            {WORDS.recallsOff}
+            {props.onRecording && (
+              <button
+                type="button"
+                className="lnk"
+                id="b-hi-recording"
+                onClick={props.onRecording}
+              >
+                {WORDS.toRecording}
+              </button>
+            )}
+          </p>
         )}
       </div>
       {!empty && (

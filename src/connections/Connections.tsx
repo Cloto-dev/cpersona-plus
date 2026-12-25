@@ -29,7 +29,7 @@ export function filterCounts(found: Found): Record<Filter, number> | null {
 }
 
 interface Ways {
-  filter: string;
+  filter: Filter;
   /** CPersona+'s own CPersona is set up and does not start. */
   damaged: boolean;
   /** Has the user choose another store. */

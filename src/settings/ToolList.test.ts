@@ -66,11 +66,12 @@ beforeEach(() => {
   }) as typeof apiGet);
   vi.mocked(invoke).mockImplementation((async (
     command: string,
-    said: { choice: unknown },
+    said: { store: string; route: string; choice: unknown },
   ) => {
     if (command === "tool_surface_instructions") return check();
     // The other groups' rows are not looked at here.
-    if (command !== "tool_surface_choose") return Promise.reject(null);
+    if (command !== "store_choose") return Promise.reject(null);
+    expect([said.store, said.route]).toEqual(["/s.db", "tool-surface"]);
     sent.push(said.choice);
     return choose(said.choice);
   }) as typeof invoke);
@@ -260,6 +261,12 @@ it("says that a change failed, and not where it did take hold", async () => {
   choose = () => Promise.reject({ kind: "unreachable", message: "gone" });
   await row.press("sw-tools");
   expect(row.warned()).toEqual([FAILED]);
+  // Nor beside the question that the next press asks first.
+  found = named;
+  await row.press("sw-tools");
+  expect(row.warned()).toEqual([]);
+  await row.press("b-tools-back");
+  found = [{ id: "code", state: "nothing" }];
   choose = async () => {
     list = by("default", "default");
     throw { kind: "unreachable", message: "gone" };
@@ -364,7 +371,7 @@ it("has no row for the list before the first setup or in a browser where there i
   const drawn = async (unset: boolean) => {
     const row = await drawRow(() =>
       createElement(Settings, {
-        section: "general",
+        section: "cpersona",
         shown: true,
         unset,
         onStore: () => {},
@@ -375,16 +382,16 @@ it("has no row for the list before the first setup or in a browser where there i
   };
   // Before the first setup, with a service that answers for its list and with none.
   const command = "cpersonaコマンド";
-  expect(await drawn(true)).toMatch(new RegExp(`CPersona${NAME}${command}`));
+  expect(await drawn(true)).toMatch(new RegExp(`^CPersona${NAME}${command}`));
   list = null;
-  expect(await drawn(true)).toMatch(new RegExp(`優先するCPersona${command}`));
+  expect(await drawn(true)).toMatch(new RegExp(`^CPersona${command}`));
   expect(await drawn(false)).toMatch(
-    new RegExp(`CPersona記録先.*変更${NAME}CPersonaサービス.*${command}`),
+    new RegExp(`^CPersona記録先.*変更${NAME}CPersonaサービス.*${command}`),
   );
   // A browser is offered none of them, whatever the service answers.
   list = by("full", null);
   platform.inApp = false;
   expect(await drawn(false)).toBe(
-    "一般グラフビュー表示件数の上限件よく想起される記憶を優先する",
+    "CPersonaこの画面はCPersona+アプリでのみ使用できます",
   );
 });

@@ -161,7 +161,7 @@ pub fn run() {
             provision::terminal::terminal_command,
             provision::terminal::terminal_command_add,
             provision::terminal::terminal_command_remove,
-            tool_surface::tool_surface_choose,
+            tool_surface::store_choose,
             tool_surface::tool_surface_instructions,
             vectors::vectors,
             vectors::vectors_add

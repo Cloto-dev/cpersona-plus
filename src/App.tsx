@@ -2,6 +2,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { apiGet, asApiError, type Overview as OverviewData } from "./api";
 import { mountFlutedGallery } from "./background/flutedGallery";
+import type { Filter } from "./connections/apps";
 import { Connections, filterCounts } from "./connections/Connections";
 import { useConnections } from "./connections/status";
 import { Entities } from "./entities/Entities";
@@ -12,7 +13,6 @@ import { Health } from "./health/Health";
 import { History } from "./history/History";
 import {
   ConnectionIcon,
-  ListIcon,
   MemoryIcon,
   ProcessIcon,
   SearchIcon,
@@ -31,11 +31,12 @@ import { never } from "./never";
 import { inApp, onMac, overlaidTitleBar } from "./platform";
 import { Processes } from "./process/Process";
 import { Profiles } from "./profiles/Profiles";
+import { SideList } from "./SideList";
 import {
   CONNECTION_FILTERS,
+  labelOf,
   MEMORY_SCREENS,
   type MemoryScreen,
-  memoryTitle,
   SETTINGS_SECTIONS,
   type SettingsSection,
   type View,
@@ -83,7 +84,7 @@ export default function App() {
   // Counts the choices in the memory side list, as the shown screen can be chosen again.
   const [chosen, setChosen] = useState(0);
   const [section, setSection] = useState<SettingsSection>("general");
-  const [connectionFilter, setConnectionFilter] = useState("all");
+  const [connectionFilter, setConnectionFilter] = useState<Filter>("all");
   const [loaded, setLoaded] = useState<Loaded>({ state: "loading" });
   // While the window is closed nothing runs behind it, and when it opens again the
   // screens read again, as at launch: it may have been closed for days.
@@ -124,6 +125,10 @@ export default function App() {
     setView("mem");
     setMemoryScreen(screen);
   }, []);
+  const showSettings = (to: SettingsSection) => {
+    setView("set");
+    setSection(to);
+  };
   const search = useSearch(
     shown ? ranker : null,
     loaded.state === "ready" ? loaded.data : null,
@@ -174,7 +179,7 @@ export default function App() {
     if (loaded.state === "loading")
       return (
         <Loading
-          title={memoryTitle(memoryScreen)}
+          title={labelOf(MEMORY_SCREENS, memoryScreen)}
           what="記憶の概要を読み込み中…"
         />
       );
@@ -234,7 +239,12 @@ export default function App() {
         return state;
       case "history":
         return (
-          <History agents={data.agents.map((a) => a.id)} chosen={chosen} />
+          <History
+            agents={data.agents.map((a) => a.id)}
+            chosen={chosen}
+            // A browser's settings have nothing to change there.
+            onRecording={inApp ? () => showSettings("cpersona") : undefined}
+          />
         );
       default:
         return never(memoryScreen);
@@ -319,76 +329,45 @@ export default function App() {
             />
           </nav>
           {view === "mem" && (
-            <div className="sd">
-              {MEMORY_SCREENS.map((entry) =>
-                "heading" in entry ? (
-                  <div className="gh" key={entry.heading}>
-                    {entry.heading}
-                  </div>
-                ) : (
-                  <SideItem
-                    key={entry.id}
-                    id={`msub-${entry.id}`}
-                    marked
-                    current={memoryScreen === entry.id}
-                    onSelect={() => {
-                      setMemoryScreen(entry.id);
-                      setChosen((n) => n + 1);
-                    }}
-                  >
-                    <span className="nl">
-                      <ListIcon>{entry.icon}</ListIcon>
-                      <span>{entry.label}</span>
-                    </span>
-                    {sideCount(entry.id, loaded)}
-                  </SideItem>
-                ),
-              )}
-            </div>
+            <SideList
+              entries={MEMORY_SCREENS}
+              prefix="msub"
+              current={memoryScreen}
+              onSelect={(screen) => {
+                setMemoryScreen(screen);
+                setChosen((n) => n + 1);
+              }}
+              count={(screen) => sideCount(screen, loaded)}
+            />
           )}
           {view === "conn" && (
-            <div className="sd">
-              <div className="h">表示</div>
-              {CONNECTION_FILTERS.map(([id, label]) => (
-                <SideItem
-                  key={id}
-                  id={`cf-${id}`}
-                  current={connectionFilter === id}
-                  onSelect={() => setConnectionFilter(id)}
-                >
-                  <span>{label}</span>
-                  {connectionCounts && (
-                    <span className="c">{connectionCounts[id]}</span>
-                  )}
-                </SideItem>
-              ))}
-            </div>
+            <SideList
+              entries={CONNECTION_FILTERS}
+              prefix="cf"
+              current={connectionFilter}
+              onSelect={setConnectionFilter}
+              count={(filter) =>
+                connectionCounts && (
+                  <span className="c">{connectionCounts[filter]}</span>
+                )
+              }
+            />
           )}
           {shown && view === "proc" && (
             <Processes
               own={{ ...ways, outdated: setup.state.outdated }}
               onSetup={ways.setup}
               onConnections={ways.connections}
-              onModel={() => {
-                setView("set");
-                setSection("model");
-              }}
+              onModel={() => showSettings("model")}
             />
           )}
           {view === "set" && (
-            <div className="sd">
-              <div className="h">設定</div>
-              {SETTINGS_SECTIONS.map(([id, label]) => (
-                <SideItem
-                  key={id}
-                  id={`sec-${id}`}
-                  current={section === id}
-                  onSelect={() => setSection(id)}
-                >
-                  <span>{label}</span>
-                </SideItem>
-              ))}
-            </div>
+            <SideList
+              entries={SETTINGS_SECTIONS}
+              prefix="sec"
+              current={section}
+              onSelect={setSection}
+            />
           )}
           <Seen value={shown}>
             <Ways value={ways}>{main()}</Ways>
@@ -420,27 +399,6 @@ function RailButton(props: {
       {isCurrent && <span className="pill" />}
       {props.icon}
       <span>{props.label}</span>
-    </button>
-  );
-}
-
-function SideItem(props: {
-  id: string;
-  marked?: boolean;
-  current: boolean;
-  onSelect: () => void;
-  children: React.ReactNode;
-}) {
-  return (
-    <button
-      type="button"
-      className={props.marked ? "it m" : "it"}
-      id={props.id}
-      aria-current={props.current ? "true" : undefined}
-      onClick={props.onSelect}
-    >
-      {props.current && <span className="pill" />}
-      {props.children}
     </button>
   );
 }

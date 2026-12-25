@@ -1,15 +1,12 @@
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it, vi } from "vitest";
+import type { SettingsSection } from "../screens";
 import { Settings } from "./Settings";
 
 vi.mock("../platform", () => ({ inApp: true, onMac: true }));
 
-const drawn = (
-  section: "general" | "network" | "report" | "about",
-  shown: boolean,
-  unset = false,
-) =>
+const drawn = (section: SettingsSection, shown: boolean, unset = false) =>
   renderToStaticMarkup(
     createElement(Settings, { section, shown, unset, onStore: () => {} }),
   );
@@ -20,7 +17,10 @@ describe("Settings", () => {
   it("has no section while the window is closed", () => {
     for (const [section, title] of [
       ["general", "一般"],
+      ["graph", "グラフビュー"],
       ["network", "外部通信"],
+      ["cpersona", "CPersona"],
+      ["model", "埋め込みモデル"],
       ["report", "不具合報告"],
       ["about", "このアプリについて"],
     ] as const)
@@ -30,26 +30,27 @@ describe("Settings", () => {
   });
 
   it("has the way to choose another store, once the setup, which has it too, is done", () => {
-    expect(drawn("general", true)).toContain('id="b-store-change"');
-    expect(drawn("general", true, true)).not.toContain("b-store-change");
+    expect(drawn("cpersona", true)).toContain('id="b-store-change"');
+    expect(drawn("cpersona", true, true)).not.toContain("b-store-change");
     expect(drawn("network", true)).not.toContain("b-store-change");
   });
 
-  it("has the graph view's limit in its general section", () => {
-    expect(drawn("general", true)).toContain('id="gcap-n"');
-    expect(drawn("network", true)).not.toContain("gcap-n");
+  // The two things of one name are apart: the graph view in the memories, and its limit.
+  it("has the graph view's limit in a section of its own", () => {
+    expect(drawn("graph", true)).toContain('id="gcap-n"');
+    expect(drawn("general", true)).not.toContain("gcap-n");
   });
 
-  it("groups the general section, with no line where the switch says it all", () => {
-    const html = drawn("general", true);
-    // Starting at login and the list of tools wait for an answer, and have no row before.
-    expect(
-      html.match(/<h2 class="gsh">[^<]*/g)?.map((h) => h.slice(16)),
-    ).toEqual(["グラフビュー", "CPersona"]);
+  it("has no heading that says the section's title again, nor a line where the switch says it all", () => {
+    for (const section of ["graph", "cpersona"] as const)
+      expect(drawn(section, true)).toMatch(
+        /^<main><h1>[^<]*<\/h1><div class="box">/,
+      );
+    const html = drawn("graph", true);
     expect(html).toContain(
       '<div class="f1"><div>表示件数の上限</div></div><label class="numf">',
     );
-    // The number and the switch are named without the heading.
+    // The number and the switch are named without the title.
     expect(
       html.split('aria-label="グラフビューの表示件数の上限"'),
     ).toHaveLength(3);

@@ -3,6 +3,7 @@
 // a name the short list does not show.
 import type { ApiError } from "../api";
 import { APPS, type AppId } from "../connections/apps";
+import { decidedBy } from "./Row";
 
 export type ToolChoice = "default" | "full";
 
@@ -99,8 +100,7 @@ export function saidOf(checked: Checked): Said | null {
 }
 
 /** Why the switch cannot be used. */
-export const DECIDED =
-  "環境変数CPERSONA_TOOL_SURFACEで指定済みのため変更できません";
+export const DECIDED = decidedBy("CPERSONA_TOOL_SURFACE");
 
 /** The row's one line, null where there is nothing to say; `details` where what the check
  *  found can be shown beside it. That comes first, as an AI app fails at names in use. */

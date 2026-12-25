@@ -182,3 +182,17 @@ it("tells nothing once the screen is left", async () => {
   await asked[0].answer(page([1]));
   expect(now()).toEqual({ state: "loading" });
 });
+
+it("tells whether the user can have recalls recorded, which an older service does not offer", async () => {
+  const { list, asked, now } = started();
+  const recordings = [
+    [{ decided_by: "default", store_choice: null, recalls_kept: 200 }, true],
+    [{}, false],
+  ] as const;
+  for (const [more, choosable] of recordings) {
+    list.list(NO_FILTER);
+    const recording = { recalls: false, writes: true, ...more };
+    await asked[asked.length - 1].answer({ ...page([1]), recording });
+    expect(now()).toMatchObject({ recalls: false, choosable });
+  }
+});

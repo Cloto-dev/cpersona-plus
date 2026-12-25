@@ -1,11 +1,12 @@
-// The first group of the settings screen's "general" section: whether the app starts at
+// The settings screen's "general" section: whether the app starts at
 // login and whether it shows its icon. Both are the desktop app's, so a browser is
 // offered neither.
 import { invoke } from "@tauri-apps/api/core";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { again, Nothing } from "../Nothing";
 import { inApp, onMac } from "../platform";
-import { Group, Row } from "./Row";
+import { useSlow } from "../useSlow";
+import { Group, Row, Switch } from "./Row";
 import {
   type GeneralSettings,
   iconPlace,
@@ -23,6 +24,8 @@ export function General() {
   // Counts the changes asked for, so an answer from before one is not shown after it.
   const changes = useRef(0);
   const changing = useRef(false);
+  // Without an answer the section would be only its heading.
+  const slow = useSlow();
   const live = useRef(true);
 
   const read = useCallback(() => {
@@ -68,16 +71,20 @@ export function General() {
 
   // What was read before stands when it cannot be read again.
   if (!now)
-    return lost ? (
+    return lost || slow ? (
       <Group title="起動">
         <Nothing
           line="起動の設定の取得に失敗しました"
           failed
-          busy={lost === "asking"}
-          help={again("b-general-again", () => {
-            setLost("asking");
-            read();
-          })}
+          busy={lost !== true}
+          help={
+            lost
+              ? again("b-general-again", () => {
+                  setLost("asking");
+                  read();
+                })
+              : undefined
+          }
         />
       </Group>
     ) : null;
@@ -91,18 +98,13 @@ export function General() {
           warn={row.warn}
           failed={failed === row.setting}
         >
-          <button
-            type="button"
-            className="sw"
-            role="switch"
+          <Switch
             id={row.id}
-            aria-checked={row.on}
-            aria-label={row.title}
+            label={row.title}
+            on={row.on}
             disabled={row.disabled}
-            onClick={() => change(row.setting, !row.on)}
-          >
-            <i />
-          </button>
+            onPress={() => change(row.setting, !row.on)}
+          />
         </Row>
       ))}
     </Group>

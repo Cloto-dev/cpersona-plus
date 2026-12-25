@@ -7,7 +7,10 @@ import { drawRow } from "./testRow";
 
 vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn() }));
 vi.mock("../platform", () => ({ inApp: true, onMac: true }));
-afterEach(() => vi.unstubAllGlobals());
+afterEach(() => {
+  vi.useRealTimers();
+  vi.unstubAllGlobals();
+});
 
 const LINE = "オフの場合、ウィンドウを閉じるとCPersona+が終了します";
 const ROWS = `起動ログイン時に起動メニューバーに表示${LINE}`;
@@ -59,6 +62,29 @@ it("has no heading over nothing while there is no answer", async () => {
   vi.mocked(invoke).mockImplementation(() => new Promise(() => {}));
   const row = await drawRow(() => createElement(General));
   expect(row.text()).toBe("");
+});
+
+it("says that it waits once the answer takes long", async () => {
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  let answer: (now: GeneralSettings) => void = () => {};
+  vi.mocked(invoke).mockImplementation(
+    () =>
+      new Promise((resolve) => {
+        answer = resolve;
+      }),
+  );
+  const row = await drawRow(() => createElement(General));
+  await act(async () => vi.advanceTimersByTime(499));
+  expect(row.text()).toBe("");
+  await act(async () => vi.advanceTimersByTime(1));
+  // It is asked already, so there is nothing to press.
+  expect([row.text(), row.warned(), row.ids()]).toEqual([
+    "起動確認中…",
+    [],
+    [],
+  ]);
+  await act(async () => answer({ login: true, icon: true }));
+  expect(row.text()).toBe(ROWS);
 });
 
 it("says that the settings could not be read, and reads them again at the press", async () => {

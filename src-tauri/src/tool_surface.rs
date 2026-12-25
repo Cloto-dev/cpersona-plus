@@ -1,7 +1,8 @@
-//! Choosing the list of tools a store shows AI apps, and what the choice would leave
-//! behind: the AI apps' instructions that name a tool the short list does not show.
+//! What a store's owner chooses for it from the app: the list of tools it shows AI apps, and
+//! whether its recalls are recorded. And what the choice of the list would leave behind: the
+//! AI apps' instructions that name a tool the short list does not show.
 //!
-//! The screens read the list as they read anything else, through `api_get`. A choice is
+//! The screens read a choice as they read anything else, through `api_get`. A choice is
 //! written to one store, so it goes to the store the screen names, not to whichever
 //! service the screens read from by then: that can be another store's, when the first
 //! one's service stopped in between.
@@ -34,15 +35,31 @@ pub fn of_store<T>(
     answer
 }
 
-/// POSTs `choice` (None: no choice of the store's own) to the store's service, and returns
-/// its answer, which is the list as it is then.
+/// The routes of the service that take a choice of the store's owner, by the name the
+/// screens read them at. The screens can write to no other route.
+#[derive(Clone, Copy, serde::Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum Route {
+    /// "default" (the short list) or "full"; without a choice the store's age decides.
+    ToolSurface,
+    /// Whether recalls are recorded; without a choice they are not.
+    Recalls,
+}
+
+/// POSTs `choice` (null: no choice of the store's own) to the store's service, which knows
+/// what can be chosen, and returns its answer: the setting as it is then.
 fn choose(
     records: &[Record],
     store: &str,
-    choice: Option<&str>,
+    route: Route,
+    choice: &serde_json::Value,
 ) -> Result<serde_json::Value, ApiError> {
+    let route = match route {
+        Route::ToolSurface => "tool-surface",
+        Route::Recalls => "recalls",
+    };
     let body = serde_json::json!({ "choice": choice });
-    of_store(records, store, |r| service::post(r, "tool-surface", &body))
+    of_store(records, store, |r| service::post(r, route, &body))
 }
 
 /// The tools of the full list that the short one leaves out, from the two lists as the
@@ -56,16 +73,16 @@ fn left_out(records: &[Record], store: &str) -> Result<Vec<String>, ApiError> {
     })
 }
 
-/// Chooses the list `store` shows AI apps that connect from now on: "default" (the
-/// short one), "full", or None to leave it to the store's age.
+/// Makes a choice for `store`, or takes its own back with a null.
 #[tauri::command]
-pub async fn tool_surface_choose(
+pub async fn store_choose(
     app: tauri::AppHandle,
     store: String,
-    choice: Option<String>,
+    route: Route,
+    choice: serde_json::Value,
 ) -> Result<serde_json::Value, ApiError> {
     with_records(app, move |_, records| {
-        choose(&records, &store, choice.as_deref())
+        choose(&records, &store, route, &choice)
     })
     .await
 }
@@ -107,6 +124,12 @@ pub async fn with_records<T: Send + 'static>(
 mod tests {
     use super::*;
     use crate::service::tests::{record_of, serve_each, serve_once};
+    use serde_json::json;
+
+    /// A route as the screens name it.
+    fn route(name: &str) -> Route {
+        serde_json::from_value(json!(name)).unwrap()
+    }
 
     #[test]
     fn a_choice_goes_to_the_service_of_the_store_that_was_named() {
@@ -120,19 +143,38 @@ mod tests {
             record_of(left_behind, "t", "/a.db"),
             record_of(ours, "t", "/a.db"),
         ];
-        let answer = choose(&records, "/a.db", Some("full")).unwrap();
+        let answer = choose(&records, "/a.db", route("tool-surface"), &json!("full")).unwrap();
         assert_eq!(answer["surface"], "full");
         let request = served.join().unwrap();
         assert!(request.starts_with("POST /api/v1/tool-surface "));
         assert!(request.ends_with("\r\n\r\n{\"choice\":\"full\"}"));
 
         // No choice of the store's own is said, not left out.
-        choose(&records, "/b.db", None).unwrap();
+        choose(&records, "/b.db", route("tool-surface"), &json!(null)).unwrap();
         assert!(other.join().unwrap().ends_with("{\"choice\":null}"));
         assert!(matches!(
-            choose(&records, "/c.db", None),
+            choose(&records, "/c.db", route("tool-surface"), &json!(null)),
             Err(ApiError::Unreachable { .. })
         ));
+    }
+
+    #[test]
+    fn whether_recalls_are_recorded_is_chosen_as_a_yes_a_no_or_none() {
+        for (choice, body) in [
+            (json!(true), r#"{"choice":true}"#),
+            (json!(false), r#"{"choice":false}"#),
+            (json!(null), r#"{"choice":null}"#),
+        ] {
+            let (port, served) = serve_once("t", 200, r#"{"recording":{"recalls":true}}"#);
+            let records = [record_of(port, "t", "/a.db")];
+            let answer = choose(&records, "/a.db", route("recalls"), &choice).unwrap();
+            assert_eq!(answer["recording"]["recalls"], true);
+            let request = served.join().unwrap();
+            assert!(request.starts_with("POST /api/v1/recalls "));
+            assert!(request.ends_with(&format!("\r\n\r\n{body}")));
+        }
+        // The screens cannot have the app write anywhere else.
+        assert!(serde_json::from_value::<Route>(json!("batch")).is_err());
     }
 
     #[test]
@@ -140,7 +182,7 @@ mod tests {
         let (port, served) = serve_once("t", 403, r#"{"ok":false,"error":"Not the owner."}"#);
         let records = [record_of(port, "t", "/a.db"), record_of(1, "t", "/a.db")];
         assert_eq!(
-            choose(&records, "/a.db", Some("default")),
+            choose(&records, "/a.db", route("tool-surface"), &json!("default")),
             Err(ApiError::Http {
                 status: 403,
                 message: "Not the owner.".into()

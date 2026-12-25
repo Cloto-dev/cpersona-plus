@@ -1,11 +1,11 @@
-// The group of the settings screen's "general" section for the graph view: how many
-// memories it draws at once, and which come first.
+// The settings screen's "graph" section: how many memories the graph view draws at once,
+// and which come first.
 import { useState } from "react";
 import type { GraphCap } from "../graph/graphView";
 import { countOf, FEWEST, GIVEN, keepLimit, readLimit } from "../graph/limit";
-import { Group, Row } from "./Row";
+import { Row, Switch } from "./Row";
 
-// Without the group's heading beside it the row's name does not say of what.
+// Without the section's heading beside it the row's name does not say of what.
 const LIMIT = "グラフビューの表示件数の上限";
 const PRIO = "よく想起される記憶を優先する";
 
@@ -31,7 +31,7 @@ export function GraphLimit() {
   };
 
   return (
-    <Group title="グラフビュー">
+    <div className="box">
       <Row name="表示件数の上限" failed={failed === "cap"}>
         <label className="numf">
           <input
@@ -52,32 +52,22 @@ export function GraphLimit() {
           />
           <span>件</span>
         </label>
-        <button
-          type="button"
-          className="sw"
-          role="switch"
+        <Switch
           id="sw-gcap"
-          aria-checked={limit.cap}
-          aria-label={LIMIT}
-          onClick={() => change({ cap: !limit.cap })}
-        >
-          <i />
-        </button>
+          label={LIMIT}
+          on={limit.cap}
+          onPress={() => change({ cap: !limit.cap })}
+        />
       </Row>
       <Row name={PRIO} failed={failed === "prio"}>
-        <button
-          type="button"
-          className="sw"
-          role="switch"
+        <Switch
           id="sw-gprio"
-          aria-checked={limit.prio}
-          aria-label={PRIO}
+          label={PRIO}
+          on={limit.prio}
           disabled={!limit.cap}
-          onClick={() => change({ prio: !limit.prio })}
-        >
-          <i />
-        </button>
+          onPress={() => change({ prio: !limit.prio })}
+        />
       </Row>
-    </Group>
+    </div>
   );
 }

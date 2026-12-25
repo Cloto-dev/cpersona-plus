@@ -4,6 +4,8 @@ import { createRoot } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import App from "./App";
 import { APPS } from "./connections/apps";
+import { WORDS } from "./history/words";
+import { APP_ONLY } from "./Nothing";
 import { MEMORY_SCREENS, SETTINGS_SECTIONS } from "./screens";
 import { blankPage, Part } from "./testPage";
 
@@ -136,7 +138,13 @@ const routes = (count: number): Record<string, unknown> => {
         records: {},
       }),
       next: null,
-      recording: { recalls: false, writes: true },
+      recording: {
+        recalls: false,
+        writes: true,
+        decided_by: "default",
+        store_choice: null,
+        recalls_kept: 200,
+      },
       dropped: 0,
     },
     instance: { store: DB },
@@ -181,8 +189,35 @@ const commands = (count: number): Record<string, unknown> => ({
   terminal_command: { finds: "ours", at: null, added: false, set_up: true },
 });
 
+/** What the app's process finds before the first setup, where an AI app has a CPersona of
+ *  its own, so that the setup leaves the screens to the user. No service runs. */
+const NOT_SET_UP: Record<string, unknown> = {
+  ...commands(0),
+  connections_status: APPS.map(({ id }, i) => ({
+    id,
+    present: i === 0,
+    other: i === 0,
+  })),
+  provision_state: {
+    state: { state: "not_set_up" },
+    running: null,
+    cpersona: "2.7.0",
+    python: "3.13",
+  },
+  terminal_command: {
+    finds: "nothing",
+    at: null,
+    by: null,
+    added: false,
+    place: null,
+    line: null,
+    set_up: false,
+  },
+};
+
 /** How the app's process and the service answer. */
-type World = "answers" | "holds nothing" | "fails";
+type World =
+  "is not set up" | "answers" | "holds nothing" | "fails" | "keeps silent";
 const asked: string[] = [];
 /** What answers otherwise than in that world, by its route or command. */
 let instead: Record<string, unknown> = {};
@@ -193,6 +228,12 @@ async function answer(world: World, command: string, said?: unknown) {
     command === "api_get" ? (said as { route: string }).route : null;
   asked.push(route ?? command);
   if ((route ?? command) in instead) return instead[route ?? command];
+  if (world === "keeps silent") return new Promise(() => {});
+  if (world === "is not set up") {
+    if (route) throw { kind: "unreachable", message: "" };
+    if (command in NOT_SET_UP) return NOT_SET_UP[command];
+    throw refusal;
+  }
   const known = route ? routes(count)[route] : commands(count)[command];
   if (world === "fails" || known === undefined) throw refusal;
   return known;
@@ -278,6 +319,9 @@ async function app(world: World) {
       await settle();
     },
     text: (id: string) => place.find((p) => p.id === id)?.textContent,
+    has: (id: string) => !!place.find((p) => p.id === id),
+    /** The side list's headings and items. */
+    side: () => place.find((p) => p.attributes.class === "sd")?.children ?? [],
     /** What has the keyboard, if that is still in the page. */
     focused: () => {
       const { activeElement: on } = document as unknown as {
@@ -296,19 +340,32 @@ async function app(world: World) {
   };
 }
 
+/** What an item's icon is drawn with, and where; null where it has none. */
+const drawing = (item: Part): string | null => {
+  const svg = item.find((p) => p.nodeName === "svg");
+  return svg
+    ? JSON.stringify(svg.children.map((s) => [s.nodeName, s.attributes]))
+    : null;
+};
+
 const PLACES = [
   ...MEMORY_SCREENS.flatMap((e) =>
     "id" in e ? [["nv-mem", `msub-${e.id}`]] : [],
   ),
   ["nv-conn"],
   ["nv-proc"],
-  ...SETTINGS_SECTIONS.map(([id]) => ["nv-set", `sec-${id}`]),
+  ...SETTINGS_SECTIONS.flatMap((e) =>
+    "id" in e ? [["nv-set", `sec-${e.id}`]] : [],
+  ),
 ];
 
 it.each<[World, boolean]>([
+  // First, as the page's one setup looks no more once it has found CPersona to work.
+  ["is not set up", true],
   ["answers", true],
   ["holds nothing", true],
   ["fails", true],
+  ["keeps silent", true],
   ["answers", false],
   ["fails", false],
 ])(
@@ -316,7 +373,9 @@ it.each<[World, boolean]>([
   async (world, inApp) => {
     platform.inApp = inApp;
     const a = await app(world);
-    expect(PLACES.length).toBe(15);
+    expect(PLACES.length).toBe(17);
+    // The world is the one it says.
+    expect(!!a.text("nv-setup")).toBe(world === "is not set up");
     const blank: string[] = [];
     for (const ids of PLACES) {
       await a.open(...ids);
@@ -380,6 +439,25 @@ it("shows the store's state where the store's memories cannot be read, and else 
   expect(a.heading()).toBe("CPersonaサービスに接続できません");
 });
 
+it("says in a browser which of the settings are the app's alone", async () => {
+  platform.inApp = false;
+  const a = await app("answers");
+  const only: string[] = [];
+  for (const [nav, section] of PLACES.filter(([nav]) => nav === "nv-set")) {
+    await a.open(nav, section);
+    if (a.says() === APP_ONLY) only.push(section);
+  }
+  expect(only).toEqual(["sec-general", "sec-cpersona"]);
+});
+
+it("goes from a store without a model to the settings of the model", async () => {
+  const said = { kind: "not_set_up" };
+  instead.vectors = { said, known: true, model: null, press: null };
+  const a = await app("answers");
+  await a.open("nv-proc", "b-vec-model");
+  expect(a.heading()).toBe("埋め込みモデル");
+});
+
 it("goes from the records without a vector to the process screen", async () => {
   const lacking = { total: 1, without_embedding: 1 };
   instead.state = { ...(routes(1).state as object), memories: lacking };
@@ -415,4 +493,66 @@ it("leaves a page of the history for its list when the history is chosen again",
   await a.open("msub-history");
   expect(a.text("b-hi-back")).toBeUndefined();
   expect(a.heading()).toBe("履歴");
+});
+
+it("shows each side list's screens under their headings", async () => {
+  const a = await app("answers");
+  const side = () => a.side().map((part) => part.textContent);
+  await a.open("nv-set");
+  expect(side()).toEqual([
+    "アプリ",
+    ...["一般", "グラフビュー", "外部通信"],
+    "記憶",
+    ...["CPersona", "埋め込みモデル"],
+    "サポート",
+    ...["不具合報告", "このアプリについて"],
+  ]);
+  await a.open("nv-conn");
+  expect(side()).toEqual([
+    "表示",
+    `すべて${APPS.length}`,
+    "接続済み0",
+    `未接続${APPS.length}`,
+  ]);
+  // Each with an icon that no other one of its list has.
+  for (const view of ["nv-mem", "nv-conn", "nv-set"]) {
+    await a.open(view);
+    const items = a.side().filter((part) => part.nodeName === "BUTTON");
+    const icons = items.map((part) => drawing(part));
+    expect(icons).not.toContain(null);
+    expect(new Set(icons).size).toBe(items.length);
+  }
+});
+
+it("marks the settings' section that is shown, which is the first one at first", async () => {
+  const a = await app("answers");
+  const marked = () =>
+    a.side().flatMap((p) => (p.attributes["aria-current"] ? [p.id] : []));
+  await a.open("nv-set");
+  expect([a.heading(), marked()]).toEqual(["一般", ["sec-general"]]);
+  await a.open("sec-model");
+  expect([a.heading(), marked()]).toEqual(["埋め込みモデル", ["sec-model"]]);
+});
+
+it("goes from the history to the setting that has recalls recorded", async () => {
+  const a = await app("answers");
+  await a.open("nv-mem", "msub-history", "b-hi-recording");
+  expect(a.heading()).toBe("CPersona");
+  expect(a.has("sw-recalls")).toBe(true);
+});
+
+it("offers that setting neither in a browser nor where the service has none", async () => {
+  const history = routes(1).recalls as object;
+  for (const [inApp, recording] of [
+    [false, (history as { recording: object }).recording],
+    [true, { recalls: false, writes: true }],
+  ] as const) {
+    platform.inApp = inApp;
+    instead.recalls = { ...history, recording };
+    const a = await app("answers");
+    await a.open("nv-mem", "msub-history");
+    expect(a.says()).toContain(WORDS.recallsOff);
+    expect(a.has("b-hi-recording")).toBe(false);
+    await end();
+  }
 });

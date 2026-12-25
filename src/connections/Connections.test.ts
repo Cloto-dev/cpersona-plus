@@ -6,6 +6,7 @@ import {
   APPS,
   type AppId,
   type Conn,
+  type Filter,
   type Note,
   type Plan,
   type Way,
@@ -65,7 +66,7 @@ const PLAN: Plan = {
 
 interface Shown {
   conns: Conn[];
-  filter?: string;
+  filter?: Filter;
   notes?: Note[];
   damaged?: boolean;
   look?: () => Promise<void>;

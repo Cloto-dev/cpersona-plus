@@ -1,6 +1,7 @@
 // The history a page at a time, apart from the screen: one request at a time, and an answer
 // that comes for an earlier filter is dropped.
 import { type ApiError, asApiError } from "../api";
+import { readRecording } from "../settings/recording";
 import {
   appendRows,
   type Filter,
@@ -24,6 +25,8 @@ export type Listed =
       /** Another number for each answer. Two lists can end at the same cursor. */
       answer: number;
       recalls: boolean;
+      /** The service lets the store's owner choose whether recalls are recorded. */
+      choosable: boolean;
       dropped: number;
       /** The next page could not be read. */
       stuck: boolean;
@@ -76,6 +79,7 @@ export function pager(
                   next: page.next,
                   answer: ++answers,
                   recalls: page.recording.recalls,
+                  choosable: readRecording(page) !== null,
                   dropped: page.dropped,
                   stuck: false,
                 }

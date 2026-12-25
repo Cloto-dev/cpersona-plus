@@ -16,6 +16,12 @@
 .hi .hi-warn {
   color: var(--warn);
 }
+.hi .hi-off {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 2px 12px;
+}
 .hi .hi-faint {
   color: var(--faint);
 }

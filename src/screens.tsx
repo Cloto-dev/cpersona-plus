@@ -1,5 +1,6 @@
 // The screens the window can show, in the order and with the names of the design prototype.
 import type { ReactNode } from "react";
+import type { Filter } from "./connections/apps";
 
 export type View = "mem" | "conn" | "proc" | "set";
 
@@ -14,12 +15,27 @@ export type MemoryScreen =
   | "history";
 
 export type SettingsSection =
-  "general" | "model" | "network" | "report" | "about";
+  "general" | "graph" | "network" | "cpersona" | "model" | "report" | "about";
 
-type MemoryEntry =
-  { heading: string } | { id: MemoryScreen; label: string; icon: ReactNode };
+/** A side list, from its top: small headings, and the screens under them. */
+export type SideEntries<Id> = (
+  | { heading: string }
+  | { id: Id; label: string; icon: ReactNode }
+)[];
 
-export const MEMORY_SCREENS: MemoryEntry[] = [
+const GRAPH = {
+  label: "グラフビュー",
+  icon: (
+    <>
+      <circle cx="5" cy="14" r="2" />
+      <circle cx="15" cy="14" r="2" />
+      <circle cx="10" cy="5" r="2" />
+      <path d="M6.2 12.4 8.9 6.7M13.8 12.4 11.1 6.7M7 14h6" />
+    </>
+  ),
+};
+
+export const MEMORY_SCREENS: SideEntries<MemoryScreen> = [
   {
     id: "overview",
     label: "概要",
@@ -65,18 +81,7 @@ export const MEMORY_SCREENS: MemoryEntry[] = [
       </>
     ),
   },
-  {
-    id: "network",
-    label: "グラフビュー",
-    icon: (
-      <>
-        <circle cx="5" cy="14" r="2" />
-        <circle cx="15" cy="14" r="2" />
-        <circle cx="10" cy="5" r="2" />
-        <path d="M6.2 12.4 8.9 6.7M13.8 12.4 11.1 6.7M7 14h6" />
-      </>
-    ),
-  },
+  { id: "network", ...GRAPH },
   { heading: "管理" },
   {
     id: "health",
@@ -96,22 +101,102 @@ export const MEMORY_SCREENS: MemoryEntry[] = [
   },
 ];
 
-export function memoryTitle(screen: MemoryScreen): string {
-  for (const entry of MEMORY_SCREENS)
-    if ("id" in entry && entry.id === screen) return entry.label;
+export const SETTINGS_SECTIONS: SideEntries<SettingsSection> = [
+  { heading: "アプリ" },
+  {
+    id: "general",
+    label: "一般",
+    icon: (
+      <>
+        <circle cx="13" cy="6" r="2" />
+        <circle cx="7" cy="14" r="2" />
+        <path d="M3 6h8M15 6h2M3 14h2M9 14h8" />
+      </>
+    ),
+  },
+  { id: "graph", ...GRAPH },
+  {
+    id: "network",
+    label: "外部通信",
+    icon: (
+      <>
+        <circle cx="10" cy="10" r="7" />
+        <path d="M3 10h14M10 3c2 2 3 4.4 3 7s-1 5-3 7c-2-2-3-4.4-3-7s1-5 3-7z" />
+      </>
+    ),
+  },
+  { heading: "記憶" },
+  {
+    id: "cpersona",
+    label: "CPersona",
+    icon: (
+      <>
+        <ellipse cx="10" cy="5" rx="6" ry="2.5" />
+        <path d="M4 5v10c0 1.4 2.7 2.5 6 2.5s6-1.1 6-2.5V5" />
+        <path d="M4 10c0 1.4 2.7 2.5 6 2.5s6-1.1 6-2.5" />
+      </>
+    ),
+  },
+  {
+    id: "model",
+    label: "埋め込みモデル",
+    icon: (
+      <>
+        <path d="M10 2.5 16.5 6v8L10 17.5 3.5 14V6z" />
+        <path d="M3.5 6 10 9.5 16.5 6M10 9.5v8" />
+      </>
+    ),
+  },
+  { heading: "サポート" },
+  {
+    id: "report",
+    label: "不具合報告",
+    icon: (
+      <>
+        <path d="M4 3.5h12a1 1 0 0 1 1 1V13a1 1 0 0 1-1 1H9.5L6 17v-3H4a1 1 0 0 1-1-1V4.5a1 1 0 0 1 1-1z" />
+        <path d="M10 6.5v2.7M10 11.3v.01" />
+      </>
+    ),
+  },
+  {
+    id: "about",
+    label: "このアプリについて",
+    icon: (
+      <>
+        <circle cx="10" cy="10" r="7" />
+        <path d="M10 9.3v4M10 6.6v.01" />
+      </>
+    ),
+  },
+];
+
+export const CONNECTION_FILTERS: SideEntries<Filter> = [
+  { heading: "表示" },
+  {
+    id: "all",
+    label: "すべて",
+    icon: <path d="M8 5h9M8 10h9M8 15h9M4 5v.01M4 10v.01M4 15v.01" />,
+  },
+  {
+    id: "on",
+    label: "接続済み",
+    icon: (
+      <>
+        <circle cx="10" cy="10" r="7" />
+        <path d="M7 10.3 9.2 12.5 13.2 8" />
+      </>
+    ),
+  },
+  {
+    id: "off",
+    label: "未接続",
+    icon: <circle cx="10" cy="10" r="7" strokeDasharray="1.6 3.9" />,
+  },
+];
+
+/** What a side list calls one of its screens, which is the screen's title too. */
+export function labelOf<Id>(entries: SideEntries<Id>, id: Id): string {
+  for (const entry of entries)
+    if ("id" in entry && entry.id === id) return entry.label;
   return "";
 }
-
-export const SETTINGS_SECTIONS: [SettingsSection, string][] = [
-  ["general", "一般"],
-  ["model", "埋め込みモデル"],
-  ["network", "外部通信"],
-  ["report", "不具合報告"],
-  ["about", "このアプリについて"],
-];
-
-export const CONNECTION_FILTERS: ["all" | "on" | "off", string][] = [
-  ["all", "すべて"],
-  ["on", "接続済み"],
-  ["off", "未接続"],
-];

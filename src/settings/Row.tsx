@@ -45,6 +45,39 @@ export function Row({
   );
 }
 
+/** Why a row's switch cannot be used. */
+export const decidedBy = (variable: string) =>
+  `環境変数${variable}で指定済みのため変更できません`;
+
+/** The switch at the end of a row. */
+export function Switch(props: {
+  id: string;
+  /** What it switches, for who does not see the row. */
+  label: string;
+  on: boolean;
+  disabled?: boolean;
+  /** What it was pressed for is on its way. It keeps the keyboard then, which `disabled`
+   *  would take from it. */
+  busy?: boolean;
+  onPress: () => void;
+}) {
+  return (
+    <button
+      type="button"
+      className="sw"
+      role="switch"
+      id={props.id}
+      aria-checked={props.on}
+      aria-label={props.label}
+      aria-disabled={props.busy || undefined}
+      disabled={props.disabled}
+      onClick={props.busy ? undefined : props.onPress}
+    >
+      <i />
+    </button>
+  );
+}
+
 /** Comes into view as it opens, as the last rows are at the window's end. */
 export function Panel(props: {
   /** What opened it can no longer be pressed, so the keyboard goes on from here. */

@@ -73,7 +73,7 @@ stores, also when an AI app has made the new one meanwhile. An AI app that is co
 already is not moved, whether CPersona+ connected it or it starts another install: it goes
 on using the store its settings name. Under the store you choose, the step names the AI
 apps whose settings name another one, as they do not share memories with it. Once the
-setup is done, the general settings open these steps again to choose another store, and so
+setup is done, the settings for CPersona open these steps again to choose another store, and so
 does the screen that connects the AI apps where the settings of the store you chose keep an
 app from being connected. Leaving the steps before the installation goes back to the store
 you had.
@@ -196,6 +196,15 @@ in the instructions that Claude Code, Codex, Antigravity and Grok Build load in 
 project, and says in which app's file they are. It takes the names from CPersona itself.
 It reads those files on this computer only and keeps and sends nothing of them. It does not
 look at files they import, at further rules files, or at a project's own instructions.
+
+## Whether recalls are recorded
+
+The history shows what was written to a store. What was asked of it is there only when the
+store records its recalls, which is off at first, as the text of each question is kept with
+them in the store. The settings turn it on and off for a store, where its CPersona has that
+choice, and say how many of the newest recalls are kept. Turning it off adds no more and
+leaves those that are there. Where `CPERSONA_RECALL_LOG` is set for CPersona, that decides,
+and the settings show it and cannot change it.
 
 ## How the app connects AI apps
 
@@ -362,7 +371,7 @@ with its settings.
 
 ## The `cpersona` command in a terminal
 
-The general settings look for the `cpersona` a terminal opened now would find, by asking
+The settings for CPersona look for the `cpersona` a terminal opened now would find, by asking
 your shell for its `PATH`, say when that is not the app's, and offer to add the app's own. No administrator rights are needed,
 and removing takes away only what the app added.
 

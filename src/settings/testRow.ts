@@ -32,6 +32,9 @@ export async function drawRow(useRow: () => ReactNode) {
     /** Whether what the button opens is said to be open. */
     expanded: (id: string) =>
       place.find((p) => p.id === id)?.attributes["aria-expanded"],
+    /** Whether a switch is on. */
+    on: (id: string) =>
+      given(place.find((p) => p.id === id) as Part)["aria-checked"],
     /** The text of what has the keyboard; null when nothing was given it, or it was taken
      *  away with what had it. */
     focused: () => {

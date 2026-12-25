@@ -90,8 +90,10 @@ it("adds with the command the screen showed, and looks and removes without one",
   ]);
 });
 
-it("is in the general section of the settings, and in no other", () => {
-  for (const [section] of SETTINGS_SECTIONS) {
+it("is in the settings' section for CPersona, and in no other", () => {
+  for (const entry of SETTINGS_SECTIONS) {
+    if (!("id" in entry)) continue;
+    const section = entry.id;
     const html = renderToStaticMarkup(
       createElement(Settings, {
         section,
@@ -100,7 +102,7 @@ it("is in the general section of the settings, and in no other", () => {
         onStore: () => {},
       }),
     );
-    expect(html.includes(NAME), section).toBe(section === "general");
+    expect(html.includes(NAME), section).toBe(section === "cpersona");
   }
 });
 
@@ -202,7 +204,7 @@ it("asks again once the first setup is done", async () => {
   let unset = true;
   const row = await drawRow(() =>
     createElement(Settings, {
-      section: "general",
+      section: "cpersona",
       shown: true,
       unset,
       onStore: () => {},

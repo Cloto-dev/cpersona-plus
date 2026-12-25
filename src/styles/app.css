@@ -20,6 +20,11 @@ body {
   top: 1px;
 }
 
+/* A side list that begins with a heading begins as high as one that does not. */
+.sd > .gh:first-child {
+  padding-top: 0;
+}
+
 /* The rail's search button while the running service has no search. */
 .nv button.srch:disabled {
   opacity: 0.45;
