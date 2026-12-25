@@ -80,6 +80,8 @@ function sideCount(id: MemoryScreen, loaded: Loaded): React.ReactNode {
 export default function App() {
   const [view, setView] = useState<View>("mem");
   const [memoryScreen, setMemoryScreen] = useState<MemoryScreen>("overview");
+  // Counts the choices in the memory side list, as the shown screen can be chosen again.
+  const [chosen, setChosen] = useState(0);
   const [section, setSection] = useState<SettingsSection>("general");
   const [connectionFilter, setConnectionFilter] = useState("all");
   const [loaded, setLoaded] = useState<Loaded>({ state: "loading" });
@@ -231,7 +233,9 @@ export default function App() {
       case "health":
         return state;
       case "history":
-        return <History />;
+        return (
+          <History agents={data.agents.map((a) => a.id)} chosen={chosen} />
+        );
       default:
         return never(memoryScreen);
     }
@@ -327,7 +331,10 @@ export default function App() {
                     id={`msub-${entry.id}`}
                     marked
                     current={memoryScreen === entry.id}
-                    onSelect={() => setMemoryScreen(entry.id)}
+                    onSelect={() => {
+                      setMemoryScreen(entry.id);
+                      setChosen((n) => n + 1);
+                    }}
                   >
                     <span className="nl">
                       <ListIcon>{entry.icon}</ListIcon>

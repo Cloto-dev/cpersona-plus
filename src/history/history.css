@@ -1,0 +1,375 @@
+/* The history's list and pages, moved from the design's mock. */
+.hi > * {
+  flex: none;
+}
+.hi h1 {
+  overflow-wrap: anywhere;
+}
+.hi h1:focus {
+  outline: none;
+}
+.hi h1:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 4px;
+  border-radius: 2px;
+}
+.hi .hi-warn {
+  color: var(--warn);
+}
+.hi .hi-faint {
+  color: var(--faint);
+}
+/* A text on one line, cut at its end; the whole of it is on the row's page. */
+.hi-cut {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* The filters. */
+.hi-filters {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-top: -6px;
+}
+.hi-filters .lnk {
+  padding: 0 4px;
+}
+.hi-choice {
+  position: relative;
+  min-width: 0;
+}
+.hi-opener {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  max-width: 100%;
+  height: 30px;
+  padding: 0 10px;
+  border: 1px solid var(--line);
+  border-radius: 7px;
+  background: var(--raised);
+  color: var(--muted);
+  font-size: 13px;
+  white-space: nowrap;
+}
+.hi-opener b {
+  max-width: 200px;
+  font-weight: 600;
+  color: var(--text);
+}
+.hi-opener:hover {
+  background: var(--recessed);
+}
+.hi-opener[aria-expanded="true"] {
+  border-color: var(--accent);
+}
+.hi-menu {
+  position: absolute;
+  z-index: 6;
+  top: calc(100% + 4px);
+  left: 0;
+  width: 210px;
+  max-height: calc(100vh - 212px);
+  overflow-y: auto;
+  padding: 4px;
+  background: var(--raised);
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  box-shadow: 0 8px 24px var(--shadow);
+}
+.hi-menu button {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  min-height: 26px;
+  padding: 0 10px;
+  border: 0;
+  border-radius: 5px;
+  background: none;
+  color: var(--text);
+  font-size: 13px;
+  text-align: left;
+}
+.hi-menu button:hover {
+  background: var(--recessed);
+}
+.hi-menu button:focus-visible {
+  outline-offset: -2px;
+}
+.hi-menu button[aria-checked="true"] {
+  color: var(--accent);
+  font-weight: 600;
+}
+.hi-menu button.begins {
+  position: relative;
+  margin-top: 9px;
+}
+.hi-menu button.begins::before {
+  content: "";
+  position: absolute;
+  inset: -5px 6px auto;
+  height: 1px;
+  background: var(--line-soft);
+}
+
+/* The rows. */
+.hi-rows {
+  overflow: hidden;
+}
+.hi-rows[aria-busy="true"] {
+  opacity: 0.5;
+  /* An answer that comes at once changes the rows without a flicker. */
+  transition: opacity 0.14s ease-out 0.3s;
+}
+.hi-day {
+  padding: 7px 16px 5px;
+  font-size: 12px;
+  font-weight: 400;
+  color: var(--faint);
+  background: color-mix(in srgb, var(--text) 2%, transparent);
+}
+.hi-row {
+  display: grid;
+  grid-template-columns: 38px 86px 108px minmax(0, 1fr) 44px 62px 14px;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  min-height: 38px;
+  padding: 7px 12px 7px 16px;
+  border: 0;
+  background: none;
+  font-size: 13px;
+  text-align: left;
+  transition: background-color 0.14s ease-out;
+}
+.hi-row:hover {
+  background: var(--recessed);
+}
+.hi-row[aria-current] {
+  background: var(--accent-soft);
+}
+.hi-row:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+.hi-hm {
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+.hi-kind {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+.hi-row .hi-kind,
+.hi-row .agn {
+  font-size: 12px;
+}
+.hi-row .agn {
+  min-width: 0;
+  color: var(--muted);
+}
+.hi-text {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  min-width: 0;
+}
+.hi-tag {
+  flex: none;
+  font-size: 12px;
+  color: var(--faint);
+}
+.hi-row .n {
+  font-size: 12px;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+  white-space: nowrap;
+}
+.hi-row .hi-end {
+  grid-column: span 2;
+}
+.hi-row > svg {
+  color: var(--faint);
+}
+/* In a narrow window the text takes the row's width and the agent and the amounts go under
+   it. */
+@media (max-width: 979px) {
+  .hi-row {
+    grid-template-columns: 38px 86px minmax(0, 1fr) auto auto 14px;
+    row-gap: 2px;
+  }
+  .hi-row .hi-text {
+    grid-area: 1 / 3 / 2 / 6;
+  }
+  .hi-row > svg {
+    grid-area: 1 / 6 / 3 / 7;
+  }
+  .hi-row .agn {
+    grid-area: 2 / 3 / 3 / 4;
+  }
+  .hi-row .n {
+    grid-area: 2 / 4 / 3 / 5;
+  }
+  .hi-row .n + .n {
+    grid-area: 2 / 5 / 3 / 6;
+  }
+  .hi-row .hi-end {
+    grid-area: 2 / 4 / 3 / 6;
+  }
+}
+/* A line in place of rows, or after them. */
+.hi-line {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-height: 38px;
+  padding: 10px 16px;
+  font-size: 13px;
+  color: var(--muted);
+}
+main.hi > .hi-line {
+  padding: 0;
+}
+.hi-late {
+  animation: fi 0.2s ease-out 0.4s both;
+}
+
+/* What a kind did. */
+.hi-dot {
+  flex: none;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+}
+.hi-dot.recall {
+  background: #7a68c0;
+}
+.hi-dot.add {
+  background: #4f9e8e;
+}
+.hi-dot.change {
+  box-shadow: inset 0 0 0 1.5px var(--muted);
+}
+.hi-dot.remove {
+  height: 2px;
+  border-radius: 1px;
+  background: var(--muted);
+}
+
+/* The pages. */
+.hi-back {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  min-height: 28px;
+  margin: -6px 0 4px -4px;
+  padding: 0 6px 0 2px;
+  border: 0;
+  border-radius: 6px;
+  background: none;
+  color: var(--accent);
+  font-size: 12px;
+}
+.hi-back:hover {
+  background: var(--accent-soft);
+}
+.hi-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px 14px;
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+}
+.hi-meta .agn {
+  min-width: 0;
+}
+.hi-ref {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--accent);
+  font-size: inherit;
+  font-variant-numeric: tabular-nums;
+}
+.hi-ref:hover {
+  text-decoration: underline;
+}
+.hi .cd .tx {
+  overflow-wrap: anywhere;
+}
+.hi .cd .mt {
+  flex-wrap: wrap;
+  gap: 2px 12px;
+  margin-top: 3px;
+  font-variant-numeric: tabular-nums;
+}
+.hi .cd > .lnk {
+  margin-top: 8px;
+}
+.hi-body {
+  font-size: 14px;
+  line-height: 1.8;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.hi .hi-note {
+  margin-top: 10px;
+  font-size: 12px;
+  color: var(--faint);
+}
+.hi-refs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 14px;
+  padding-top: 10px;
+  border-top: 1px solid var(--line-soft);
+  font-size: 12px;
+}
+.hi-facts,
+.hi-stages {
+  margin: 0;
+  font-size: 13px;
+}
+.hi-facts dd,
+.hi-stages dd {
+  margin: 0;
+}
+.hi-stages > div {
+  display: grid;
+  grid-template-columns: 136px minmax(0, 1fr) 40px 40px;
+  align-items: center;
+  gap: 12px;
+  padding: 7px 0;
+}
+.hi-facts > div {
+  display: grid;
+  grid-template-columns: 150px minmax(0, 1fr);
+  gap: 16px;
+}
+.hi-facts > div + div {
+  margin-top: 6px;
+}
+.hi-facts dt {
+  color: var(--muted);
+  overflow-wrap: anywhere;
+}
+.hi-stages .last {
+  font-weight: 600;
+}
+.hi-stages .n {
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+}
+.hi-stages .hi-change {
+  font-size: 12px;
+  font-weight: 400;
+  color: var(--faint);
+}

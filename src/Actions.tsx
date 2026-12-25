@@ -134,7 +134,7 @@ function Menu({ of, items }: { of: string; items: Press[] }) {
 }
 
 /** Has the next item that can be pressed take the keyboard, around the ends. */
-function step(list: HTMLElement | null, by: 1 | -1) {
+export function step(list: HTMLElement | null, by: 1 | -1) {
   const items = [
     ...(list?.querySelectorAll?.<HTMLElement>("button:not(:disabled)") ?? []),
   ];

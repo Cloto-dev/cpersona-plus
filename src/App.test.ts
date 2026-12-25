@@ -119,6 +119,26 @@ const routes = (count: number): Record<string, unknown> => {
       calibration: null,
     },
     health: { issues: [] },
+    recalls: {
+      rows: some({
+        kind: "write",
+        id: 1,
+        at: memory.timestamp,
+        tool: "store",
+        via: "mcp",
+        actor: { type: "Agent", id: "a", name: "" },
+        agent_id: "a",
+        project_id: "",
+        channel: "",
+        refs: ["ep:1"],
+        n: 1,
+        detail: { result: "stored" },
+        records: {},
+      }),
+      next: null,
+      recording: { recalls: false, writes: true },
+      dropped: 0,
+    },
     instance: { store: DB },
     "tool-surface": {
       surface: "full",
@@ -285,9 +305,6 @@ const PLACES = [
   ...SETTINGS_SECTIONS.map(([id]) => ["nv-set", `sec-${id}`]),
 ];
 
-/** Their contents are not here yet: this goes with the screen that stands in for them. */
-const STANDS_IN = ["msub-history"];
-
 it.each<[World, boolean]>([
   ["answers", true],
   ["holds nothing", true],
@@ -304,7 +321,7 @@ it.each<[World, boolean]>([
     for (const ids of PLACES) {
       await a.open(...ids);
       const id = ids[ids.length - 1];
-      if (!a.says().trim() && !STANDS_IN.includes(id)) blank.push(id);
+      if (!a.says().trim()) blank.push(id);
     }
     expect(blank).toEqual([]);
   },
@@ -389,4 +406,13 @@ it("keeps the keyboard on the screen that is read again", async () => {
   const main = a.focused();
   expect(main?.nodeName).toBe("MAIN");
   expect(main?.textContent).toContain("データの読み込みに失敗しました");
+});
+
+it("leaves a page of the history for its list when the history is chosen again", async () => {
+  const a = await app("answers");
+  await a.open("nv-mem", "msub-history", "hi-write-1");
+  expect(a.text("b-hi-back")).toBeTruthy();
+  await a.open("msub-history");
+  expect(a.text("b-hi-back")).toBeUndefined();
+  expect(a.heading()).toBe("履歴");
 });
