@@ -4,6 +4,7 @@ mod controls;
 mod embedding;
 mod general;
 mod instructions;
+mod memory;
 mod processes;
 mod provision;
 mod service;
@@ -152,7 +153,6 @@ pub fn run() {
             processes::services,
             controls::service_act,
             controls::service_renew,
-            controls::embedding_pause,
             provision::provision_state,
             provision::provision_run,
             provision::first_run::setup_store,

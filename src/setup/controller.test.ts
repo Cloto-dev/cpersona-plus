@@ -1019,6 +1019,7 @@ describe("whether the setup is needed", () => {
     chosen: false,
     old: false,
     version: null,
+    memory: null,
     behind: false,
     running: true,
     started_at: 1,

@@ -123,22 +123,33 @@ CPersona, one that does not know the hold, still starts a stopped service, while
 apps that use a newer one are still refused it. The screen then says so, and starting the
 service from it lifts the hold.
 
-The local embedding server, one for all of the user's stores, has a row of its own once
-one has run. The app can pause it, but does not start it: the next client that needs
-embeddings is meant to, which CPersona 2.7.0b1 does not do yet. It is not paused while a
-service is having vectors made, or runs and does not say whether it is.
+The embedding server on this computer, one for all of the user's stores, has a row of its
+own once one has run or while it is kept stopped, with the same buttons. A pause lasts until
+the next client that needs embeddings starts it, which CPersona 2.7.0b1 does not do yet. The
+server is not paused while a service is having vectors made, or runs and does not say whether
+it is. Stopped until it is started, it leaves every store searched by keyword alone, and
+new memories without their embedding, so the app asks before it does that. Stopping and
+starting it are `cpersona embedding hold` and `cpersona embedding start`, and neither is
+offered while the CPersona the app set up does not have them, as 2.7.0b1 does not.
+
+While a service or the embedding server runs, its row says how much memory it takes: the
+number the system's own monitor has for it, or the nearest the system tells without further
+rights. It is read from the system together with the state, and the service is not asked.
 
 Under a store's service the screen also says whether its records have their embeddings,
 the vectors a search by meaning needs: how many lack one, and whether CPersona is making
 them. A button has the missing ones made now, through the service's repair route; the
 service finishes that also when the app quits. The row shows only once the store's
 CPersona has told of its embeddings, which 2.7.0b1, the version the app installs now, does
-not. The question counts as use of the service, so it is asked when the store is shown,
-when its service starts or stops, when the window gets the focus and after a press. It is
-repeated only while embeddings are being made or while the service is too busy to answer,
-and, while CPersona waits for an embedding server it cannot use, up to four times within
-nine minutes: after a longer outage the row can be out of date until the window gets the
-focus again.
+not. A tag beside the model's name says that another computer makes them, as the store's
+settings have it; the app neither stops nor starts a server there. The question counts as
+use of the service, so it is asked when the store is shown, when its service starts or
+stops, when the embedding server is stopped until it is started or is started again, when
+the window gets the focus and after a press. It is repeated only while embeddings are
+being made or while the service is too busy to answer, and while CPersona waits for the
+embedding server: for twenty seconds after that was started, and then up to four times
+within nine minutes. After a longer outage the row can be out of date until the window gets
+the focus again.
 
 ## When no service answers
 

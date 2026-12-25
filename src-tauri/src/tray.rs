@@ -640,7 +640,7 @@ fn look(app: &AppHandle, settings: &mut Settings) -> Shown {
             connections::named_stores(&connections::Places::of_this_computer(home.clone()))
         })
     });
-    shown(&stores, controls::verbs(app), &home)
+    shown(&stores, controls::commands(app).service, &home)
 }
 
 /// Show `shown` on the icon.
@@ -783,6 +783,8 @@ mod tests {
             behind: false,
             running: false,
             started_at: None,
+            pid: None,
+            memory: None,
             last_used: None,
             held: false,
             holdable: true,

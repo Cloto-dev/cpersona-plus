@@ -2,7 +2,7 @@
 // MCP settings have CPersona open and the ones kept stopped, each with its service's
 // state and the buttons that stop and start it, and whether its records have their
 // embeddings, where its CPersona tells; and, in a box of its own, the embedding server,
-// which is one for all of them. Each is a row of one line and one button, and a menu for
+// which is one for all of them, so stopping it is asked about first. Each is a row of one line and one button, and a menu for
 // what else can be done. A store that is only in CPersona's list of stores, such as a test
 // store no AI app uses, is not listed. The log is not there yet, so its item, last in a
 // menu that has others, cannot be pressed.
@@ -13,9 +13,14 @@ import { Actions, type Press } from "../Actions";
 import { Loading } from "../Loading";
 import { APP_ONLY, again, Nothing } from "../Nothing";
 import { inApp } from "../platform";
+import { Confirm } from "../settings/Row";
 import {
+  type Act,
   chosen,
-  failure,
+  type Embedding,
+  embeddingRow,
+  HOLD_ASKS,
+  HOLD_MEANS,
   type Line,
   looked,
   noStore,
@@ -26,7 +31,6 @@ import {
   type Store,
   type Stores,
   serviceControls,
-  serviceLine,
   serviceRow,
   serviceState,
   serviceWord,
@@ -35,7 +39,7 @@ import {
   type Way,
 } from "./data";
 import { looks } from "./looks";
-import { type Answer, followVectors, vectorsRow } from "./vectors";
+import { type Answer, followVectors, type Tag, vectorsRow } from "./vectors";
 import "./process.css";
 
 /** How often the states are looked at again while the screen is open. Asking is
@@ -50,8 +54,7 @@ const WAYS: Record<Way, string> = {
   connections: "AIアプリとの接続を開く",
 };
 
-/** The embedding server among the services whose buttons were pressed; a store's is its
- *  path. */
+/** The embedding server among the services the app acts on; a store's is its path. */
 const EMBEDDING = "";
 
 export function Processes({
@@ -73,6 +76,8 @@ export function Processes({
     picked: null,
   });
   const [pressedFor, setPressedFor] = useState<Record<string, Verb>>({});
+  // Whether the user is asked if the embedding server is to be stopped.
+  const [asking, setAsking] = useState(false);
   const looking = useRef<ReturnType<typeof looks> | null>(null);
 
   useEffect(() => {
@@ -95,10 +100,7 @@ export function Processes({
   // there. Which of the two is in the next look, and until then the button stays pressed.
   const act = async (target: string, verb: Verb) => {
     setPressedFor((before) => ({ ...before, [target]: verb }));
-    await (target === EMBEDDING
-      ? invoke("embedding_pause")
-      : invoke("service_act", { verb, store: target })
-    ).catch(() => {});
+    await invoke("service_act", { verb, store: target }).catch(() => {});
     await looking.current?.now();
     setPressedFor(({ [target]: _, ...others }) => others);
   };
@@ -112,34 +114,67 @@ export function Processes({
   const current = chosen(stores, picked);
   const embedding =
     data?.embedding && pressed(data.embedding, pressedFor[EMBEDDING]);
-  const notPaused = embedding && failure(embedding.act);
+  const embeddingControls = embedding ? serviceControls(embedding, verbs) : [];
+  // What was asked about can be done by another program meanwhile, or no more.
+  if (
+    asking &&
+    !embeddingControls.some((c) => c.verb === "hold" && !c.disabled)
+  )
+    setAsking(false);
 
-  /** The service's row, whose button is what helps it, where something is wrong. */
-  const serviceOf = (store: Store) => {
-    const { way, ...line } = serviceRow(store, verbs, own);
+  /** A row's one button and its menu: what helps, where something is wrong, before what
+   *  else can be done. */
+  const buttons = (
+    of: { id: string; target: string; act: Act | null },
+    way: Way | null,
+    presses: Press[],
+  ) => {
     const helps = {
-      renew: () => act(store.path, "start"),
+      renew: () => act(of.target, "start"),
       update: onSetup,
       setup: onSetup,
       connections: onConnections,
     };
-    const presses: Press[] = serviceControls(store, verbs).map(
+    const help: Press[] = way
+      ? [
+          {
+            id: `${of.id}-way`,
+            label: WAYS[way],
+            disabled: of.act?.stage === "doing",
+            onPress: helps[way],
+          },
+        ]
+      : [];
+    const [main, ...more] = [...help, ...presses];
+    return { main: main ?? null, more };
+  };
+
+  const serviceOf = (store: Store) => {
+    const { way, ...line } = serviceRow(store, verbs, own);
+    const presses = serviceControls(store, verbs).map(
       ({ verb, to, ...button }) => ({
         ...button,
         id: `b-svc-${to}-${stores.indexOf(store)}`,
         onPress: () => act(store.path, verb),
       }),
     );
-    if (way)
-      presses.unshift({
-        id: "b-svc-way",
-        label: WAYS[way],
-        disabled: store.act?.stage === "doing",
-        onPress: helps[way],
-      });
-    const [main, ...more] = presses;
-    return { ...line, main: main ?? null, more };
+    const of = { id: "b-svc", target: store.path, act: store.act };
+    return { ...line, ...buttons(of, way, presses) };
   };
+
+  const embeddingOf = (server: Embedding) => {
+    const { way, ...line } = embeddingRow(server, verbs, own);
+    const presses = embeddingControls.map(({ verb, to, ...button }) => ({
+      ...button,
+      id: `b-emb-${to}`,
+      ...(verb === "hold"
+        ? { open: asking, onPress: () => setAsking(true) }
+        : { onPress: () => act(EMBEDDING, verb) }),
+    }));
+    const of = { id: "b-emb", target: EMBEDDING, act: server.act };
+    return { ...line, ...buttons(of, way, presses) };
+  };
+  const embeddingState = embedding && serviceState(embedding);
 
   /** What stands in the place of the stores. */
   const nothing = () => {
@@ -210,33 +245,35 @@ export function Processes({
               <Vectors
                 store={current.path}
                 started={current.running ? (current.started_at ?? 0) : null}
+                without={embedding?.held || embeddingState === "starting"}
                 onModel={onModel}
               />
             </div>
           )}
           {embedding && (
             <div>
-              <h2 className="shd">全記録先で共有</h2>
+              <h2 className="shd">全記録先で共有(このPC)</h2>
               <div className="box">
                 <Row
                   name="CEmbedding"
                   mark={serviceState(embedding)}
-                  line={notPaused ?? serviceLine(embedding)}
-                  warn={!!notPaused}
-                  // Not the prototype's restart: the app only stops it, and the next
-                  // client that needs embeddings starts it again.
-                  main={
-                    embedding.running
-                      ? {
-                          id: "b-emb",
-                          label: "一時停止",
-                          disabled: embedding.act?.stage === "doing",
-                          onPress: () => act(EMBEDDING, "pause"),
-                        }
-                      : null
-                  }
+                  {...embeddingOf(embedding)}
                   log="b-log-emb"
                 />
+                {asking && (
+                  <Confirm
+                    asks={HOLD_ASKS}
+                    means={HOLD_MEANS}
+                    agree="停止"
+                    back="b-emb-hold-back"
+                    on="b-emb-hold-on"
+                    onCancel={() => setAsking(false)}
+                    onAgree={() => {
+                      setAsking(false);
+                      act(EMBEDDING, "hold");
+                    }}
+                  />
+                )}
               </div>
             </div>
           )}
@@ -247,14 +284,18 @@ export function Processes({
 }
 
 // The row for the embeddings of `store`, whose service was started at `started`, null while
-// none runs. The app's look at the services does not tell of them.
+// none runs. The app's look at the services does not tell of them. `without`: the embedding
+// server is kept stopped, or is only being started. One that runs although it is kept stopped
+// counts as stopped, as CPersona does not use it.
 function Vectors({
   store,
   started,
+  without,
   onModel,
 }: {
   store: string;
   started: number | null;
+  without?: boolean;
   onModel: () => void;
 }) {
   const [answer, setAnswer] = useState<Answer | null>(null);
@@ -269,7 +310,10 @@ function Vectors({
     following.current = followed;
     return () => followed.end();
   }, [store]);
-  useEffect(() => following.current?.service(started), [started]);
+  useEffect(
+    () => following.current?.service(started, without),
+    [started, without],
+  );
 
   const row = vectorsRow(answer);
   if (!row) return null;
@@ -288,10 +332,11 @@ function Vectors({
   return <Row {...row} main={row.main && presses[row.main]} />;
 }
 
-// A row of a box: its name, its one line, with the mark of its state also beside a problem,
+// A row of a box: its name, with a tag where there is one, its one line, with the mark of its state also beside a problem,
 // and its buttons. `log` is the id of the log's item in the menu.
 function Row({
   name,
+  tag,
   mark,
   line,
   warn,
@@ -300,6 +345,7 @@ function Row({
   log,
 }: Line & {
   name: string;
+  tag?: Tag;
   mark: ProcessState;
   main: Press | null;
   more?: Press[];
@@ -312,13 +358,23 @@ function Row({
   return (
     <div className="row">
       <div className="f1">
-        <div className="t">{name}</div>
+        <div className="t">
+          {name}
+          {tag && (
+            <span className="ptag" title={tag.title}>
+              {tag.label}
+            </span>
+          )}
+        </div>
         <div className={warn ? "d w" : "d"} role={warn ? "alert" : undefined}>
           <span className={`mk ${mark} svc`} />
           {line}
         </div>
       </div>
-      <Actions of={name} main={main} more={[...more, ...logs]} />
+      {/* In a narrow window even an empty one would go under a long line. */}
+      {(main || more.length > 0) && (
+        <Actions of={name} main={main} more={[...more, ...logs]} />
+      )}
     </div>
   );
 }

@@ -6,7 +6,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { Fragment, type ReactNode, useEffect, useState } from "react";
 import { Actions } from "../Actions";
 import { fmt } from "../format";
-import { decidedBy, Panel, Row, Switch } from "./Row";
+import { Confirm, decidedBy, Row, Switch } from "./Row";
 import { type Recording, readRecording } from "./recording";
 import { LostRow, reset, type Setting, useStoreChoice } from "./storeChoice";
 
@@ -140,49 +140,16 @@ export function useRecallRecording(unset = false): ReactNode {
       </Row>
       {asked && (
         <Confirm
-          held={recalls_held}
+          asks={ASKS(recalls_held)}
+          means={FINAL}
+          agree={AGREE}
+          back="b-recalls-back"
+          on="b-recalls-clear-on"
           busy={choosing}
           onCancel={() => setClearing(null)}
           onAgree={clear}
         />
       )}
     </Fragment>
-  );
-}
-
-/** Asks before what is kept is deleted, and stays until that is done: its buttons then wait
- *  and keep the keyboard. */
-function Confirm(props: {
-  held: number;
-  busy: boolean;
-  onCancel: () => void;
-  onAgree: () => void;
-}) {
-  const { busy } = props;
-  return (
-    <Panel focus>
-      <div>{ASKS(props.held)}</div>
-      <p>{FINAL}</p>
-      <div className="btns">
-        <button
-          type="button"
-          className="btn"
-          id="b-recalls-back"
-          aria-disabled={busy || undefined}
-          onClick={busy ? undefined : props.onCancel}
-        >
-          キャンセル
-        </button>
-        <button
-          type="button"
-          className="btn p"
-          id="b-recalls-clear-on"
-          aria-disabled={busy || undefined}
-          onClick={busy ? undefined : props.onAgree}
-        >
-          {AGREE}
-        </button>
-      </div>
-    </Panel>
   );
 }
