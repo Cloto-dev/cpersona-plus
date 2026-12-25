@@ -317,6 +317,58 @@ impl Desk {
         self.with(|c| c.disconnect(id)).map_err(|f| f.reason)
     }
 
+    /// Runs each hook of the plugin's files as the app does, with a launcher that says what it
+    /// was given. Claude Code starts the program itself, and Codex has a shell do it.
+    pub fn run_hooks(&self, id: &str) {
+        let all = files(&self.marketplace().join("cpersona/hooks"));
+        let of_codex = |name: &String| name.starts_with("codex-");
+        let mut of_app = all
+            .iter()
+            .filter(|(name, _)| of_codex(name) == (id == "codex"));
+        let hooks: Json = serde_json::from_slice(of_app.next().unwrap().1).unwrap();
+        assert!(of_app.next().is_none(), "{id}: {:?}", all.keys());
+        let groups = hooks["hooks"].as_object().unwrap().values();
+        let groups = groups.flat_map(|groups| groups.as_array().unwrap());
+        let mut events = Vec::new();
+        for hook in groups.flat_map(|group| group["hooks"].as_array().unwrap()) {
+            let text = |name: &str| hook[name].as_str().unwrap();
+            let shells: &[&[&str]] = match (id, cfg!(windows)) {
+                ("code", _) => &[&[text("command")]],
+                (_, false) => &[&["/bin/sh", "-c", text("command")]],
+                // Codex takes the first where there is one, so both have to do.
+                (_, true) => &[
+                    &["pwsh.exe", "-NoProfile", "-Command", text("commandWindows")],
+                    &[
+                        "powershell.exe",
+                        "-NoProfile",
+                        "-Command",
+                        text("commandWindows"),
+                    ],
+                ],
+            };
+            let args = hook["args"].as_array().into_iter().flatten();
+            let args: Vec<&str> = args.map(|arg| arg.as_str().unwrap()).collect();
+            for (i, line) in shells.iter().enumerate() {
+                let mut command = std::process::Command::new(line[0]);
+                let out = match command.args(&line[1..]).args(&args).output() {
+                    // Only the second is a part of Windows.
+                    Err(_) if i + 1 < shells.len() => continue,
+                    out => out.unwrap(),
+                };
+                let said = String::from_utf8_lossy(&out.stdout).trim().to_owned();
+                assert!(out.status.success(), "{id}: {line:?}: {out:?}");
+                let event = said
+                    .strip_prefix("hook ")
+                    .unwrap_or_else(|| panic!("{out:?}"));
+                events.push(event.to_owned());
+                println!("{id}: ran {event} by {}", line[0]);
+            }
+        }
+        events.sort();
+        events.dedup();
+        assert_eq!(events, ["compact", "prompt", "session-start"], "{id}");
+    }
+
     /// The commands about plugins that were run.
     fn asked(&self) -> Vec<String> {
         let calls = self.commands();
@@ -1095,6 +1147,35 @@ fn a_marketplace_that_cannot_be_written_anew_stays_as_it_was() {
     let left = fs::read_dir(&d.root).unwrap().flatten();
     let mut left = left.map(|e| e.file_name().into_string().unwrap());
     assert!(!left.any(|name| name.starts_with("marketplace.")));
+}
+
+/// As when a program has a file of it open on Windows: a part that stayed under its name
+/// would be taken for all of it.
+#[cfg(unix)]
+#[test]
+fn a_marketplace_that_cannot_be_removed_whole_is_written_whole_the_next_time() {
+    use std::os::unix::fs::PermissionsExt;
+    for id in WITH_PLUGIN {
+        let d = Desk::with_package(&format!("marketplace-part-{id}"));
+        d.connect_all(id).unwrap();
+        let before = files(&d.marketplace());
+        let stuck = "cpersona/skills/memory/references";
+        let may_remove = |folder: &Path, mode| {
+            fs::set_permissions(folder.join(stuck), fs::Permissions::from_mode(mode)).unwrap();
+        };
+        may_remove(&d.marketplace(), 0o555);
+        let row = d.disconnect_all(id).unwrap();
+        assert_eq!((row.app.ours, row.plugin), (false, Some(Plugin::Absent)));
+        assert!(!d.marketplace().exists(), "{id}");
+        let row = d.connect_all(id).unwrap();
+        assert_eq!(row.plugin, installed(id), "{id}");
+        assert_eq!(files(&d.marketplace()), before, "{id}");
+        let old = d.root.join("marketplace.old");
+        may_remove(&old, 0o755);
+        // What was left of it goes the next time.
+        d.disconnect_all(id).unwrap();
+        assert!(!old.exists() && !d.marketplace().exists(), "{id}");
+    }
 }
 
 #[test]

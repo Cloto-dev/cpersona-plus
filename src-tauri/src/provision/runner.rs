@@ -37,9 +37,9 @@ pub trait System {
     /// be told, the answer is yes, so a release in use is never deleted.
     fn in_use(&self, dir: &Path) -> bool;
 
-    /// The folders of the `PATH` a terminal opened now has, where the system itself keeps
-    /// it, as Windows does; None elsewhere, where the user's shell makes it.
-    fn kept_path(&self, _env: &Env) -> Option<Vec<PathBuf>> {
+    /// What a terminal opened now has, where the system itself keeps it, as Windows does;
+    /// None elsewhere, where the user's shell makes it.
+    fn kept(&self, _env: &Env) -> Option<terminal::Opened> {
         None
     }
 
@@ -263,8 +263,8 @@ impl System for Host {
     }
 
     #[cfg(windows)]
-    fn kept_path(&self, env: &Env) -> Option<Vec<PathBuf>> {
-        terminal::kept_path(terminal::USERS_ENVIRONMENT, env)
+    fn kept(&self, env: &Env) -> Option<terminal::Opened> {
+        terminal::kept(terminal::USERS_ENVIRONMENT, env)
     }
 }
 

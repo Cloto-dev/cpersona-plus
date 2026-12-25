@@ -136,16 +136,37 @@ pub fn program_in(on: Platform, dir: &Path, name: &str) -> Option<PathBuf> {
     (meta.is_file() && runs).then_some(program)
 }
 
-/// The folders a terminal opened now looks for commands in; None when that is not told.
-pub fn terminal_dirs(
+/// What a terminal opened now has, for the programs the user starts in it.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Opened {
+    /// The folders it looks for commands in.
+    pub dirs: Vec<PathBuf>,
+    /// Those of [`FOLDERS_OF_APPS`] that are set.
+    pub vars: Vec<(&'static str, String)>,
+}
+
+/// The variables that say where an AI app keeps its own folder.
+pub const FOLDERS_OF_APPS: [&str; 3] = ["CLAUDE_CONFIG_DIR", "CODEX_HOME", "GROK_HOME"];
+
+impl Opened {
+    /// The value of a variable of [`FOLDERS_OF_APPS`]. An empty one is as none.
+    pub fn var(&self, name: &str) -> Option<&str> {
+        let mut vars = self.vars.iter();
+        let (_, value) = vars.find(|(n, value)| *n == name && !value.is_empty())?;
+        Some(value)
+    }
+}
+
+/// What a terminal opened now has; None when that is not told.
+pub fn opened_now(
     on: Platform,
     sys: &dyn System,
     shell: Option<&Path>,
     home: &Path,
     env: &Env,
-) -> Option<Vec<PathBuf>> {
+) -> Option<Opened> {
     if on == Platform::Windows {
-        return sys.kept_path(env);
+        return sys.kept(env);
     }
     // A terminal starts from the system's folders on macOS, whatever this app was started
     // from, and from the desktop session's PATH on Linux, as this app did.
@@ -153,8 +174,7 @@ pub fn terminal_dirs(
         Some(path) if on != Platform::Mac => path,
         _ => OsStr::new(SYSTEM_PATH),
     };
-    let path = shell_path(sys, shell?, user_env(on, env, home, start))?;
-    Some(std::env::split_paths(&path).collect())
+    told_by_shell(sys, shell?, user_env(on, env, home, start))
 }
 
 /// The `PATH` this app was started with.
@@ -164,15 +184,14 @@ pub fn own_path(env: &Env) -> Option<&OsStr> {
         .map(|(_, path)| path.as_os_str())
 }
 
-/// The `PATH` the user's shell ends up with in a terminal, asked of the shell itself.
-/// None when it does not tell: it does not start, or takes too long.
-pub fn shell_path(
-    sys: &dyn System,
-    shell: &Path,
-    env: Vec<(OsString, OsString)>,
-) -> Option<String> {
-    const MARK: &str = "cpersona-plus-path=";
-    let ask = format!("/usr/bin/printenv PATH | /usr/bin/sed 's/^/{MARK}/'");
+/// What the user's shell ends up with in a terminal, asked of the shell itself. None when it
+/// does not tell its `PATH`: it does not start, or takes too long.
+fn told_by_shell(sys: &dyn System, shell: &Path, env: Vec<(OsString, OsString)>) -> Option<Opened> {
+    const MARK: &str = "cpersona-plus-";
+    // In words that every shell reads alike.
+    let ask = |name| format!("/usr/bin/printenv {name} | /usr/bin/sed 's/^/{MARK}{name}=/'");
+    let names = std::iter::once("PATH").chain(FOLDERS_OF_APPS);
+    let ask = names.map(ask).collect::<Vec<_>>().join("; ");
     let call = Call {
         program: shell.to_path_buf(),
         // Interactive too: many set PATH in a file only such a shell reads.
@@ -183,10 +202,21 @@ pub fn shell_path(
     let out = sys.run(&call, &mut |_| {}, &mut || {}).ok()?;
     // The user's shell files can print lines of their own.
     let out = String::from_utf8(out.stdout).ok()?;
-    out.lines()
-        .rev()
-        .find_map(|line| line.strip_prefix(MARK))
-        .map(str::to_owned)
+    let told = |name: &str| {
+        let mut lines = out.lines().rev();
+        lines.find_map(|line| {
+            line.strip_prefix(MARK)?
+                .strip_prefix(name)?
+                .strip_prefix('=')
+        })
+    };
+    let vars = FOLDERS_OF_APPS.into_iter();
+    Some(Opened {
+        dirs: std::env::split_paths(told("PATH")?).collect(),
+        vars: vars
+            .filter_map(|name| Some((name, told(name)?.to_owned())))
+            .collect(),
+    })
 }
 
 /// Whose `cpersona` a terminal finds.
@@ -381,8 +411,8 @@ impl Terminal<'_> {
     /// None when the shell did not tell its `PATH`.
     fn seen(&self) -> Option<Seen> {
         let shell = Some(self.shell);
-        let dirs = terminal_dirs(Platform::HERE, self.sys, shell, self.home, self.env)?;
-        Some(self.seen_in(dirs))
+        let opened = opened_now(Platform::HERE, self.sys, shell, self.home, self.env)?;
+        Some(self.seen_in(opened.dirs))
     }
 
     /// The folders the app may make its link in, in the order to try: the user's own, then
@@ -560,7 +590,8 @@ fn expanded(entry: &str, env: &Env) -> String {
 
 #[cfg(windows)]
 mod registry {
-    //! The two `Path` values a new terminal's `PATH` is made from.
+    //! The two `Path` values a new terminal's `PATH` is made from, and the other variables
+    //! it gets from there.
 
     use std::io;
 
@@ -593,6 +624,15 @@ mod registry {
     pub fn computers() -> io::Result<String> {
         let key = RegKey::predef(HKEY_LOCAL_MACHINE).open_subkey_with_flags(COMPUTERS, KEY_READ)?;
         Ok(path_in(&key)?.map(|(path, _)| path).unwrap_or_default())
+    }
+
+    /// The variable `name` as it is written: the user's own, whose variables `key` has, else
+    /// the computer's.
+    pub fn var(key: &str, name: &str) -> Option<String> {
+        let own = RegKey::predef(HKEY_CURRENT_USER).open_subkey_with_flags(key, KEY_READ);
+        let all = RegKey::predef(HKEY_LOCAL_MACHINE).open_subkey_with_flags(COMPUTERS, KEY_READ);
+        let mut keys = [own, all].into_iter().flatten();
+        keys.find_map(|key| key.get_value(name).ok())
     }
 
     /// Writes the user's `Path`, in the type it had: one that expands `%NAME%` goes on
@@ -638,7 +678,7 @@ pub const USERS_ENVIRONMENT: &str = "Environment";
 /// the registry could not be read. This app's own `PATH` is the one from when it was
 /// started, so it does not tell what a new terminal has.
 #[cfg(windows)]
-pub fn kept_path(key: &str, env: &Env) -> Option<Vec<PathBuf>> {
+fn kept_path(key: &str, env: &Env) -> Option<Vec<PathBuf>> {
     let users = registry::users(key).ok()?;
     let all = registry::computers().ok()? + ";" + &users.map(|(p, _)| p).unwrap_or_default();
     let dirs = all
@@ -647,6 +687,16 @@ pub fn kept_path(key: &str, env: &Env) -> Option<Vec<PathBuf>> {
         .filter(|entry| !entry.is_empty())
         .map(|entry| PathBuf::from(entry.trim_matches('"')));
     Some(dirs.collect())
+}
+
+/// What a new terminal has, as [`kept_path`] tells its folders.
+#[cfg(windows)]
+pub fn kept(key: &str, env: &Env) -> Option<Opened> {
+    let var = |name| Some((name, expanded(&registry::var(key, name)?, env)));
+    Some(Opened {
+        dirs: kept_path(key, env)?,
+        vars: FOLDERS_OF_APPS.into_iter().filter_map(var).collect(),
+    })
 }
 
 #[cfg(windows)]

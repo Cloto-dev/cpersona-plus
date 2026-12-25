@@ -231,9 +231,11 @@ written stay.
 Connecting an AI app adds one MCP server entry, `cpersona`, to that app's own settings.
 The entry holds the launcher's absolute path and `CPERSONA_DB_PATH`, the store to open, and
 nothing else. Cursor's also gives the launcher the word `stdio`, which changes nothing in
-CPersona: Cursor splits a command without arguments at each space in its path. Every entry
-names a store, because without one CPersona opens a file in whatever folder the AI app
-starts it in. Claude Code and Codex also get [CPersona's plugin](#cpersonas-plugin).
+CPersona: Cursor splits a command without arguments at each space in its path. An entry of
+the app's that lacks the word and would be split so does not count as connected, and
+connecting adds the word to it. Every entry names a store, because without one CPersona
+opens a file in whatever folder the AI app starts it in. Claude Code and Codex also get
+[CPersona's plugin](#cpersonas-plugin).
 
 The store is the one you [chose in the setup](#how-the-app-sets-cpersona-up). When the
 existing store you chose is gone, the app takes one that is
@@ -255,15 +257,27 @@ name that same path.
 
 On Windows `~` is your user folder (`%USERPROFILE%`).
 
+`CLAUDE_CONFIG_DIR`, `CODEX_HOME` and `GROK_HOME` count as the app itself was started with
+them. When a terminal opened now has another folder in one of them (your shell's file sets
+it and the app was started from the desktop, or it was set on Windows after the app was
+started), that AI app is not connected and no entry of it is switched, as its command in
+your terminal would not read what was written. The row then says that the place of the
+settings could not be confirmed. Quit the app and start it with the same value to connect.
+
+Grok Build's command writes `config.toml` anew each time it adds or removes an entry: every
+setting stays, but comments in the file are lost. They are in the copy that is kept first.
+
 The entry is added and removed only through the AI app's own command where it has one. The
 command is looked for where it is usually installed and on the `PATH` a terminal opened now
 has: that of your login shell, or on Windows the one in the registry. When it is not found,
 nothing is changed and the row says so. A `claude` or `codex` installed as a snap is not
 used: those packages are not from the apps' makers and keep their settings in a home folder
-of their own. A file the app edits itself keeps every other value as it is written and its
-permissions, and is replaced whole. The app gives up when another program changed the file
-meanwhile, and never writes a file it cannot read as JSON, comments in it included. After
-every change the settings are read again, and the screen shows what they hold.
+of their own. Neither is a `grok` in a shared folder that does not lead to Grok Build, as
+Debian and Homebrew have another program of that name. A file the app edits itself keeps
+every other value as it is written and its permissions (on Windows its access list), and is
+replaced whole. The app gives up when another program changed the file meanwhile, and never
+writes a file it cannot read as JSON, comments in it included. After every change the
+settings are read again, and the screen shows what they hold.
 
 Disconnecting removes only entries that start this app's launcher, by its path or by that of
 a link to it, from the settings file in the table. An app that already starts a CPersona
@@ -307,9 +321,9 @@ then it has no folder for its settings, and the row says so.
 
 Nothing is changed, and the row says so, where it cannot be told which file is read: on
 Linux with a package that is not Anthropic's, and on Windows with both packages installed,
-with the Microsoft Store's before it moved its files, or with `%APPDATA%` on a server. The
-same goes for a Claude Desktop that a company runs with settings of its own (`Claude-3p`),
-on both systems.
+with a package beside the `.exe` form when the two read different files, with the Microsoft
+Store's before it moved its files, or with `%APPDATA%` on a server. The same goes for a
+Claude Desktop that a company runs with settings of its own (`Claude-3p`), on both systems.
 
 ### CPersona's plugin
 

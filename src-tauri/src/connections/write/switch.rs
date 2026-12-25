@@ -610,7 +610,7 @@ impl Connector<'_> {
         let on = self.places.on;
         let path = match e.var_on(on, "PATH") {
             Some(path) => path.into(),
-            None => self.search_path(),
+            None => self.search_path(self.terminal().as_ref()),
         };
         // A path that is not absolute is relative to where the AI app runs, which is not
         // known.
@@ -676,6 +676,15 @@ impl Connector<'_> {
 
     /// Has the app's entry start CPersona+'s CPersona, as the user agreed to.
     pub fn switch(&self, id: &str, agreed: &Plan) -> Result<Row, Failure> {
+        {
+            let all = apps(self.places);
+            self.offered(named(&all, id)?, &all)?;
+        }
+        // Asked before all is checked, as the user's shell can take seconds to start, and
+        // what was checked should be what is changed.
+        if self.is_elsewhere(id, || self.terminal()) {
+            return Err(Reason::Unsupported.into());
+        }
         let (mut plan, entry) = self.planned(id)?;
         // One that was switched too since the plan was shown no longer stays on another
         // install: the user agreed to more than what is left.

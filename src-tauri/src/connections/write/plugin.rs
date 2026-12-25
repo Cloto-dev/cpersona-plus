@@ -382,9 +382,21 @@ impl Connector<'_> {
             return Err(Reason::Plugin);
         }
         if !all.iter().any(has_it) {
-            let _ = fs::remove_dir_all(self.marketplace);
+            // Whole or not at all, as it is written: a part of it that stayed would be taken
+            // for all of it the next time.
+            let old = self.beside(".old");
+            let _ = fs::remove_dir_all(&old);
+            let _ = rename_when(self.marketplace, &old, || Ok(()));
+            let _ = fs::remove_dir_all(&old);
         }
         Ok(())
+    }
+
+    /// The marketplace's folder under another name, with `ending` after its own.
+    fn beside(&self, ending: &str) -> PathBuf {
+        let mut name = self.marketplace.as_os_str().to_os_string();
+        name.push(ending);
+        name.into()
     }
 
     fn run_for_plugin(
@@ -427,12 +439,7 @@ impl Connector<'_> {
         let launcher = self.launcher().ok_or(Reason::NotSetUp)?;
         let files = marketplace_files(package, version, launcher).map_err(|_| Reason::Failed)?;
         // Whole, or not there: a folder of this name was written to its end.
-        let beside = |ending: &str| {
-            let mut name = self.marketplace.as_os_str().to_os_string();
-            name.push(ending);
-            PathBuf::from(name)
-        };
-        let (new, old) = (beside(".new"), beside(".old"));
+        let (new, old) = (self.beside(".new"), self.beside(".old"));
         let _ = fs::remove_dir_all(&new);
         let _ = fs::remove_dir_all(&old);
         let written = files.iter().try_for_each(|(name, bytes)| {

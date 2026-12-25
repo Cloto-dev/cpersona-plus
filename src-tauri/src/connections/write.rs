@@ -15,8 +15,9 @@
 //!   what the settings hold, and the user decides.
 //!
 //! An entry is ours when its command is CPersona+'s launcher, or the path of a link to it,
-//! whatever its name, and only such an entry is ever removed. A file that cannot be read as
-//! settings is never written.
+//! whatever its name, and only such an entry is ever removed. One that the AI app cannot
+//! start as it is does not count as connected, and connecting puts it right. A file that
+//! cannot be read as settings is never written.
 
 pub mod plugin;
 pub mod switch;
@@ -38,7 +39,7 @@ use crate::general::{self, Chosen};
 use crate::processes::{self, Noted, has_path, same_file};
 use crate::provision::first_run::settings;
 use crate::provision::terminal::{
-    SHELL_LIMIT, SYSTEM_PATH, login_shell, own_path, terminal_dirs, user_env,
+    Opened, SHELL_LIMIT, SYSTEM_PATH, login_shell, opened_now, own_path, user_env,
 };
 use crate::provision::{self, Call, Env, Host, System, Wanted, newer};
 use crate::service::{Record, Settings};
@@ -159,7 +160,8 @@ pub struct Row {
     pub local: Option<Local>,
     /// The CPersona on a server the app reaches, or may.
     pub remote: Option<Remote>,
-    /// Why CPersona+'s entry may not be added; None when it may, and when it is there.
+    /// Why CPersona+'s entry may not be added; None when it may, and when it is there. One
+    /// that is there and that the app cannot start is put right by connecting.
     /// Only `unsupported` can stand beside an entry of ours, which then cannot be
     /// removed here either, as another file than the one shown may be the one in use.
     pub blocked: Option<Reason>,
@@ -214,6 +216,9 @@ pub struct Connector<'a> {
 struct Command {
     program: PathBuf,
     env: Vec<(OsString, OsString)>,
+    /// A terminal opened now has the app keep its settings in another folder than the one
+    /// read here ([`Connector::is_elsewhere`]).
+    elsewhere: bool,
 }
 
 impl Connector<'_> {
@@ -231,7 +236,7 @@ impl Connector<'_> {
         let mut lenders = self.lenders(app, all);
         let status = app.status(self.launcher());
         let blocked = self.blocked(app, all);
-        let adds = blocked.is_none() && !status.ours;
+        let adds = blocked.is_none() && !app.holds_ours(self.launcher());
         Row {
             app: status,
             local: self.local(app),
@@ -239,7 +244,9 @@ impl Connector<'_> {
             blocked,
             switch_blocked: self.switching(app, all).and_then(Result::err),
             undo: self.undoable(app),
-            through: lenders.find(|lender| lender.ours).map(|lender| lender.id),
+            through: lenders
+                .find(|lender| lender.holds_ours(self.launcher()))
+                .map(|lender| lender.id),
             plugin: self.plugin(app),
             // One who chose the store knows that it is another.
             new_store: adds && !self.chosen && self.passes_over_a_store(),
@@ -279,27 +286,27 @@ impl Connector<'_> {
 
     /// The apps whose servers `app` starts besides its own: Grok Build reads those of
     /// Claude Code's and Cursor's settings too, unless the user turned that off.
-    fn lenders<'a>(&'a self, app: &App, all: &'a [App]) -> impl Iterator<Item = AppStatus> {
+    fn lenders<'a>(&self, app: &App, all: &'a [App]) -> impl Iterator<Item = &'a App> {
         let lends: &[&str] = match app.id {
             "grok" => &["code", "cursor"],
             _ => &[],
         };
-        let lenders = all.iter().filter(|a| lends.contains(&a.id));
-        lenders.map(|a| a.status(self.launcher()))
+        all.iter().filter(|a| lends.contains(&a.id))
     }
 
     /// Why CPersona+'s entry may not be added to `app`'s settings, if it may not.
     fn blocked(&self, app: &App, all: &[App]) -> Option<Reason> {
         let status = app.status(self.launcher());
+        let theirs = |lender: &App| lender.status(self.launcher()).other;
         if !status.present {
             Some(Reason::Missing)
         } else if app.unplaced.is_some() {
             app.unplaced
-        } else if status.ours {
+        } else if app.holds_ours(self.launcher()) {
             None
         } else if status.unreadable {
             Some(Reason::Unreadable)
-        } else if status.other || self.lenders(app, all).any(|lender| lender.other) {
+        } else if status.other || self.lenders(app, all).any(theirs) {
             Some(Reason::OtherInstall)
         } else if self.newer_opens(all, self.store) {
             Some(Reason::Newer)
@@ -334,8 +341,9 @@ impl Connector<'_> {
             .then_some(Reason::StoreSettingsLast)
     }
 
-    /// Adds CPersona+'s entry to the app's settings. Where one is there already,
-    /// nothing is changed.
+    /// Adds CPersona+'s entry to the app's settings. Where one is there already, nothing is
+    /// changed, but for one that the app cannot start as it is: that gets the arguments it
+    /// has to have, and nothing else of it changes.
     fn connect_entry(
         &self,
         id: &str,
@@ -347,10 +355,24 @@ impl Connector<'_> {
         if let Some(reason) = row.blocked {
             return Err(reason.into());
         }
+        if matches!(command, Ok(Some(command)) if command.elsewhere) {
+            return Err(Reason::Unsupported.into());
+        }
         if row.app.ours {
             return Ok(row);
         }
         let launcher = self.launcher().ok_or(Reason::NotSetUp)?;
+        let mut mended = None;
+        for e in app.own_entries().into_iter().flatten() {
+            if classify(e, Some(launcher)) == Some(Kind::Ours) && app.cuts(e) {
+                let command = Path::new(e.command.as_deref().unwrap_or_default());
+                self.start_ours(app, e, command)?;
+                mended = Some(self.starts_ours(id, e.clone(), command)?);
+            }
+        }
+        if let Some(row) = mended {
+            return Ok(row);
+        }
         match command.as_ref().map_err(|reason| *reason)? {
             Some(command) => {
                 let add = adding(app.id, &settings(self.store), launcher);
@@ -401,7 +423,7 @@ impl Connector<'_> {
                 })?,
             }
         }
-        self.settled(id, |app| !app.status(self.launcher()).ours)
+        self.settled(id, |app| !app.holds_ours(self.launcher()))
     }
 
     /// The app's row from the settings as they are now, if they hold what they should.
@@ -447,12 +469,14 @@ impl Connector<'_> {
         let Some(cli) = &named(&all, id)?.cli else {
             return Ok(None);
         };
-        let path = self.search_path();
+        let terminal = self.terminal();
+        let path = self.search_path(terminal.as_ref());
         let on_path = std::env::split_paths(&path).filter(|dir| !self.places.passes_over(dir));
         let on_path = on_path.map(|dir| dir.join(cli.name));
         let known = cli.known.iter().cloned();
-        let mut commands = known.chain(on_path).chain(cli.last.iter().cloned());
-        let program = commands.find_map(|command| self.places.program(&command));
+        let commands = known.chain(on_path).chain(cli.last.iter().cloned());
+        let mut programs = commands.filter_map(|command| self.places.program(&command));
+        let program = programs.find(|p| id != "grok" || !self.places.is_another_grok(p));
         let program = program.ok_or(Reason::NoCommand)?;
         let mut env = self.env_for_programs(&path);
         env.extend(self.places.moved());
@@ -460,7 +484,30 @@ impl Connector<'_> {
             // Any command of it can start its updater, which opens a window there.
             env.push(("AGY_CLI_DISABLE_AUTO_UPDATE".into(), "true".into()));
         }
-        Ok(Some(Command { program, env }))
+        Ok(Some(Command {
+            program,
+            env,
+            elsewhere: self.is_elsewhere(id, || terminal),
+        }))
+    }
+
+    /// Whether the `terminal` opened now has the app `id` keep its settings in another
+    /// folder than the one read here: the user's shell file sets it, or it was set since, and
+    /// this app was started without it. What is read here is then not what the user's own
+    /// Claude Code reads, for one, and an entry added to it would only seem to connect that.
+    fn is_elsewhere(&self, id: &str, terminal: impl FnOnce() -> Option<Opened>) -> bool {
+        let places = self.places;
+        let (name, here) = match id {
+            // Its settings file is in that folder only when the folder is moved.
+            "code" => ("CLAUDE_CONFIG_DIR", places.claude_home.clone()),
+            "codex" => ("CODEX_HOME", Some(places.codex_dir())),
+            "grok" => ("GROK_HOME", Some(places.grok_dir())),
+            _ => return false,
+        };
+        let here = here.as_deref().and_then(Path::to_str);
+        let terminal = terminal().unwrap_or_default();
+        let there = terminal.var(name);
+        there.is_some_and(|there| !here.is_some_and(|here| same_file(here, there)))
     }
 
     /// Runs the app's own command on its settings, once for each of `calls`. How it
@@ -501,18 +548,24 @@ impl Connector<'_> {
         user_env(self.places.on, self.env, &self.places.home, path)
     }
 
-    /// Where programs are looked for: the folders a terminal has, then the shared ones. An
-    /// app started from the Finder has only the system's own, and an AI app's command can
-    /// be a script that needs another program (Node.js, for one). Where it is not told what
-    /// a terminal has, this app's own come nearest, but on macOS.
-    fn search_path(&self) -> OsString {
+    /// What a terminal opened now has; None when that is not told.
+    fn terminal(&self) -> Option<Opened> {
         let Places { on, home, .. } = self.places;
+        opened_now(*on, self.sys, self.shell, home, self.env)
+    }
+
+    /// Where programs are looked for: the folders `terminal` has, one opened now, then the
+    /// shared ones. An app started from the Finder has only the system's own, and an AI app's
+    /// command can be a script that needs another program (Node.js, for one). Where it is not
+    /// told what a terminal has, this app's own come nearest, but on macOS.
+    fn search_path(&self, terminal: Option<&Opened>) -> OsString {
+        let on = self.places.on;
         let own = || {
-            let path = own_path(self.env).filter(|_| *on != Platform::Mac);
+            let path = own_path(self.env).filter(|_| on != Platform::Mac);
             std::env::split_paths(path.unwrap_or_default()).collect()
         };
-        let told = terminal_dirs(*on, self.sys, self.shell, home, self.env);
-        let systems = (*on != Platform::Windows).then_some(SYSTEM_PATH);
+        let told = terminal.map(|terminal| terminal.dirs.clone());
+        let systems = (on != Platform::Windows).then_some(SYSTEM_PATH);
         let dirs = told.unwrap_or_else(own).into_iter();
         let dirs = dirs
             .chain(self.places.bin_dirs.iter().cloned())
@@ -578,6 +631,12 @@ impl Connector<'_> {
         change: impl FnOnce(&str) -> Result<String, Reason>,
     ) -> Result<(), Reason> {
         let before = self.keep_copy(&app.file, app.id)?;
+        let was_there = matches!(app.reads.first(), Some(Read::Entries(_) | Read::Unreadable));
+        if before.is_none() && was_there {
+            // Claude Desktop moves its file away when it starts, and a new one in the old
+            // place would have it take the wrong folder for its own.
+            return Err(Reason::Changed);
+        }
         let text = std::str::from_utf8(before.as_deref().unwrap_or_default())
             .map_err(|_| Reason::Unreadable)?;
         let after = change(text)?;
@@ -593,7 +652,7 @@ fn named<'a>(all: &'a [App], id: &str) -> Result<&'a App, Reason> {
 /// each space, and the launcher's path has one on every Mac, and where the user's name has.
 /// So its entry gives one that says what CPersona does without it: it is not among the words
 /// CPersona knows as commands, and it runs over stdio then, as with none.
-fn given(id: &str) -> &'static [&'static str] {
+pub(super) fn given(id: &str) -> &'static [&'static str] {
     match id {
         "cursor" => &["stdio"],
         _ => &[],
@@ -753,25 +812,33 @@ fn entry(launcher: &Path, args: &[&str], settings: Vec<(&str, String)>) -> Resul
     ])))
 }
 
-/// Replaces a settings file whole, through a new file beside it, keeping its
-/// permissions. When the file no longer holds `before` (None: is no longer absent), it
-/// is left as it is.
+/// Replaces a settings file whole, through a new file beside it, which has its permissions
+/// before it has its text. When the file no longer holds `before` (None: is no longer
+/// absent), it is left as it is.
 fn replace(file: &Path, before: Option<&[u8]>, after: &[u8]) -> Result<(), Reason> {
     // A link is followed, so the file it names is replaced and the link stays.
     let file = fs::canonicalize(file).unwrap_or_else(|_| file.to_path_buf());
-    let folder = file.parent().ok_or(Reason::Failed)?;
-    fs::create_dir_all(folder).map_err(|_| Reason::Failed)?;
+    if before.is_none() {
+        let folder = file.parent().ok_or(Reason::Failed)?;
+        make_folder(folder).map_err(|_| Reason::Failed)?;
+    }
     let mut new = file.as_os_str().to_os_string();
     new.push(".cpersona-plus.tmp");
     let new = PathBuf::from(new);
     // One left by a change that was cut off.
     let _ = fs::remove_file(&new);
-    let done = write_new(&new, after, 0o600)
-        .and_then(|()| match fs::metadata(&file) {
-            Ok(meta) => fs::set_permissions(&new, meta.permissions()),
-            Err(_) => Ok(()),
+    let done = new_file(&new, 0o600)
+        .and_then(|made| {
+            if before.is_some() {
+                same_permissions(&file, &made)?;
+            }
+            fill(made, after)
         })
-        .map_err(|_| Reason::Failed)
+        .map_err(|e| match e.kind() {
+            // The file is gone, or its folder.
+            io::ErrorKind::NotFound => Reason::Changed,
+            _ => Reason::Failed,
+        })
         .and_then(|()| {
             rename_when(&new, &file, || {
                 let now = match fs::read(&file) {
@@ -811,6 +878,11 @@ fn rename_when(from: &Path, to: &Path, may: impl Fn() -> Result<(), Reason>) -> 
 
 /// Writes a file that is not there yet, to the disk before this returns.
 fn write_new(path: &Path, bytes: &[u8], mode: u32) -> io::Result<()> {
+    fill(new_file(path, mode)?, bytes)
+}
+
+/// Makes a file that is not there yet.
+fn new_file(path: &Path, mode: u32) -> io::Result<fs::File> {
     let mut options = fs::OpenOptions::new();
     options.write(true).create_new(true);
     #[cfg(unix)]
@@ -818,11 +890,102 @@ fn write_new(path: &Path, bytes: &[u8], mode: u32) -> io::Result<()> {
         use std::os::unix::fs::OpenOptionsExt;
         options.mode(mode);
     }
-    #[cfg(not(unix))]
-    let _ = mode;
-    let mut file = options.open(path)?;
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::OpenOptionsExt;
+        use windows_sys::Win32::Foundation::GENERIC_WRITE;
+        use windows_sys::Win32::Storage::FileSystem::WRITE_DAC;
+        let _ = mode;
+        // The second is what giving it an access list takes ([`same_access`]).
+        options.access_mode(GENERIC_WRITE | WRITE_DAC);
+    }
+    options.open(path)
+}
+
+/// Writes all of a new file, to the disk before this returns.
+fn fill(mut file: fs::File, bytes: &[u8]) -> io::Result<()> {
     file.write_all(bytes)?;
     file.sync_all()
+}
+
+/// Gives a new file the permissions of `file`.
+fn same_permissions(file: &Path, new: &fs::File) -> io::Result<()> {
+    #[cfg(windows)]
+    same_access(file, new)?;
+    new.set_permissions(fs::metadata(file)?.permissions())
+}
+
+/// Gives `to` the access list of the file `from`. A new file has that of its folder, and the
+/// user can have closed a settings file to others who may read the folder.
+#[cfg(windows)]
+fn same_access(from: &Path, to: &fs::File) -> io::Result<()> {
+    use std::os::windows::io::AsRawHandle;
+    use std::ptr::null_mut;
+    use windows_sys::Win32::Foundation::LocalFree;
+    use windows_sys::Win32::Security::Authorization::{
+        GetSecurityInfo, SE_FILE_OBJECT, SetSecurityInfo,
+    };
+    use windows_sys::Win32::Security::{
+        DACL_SECURITY_INFORMATION, GetSecurityDescriptorControl,
+        PROTECTED_DACL_SECURITY_INFORMATION, SE_DACL_PROTECTED,
+        UNPROTECTED_DACL_SECURITY_INFORMATION,
+    };
+
+    let told = |code: u32| match code {
+        0 => Ok(()),
+        code => Err(io::Error::from_raw_os_error(code as i32)),
+    };
+    let from = fs::File::open(from)?;
+    let (mut list, mut all) = (null_mut(), null_mut());
+    let (mut control, mut revision) = (0, 0);
+    // SAFETY: both files are open until the calls returned, every pointer that is written to
+    // is to a value here, and a null one stands for what is not asked for. `list` is a part
+    // of `all`, which is freed once, after its last use.
+    unsafe {
+        told(GetSecurityInfo(
+            from.as_raw_handle(),
+            SE_FILE_OBJECT,
+            DACL_SECURITY_INFORMATION,
+            null_mut(),
+            null_mut(),
+            &mut list,
+            null_mut(),
+            &mut all,
+        ))?;
+        let done = match GetSecurityDescriptorControl(all, &mut control, &mut revision) {
+            0 => Err(io::Error::last_os_error()),
+            _ => {
+                // Whether it takes over the folder's list too is not in the list itself.
+                let folders = match control & SE_DACL_PROTECTED {
+                    0 => UNPROTECTED_DACL_SECURITY_INFORMATION,
+                    _ => PROTECTED_DACL_SECURITY_INFORMATION,
+                };
+                told(SetSecurityInfo(
+                    to.as_raw_handle(),
+                    SE_FILE_OBJECT,
+                    DACL_SECURITY_INFORMATION | folders,
+                    null_mut(),
+                    null_mut(),
+                    list,
+                    null_mut(),
+                ))
+            }
+        };
+        LocalFree(all);
+        done
+    }
+}
+
+/// Makes a folder and those it is in. One that was not there is for the user alone, as the
+/// AI app it is made for can keep more in it later, a sign-in for one.
+fn make_folder(path: &Path) -> io::Result<()> {
+    let mut folder = fs::DirBuilder::new();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::DirBuilderExt;
+        folder.mode(0o700);
+    }
+    folder.recursive(true).create(path)
 }
 
 /// A folder only the user can open. On Windows it is that already, with nothing to set: it

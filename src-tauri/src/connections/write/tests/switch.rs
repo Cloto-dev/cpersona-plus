@@ -260,6 +260,58 @@ fn undoing_a_switch_gives_the_file_back() {
     }
 }
 
+/// An earlier build switched Cursor's entry to one without arguments, by which Cursor starts
+/// nothing. Connecting puts it right, and the switch can be undone as any other.
+#[test]
+fn an_entry_an_earlier_build_switched_for_cursor_is_put_right_and_can_be_put_back() {
+    for with_arguments in [true, false] {
+        let mut d = desk("switched-earlier");
+        let link = d.program("theirs/cpersona");
+        fs::write(&link, script(&whole("/venv/bin/python"))).unwrap();
+        let mut before = d.theirs(serde_json::json!({"EMBEDDING_API_KEY": KEY}));
+        if !with_arguments {
+            before["command"] = link.to_str().unwrap().into();
+            before.as_object_mut().unwrap().remove("args");
+        }
+        d.settings("cursor", serde_json::json!({"memory": before}));
+        let before = d.now("cursor");
+        d.switch("cursor").unwrap();
+        let switched = d.now("cursor");
+        assert_eq!(switched.matches("stdio").count(), 1);
+        // As that build left the file.
+        let earlier = match with_arguments {
+            true => switched.replace(r#"["stdio"]"#, "[]"),
+            false => switched.replace(r#", "args": ["stdio"]"#, ""),
+        };
+        assert_ne!(earlier, switched);
+        d.text("cursor", &earlier);
+        let row = d.row("cursor");
+        assert!(!row.app.ours && row.blocked.is_none(), "{row:?}");
+
+        // Whatever else the setup would say of an entry that is new.
+        d.noted = vec![note(&d.store, Some(true))];
+        let row = d.connect("cursor").unwrap();
+        assert_eq!((row.app.ours, row.undo), (true, Some(Undo::Ready)));
+        assert_eq!(d.now("cursor"), switched);
+        assert!(d.undo("cursor").unwrap().app.other);
+        assert_eq!(d.now("cursor"), before);
+    }
+}
+
+/// As for connecting: the row would say that the user's own app is connected.
+#[test]
+fn an_entry_is_not_switched_where_a_terminal_has_the_app_read_elsewhere() {
+    let d = desk("switch-elsewhere");
+    let before = d.written("codex");
+    let plan = d.plan("codex").unwrap();
+    let moved = d.root.join("moved").to_str().unwrap().to_owned();
+    *d.fake.folders.borrow_mut() = vec![("CODEX_HOME", moved)];
+    assert_eq!(d.agree("codex", &plan), Err(Reason::Unsupported));
+    assert_eq!(d.now("codex"), before);
+    d.fake.folders.borrow_mut().clear();
+    assert!(d.agree("codex", &plan).unwrap().app.ours);
+}
+
 #[test]
 fn a_switch_is_not_undone_once_anything_in_the_file_changed() {
     for id in ALL {

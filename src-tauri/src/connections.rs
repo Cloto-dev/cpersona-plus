@@ -29,7 +29,7 @@ pub struct AppStatus {
     pub id: &'static str,
     /// The app, its command or its settings are on this computer.
     pub present: bool,
-    /// An MCP entry starts CPersona+'s own launcher.
+    /// An MCP entry has the app start CPersona+'s own launcher.
     pub ours: bool,
     /// An MCP entry starts CPersona some other way (uvx, pip, a source checkout),
     /// reaches one on a server, or is named cpersona.
@@ -237,6 +237,26 @@ impl Places {
         };
         let mut last = dir.iter().rev().zip(end.iter().rev());
         dir.iter().count() >= end.len() && last.all(|(is, end)| is.eq_ignore_ascii_case(end))
+    }
+
+    /// Whether `program`, a command named `grok`, is another one: Debian and Homebrew each have
+    /// a package of that name. Theirs is in a shared folder itself or leads to that package.
+    /// Grok Build's leads from there to its own folder, or to what npm or Homebrew keeps for
+    /// it. Windows has neither of the two.
+    fn is_another_grok(&self, program: &Path) -> bool {
+        // With the links followed: one folder can have more names, as /bin has.
+        let real = |path: &Path| fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
+        let shared = |path: &Path| {
+            let folder = path.parent().map(real);
+            let mut dirs = self.bin_dirs.iter().map(|dir| real(dir));
+            dirs.any(|dir| Some(dir) == folder)
+        };
+        let leads_to = real(program);
+        let of_a_package = |part| part == "@xai-official" || part == "grok-build";
+        self.on != Platform::Windows
+            && (shared(program) || shared(&leads_to))
+            && !leads_to.starts_with(real(&self.grok_dir()))
+            && !leads_to.iter().any(of_a_package)
     }
 
     /// A path in an application's folder or bundle, in each folder that holds them.
@@ -467,6 +487,27 @@ impl App {
         entries.filter(move |e| !e.off && classify(e, launcher) == Some(Kind::Other))
     }
 
+    /// Whether an entry of ours is there, whether or not the app can start it.
+    fn holds_ours(&self, launcher: Option<&Path>) -> bool {
+        self.reads.iter().any(|read| match read {
+            Read::Entries(entries) => {
+                let mut kinds = entries.iter().map(|e| classify(e, launcher));
+                kinds.any(|kind| kind == Some(Kind::Ours))
+            }
+            Read::Absent | Read::Unreadable => false,
+        })
+    }
+
+    /// Whether the app cuts the command of `e` at a space and so starts nothing: it does that
+    /// to one without arguments, where an entry of ours has to give one ([`write::given`]).
+    /// Earlier builds wrote such entries.
+    fn cuts(&self, e: &Entry) -> bool {
+        let spaced = |command: &String| command.contains(char::is_whitespace);
+        !write::given(self.id).is_empty()
+            && e.args.is_empty()
+            && e.command.as_ref().is_some_and(spaced)
+    }
+
     /// The connections screen's answer for this app.
     fn status(&self, launcher: Option<&Path>) -> AppStatus {
         let mut status = AppStatus {
@@ -483,7 +524,7 @@ impl App {
                 Read::Entries(entries) => {
                     for e in entries {
                         match classify(e, launcher) {
-                            Some(Kind::Ours) => status.ours = true,
+                            Some(Kind::Ours) => status.ours |= !self.cuts(e),
                             Some(Kind::Other) => status.other = true,
                             None => {}
                         }
@@ -898,20 +939,20 @@ fn run_by_a_company(folder: &Path) -> bool {
 /// | What is there | The file |
 /// | --- | --- |
 /// | both packages; a home folder on a server; signs of a copy that may or may not be read | not known |
+/// | an `.exe` form beside the package, unless both read the user's own file | not known: the user can open either |
 /// | `Claude-Data` with the package's folder | the one in it, there or not |
 /// | the package's own copy | that one |
 /// | the user's own one, as an `.exe` form left it | that one |
 /// | none of them | none yet: the app has to be opened first. One made for it would have it take the wrong folder for its own |
 ///
 /// The Store's package was only seen to read the one in `Claude-Data`, so it is written to
-/// only there.
-/// The package counts before an `.exe` form beside it, whose folder is known to stay behind.
+/// only there. An `.exe` form that was removed leaves its folder, but not its program.
 fn desktop_on_windows(p: &Places, documented: PathBuf) -> Option<Result<PathBuf, Reason>> {
     let packages = p.local.join("Packages");
     let here = DESKTOP_PACKAGES.map(|name| packages.join(name).is_dir());
+    let exe = p.local.join("AnthropicClaude/claude.exe").is_file();
     let name = match here {
         [false, false] => {
-            let exe = p.local.join("AnthropicClaude/claude.exe").is_file();
             return exe.then(|| match run_by_a_company(&p.local) {
                 true => Err(Reason::Unsupported),
                 false => Ok(documented),
@@ -928,19 +969,26 @@ fn desktop_on_windows(p: &Places, documented: PathBuf) -> Option<Result<PathBuf,
         || config.starts_with("//")
         || copies.join("Local").join(&own).exists()
         || run_by_a_company(&p.local)
+        // Before Windows 11 a package has this folder in its own copy too.
+        || run_by_a_company(&copies.join("Local"))
     {
         return Some(Err(Reason::Unsupported));
     }
     let moved = p.local.join(own);
-    if moved.is_dir() {
-        return Some(Ok(moved.join(DESKTOP_SETTINGS)));
-    }
     let copy = copies.join("Roaming/Claude").join(DESKTOP_SETTINGS);
-    let there = [copy, documented].into_iter().find(|file| file.is_file());
-    Some(match there {
-        Some(file) if name == DESKTOP_PACKAGES[0] => Ok(file),
-        Some(_) => Err(Reason::Unsupported),
-        None => Err(Reason::NotOpened),
+    let read = if moved.is_dir() {
+        Ok(moved.join(DESKTOP_SETTINGS))
+    } else {
+        let mut files = [&copy, &documented].into_iter();
+        match files.find(|file| file.is_file()) {
+            Some(file) if name == DESKTOP_PACKAGES[0] => Ok(file.clone()),
+            Some(_) => Err(Reason::Unsupported),
+            None => Err(Reason::NotOpened),
+        }
+    };
+    Some(match read {
+        Ok(file) if exe && file != documented => Err(Reason::Unsupported),
+        read => read,
     })
 }
 
@@ -1015,12 +1063,8 @@ fn grok(p: &Places) -> App {
     let dir = p.grok_dir();
     let file = dir.join("config.toml");
     let mut known = vec![dir.join("bin/grok")];
-    // The shared folders of Linux can have another program of that name: Debian packages one.
-    let mut commands = p.commands("grok");
-    if p.on == Platform::Linux {
-        commands.truncate(1);
-    }
-    known.extend(commands);
+    known.extend(p.commands("grok"));
+    known.retain(|command| !p.is_another_grok(command));
     known.extend(p.of_winget("xAI.GrokBuild", "grok"));
     known.extend(p.of_npm("grok"));
     App {
@@ -1548,10 +1592,44 @@ mod tests {
                 vec![moved_file(PACKAGE), copy(PACKAGE), real.into()],
                 Ok(moved_file(PACKAGE)),
             ),
+            // What the exe form leaves when it is removed, its program not among it.
             (
                 "an exe form left behind",
-                vec![exe.clone(), moved_file(PACKAGE), here(PACKAGE)],
+                vec![
+                    format!("{local}/AnthropicClaude/.dead"),
+                    format!("{local}/AnthropicClaude/Update.exe"),
+                    format!("{local}/AnthropicClaude/app-1.0.0/claude.exe"),
+                    moved_file(PACKAGE),
+                    here(PACKAGE),
+                    real.into(),
+                ],
                 Ok(moved_file(PACKAGE)),
+            ),
+            // Each reads a file of its own, and the user can open either.
+            (
+                "both forms, the package after its move",
+                vec![exe.clone(), moved_file(PACKAGE), here(PACKAGE)],
+                not_known(),
+            ),
+            (
+                "both forms, the package after its move and without settings",
+                vec![exe.clone(), format!("{}/x", moved(PACKAGE)), here(PACKAGE)],
+                not_known(),
+            ),
+            (
+                "both forms, the package with a copy",
+                vec![exe.clone(), copy(PACKAGE), real.into()],
+                not_known(),
+            ),
+            (
+                "both forms, which read one file",
+                vec![exe.clone(), here(PACKAGE), real.into()],
+                Ok(real.into()),
+            ),
+            (
+                "both forms, neither opened yet",
+                vec![exe.clone(), here(PACKAGE)],
+                Err(Reason::NotOpened),
             ),
             (
                 "the other package's moved folder is not this one's",
@@ -1593,6 +1671,17 @@ mod tests {
             (
                 "run by a company",
                 vec![moved_file(PACKAGE), here(PACKAGE), company.clone()],
+                not_known(),
+            ),
+            (
+                "run by a company, on an earlier Windows",
+                vec![
+                    moved_file(PACKAGE),
+                    of(
+                        PACKAGE,
+                        "LocalCache/Local/Claude-3p/claude_desktop_config.json",
+                    ),
+                ],
                 not_known(),
             ),
             (
@@ -1712,6 +1801,47 @@ mod tests {
         let last = codex(&p).cli.unwrap().last;
         let programs: Vec<_> = last.iter().filter_map(|c| p.program(c)).collect();
         assert_eq!(programs, [h.root.join(file("b"))]);
+    }
+
+    /// Debian's own package puts its `grok` in the shared folder, and Homebrew links to its.
+    #[cfg(unix)]
+    #[test]
+    fn a_grok_in_a_shared_folder_is_grok_builds_only_when_it_leads_there() {
+        use std::os::unix::fs::{PermissionsExt, symlink};
+        for on in [Platform::Mac, Platform::Linux] {
+            for (leads_to, theirs) in [
+                (None, false),
+                (Some("Cellar/grok/0.9.2/bin/grok"), false),
+                (Some("Caskroom/grok-build/2.0.25/agent-host"), true),
+                (Some("lib/node_modules/@xai-official/grok/bin/grok"), true),
+                (Some("home/.grok/downloads/grok-x"), true),
+            ] {
+                let h = Home::new("another-grok");
+                let command = h.root.join("bin/grok");
+                let program = h.write(leads_to.unwrap_or("bin/grok"), "");
+                fs::set_permissions(&program, fs::Permissions::from_mode(0o755)).unwrap();
+                if leads_to.is_some() {
+                    fs::create_dir_all(command.parent().unwrap()).unwrap();
+                    symlink(&program, &command).unwrap();
+                }
+                let p = h.places_on(on);
+                let what = format!("{on:?}: {leads_to:?}");
+                assert_eq!(p.is_another_grok(&command), !theirs, "{what}");
+                assert_eq!(h.status(&p, "grok").present, theirs, "{what}");
+                // The system can reach the same folder in another way.
+                let link = h.root.join("also");
+                symlink(h.root.join("bin"), &link).unwrap();
+                let real = fs::canonicalize(h.root.join("bin")).unwrap();
+                let p = Places {
+                    bin_dirs: vec![real],
+                    ..p
+                };
+                assert_eq!(p.is_another_grok(&link.join("grok")), !theirs, "{what}");
+                // The user's own folder is no shared one.
+                let own = h.write("home/.local/bin/grok", "");
+                assert!(!p.is_another_grok(&own), "{what}");
+            }
+        }
     }
 
     #[test]
