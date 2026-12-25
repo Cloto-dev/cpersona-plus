@@ -73,6 +73,7 @@ and some buttons [are not available yet](docs/troubleshooting.md#when-a-part-of-
 ![The memory list after a search: eight memories, best match first and framed in blue, each with its agent, time and number of recalls](docs/images/memories.png)
 
 **Memories.** A search gives the memories an AI app would get for the same question, best match first.
+Press one to [read it in full](docs/using.md#reading-a-memory-or-an-episode).
 
 ![The history screen: recalls and writes of three agents listed by day, with the question or the memory's text on each row](docs/images/history.png)
 

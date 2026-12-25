@@ -1,11 +1,29 @@
 # Using CPersona+
 
 This page covers what you can do once CPersona is [set up](setup.md) and
-[connected](connecting.md): stopping and starting it, checking the state of your store, choosing the
-tools AI apps are shown, recording recalls, and the icon in the menu bar.
+[connected](connecting.md): reading what is remembered, stopping and starting CPersona, checking the
+state of your store, choosing the tools AI apps are shown, recording recalls, and the icon in the menu
+bar.
 
 [Words used in these pages](setup.md#words-used-in-these-pages) explains *store*, *service* and
 *embedding*, and says which version of CPersona the app installs now.
+
+## Reading a memory or an episode
+
+The lists show the start of each record. Press one to read all of it on a page of its own: a memory in
+「記憶」 (Memories), 「概要」 (Overview) or the results of a search, or an episode in 「エピソード」
+(Episodes). On the graph, choose a point and press 「詳細を開く」 (Open details). The link at the top
+left, or the Escape key, goes back to where you were.
+
+- **The text** can be selected, and 「本文をコピー」 (Copy text) copies all of it.
+- **Under it** are the facts CPersona keeps, such as how often a memory was recalled, whether it is
+  locked, and its number after `mem:` or `ep:`, by which an AI app can name it too.
+- **「類似する記憶」 (Similar memories)** lists up to three memories closest in meaning, nearest first.
+  They are found by the embeddings, so a memory without one has no such list.
+- **「グラフビューで表示」 (Show in the graph view)** goes to the graph with that memory in the middle.
+  Episodes are not on the graph.
+
+The page is for reading. The app cannot change or delete a memory.
 
 ## Stopping and starting
 
