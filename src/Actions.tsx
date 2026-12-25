@@ -18,15 +18,18 @@ export function Actions({
   of,
   main,
   more = [],
+  onMenu,
 }: {
   of: string;
   main: Press | null;
   more?: Press[];
+  /** The menu opens. */
+  onMenu?: () => void;
 }) {
   return (
     <div className="acts">
       {main && <Main {...main} key={main.id} />}
-      {more.length > 0 && <Menu of={of} items={more} />}
+      {more.length > 0 && <Menu of={of} items={more} onOpen={onMenu} />}
     </div>
   );
 }
@@ -48,15 +51,23 @@ function Main(props: Press) {
   );
 }
 
-function Menu({ of, items }: { of: string; items: Press[] }) {
+function Menu({
+  of,
+  items,
+  onOpen,
+}: {
+  of: string;
+  items: Press[];
+  onOpen?: () => void;
+}) {
   const [open, setOpen] = useState(false);
   // What the row can do changes with its state, and an open menu would then have another
-  // item where the user is about to press.
+  // item where the user is about to press. One that comes after the others moves none.
   const now = items.map((m) => m.id).join();
   const [shown, setShown] = useState(now);
   if (shown !== now) {
     setShown(now);
-    setOpen(false);
+    if (!now.startsWith(`${shown},`)) setOpen(false);
   }
   const id = useId();
   const box = useRef<HTMLDivElement>(null);
@@ -67,8 +78,6 @@ function Menu({ of, items }: { of: string; items: Press[] }) {
   // biome-ignore lint/correctness/useExhaustiveDependencies: `opener` is a ref
   useEffect(() => {
     if (!open) return;
-    // The last row's menu can reach under the window's end.
-    list.current?.scrollIntoView?.({ block: "nearest" });
     step(list.current, 1);
     const away = (e: Event) => {
       if (!box.current?.contains(e.target as Node)) setOpen(false);
@@ -82,6 +91,12 @@ function Menu({ of, items }: { of: string; items: Press[] }) {
       if (document.activeElement === document.body) opener.current?.focus();
     };
   }, [open]);
+
+  // The last row's menu can reach under the window's end, also with an item that comes later.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: `now` is what the menu holds
+  useEffect(() => {
+    if (open) list.current?.scrollIntoView?.({ block: "nearest" });
+  }, [open, now]);
 
   const close = () => {
     setOpen(false);
@@ -99,7 +114,10 @@ function Menu({ of, items }: { of: string; items: Press[] }) {
         aria-haspopup="menu"
         aria-expanded={open}
         aria-controls={open ? id : undefined}
-        onClick={() => setOpen((o) => !o)}
+        onClick={() => {
+          if (!open) onOpen?.();
+          setOpen(!open);
+        }}
       >
         …
       </button>

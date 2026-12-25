@@ -2,7 +2,7 @@
 // setting is read with the store it holds for, a change goes to that same store, and a
 // setting that could not be read is asked for again at a press.
 import { invoke } from "@tauri-apps/api/core";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { apiGet, asApiError } from "../api";
 import { ASKING, again, HelpButton, NO_SERVICE } from "../Nothing";
 import { inApp } from "../platform";
@@ -61,21 +61,38 @@ export function useStoreChoice<T extends { store_choice: unknown }>(
   const [choosing, setChoosing] = useState(false);
   // The last change did not take hold; the words for it where it was not a choice.
   const [failed, setFailed] = useState<boolean | string>(false);
+  // Counts what was asked of the service: an answer that comes after something newer was
+  // asked, or after the window closed, says what no longer holds.
+  const turn = useRef(0);
 
   // biome-ignore lint/correctness/useExhaustiveDependencies: `asks` counts the retries
   useEffect(() => {
     if (!inApp || !shown) return;
-    let live = true;
+    const mine = ++turn.current;
     setFailed(false);
     ask(setting).then((answer) => {
-      if (!live) return;
+      if (mine !== turn.current) return;
       setHeld(typeof answer === "object" ? answer : null);
       setLost(answer === "unreachable" || answer === "failed" ? answer : null);
     });
     return () => {
-      live = false;
+      turn.current++;
     };
   }, [setting, shown, asks]);
+
+  /** Reads again what may have changed while it was shown; null where that did not work, and
+   *  what was shown then stays. `failure`: what the row says of that. */
+  const refresh = async (failure?: string): Promise<T | null> => {
+    const mine = ++turn.current;
+    const answer = await ask(setting);
+    if (mine !== turn.current) return null;
+    if (typeof answer === "object") {
+      setHeld(answer);
+      return answer.now;
+    }
+    if (failure) setFailed(failure);
+    return null;
+  };
 
   /** Changes something of the store the setting was read from; what holds then, or null
    *  where the change did not take hold or that is not known. */
@@ -89,6 +106,7 @@ export function useStoreChoice<T extends { store_choice: unknown }>(
     if (!held) return null;
     const { store } = held;
     let now: T | null = null;
+    turn.current++;
     setChoosing(true);
     setFailed(false);
     try {
@@ -124,6 +142,7 @@ export function useStoreChoice<T extends { store_choice: unknown }>(
     failed,
     choose,
     change,
+    refresh,
     /** Takes a failure's words away, as the user goes on. */
     forget: () => setFailed(false),
     retry: () => {

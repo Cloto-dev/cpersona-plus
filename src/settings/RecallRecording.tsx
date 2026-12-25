@@ -36,10 +36,23 @@ const RECORDING: Setting<Recording> = {
 /** The row; null while there is none to show. `unset`: the first setup is not done, before
  *  which there need not be a service to ask. */
 export function useRecallRecording(unset = false): ReactNode {
-  const { shown, held, lost, choosing, failed, choose, change, forget, retry } =
-    useStoreChoice(RECORDING);
-  // How far the user is with deleting what is kept.
-  const [clearing, setClearing] = useState<"asked" | "done" | null>(null);
+  const {
+    shown,
+    held,
+    lost,
+    choosing,
+    failed,
+    choose,
+    change,
+    refresh,
+    forget,
+    retry,
+  } = useStoreChoice(RECORDING);
+  // How far the user is with deleting what is kept; "counting" until the question can say
+  // how much that is.
+  const [clearing, setClearing] = useState<
+    "counting" | "asked" | "done" | null
+  >(null);
   useEffect(() => {
     if (!shown) setClearing(null);
   }, [shown]);
@@ -62,11 +75,20 @@ export function useRecallRecording(unset = false): ReactNode {
   const { recalls_held = 0 } = held.now;
   const mine = decided_by !== "server";
   const asked = clearing === "asked";
-  const waits = choosing || asked;
+  const counting = clearing === "counting";
+  const waits = choosing || counting || asked;
 
   const pick = (choice: boolean | null) => {
     setClearing(null);
     choose(choice);
+  };
+  // AI apps go on recording while the row is shown, so what is kept is counted again before
+  // the user agrees to lose it.
+  const ask = async () => {
+    forget();
+    setClearing("counting");
+    const now = await refresh(NOT_CLEARED);
+    setClearing(now?.recalls_held ? "asked" : null);
   };
   const clear = async () => {
     const now = await change(
@@ -88,6 +110,8 @@ export function useRecallRecording(unset = false): ReactNode {
         <Actions
           of={NAME}
           main={null}
+          // There can be something to delete by now.
+          onMenu={() => !waits && refresh()}
           more={[
             ...(mine && store_choice !== null
               ? [reset("b-recalls-reset", waits, () => pick(null))]
@@ -99,10 +123,7 @@ export function useRecallRecording(unset = false): ReactNode {
                     label: CLEAR,
                     id: "b-recalls-clear",
                     disabled: waits,
-                    onPress: () => {
-                      forget();
-                      setClearing("asked");
-                    },
+                    onPress: ask,
                   },
                 ]
               : []),
@@ -112,7 +133,7 @@ export function useRecallRecording(unset = false): ReactNode {
           id="sw-recalls"
           label={NAME}
           on={recalls}
-          disabled={!mine || asked}
+          disabled={!mine || counting || asked}
           busy={choosing}
           onPress={() => pick(!recalls)}
         />
