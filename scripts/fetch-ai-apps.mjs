@@ -1,8 +1,8 @@
 #!/usr/bin/env node
 // Fetches the commands of the AI apps that the app connects, for the live test that
 // connects them for real (`connections::write::tests::live` in src-tauri). It makes one
-// folder for each way they can be installed: with npm, and as the programs their makers'
-// own installers put in place. Each has a home folder with the commands where that way puts
+// folder for each way they can be installed: with npm, and, but on macOS, as the programs
+// their makers' own installers put in place. Each has a home folder with the commands where that way puts
 // them, and a file `apps` that names the AI apps they are of. Their names have a space and a
 // letter that is not ASCII, as a user's folder can.
 //
@@ -110,6 +110,18 @@ export const PROGRAMS = {
   ],
 };
 
+/**
+ * The programs to fetch for a system. For macOS none are pinned, and npm's are all there is.
+ * For any other system without them this fails, as the test would then try less than it says.
+ */
+export function programsFor(platform, arch) {
+  if (platform === "darwin") return [];
+  const programs = PROGRAMS[`${platform} ${arch}`];
+  if (!programs)
+    throw new Error(`no programs are pinned for ${platform} ${arch}`);
+  return programs;
+}
+
 /** The program in a downloaded file, which is not opened unless it is the pinned one. */
 export function programIn(bytes, { url, sha256: pinned, inside }) {
   const actual = sha256(bytes);
@@ -192,6 +204,7 @@ async function download(url) {
 async function main([to]) {
   if (!to) throw new Error("pass the folder to make");
   const { platform, arch } = process;
+  const programs = programsFor(platform, arch);
   const folder = path.resolve(to);
   const way = async (name, make) => {
     const own = path.join(folder, name);
@@ -203,8 +216,7 @@ async function main([to]) {
   await way("with npm ü", (own) =>
     installPackages({ folder: own, platform, npm }),
   );
-  const programs = PROGRAMS[`${platform} ${arch}`];
-  if (programs)
+  if (programs.length)
     await way("as programs ü", (own) =>
       fetchPrograms({ folder: own, programs, download }),
     );

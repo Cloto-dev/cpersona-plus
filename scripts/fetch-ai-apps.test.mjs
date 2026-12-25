@@ -8,6 +8,7 @@ import {
   PACKAGES,
   PROGRAMS,
   programIn,
+  programsFor,
 } from "./fetch-ai-apps.mjs";
 import { sha256 } from "./fetch-uv.mjs";
 
@@ -39,6 +40,17 @@ describe("the pinned AI apps", () => {
         if (npms) expect(url).toContain(npms.version);
       }
     }
+  });
+
+  it("are not left out without a word on a system that has none", () => {
+    expect(programsFor("win32", "x64")).toBe(PROGRAMS["win32 x64"]);
+    expect(programsFor("linux", "x64")).toBe(PROGRAMS["linux x64"]);
+    // npm's are the only ones there, which the test knows.
+    expect(programsFor("darwin", "x64")).toEqual([]);
+    for (const platform of ["linux", "win32"])
+      expect(() => programsFor(platform, "arm64")).toThrow(
+        `no programs are pinned for ${platform} arm64`,
+      );
   });
 
   it("are written nowhere when a file is not the pinned one", async () => {
