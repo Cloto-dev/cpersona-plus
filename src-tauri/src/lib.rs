@@ -124,6 +124,7 @@ pub fn run() {
         .manage(tray::Tray::default())
         .manage(controls::Acts::default())
         .manage(controls::Asked::default())
+        .manage(controls::Renewed::default())
         .manage(vectors::Vectors::default())
         .manage(connections::write::Changing::default())
         .setup(|app| {
@@ -150,6 +151,7 @@ pub fn run() {
             general::general_set,
             processes::services,
             controls::service_act,
+            controls::service_renew,
             controls::embedding_pause,
             provision::provision_state,
             provision::provision_run,

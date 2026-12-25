@@ -34,6 +34,7 @@ use tauri::{AppHandle, Emitter, Manager, Window, WindowEvent};
 use crate::connections::{self, Named};
 use crate::controls::{self, Acts, Stage, Verb, Verbs};
 use crate::processes::{self, State, Store};
+use crate::provision;
 
 /// The app's window, by its label in the configuration.
 const MAIN: &str = "main";
@@ -632,7 +633,9 @@ fn look(app: &AppHandle, settings: &mut Settings) -> Shown {
         return Shown::default();
     };
     let chosen = crate::chosen(app);
-    let stores = processes::look(&home, &app.state::<Acts>(), chosen.as_deref(), |running| {
+    let newest = provision::newest(app);
+    let acts = app.state::<Acts>();
+    let stores = processes::look(&home, &acts, &newest, chosen.as_deref(), |running| {
         settings.stores(running, Instant::now(), || {
             connections::named_stores(&connections::Places::of_this_computer(home.clone()))
         })
@@ -777,6 +780,7 @@ mod tests {
             chosen: false,
             old: false,
             version: None,
+            behind: false,
             running: false,
             started_at: None,
             last_used: None,

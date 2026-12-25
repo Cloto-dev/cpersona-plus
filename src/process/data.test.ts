@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   type Act,
+  behind,
   type Control,
   chosen,
   failure,
@@ -24,6 +25,7 @@ const store = (path: string, more: Partial<Store> = {}): Store => ({
   chosen: false,
   old: false,
   version: null,
+  behind: false,
   running: false,
   started_at: null,
   last_used: null,
@@ -157,6 +159,49 @@ describe("the service's buttons", () => {
       labels(serviceControls(store("/a.db", { running: true, act: a }), both));
     expect(of(act("hold", "doing"))).toEqual(["(一時停止)", "(停止)"]);
     expect(of(act("hold", "failed"))).toEqual(["一時停止", "停止"]);
+  });
+});
+
+describe("a service of an older CPersona", () => {
+  const both = { hold: true, start: true };
+  const neither = { hold: false, start: false };
+  const fine = { needed: false, damaged: false, outdated: false };
+  const older = store("/a.db", { running: true, behind: true });
+  const way = (
+    s: Store,
+    verbs: typeof both,
+    own: typeof fine,
+  ): string | null | undefined => {
+    const said = behind(s, verbs, own);
+    return said && said.way;
+  };
+
+  it("is replaced by what the app can do about it", () => {
+    expect(way(older, both, fine)).toBe("renew");
+    // The one the app set up is the older one itself, or does not start one.
+    for (const verbs of [both, neither])
+      expect(way(older, verbs, { ...fine, outdated: true })).toBe("update");
+    expect(way(older, neither, { ...fine, needed: true })).toBe("setup");
+    const unknown = { ...older, startable: false };
+    expect(way(unknown, both, fine)).toBeNull();
+    expect(behind(unknown, both, fine)?.why).toContain("AIアプリを終了");
+    expect(behind(older, both, fine)?.why).toContain(
+      "「アップデート」を押すと",
+    );
+    expect(behind(older, neither, { ...fine, needed: true })?.why).toContain(
+      "セットアップを完了すると",
+    );
+  });
+
+  it("is not told of where there is none, or while the app replaces it", () => {
+    for (const more of [
+      { behind: false },
+      { running: false },
+      { act: act("start", "doing") },
+    ])
+      expect(behind({ ...older, ...more }, both, fine)).toBeNull();
+    const failed = { ...older, act: act("start", "failed") };
+    expect(way(failed, both, fine)).toBe("renew");
   });
 });
 

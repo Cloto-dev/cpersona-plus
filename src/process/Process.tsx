@@ -11,6 +11,7 @@ import { useEffect, useRef, useState } from "react";
 import { Loading } from "../Loading";
 import { inApp } from "../platform";
 import {
+  behind,
   type Control,
   chosen,
   failure,
@@ -41,6 +42,7 @@ const REFRESH_MS = 5000;
 /** The buttons that lead on from a service that cannot be started. */
 const WAYS = {
   setup: "セットアップを開く",
+  renew: "アップデート",
   update: "アップデート",
   connections: "AIアプリとの接続を開く",
 };
@@ -102,7 +104,8 @@ export function Processes({
   const home = data?.home ?? "";
   const verbs = data?.verbs ?? { hold: false, start: false };
   const current = chosen(stores, picked);
-  const stuck = current && notStarted(current, verbs, own);
+  const stuck =
+    current && (behind(current, verbs, own) ?? notStarted(current, verbs, own));
   const embedding =
     data?.embedding && pressed(data.embedding, pressedFor[EMBEDDING]);
 
@@ -162,9 +165,12 @@ export function Processes({
                     type="button"
                     className="btn"
                     id="b-svc-way"
-                    onClick={
-                      stuck.way === "connections" ? onConnections : onSetup
-                    }
+                    onClick={() => {
+                      if (stuck.way === "connections") onConnections();
+                      else if (stuck.way === "renew")
+                        act(current.path, "start");
+                      else onSetup();
+                    }}
                   >
                     {WAYS[stuck.way]}
                   </button>

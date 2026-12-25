@@ -308,6 +308,15 @@ pub fn newer(installed: &str, wanted: &str) -> bool {
     }
 }
 
+/// Whether CPersona `version` is known to be older than `than`: a version that cannot be
+/// read is not, as one CPersona cannot read is not replaced either.
+pub fn older(version: &str, than: &str) -> bool {
+    match (Version::parse(version), Version::parse(than)) {
+        (Some(version), Some(than)) => version < than,
+        _ => false,
+    }
+}
+
 /// Where everything lives, under one folder of the app's own.
 #[derive(Clone, Debug)]
 pub struct Layout {
@@ -1223,6 +1232,16 @@ fn told<T>(app: &tauri::AppHandle, tell: impl FnOnce(&Setup) -> T) -> Result<T, 
 /// setup was finished.
 pub fn launcher(app: &tauri::AppHandle) -> Result<(PathBuf, Option<String>), String> {
     told(app, |setup| (setup.layout.launcher(), setup.installed()))
+}
+
+/// The version of the newest CPersona the app has: the one it comes with, or a newer one the
+/// launcher starts.
+pub fn newest(app: &tauri::AppHandle) -> String {
+    let shipped = Wanted::shipped().cpersona;
+    let installed = launcher(app).ok().and_then(|(_, version)| version);
+    installed
+        .filter(|installed| older(&shipped, installed))
+        .unwrap_or(shipped)
 }
 
 /// The Python of the CPersona a finished setup left the launcher starting, for the

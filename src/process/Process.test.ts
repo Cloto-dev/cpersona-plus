@@ -43,6 +43,7 @@ async function opened(
   started: Record<string, number | null>,
   verbs = { hold: true, start: true },
   old?: string,
+  behind?: string,
 ) {
   let setups = 0;
   let connections = 0;
@@ -54,6 +55,7 @@ async function opened(
   };
   const asked: { store: string; answer: (said: Said) => Promise<void> }[] = [];
   const added: unknown[] = [];
+  const acted: unknown[] = [];
   vi.mocked(invoke).mockImplementation(((command: string, args: never) => {
     if (command === "services")
       return Promise.resolve({
@@ -63,6 +65,7 @@ async function opened(
           chosen: false,
           old: path === old,
           version: null,
+          behind: path === behind,
           running: started[path] !== null,
           started_at: started[path],
           last_used: null,
@@ -74,6 +77,10 @@ async function opened(
         embedding: null,
         verbs,
       });
+    if (command === "service_act") {
+      acted.push(args);
+      return Promise.resolve();
+    }
     if (command === "vectors_add") {
       added.push(args);
       return new Promise(() => {});
@@ -99,6 +106,7 @@ async function opened(
   return {
     asked,
     added,
+    acted,
     stores: () => asked.map((a) => a.store),
     setups: () => setups,
     connections: () => connections,
@@ -206,4 +214,20 @@ it("asks nothing more once the screen is closed", async () => {
   await s.look();
   await s.focus();
   expect(s.asked.length).toBe(1);
+});
+
+it("has an older service replaced where the button says so", async () => {
+  const p = await opened({ [A]: 1, [B]: null }, undefined, undefined, A);
+  expect(p.text()).toContain("付属のものより古いため");
+  await p.click("b-svc-way");
+  expect(p.acted).toEqual([{ verb: "start", store: A }]);
+  expect([p.setups(), p.connections()]).toEqual([0, 0]);
+});
+
+it("leads to the setup from an older service no CPersona is there to replace", async () => {
+  const neither = { hold: false, start: false };
+  const p = await opened({ [A]: 1, [B]: null }, neither, undefined, A);
+  expect(p.text()).toContain("セットアップを完了すると");
+  await p.click("b-svc-way");
+  expect([p.setups(), p.acted.length]).toEqual([1, 0]);
 });

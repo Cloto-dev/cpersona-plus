@@ -1,3 +1,4 @@
+import { invoke } from "@tauri-apps/api/core";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { apiGet, asApiError, type Overview as OverviewData } from "./api";
 import { mountFlutedGallery } from "./background/flutedGallery";
@@ -21,8 +22,9 @@ import { Episodes } from "./memory/Episodes";
 import { List } from "./memory/List";
 import { type Loaded, overviewLoader } from "./memory/loading";
 import { Overview } from "./memory/Overview";
+import { renewal } from "./memory/renew";
 import { Unavailable, Ways } from "./memory/Unavailable";
-import { overlaidTitleBar } from "./platform";
+import { inApp, overlaidTitleBar } from "./platform";
 import { Processes } from "./process/Process";
 import { Profiles } from "./profiles/Profiles";
 import {
@@ -42,7 +44,7 @@ import { useSetup } from "./setup/useSetup";
 import { setupName } from "./setup/view";
 import { useShown } from "./useShown";
 
-const askOverview = () =>
+const readOverview = () =>
   apiGet<OverviewData>("overview").then(
     (data): Loaded => ({ state: "ready", data }),
     (e): Loaded => ({ state: "failed", error: asApiError(e) }),
@@ -89,7 +91,17 @@ export default function App() {
   const [profileFocus, setProfileFocus] = useState<string | null>(null);
   const takeProfileFocus = useCallback(() => setProfileFocus(null), []);
 
-  const [overview] = useState(() => overviewLoader(askOverview, setLoaded));
+  const [overview] = useState(() => {
+    const ready = renewal(
+      () => (inApp ? invoke("service_renew") : Promise.resolve(false)),
+      () => overview.load(),
+    );
+    const overview = overviewLoader(
+      () => ready().then(readOverview),
+      setLoaded,
+    );
+    return overview;
+  });
   // biome-ignore lint/correctness/useExhaustiveDependencies: `setupStage` only has it read again, as the setup starts the service
   useEffect(() => {
     if (!shown) return;

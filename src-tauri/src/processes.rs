@@ -35,6 +35,7 @@ use tauri::Manager;
 
 use crate::connections::{self, Named};
 use crate::controls::{self, Act, Acts, EMBEDDING, Stage, Verb, Verbs};
+use crate::provision;
 use crate::service::{self, Record, Settings};
 
 /// The state of a store's service, by the words the process screen and the menu bar menu
@@ -66,6 +67,9 @@ pub struct Store {
     pub old: bool,
     /// The CPersona version its service runs; known only while it runs.
     pub version: Option<String>,
+    /// That is older than the newest CPersona the app has, so what this one's screens ask for
+    /// may not be there.
+    pub behind: bool,
     pub running: bool,
     /// When its service started (seconds since 1970), from its record.
     pub started_at: Option<f64>,
@@ -106,12 +110,13 @@ impl Store {
 
     /// Whether the service is now in the state `verb` asks for. One that runs while its
     /// store is held was not started: AI apps of a CPersona that knows the hold are refused
-    /// it until a start lifts the hold.
+    /// it until a start lifts the hold. A start also puts a newer CPersona's service in the
+    /// place of an older one's.
     fn reached(&self, verb: Verb) -> bool {
         match verb {
             Verb::Pause => !self.running,
             Verb::Hold => self.held && !self.running,
-            Verb::Start => self.running && !self.held,
+            Verb::Start => self.running && !self.held && !self.behind,
         }
     }
 }
@@ -275,6 +280,7 @@ pub fn gather(
         chosen: false,
         old: false,
         version: None,
+        behind: false,
         running: false,
         started_at: None,
         last_used: None,
@@ -354,10 +360,12 @@ fn one_runs(records: &[Record], running: &[bool], chose: Option<&str>) -> bool {
 /// The stores as they are now, with what the app does to their services (`acts`).
 /// `configured` gives the stores the AI apps' settings name, told whether [`one_runs`]. The
 /// store the user `chose` is listed too: no AI app's settings have to name it, and its
-/// service could else not be started again from here.
+/// service could else not be started again from here. `newest` is the version of the newest
+/// CPersona the app has.
 pub fn look(
     home: &Path,
     acts: &Acts,
+    newest: &str,
     chose: Option<&str>,
     configured: impl FnOnce(bool) -> Vec<Named>,
 ) -> Vec<Store> {
@@ -382,6 +390,8 @@ pub fn look(
         let mut by = configured
             .iter()
             .filter(|n| same_file(&n.path, &store.path));
+        let version = store.version.as_deref();
+        store.behind = version.is_some_and(|version| provision::older(version, newest));
         store.old = by.next().is_some_and(|first| first.old) && by.all(|n| n.old);
         store.act = acts.of(&store.path, |verb| store.reached(verb));
     }
@@ -417,7 +427,8 @@ pub async fn services(app: tauri::AppHandle) -> Result<Stores, String> {
         // Both ask over the network, and one that does not answer takes seconds.
         let (stores, embedding) = std::thread::scope(|scope| {
             let embedding = scope.spawn(|| embedding(&home, &acts));
-            let stores = look(&home, &acts, chosen.as_deref(), |_| {
+            let newest = provision::newest(&app);
+            let stores = look(&home, &acts, &newest, chosen.as_deref(), |_| {
                 connections::named_stores(&connections::Places::of_this_computer(home.clone()))
             });
             (stores, embedding.join())
@@ -536,6 +547,7 @@ mod tests {
                 chosen: false,
                 old: false,
                 version: Some("2.7.0b1".into()),
+                behind: false,
                 running: true,
                 started_at: Some(10.0),
                 last_used: Some("2026-12-20T10:00:00+00:00".into()),
@@ -562,6 +574,7 @@ mod tests {
                 chosen: false,
                 old: false,
                 version: None,
+                behind: false,
                 running: false,
                 started_at: None,
                 last_used: Some("2026-12-19T10:00:00+00:00".into()),
@@ -616,6 +629,7 @@ mod tests {
                 chosen: false,
                 old: false,
                 version: None,
+                behind: false,
                 running: false,
                 started_at: Some(20.0),
                 last_used: None,
@@ -945,7 +959,7 @@ mod tests {
         let (mine, theirs) = (f.store("mine.db"), f.store("theirs.db"));
         let told = |chose: Option<&str>, configured: &[&String]| {
             let configured = configured.iter().map(|c| by(c, false)).collect();
-            let stores = look(&f.0, &Acts::default(), chose, |_| configured);
+            let stores = look(&f.0, &Acts::default(), "2.7.0b1", chose, |_| configured);
             let told = stores
                 .into_iter()
                 .map(|s| (s.path.clone(), s.chosen, s.state()));
@@ -987,7 +1001,9 @@ mod tests {
         #[cfg(not(unix))]
         fs::hard_link(&a, &link).unwrap();
         let state = |named: &[Named]| {
-            let stores = look(&f.0, &Acts::default(), Some(&a), |_| named.to_vec());
+            let stores = look(&f.0, &Acts::default(), "2.7.0b1", Some(&a), |_| {
+                named.to_vec()
+            });
             assert_eq!(stores.len(), 1);
             (stores[0].old, stores[0].state())
         };
@@ -1020,6 +1036,7 @@ mod tests {
             chosen: false,
             old: false,
             version: None,
+            behind: false,
             running,
             started_at: None,
             last_used: None,
@@ -1052,6 +1069,7 @@ mod tests {
                 chosen: false,
                 old: false,
                 version: None,
+                behind: false,
                 running,
                 started_at: None,
                 last_used: None,

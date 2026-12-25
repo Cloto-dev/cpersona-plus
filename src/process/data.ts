@@ -29,6 +29,8 @@ export interface Store {
   old: boolean;
   /** The CPersona version its service runs; known only while it runs. */
   version: string | null;
+  /** That is older than the newest CPersona the app has. */
+  behind: boolean;
   running: boolean;
   /** When its service started, in seconds since 1970; from a record left behind
    *  when it does not run now. */
@@ -244,6 +246,32 @@ export function notStarted(
     : "";
   return {
     why: `${last}この記録先を使用するAIアプリが次に記憶を使用すると、サービスは自動で起動します。`,
+    way: null,
+  };
+}
+
+/** What the row of a store says whose service runs an older CPersona than the app has, and
+ *  what replaces it: a start with the one the app set up, that one replaced or set up first,
+ *  or, where its settings are not known, the end of the AI apps that use the older one. */
+export function behind(
+  store: Store,
+  verbs: Verbs,
+  own: Own,
+): { why: string; way: "renew" | "update" | "setup" | null } | null {
+  if (!store.running || !store.behind || store.act?.stage === "doing")
+    return null;
+  if (own.outdated || (verbs.start && store.startable))
+    return {
+      why: "実行中のサービスのCPersonaが付属のものより古いため、一部の機能を使用できない場合があります。「アップデート」を押すと、サービスが新しいCPersonaに切り替えられます。",
+      way: own.outdated ? "update" : "renew",
+    };
+  if (own.needed)
+    return {
+      why: "実行中のサービスのCPersonaが古く、付属のものが未インストールのため、一部の機能を使用できない場合があります。セットアップを完了すると切り替えられます。",
+      way: "setup",
+    };
+  return {
+    why: "サービスの自動切り替えができませんでした。古いCPersonaを使用しているAIアプリを終了し、しばらくしてからCPersona+を開き直すと切り替えられます。",
     way: null,
   };
 }

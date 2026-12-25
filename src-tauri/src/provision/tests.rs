@@ -568,6 +568,7 @@ fn versions_are_ordered_as_pep_440_orders_them() {
     for (i, a) in ascending.iter().enumerate() {
         for (j, b) in ascending.iter().enumerate() {
             assert_eq!(newer(a, b), i > j, "{a} against {b}");
+            assert_eq!(older(a, b), i < j, "{a} against {b}");
         }
     }
     assert!(!newer("2.7", "2.7.0") && !newer("2.7.0", "2.7"));
@@ -575,6 +576,7 @@ fn versions_are_ordered_as_pep_440_orders_them() {
     for unread in ["1!2.0", "2.7.0+local", "2.7.0-beta", "2.7.0a", "2.7.", "v2"] {
         assert!(Version::parse(unread).is_none(), "{unread}");
         assert!(newer(unread, "2.7.0"), "{unread}");
+        assert!(!older(unread, "9.0.0") && !older("1.0", unread), "{unread}");
     }
     assert!(!newer("2.7.0+local", "2.7.0+local"));
 }
