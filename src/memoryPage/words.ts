@@ -49,5 +49,6 @@ export const WORDS = {
     },
   },
 
-  notDrawn: "表示件数の上限によりグラフビューに表示されていません",
+  /** Without a reason: it can be past the number shown, or newer than what is drawn. */
+  notDrawn: "この記憶はグラフビューに表示されていません",
 };
