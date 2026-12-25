@@ -621,6 +621,26 @@
   color: var(--text);
   background: color-mix(in srgb, var(--text) 8%, transparent);
 }
+/* Said of a memory the graph was asked for and does not have. */
+.gs-none {
+  position: absolute;
+  left: 50%;
+  bottom: 54px;
+  z-index: 4;
+  width: max-content;
+  max-width: calc(100% - 36px);
+  transform: translateX(-50%);
+  padding: 8px 14px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--card);
+  font-size: 13px;
+  color: var(--text);
+  pointer-events: none;
+}
+.gs-none:empty {
+  display: none;
+}
 .nd-set.open ~ .ag-roster {
   opacity: 0;
   pointer-events: none;

@@ -47,7 +47,7 @@ it("says in the overview that there is no recent memory, only where there is non
   const NONE = "最近の記憶はありません。";
   const drawn = async (recent: Data["recent"]) => {
     const row = await drawRow(() =>
-      createElement(Overview, { data: data(recent) }),
+      createElement(Overview, { data: data(recent), onOpen() {} }),
     );
     const text = row.text();
     await row.leave();

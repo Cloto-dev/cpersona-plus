@@ -1,22 +1,24 @@
 // The memory list: every memory, newest first, as the design prototype lists them.
 // While a search is applied it lists the search's results instead, best first.
 
-import { AgentMark } from "../agentMark";
 import type { MemoryRow } from "../api";
-import { fmt, whenStored } from "../format";
+import { fmt } from "../format";
 import { Loading } from "../Loading";
+import type { OpenRecord } from "../memoryPage/useMemoryPages";
 import { Cut, Nothing } from "../Nothing";
 import { SearchHead } from "../search/SearchHead";
 import { useHitScroll } from "../search/useHitScroll";
 import type { ListSearch } from "../search/useSearch";
+import { OpenRow } from "./OpenRow";
 import { Unavailable } from "./Unavailable";
 import { usePaged } from "./usePaged";
-import "./rows.css";
 
 export function List({
   search = null,
+  onOpen,
 }: {
   search?: ListSearch<MemoryRow> | null;
+  onOpen: OpenRecord;
 }) {
   const { shown, retry, last, more } = usePaged<MemoryRow>("memories");
   const box = useHitScroll("rl", search?.hit);
@@ -61,15 +63,9 @@ export function List({
                 key={r.id}
                 ref={!search && i === rows.length - 1 ? last : undefined}
               >
-                <div className="tx">{r.snippet}</div>
-                <div className="mt">
-                  <span className="agn">
-                    <AgentMark agent={r.agent_id} px={14} />
-                    {r.agent_id}
-                  </span>
-                  <span>{whenStored(r.timestamp)}</span>
+                <OpenRow of={r} text={r.snippet} onOpen={onOpen}>
                   <span>想起回数: {r.recall_count}</span>
-                </div>
+                </OpenRow>
               </div>
             ))
           ) : (

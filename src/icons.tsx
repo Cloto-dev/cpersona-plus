@@ -118,6 +118,31 @@ export const ListIcon = ({ children }: { children: ReactNode }) => (
   </svg>
 );
 
+/** A small line drawing in the size of the text it stands beside. */
+export const Line = ({ d, px }: { d: string; px: number }) => (
+  <svg
+    aria-hidden="true"
+    width={px}
+    height={px}
+    viewBox="0 0 16 16"
+    fill="none"
+    stroke="currentColor"
+    strokeWidth="1.6"
+    strokeLinecap="round"
+    strokeLinejoin="round"
+  >
+    <path d={d} />
+  </svg>
+);
+
+/** Beside what leads to a page, and beside what leads back from it. */
+export const Chevron = ({ to }: { to: "left" | "right" }) => (
+  <Line
+    d={to === "left" ? "M10 3.5 5.5 8 10 12.5" : "M6 3.5 10.5 8 6 12.5"}
+    px={14}
+  />
+);
+
 // The search bar's button that applies the query.
 export const ReturnIcon = () => (
   <svg

@@ -9,10 +9,11 @@ export interface Help {
   onPress: () => void;
 }
 
+export const AGAIN = "再読み込み";
 /** The button that reads again what could not be read. */
 export const again = (id: string, onPress: () => void): Help => ({
   id,
-  label: "再読み込み",
+  label: AGAIN,
   onPress,
 });
 

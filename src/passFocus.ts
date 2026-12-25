@@ -4,6 +4,25 @@
 // in its place, or else to what it was in.
 import { type RefObject, useLayoutEffect, useRef } from "react";
 
+/** The main pane that is `e` or is in it. */
+export function mainIn(e: Element): Element | undefined {
+  if (e.tagName === "MAIN") return e;
+  for (const child of e.children) {
+    const main = mainIn(child);
+    if (main) return main;
+  }
+}
+
+/** Gives the keyboard to an element, also to one that is not a thing to press. */
+export function focusOn(to: HTMLElement) {
+  if (to.tabIndex < 0) {
+    // Nothing is drawn around it then, as with a panel that opens.
+    to.tabIndex = -1;
+    to.style.outline = "none";
+  }
+  to.focus({ preventScroll: true });
+}
+
 /** With `back`, what is in it hands the keyboard on too, and it goes to the first of `back`
  *  that can have it, before any other. */
 function handOn(from: HTMLElement, back?: (Element | null | undefined)[]) {
@@ -28,19 +47,14 @@ function handOn(from: HTMLElement, back?: (Element | null | undefined)[]) {
     if (!place) return;
     const there = [...place.parent.children];
     // Another screen can come with another side list, which stands before its main pane.
-    const came = there.find((e) => e.tagName === "MAIN") ?? there[place.at];
+    const came = there.map(mainIn).find((e) => e) ?? there[place.at];
     const to = (back?.find(
       (e) => e?.isConnected && !(e as HTMLButtonElement).disabled,
     ) ??
       page.getElementById(from.id) ??
       // Not another button: a second press would do another thing.
       (came && came.tagName !== "BUTTON" ? came : place.parent)) as HTMLElement;
-    if (to.tabIndex < 0) {
-      // Not a thing to press, so nothing is drawn around it, as with a panel that opens.
-      to.tabIndex = -1;
-      to.style.outline = "none";
-    }
-    to.focus({ preventScroll: true });
+    focusOn(to);
   });
 }
 
