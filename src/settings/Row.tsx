@@ -1,6 +1,7 @@
 // What the settings' sections are built from: a group of rows under its heading, a row
 // with one line under its name, and the panel that opens under a row.
-import { type ReactNode, useEffect, useRef } from "react";
+import { type ReactNode, useEffect } from "react";
+import { useLentFocus } from "../passFocus";
 
 export function Group(props: { title: string; children: ReactNode }) {
   return (
@@ -22,8 +23,9 @@ export function Row({
   line?: ReactNode;
   /** The line is a problem. */
   warn?: boolean;
-  /** The last change did not take hold, which is said in place of the line. */
-  failed?: boolean;
+  /** The last change did not take hold, which is said in place of the line; the words where
+   *  it was not one of the setting. */
+  failed?: boolean | string;
   /** What can be done with the row. */
   children?: ReactNode;
 }) {
@@ -34,7 +36,7 @@ export function Row({
         {/* A line of its own, not the other one changed: a screen reader then says it. */}
         {failed ? (
           <div className="d w" role="alert" key="failed">
-            設定の変更に失敗しました
+            {failed === true ? "設定の変更に失敗しました" : failed}
           </div>
         ) : (
           line && <div className={warn ? "d w path" : "d path"}>{line}</div>
@@ -84,12 +86,11 @@ export function Panel(props: {
   focus?: boolean;
   children: ReactNode;
 }) {
-  const panel = useRef<HTMLDivElement>(null);
   const { focus } = props;
+  const panel = useLentFocus<HTMLDivElement>(focus);
   useEffect(() => {
-    if (focus) panel.current?.focus();
-    else panel.current?.scrollIntoView?.({ block: "nearest" });
-  }, [focus]);
+    if (!focus) panel.current?.scrollIntoView?.({ block: "nearest" });
+  }, [focus, panel]);
   return (
     <div
       className="help arrive"

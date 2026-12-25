@@ -205,7 +205,13 @@ them in the store. The settings turn it on and off for a store, where its CPerso
 choice, and say that the questions are kept and how many of the newest. Turning it off adds
 no more and leaves those that are there. Where `CPERSONA_RECALL_LOG` is set for CPersona,
 that decides. The settings then show whether recalls are recorded and that they cannot
-change it, and not how many are kept.
+change it, and not how many of the newest are kept.
+
+The recalls a store has kept can be deleted there too, the questions' texts with them, where
+its CPersona can do that. The "…" menu of the same row has it while there are any, also when
+the recording is off or `CPERSONA_RECALL_LOG` decides it. It deletes all of them at once, of
+every AI app that uses the store, after saying how many there are, and they cannot be
+brought back. The memories and the history of what was written stay.
 
 ## How the app connects AI apps
 

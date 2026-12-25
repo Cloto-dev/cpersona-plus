@@ -4,9 +4,12 @@
 // in its place, or else to what it was in.
 import { type RefObject, useLayoutEffect, useRef } from "react";
 
-function handOn(from: HTMLElement) {
+/** With `back`, what is in it hands the keyboard on too, and it goes to the first of `back`
+ *  that can have it, before any other. */
+function handOn(from: HTMLElement, back?: (Element | null | undefined)[]) {
   const page = from.ownerDocument;
-  if (page.activeElement !== from) return;
+  const at = page.activeElement;
+  if (back ? !from.contains(at) : at !== from) return;
   // Where it stood, and all it was in.
   const places: { parent: Element; at: number }[] = [];
   for (let e: Element = from; e.parentElement; e = e.parentElement)
@@ -17,14 +20,19 @@ function handOn(from: HTMLElement) {
   // Once React has put in what comes.
   queueMicrotask(() => {
     const now = page.activeElement;
+    // It did not go, as in a development build, which runs each effect twice.
+    if (from.isConnected) return;
     // Something was given the keyboard already.
-    if (now && now !== page.body && now !== from) return;
+    if (now && now !== page.body && !from.contains(now)) return;
     const place = places.find(({ parent }) => parent.isConnected);
     if (!place) return;
     const there = [...place.parent.children];
     // Another screen can come with another side list, which stands before its main pane.
     const came = there.find((e) => e.tagName === "MAIN") ?? there[place.at];
-    const to = (page.getElementById(from.id) ??
+    const to = (back?.find(
+      (e) => e?.isConnected && !(e as HTMLButtonElement).disabled,
+    ) ??
+      page.getElementById(from.id) ??
       // Not another button: a second press would do another thing.
       (came && came.tagName !== "BUTTON" ? came : place.parent)) as HTMLElement;
     if (to.tabIndex < 0) {
@@ -45,5 +53,25 @@ export function usePassedFocus<T extends HTMLElement>(): RefObject<T | null> {
       if (element) handOn(element);
     };
   }, []);
+  return ref;
+}
+
+/** The ref for a panel that takes the keyboard as it opens under the row it belongs to.
+ *  When it goes with the keyboard in it, that goes back to what had it, or to the row where
+ *  this is gone or cannot be pressed. */
+export function useLentFocus<T extends HTMLElement>(
+  takes: boolean | undefined,
+): RefObject<T | null> {
+  const ref = useRef<T>(null);
+  useLayoutEffect(() => {
+    const panel = ref.current;
+    if (!panel || !takes) return;
+    const page = panel.ownerDocument;
+    const had = page.activeElement === page.body ? null : page.activeElement;
+    const beside = [...(panel.parentElement?.children ?? [])];
+    const row = beside[beside.indexOf(panel) - 1];
+    panel.focus();
+    return () => handOn(panel, [had, row]);
+  }, [takes]);
   return ref;
 }

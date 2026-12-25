@@ -122,8 +122,10 @@ it("asks first where an AI app's instructions name a tool of the long list", asy
   // The switch it came from cannot be pressed now, so the keyboard goes on in the panel.
   expect(row.focused()).toBe(panel);
   expect(row.ids()).toEqual(["sw-tools-", "b-tools-back", "b-tools-on"]);
-  await row.press("b-tools-back");
+  await row.press("b-tools-back", true);
   expect([sent, row.text()]).toEqual([[], NAME]);
+  // The panel goes with its button, and the keyboard back to the row.
+  expect(row.focused()).toBe(NAME);
 
   await row.press("sw-tools");
   await row.press("b-tools-on");

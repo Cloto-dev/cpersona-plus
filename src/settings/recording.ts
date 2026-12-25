@@ -9,6 +9,9 @@ export interface Recording {
   store_choice: boolean | null;
   /** How many of the newest recalls are kept. */
   recalls_kept: number;
+  /** How many there are now; not told by a service that cannot delete them, nor to who may
+   *  not read every agent's. */
+  recalls_held?: number;
 }
 
 const DECIDERS = ["server", "store_choice", "default"];
@@ -22,6 +25,7 @@ export function readRecording(answer: unknown): Recording | null {
     typeof r.recalls === "boolean" &&
     DECIDERS.includes(r.decided_by as string) &&
     (r.store_choice === null || typeof r.store_choice === "boolean") &&
-    typeof r.recalls_kept === "number";
+    typeof r.recalls_kept === "number" &&
+    (r.recalls_held === undefined || typeof r.recalls_held === "number");
   return known ? (r as Recording) : null;
 }

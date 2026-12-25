@@ -59,8 +59,8 @@ export function useStoreChoice<T extends { store_choice: unknown }>(
   // Counts the reads the user asked for.
   const [asks, setAsks] = useState(0);
   const [choosing, setChoosing] = useState(false);
-  // The last change did not take hold.
-  const [failed, setFailed] = useState(false);
+  // The last change did not take hold; the words for it where it was not a choice.
+  const [failed, setFailed] = useState<boolean | string>(false);
 
   // biome-ignore lint/correctness/useExhaustiveDependencies: `asks` counts the retries
   useEffect(() => {
@@ -77,33 +77,44 @@ export function useStoreChoice<T extends { store_choice: unknown }>(
     };
   }, [setting, shown, asks]);
 
-  /** Sends a choice, null for none of the store's own; what holds then, where it is known. */
-  const choose = async (choice: T["store_choice"]): Promise<T | null> => {
+  /** Changes something of the store the setting was read from; what holds then, or null
+   *  where the change did not take hold or that is not known. */
+  const change = async (
+    /** Sends it; resolves with the service's answer. */
+    send: (store: string) => Promise<unknown>,
+    /** Whether the change took hold, by what is read after no answer came to it. */
+    took: (now: T) => boolean,
+    failure: true | string = true,
+  ): Promise<T | null> => {
     if (!held) return null;
     const { store } = held;
-    const { route } = setting;
     let now: T | null = null;
     setChoosing(true);
     setFailed(false);
     try {
-      now = setting.read(
-        await invoke("store_choose", { store, route, choice }),
-      );
+      now = setting.read(await send(store));
       setHeld(now && { now, store });
       setLost(now ? null : "failed");
     } catch {
-      // The service may have taken the choice before it stopped answering, so what
+      // The service may have made the change before it stopped answering, so what
       // holds now is read again; if that fails too, what was shown stays.
       const answer = await ask(setting);
       const read = typeof answer === "object" ? answer : null;
       if (read) setHeld(read);
-      if (read?.store !== store || read.now.store_choice !== choice)
-        setFailed(true);
-      now = read?.now ?? null;
+      if (read?.store === store && took(read.now)) now = read.now;
+      else setFailed(failure);
     }
     setChoosing(false);
     return now;
   };
+
+  /** Sends a choice, null for none of the store's own. */
+  const choose = (choice: T["store_choice"]) =>
+    change(
+      (store) =>
+        invoke("store_choose", { store, route: setting.route, choice }),
+      (now) => now.store_choice === choice,
+    );
 
   return {
     shown,
@@ -112,6 +123,7 @@ export function useStoreChoice<T extends { store_choice: unknown }>(
     choosing,
     failed,
     choose,
+    change,
     /** Takes a failure's words away, as the user goes on. */
     forget: () => setFailed(false),
     retry: () => {

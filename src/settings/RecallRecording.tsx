@@ -1,10 +1,12 @@
 // The settings screen's row for whether the store keeps its recalls in the history, the
 // questions' texts with them. As the row for the list of tools it is not there where the
-// service does not answer for it, or in a browser.
-import type { ReactNode } from "react";
+// service does not answer for it, or in a browser. Turning the recording off leaves what is
+// kept, so its menu has all of that deleted, once the user agreed to it in a panel under it.
+import { invoke } from "@tauri-apps/api/core";
+import { Fragment, type ReactNode, useEffect, useState } from "react";
 import { Actions } from "../Actions";
 import { fmt } from "../format";
-import { decidedBy, Row, Switch } from "./Row";
+import { decidedBy, Panel, Row, Switch } from "./Row";
 import { type Recording, readRecording } from "./recording";
 import { LostRow, reset, type Setting, useStoreChoice } from "./storeChoice";
 
@@ -16,6 +18,14 @@ export const KEEPS = (n: number) =>
 export const FAILURE = "現在の設定の取得に失敗しました";
 const DECIDED = decidedBy("CPERSONA_RECALL_LOG");
 
+export const CLEAR = "想起の記録をすべて削除";
+export const ASKS = (n: number) =>
+  `質問文を含む保存済みの想起の記録${fmt(n)}件をすべて削除しますか？`;
+export const FINAL = "削除後は復元できません。記憶と書き込みの履歴は対象外です";
+export const AGREE = "削除";
+export const CLEARED = "想起の記録をすべて削除しました";
+export const NOT_CLEARED = "想起の記録を削除できませんでした";
+
 const RECORDING: Setting<Recording> = {
   route: "recalls",
   // The recording is told beside the rows, of which none is wanted.
@@ -26,8 +36,14 @@ const RECORDING: Setting<Recording> = {
 /** The row; null while there is none to show. `unset`: the first setup is not done, before
  *  which there need not be a service to ask. */
 export function useRecallRecording(unset = false): ReactNode {
-  const { held, lost, choosing, failed, choose, retry } =
+  const { shown, held, lost, choosing, failed, choose, change, forget, retry } =
     useStoreChoice(RECORDING);
+  // How far the user is with deleting what is kept.
+  const [clearing, setClearing] = useState<"asked" | "done" | null>(null);
+  useEffect(() => {
+    if (!shown) setClearing(null);
+  }, [shown]);
+
   if (!held)
     return (
       lost &&
@@ -43,31 +59,109 @@ export function useRecallRecording(unset = false): ReactNode {
       )
     );
   const { recalls, decided_by, store_choice, recalls_kept } = held.now;
+  const { recalls_held = 0 } = held.now;
   const mine = decided_by !== "server";
+  const asked = clearing === "asked";
+  const waits = choosing || asked;
+
+  const pick = (choice: boolean | null) => {
+    setClearing(null);
+    choose(choice);
+  };
+  const clear = async () => {
+    const now = await change(
+      (store) => invoke("store_clear_recalls", { store }),
+      (left) => left.recalls_held === 0,
+      NOT_CLEARED,
+    );
+    setClearing(now && "done");
+  };
+
+  const kept = mine ? KEEPS(recalls_kept) : DECIDED;
   return (
-    <Row
-      name={NAME}
-      line={mine ? KEEPS(recalls_kept) : DECIDED}
-      failed={failed}
-      key="recalls"
-    >
-      <Actions
-        of={NAME}
-        main={null}
-        more={
-          mine && store_choice !== null
-            ? [reset("b-recalls-reset", choosing, () => choose(null))]
-            : []
-        }
-      />
-      <Switch
-        id="sw-recalls"
-        label={NAME}
-        on={recalls}
-        disabled={!mine}
-        busy={choosing}
-        onPress={() => choose(!recalls)}
-      />
-    </Row>
+    <Fragment key="recalls">
+      <Row
+        name={NAME}
+        line={clearing === "done" ? CLEARED : kept}
+        failed={failed}
+      >
+        <Actions
+          of={NAME}
+          main={null}
+          more={[
+            ...(mine && store_choice !== null
+              ? [reset("b-recalls-reset", waits, () => pick(null))]
+              : []),
+            // What is kept is there to delete whatever decides the recording.
+            ...(recalls_held > 0
+              ? [
+                  {
+                    label: CLEAR,
+                    id: "b-recalls-clear",
+                    disabled: waits,
+                    onPress: () => {
+                      forget();
+                      setClearing("asked");
+                    },
+                  },
+                ]
+              : []),
+          ]}
+        />
+        <Switch
+          id="sw-recalls"
+          label={NAME}
+          on={recalls}
+          disabled={!mine || asked}
+          busy={choosing}
+          onPress={() => pick(!recalls)}
+        />
+      </Row>
+      {asked && (
+        <Confirm
+          held={recalls_held}
+          busy={choosing}
+          onCancel={() => setClearing(null)}
+          onAgree={clear}
+        />
+      )}
+    </Fragment>
+  );
+}
+
+/** Asks before what is kept is deleted, and stays until that is done: its buttons then wait
+ *  and keep the keyboard. */
+function Confirm(props: {
+  held: number;
+  busy: boolean;
+  onCancel: () => void;
+  onAgree: () => void;
+}) {
+  const { busy } = props;
+  return (
+    <Panel focus>
+      <div>{ASKS(props.held)}</div>
+      <p>{FINAL}</p>
+      <div className="btns">
+        <button
+          type="button"
+          className="btn"
+          id="b-recalls-back"
+          aria-disabled={busy || undefined}
+          onClick={busy ? undefined : props.onCancel}
+        >
+          キャンセル
+        </button>
+        <button
+          type="button"
+          className="btn p"
+          id="b-recalls-clear-on"
+          aria-disabled={busy || undefined}
+          onClick={busy ? undefined : props.onAgree}
+        >
+          {AGREE}
+        </button>
+      </div>
+    </Panel>
   );
 }

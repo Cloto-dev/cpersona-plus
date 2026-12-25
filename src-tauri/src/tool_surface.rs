@@ -1,9 +1,9 @@
 //! What a store's owner chooses for it from the app: the list of tools it shows AI apps, and
-//! whether its recalls are recorded. And what the choice of the list would leave behind: the
+//! whether its recalls are recorded; those that were can be deleted. And what the choice of the list would leave behind: the
 //! AI apps' instructions that name a tool the short list does not show.
 //!
-//! The screens read a choice as they read anything else, through `api_get`. A choice is
-//! written to one store, so it goes to the store the screen names, not to whichever
+//! The screens read a choice as they read anything else, through `api_get`. A choice or a
+//! deletion is for one store, so it goes to the store the screen names, not to whichever
 //! service the screens read from by then: that can be another store's, when the first
 //! one's service stopped in between.
 
@@ -62,6 +62,13 @@ fn choose(
     of_store(records, store, |r| service::post(r, route, &body))
 }
 
+/// Has the store's service delete every recall it kept, and returns its answer: how many
+/// there were, and the recording as it is then.
+fn clear_recalls(records: &[Record], store: &str) -> Result<serde_json::Value, ApiError> {
+    let body = serde_json::json!({ "clear": true });
+    of_store(records, store, |r| service::post(r, "recalls", &body))
+}
+
 /// The tools of the full list that the short one leaves out, from the two lists as the
 /// store's service shows them, so that they are the ones of the version that runs.
 fn left_out(records: &[Record], store: &str) -> Result<Vec<String>, ApiError> {
@@ -85,6 +92,17 @@ pub async fn store_choose(
         choose(&records, &store, route, &choice)
     })
     .await
+}
+
+/// Deletes the recalls `store` has kept. A command of its own, as it cannot be undone: what
+/// the screens send as a choice stays a choice whatever it is, and this one takes nothing
+/// that could make it another request.
+#[tauri::command]
+pub async fn store_clear_recalls(
+    app: tauri::AppHandle,
+    store: String,
+) -> Result<serde_json::Value, ApiError> {
+    with_records(app, move |_, records| clear_recalls(&records, &store)).await
 }
 
 /// Which AI apps' instructions name a tool the short list leaves out, by `store`'s service.
@@ -175,6 +193,29 @@ mod tests {
         }
         // The screens cannot have the app write anywhere else.
         assert!(serde_json::from_value::<Route>(json!("batch")).is_err());
+    }
+
+    #[test]
+    fn what_was_recorded_is_deleted_in_the_store_that_was_named_and_only_when_asked() {
+        let (theirs, other) = serve_once("t", 200, r#"{"cleared":9}"#);
+        let (ours, served) = serve_once("t", 200, r#"{"ok":true,"cleared":3}"#);
+        let records = [
+            record_of(theirs, "t", "/b.db"),
+            record_of(ours, "t", "/a.db"),
+        ];
+        assert_eq!(clear_recalls(&records, "/a.db").unwrap()["cleared"], 3);
+        let request = served.join().unwrap();
+        assert!(request.starts_with("POST /api/v1/recalls "));
+        assert!(request.ends_with("\r\n\r\n{\"clear\":true}"));
+        assert!(matches!(
+            clear_recalls(&records, "/c.db"),
+            Err(ApiError::Unreachable { .. })
+        ));
+
+        // Whatever the screens send as a choice does not become a deletion.
+        choose(&records, "/b.db", route("recalls"), &json!({"clear": true})).unwrap();
+        let request = other.join().unwrap();
+        assert!(request.ends_with("\r\n\r\n{\"choice\":{\"clear\":true}}"));
     }
 
     #[test]
