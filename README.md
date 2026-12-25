@@ -220,9 +220,11 @@ change it, and not how many of the newest are kept.
 
 The recalls a store has kept can be deleted there too, the questions' texts with them, where
 its CPersona can do that. The "…" menu of the same row has it while there are any, also when
-the recording is off or `CPERSONA_RECALL_LOG` decides it. It deletes all of them at once, of
-every AI app that uses the store, after saying how many there are, and they cannot be
-brought back. The memories and the history of what was written stay.
+the recording is off or `CPERSONA_RECALL_LOG` decides it. Where the row had nothing to put
+in a menu, it gets one when the settings are opened again. All of the recalls are deleted at
+once, those of every AI app that uses the store, after the app counted them again and asked
+with that number, and they cannot be brought back. The memories and the history of what was
+written stay.
 
 ## How the app connects AI apps
 

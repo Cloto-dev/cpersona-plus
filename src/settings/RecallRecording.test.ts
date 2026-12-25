@@ -39,7 +39,7 @@ const by = (store_choice: boolean | null): Recording => ({
   recalls_kept: 200,
 });
 
-/** What the service answers with; what is thrown is an error of the API. */
+/** What the service answers with, at once or later; what is thrown is an error of the API. */
 let recording: () => unknown;
 /** The store the service answers for. */
 let store: string;
@@ -63,7 +63,11 @@ beforeEach(() => {
   vi.mocked(apiGet).mockImplementation((async (route: string) =>
     route === "instance"
       ? { store }
-      : { rows: [], next: null, recording: recording() }) as typeof apiGet);
+      : {
+          rows: [],
+          next: null,
+          recording: await recording(),
+        }) as typeof apiGet);
   vi.mocked(invoke).mockImplementation((async (
     command: string,
     said: { choice: boolean | null },
@@ -327,6 +331,186 @@ it("asks with the number before it deletes, and does nothing when that is taken 
   ]);
   // Back to the menu's button, from which it was opened.
   expect(row.focused()).toBe("…");
+});
+
+/** Has the service answer later: each read waits until the test answers it. */
+function readsWait() {
+  const waiting: ((now: Recording) => void)[] = [];
+  recording = () => new Promise((resolve) => waiting.push(resolve));
+  return {
+    count: () => waiting.length,
+    answer: (at: number, now: Recording) => act(async () => waiting[at](now)),
+  };
+}
+
+it("asks with the number there is by then, not the one the page opened with", async () => {
+  recording = () => holding(1);
+  const row = await drawRow(useRecallRecording);
+  await row.press(MENU, true);
+  recording = () => holding(150);
+  await row.press("b-recalls-clear", true);
+  expect(row.text()).toBe(`${NAME}${KEEPS(200)}…${ASKED(150)}`);
+  expect(sent).toEqual([]);
+});
+
+it("offers in its open menu what was recorded since the page opened", async () => {
+  const none = { ...by(true), recalls_held: 0 };
+  recording = () => none;
+  const row = await drawRow(useRecallRecording);
+  const reads = readsWait();
+  await row.press("b-recalls-reset-more");
+  const opened = ["b-recalls-reset-more", "b-recalls-reset", "sw-recalls"];
+  expect([row.ids(), reads.count()]).toEqual([opened, 1]);
+  await reads.answer(0, { ...none, recalls_held: 40 });
+  // Under the other item, which stays where it was.
+  expect(row.ids()).toEqual([
+    "b-recalls-reset-more",
+    "b-recalls-reset",
+    "b-recalls-clear",
+    "sw-recalls",
+  ]);
+  // That it closes asks for nothing.
+  await row.press("b-recalls-reset-more");
+  expect(reads.count()).toBe(1);
+  // What cannot be read then is no failure of anything the user did.
+  recording = () => {
+    throw gone;
+  };
+  await row.press("b-recalls-reset-more");
+  expect([row.warned(), row.ids()]).toEqual([
+    [],
+    [
+      "b-recalls-reset-more",
+      "b-recalls-reset",
+      "b-recalls-clear",
+      "sw-recalls",
+    ],
+  ]);
+});
+
+it("does not ask to delete what it could not count, or what is gone", async () => {
+  recording = () => holding(5);
+  const row = await drawRow(useRecallRecording);
+  await row.press(MENU, true);
+  recording = () => {
+    throw gone;
+  };
+  await row.press("b-recalls-clear", true);
+  expect(row.warned()).toEqual([{ said: NOT_CLEARED, alert: true }]);
+  expect([row.ids(), row.focused()]).toEqual([[MENU, "sw-recalls"], "…"]);
+  recording = () => holding(5);
+  await row.press(MENU, true);
+  recording = () => holding(0);
+  await row.press("b-recalls-clear", true);
+  const text = `${NAME}${KEEPS(200)}`;
+  expect([row.text(), row.ids()]).toEqual([text, ["sw-recalls"]]);
+  // The menu went with its item, and the keyboard is still in the row, where it was.
+  expect([row.focused(), sent]).toEqual(["", []]);
+});
+
+it("keeps to the newest it read, whichever answer comes last", async () => {
+  recording = () => holding(1);
+  const row = await drawRow(useRecallRecording);
+  const reads = readsWait();
+  await askToClear(row);
+  // One for the menu, one for the question.
+  expect(reads.count()).toBe(2);
+  await reads.answer(1, holding(150));
+  await reads.answer(0, holding(149));
+  expect(row.text()).toContain(ASKED(150));
+  await row.press("b-recalls-back");
+
+  // Read before the choice was made, and answered after it.
+  await row.press(MENU);
+  await row.press("sw-recalls");
+  expect(row.on("sw-recalls")).toBe(true);
+  await reads.answer(2, holding(150));
+  expect(row.on("sw-recalls")).toBe(true);
+});
+
+it("does not go back to what the window opened with, where that is answered late", async () => {
+  recording = () => holding(1);
+  const row = await drawRow(useRecallRecording);
+  page.shown = false;
+  await row.draw();
+  const reads = readsWait();
+  page.shown = true;
+  await row.draw();
+  await askToClear(row);
+  await reads.answer(2, holding(150));
+  await reads.answer(0, holding(149));
+  expect(row.text()).toContain(ASKED(150));
+});
+
+it("does not ask any more once the window closed while it counted", async () => {
+  recording = () => holding(2);
+  const row = await drawRow(useRecallRecording);
+  const reads = readsWait();
+  await askToClear(row);
+  page.shown = false;
+  await row.draw();
+  await reads.answer(1, holding(3));
+  recording = () => holding(4);
+  page.shown = true;
+  await row.draw();
+  expect([row.text(), row.warned()]).toEqual([`${NAME}${KEEPS(200)}…`, []]);
+});
+
+it("locks the row's menu while a choice is on its way", async () => {
+  recording = () => ({ ...by(true), recalls_held: 3 });
+  choose = () => new Promise(() => {});
+  const row = await drawRow(useRecallRecording);
+  const reads = readsWait();
+  await row.press("sw-recalls");
+  await row.press("b-recalls-reset-more");
+  expect([row.ids(), reads.count()]).toEqual([
+    [
+      "b-recalls-reset-more",
+      "b-recalls-reset-",
+      "b-recalls-clear-",
+      "sw-recalls-",
+    ],
+    0,
+  ]);
+});
+
+it("locks the row's menu from the press on until the deletion is answered", async () => {
+  const reset = "b-recalls-reset-more";
+  recording = () => ({ ...by(true), recalls_held: 3 });
+  let answer: (now: unknown) => void = () => {};
+  clear = () =>
+    new Promise((resolve) => {
+      answer = resolve;
+    });
+  const row = await drawRow(useRecallRecording);
+  const reads = readsWait();
+  const locked = [reset, "b-recalls-reset-", "b-recalls-clear-", "sw-recalls-"];
+  await row.press(reset, true);
+  await row.press("b-recalls-clear", true);
+  // While it counts, while it asks, and while it deletes.
+  await row.press(reset);
+  expect(row.ids()).toEqual(locked);
+  await reads.answer(1, { ...by(true), recalls_held: 3 });
+  expect(row.ids()).toEqual([
+    ...locked,
+    "b-recalls-back",
+    "b-recalls-clear-on",
+  ]);
+  await row.press("b-recalls-clear-on");
+  expect(row.ids()).toEqual([
+    ...locked,
+    "b-recalls-back-",
+    "b-recalls-clear-on-",
+  ]);
+  // Opened again, it leaves the number that the user agrees to.
+  await row.press(reset);
+  await row.press(reset);
+  expect([row.ids().slice(0, 4), reads.count()]).toEqual([locked, 2]);
+  await act(async () =>
+    answer({ recording: { ...by(true), recalls_held: 0 } }),
+  );
+  expect(row.ids()).toEqual([reset, "sw-recalls"]);
+  expect([row.text(), sent]).toEqual([`${NAME}${CLEARED}…`, [CLEARING]]);
 });
 
 it("deletes once, says so until something else is changed, and offers it no more", async () => {

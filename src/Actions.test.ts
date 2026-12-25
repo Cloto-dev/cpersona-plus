@@ -96,6 +96,20 @@ it("closes the menu when what is in it changes, and not when an item only waits"
   expect(root.textContent).toBe("a…");
 });
 
+it("stays open when an item comes after the others, which it does not move", async () => {
+  const { root, press, draw } = await drawn(null, [button("b")]);
+  await press("b-more");
+  await draw(null, [button("b"), button("c")]);
+  expect(root.textContent).toBe("…bc");
+  await draw(null, [button("b"), button("a"), button("c")]);
+  expect(root.textContent).toBe("…");
+  // One whose name only begins the same is another.
+  await draw(null, [button("b")]);
+  await press("b-more");
+  await draw(null, [button("b2")]);
+  expect(root.textContent).toBe("…");
+});
+
 it("shows what cannot be pressed beside what can", async () => {
   const { root, press } = await drawn(null, [
     button("b"),
