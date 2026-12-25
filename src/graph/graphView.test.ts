@@ -138,6 +138,15 @@ it("shows a memory chosen and in the middle, and what is known of it", () => {
   expect(g.one(".gs-none").textContent).toBe("");
 });
 
+it("does not count the similar memories, as the page lists only the nearest", () => {
+  const g = mounted();
+  g.graph.tell(TEXTS as never);
+  g.graph.pick(1);
+  expect(g.one(".mn-mt").textContent).toContain("想起2回");
+  expect(g.one(".mn-mt").textContent).not.toContain("類似");
+  expect(g.card.textContent).not.toContain("件");
+});
+
 it("says of a memory it does not have that it is not drawn, and chooses none", () => {
   const g = mounted();
   g.graph.centre(1);

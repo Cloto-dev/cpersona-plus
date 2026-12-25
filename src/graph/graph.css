@@ -452,6 +452,13 @@
     display: none;
   }
 }
+/* Nor is there room for the agents beside the legend and the label of a search, so they
+   begin under both. */
+@media (max-width: 1019px) {
+  html:root:root .ag-roster {
+    top: 84px;
+  }
+}
 .d1-callout {
   position: absolute;
   left: 0;
