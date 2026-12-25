@@ -41,6 +41,8 @@ export interface GraphSearch {
   /** The memories to light, best first, and the query; null when nothing is lit. */
   lit: { query: string; ids: number[]; notes: string[] } | null;
   pick: { id: number; n: number } | null;
+  /** The query applied, also before its results are lit; empty when there is none. */
+  query: string;
   clear: () => void;
   /** The graph tells which memories it draws (null when it goes), since it lights only those. */
   drawn: (ids: ReadonlySet<number> | null) => void;
@@ -59,6 +61,9 @@ export function useSearch(
   screen: MemoryScreen,
   /** Opens a memory screen. */
   show: (screen: MemoryScreen) => void,
+  /** The bar changes what the memory screen that is open shows, so nothing is to be over
+   * it. */
+  uncover: () => void = () => {},
 ) {
   const dest = destOf(view, screen);
   const kind = kindOf(dest);
@@ -76,7 +81,7 @@ export function useSearch(
   const [drawn, setDrawn] = useState<ReadonlySet<number> | null>(null);
   const picks = useRef(0);
   // The bar's callbacks run after a pause in typing, so they read the screen open then.
-  const now = useRef({ view, screen, show, query, retry: () => {} });
+  const now = useRef({ view, screen, show, uncover, query, retry: () => {} });
 
   // Whether the running service ranks searches: undefined until it has said, null when
   // it could not be told. What was learned holds only as long as the overview it was
@@ -138,15 +143,17 @@ export function useSearch(
     if (needed) asks?.want(query, kind);
   }, [asks, needed, query, kind]);
   const retry = useCallback(() => asks?.want(query, kind), [asks, query, kind]);
-  now.current = { view, screen, show, query, retry };
+  now.current = { view, screen, show, uncover, query, retry };
 
   // A pick belongs to the screen it was made on.
   // biome-ignore lint/correctness/useExhaustiveDependencies: runs when the destination changes.
   useEffect(() => setPick(null), [dest]);
 
-  /** Opens the memory list when the results for `q` go there and it is not open. */
+  /** Uncovers the screen the results for `q` go to, and opens the memory list when they go
+   * there and it is not open. With no query before or now, nothing changes there. */
   const reveal = useCallback((q: string) => {
-    const { view, screen, show } = now.current;
+    const { view, screen, show, uncover, query } = now.current;
+    if (q || query) uncover();
     if (opensList(view, screen, q)) show("list");
   }, []);
   const apply = useCallback(
@@ -231,6 +238,8 @@ export function useSearch(
   return {
     /** Opens the bar; undefined while there is no search. */
     open: asks ? openBar : undefined,
+    /** Whether the bar is open. */
+    opened: open,
     /** Whether the running service is known not to rank searches. */
     refused: ranks === false,
     bar:
@@ -267,6 +276,7 @@ export function useSearch(
       ? ({
           lit: dest === "net" && query ? lit : null,
           pick: dest === "net" ? hitAt : null,
+          query,
           clear,
           drawn: setDrawn,
           error:

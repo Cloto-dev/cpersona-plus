@@ -1,7 +1,8 @@
 // The memory overview: what the store holds, as the design prototype shows it.
-import { AgentMark } from "../agentMark";
 import type { Overview as Data, OverviewRow } from "../api";
-import { fmt, whenStored, ymdStored } from "../format";
+import { fmt, ymdStored } from "../format";
+import type { OpenMemory } from "../memoryPage/useMemoryPages";
+import { OpenRow } from "./OpenRow";
 
 /** How many memories each card lists. */
 const ROWS = 3;
@@ -10,22 +11,18 @@ function MemoryItem({
   row,
   prefix,
   recalls,
+  onOpen,
 }: {
   row: OverviewRow;
   prefix: string;
   recalls: boolean;
+  onOpen: OpenMemory;
 }) {
   return (
     <div className="mi" data-k={`${prefix}${row.id}`}>
-      <div className="tx">{row.snippet}</div>
-      <div className="mt">
-        <span className="agn">
-          <AgentMark agent={row.agent_id} px={14} />
-          {row.agent_id}
-        </span>
-        <span>{whenStored(row.timestamp)}</span>
-        <span>{recalls ? `想起回数: ${row.recall_count}` : ""}</span>
-      </div>
+      <OpenRow of={row} text={row.snippet} onOpen={onOpen}>
+        {recalls && <span>想起回数: {row.recall_count}</span>}
+      </OpenRow>
     </div>
   );
 }
@@ -44,7 +41,7 @@ function Card(props: {
   );
 }
 
-export function Overview({ data }: { data: Data }) {
+export function Overview({ data, onOpen }: { data: Data; onOpen: OpenMemory }) {
   const recent = data.recent.slice(0, ROWS);
   const recalled = data.recalled.slice(0, ROWS);
   const top = data.agents.length ? data.agents[0].count : 1;
@@ -65,7 +62,13 @@ export function Overview({ data }: { data: Data }) {
         <Card title="最近の記憶" caption="保存日時の新しい順に表示します。">
           {recent.length ? (
             recent.map((r) => (
-              <MemoryItem key={r.id} row={r} prefix="rr-" recalls={false} />
+              <MemoryItem
+                key={r.id}
+                row={r}
+                prefix="rr-"
+                recalls={false}
+                onOpen={onOpen}
+              />
             ))
           ) : (
             <p className="none">最近の記憶はありません。</p>
@@ -79,7 +82,13 @@ export function Overview({ data }: { data: Data }) {
         >
           {recalled.length ? (
             recalled.map((r) => (
-              <MemoryItem key={r.id} row={r} prefix="rp-" recalls />
+              <MemoryItem
+                key={r.id}
+                row={r}
+                prefix="rp-"
+                recalls
+                onOpen={onOpen}
+              />
             ))
           ) : (
             <p className="none">想起された記憶はありません。</p>

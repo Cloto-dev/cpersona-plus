@@ -5,6 +5,7 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import App from "./App";
 import { APPS } from "./connections/apps";
 import { WORDS } from "./history/words";
+import { WORDS as PAGE } from "./memoryPage/words";
 import { APP_ONLY } from "./Nothing";
 import { MEMORY_SCREENS, SETTINGS_SECTIONS } from "./screens";
 import { blankPage, Part } from "./testPage";
@@ -44,10 +45,21 @@ vi.mock("./background/flutedGallery", () => ({
   mountFlutedGallery: () => ({ setDark() {}, destroy() {} }),
 }));
 vi.mock("./agentMark", () => ({ AgentMark: () => null, useDark: () => false }));
+const graph = vi.hoisted(() => ({
+  centred: [] as number[],
+  /** Presses the button that opens a memory on its card. */
+  open: (_id: number, _from: () => unknown): void => {},
+}));
 vi.mock("./graph/graphView", () => ({
-  mountGraph: (pane: Part) => {
+  mountGraph: (
+    pane: Part,
+    _: unknown,
+    { onOpen }: { onOpen: typeof graph.open },
+  ) => {
     pane.own = "a graph";
-    return { tell() {}, search() {}, pick() {}, destroy() {} };
+    graph.open = onOpen;
+    const centre = (id: number) => graph.centred.push(id);
+    return { tell() {}, search() {}, pick() {}, centre, destroy() {} };
   },
 }));
 
@@ -80,6 +92,7 @@ const routes = (count: number): Record<string, unknown> => {
       recalled: [],
     },
     memories: { total: count, rows: some(memory) },
+    memory: { ...memory, content: "all of a memory", last_recalled_at: null },
     episodes: {
       total: count,
       rows: some({ ...memory, created_at: memory.timestamp }),
@@ -272,12 +285,14 @@ beforeEach(() => {
   Object.assign(Part.prototype, {
     querySelector: () => null,
     querySelectorAll: () => none,
+    select() {},
   });
 });
 afterEach(async () => {
   await end();
   Reflect.deleteProperty(Part.prototype, "querySelector");
   Reflect.deleteProperty(Part.prototype, "querySelectorAll");
+  Reflect.deleteProperty(Part.prototype, "select");
   vi.unstubAllGlobals();
   vi.useRealTimers();
 });
@@ -318,6 +333,21 @@ async function app(world: World) {
       }
       await settle();
     },
+    press: async (target: Part | undefined) => {
+      if (!target) throw new Error("not there");
+      await act(async () => {
+        for (const hear of place.listeners) hear({ type: "click", target });
+      });
+      await settle();
+    },
+    type: (id: string, value: string) => {
+      const field = place.find((p) => p.id === id);
+      if (!field) throw new Error(`no ${id}`);
+      Object.assign(field, { value });
+    },
+    /** The first element with the class `name`. */
+    part: (name: string) =>
+      place.find((p) => p.attributes.class?.split(" ").includes(name)),
     text: (id: string) => place.find((p) => p.id === id)?.textContent,
     has: (id: string) => !!place.find((p) => p.id === id),
     /** The side list's headings and items. */
@@ -501,6 +531,95 @@ it("leaves a page of the history for its list when the history is chosen again",
   await a.open("msub-history");
   expect(a.text("b-hi-back")).toBeUndefined();
   expect(a.heading()).toBe("履歴");
+});
+
+/** A row of the screen that opens the memory. */
+const opens = (a: Awaited<ReturnType<typeof app>>) => a.part("or");
+
+it("opens a memory over the list and the overview, and closes it with them", async () => {
+  const a = await app("answers");
+  for (const [screen, name] of [
+    ["msub-overview", PAGE.to.overview],
+    ["msub-list", PAGE.to.list],
+  ]) {
+    await a.open(screen);
+    const under = a.part("or");
+    asked.length = 0;
+    await a.press(opens(a));
+    expect(a.text("b-mem-back")).toBe(name);
+    expect(a.part("mp-text")?.textContent).toBe("all of a memory");
+    await a.open("b-mem-back");
+    expect(a.has("b-mem-back")).toBe(false);
+    expect(opens(a)).toBe(under);
+    expect(a.focused()).toBe(under);
+    expect(asked).not.toContain("memories");
+    // The same screen chosen again, and another view.
+    await a.press(opens(a));
+    await a.open(screen);
+    expect(a.has("b-mem-back")).toBe(false);
+    expect(a.focused()?.id).toBe(screen);
+    await a.press(opens(a));
+    await a.open("nv-proc");
+    await a.open("nv-mem");
+    expect(a.has("b-mem-back")).toBe(false);
+  }
+});
+
+it("goes from a memory to the graph with it in the middle, and opens it from there", async () => {
+  const a = await app("answers");
+  graph.centred.length = 0;
+  await a.open("msub-list");
+  await a.press(opens(a));
+  await a.open("b-mem-graph");
+  expect(a.has("b-mem-back")).toBe(false);
+  expect(a.side().find((p) => p.attributes["aria-current"])?.id).toBe(
+    "msub-network",
+  );
+  expect(graph.centred).toEqual([1]);
+  const card = a.part("nd-pane") as Part;
+  asked.length = 0;
+  await act(async () => graph.open(1, () => card));
+  await a.settle();
+  expect(a.text("b-mem-back")).toBe(PAGE.to.network);
+  await a.open("b-mem-graph");
+  expect(a.has("b-mem-back")).toBe(false);
+  expect(graph.centred).toEqual([1, 1]);
+  // The same graph, which was not read again.
+  expect(a.part("nd-pane")).toBe(card);
+  expect(asked.filter((r) => r === "memories")).toEqual([]);
+  // Seen anew, it does not go back to that memory.
+  await a.open("msub-network");
+  await a.open("msub-list", "msub-network");
+  expect(graph.centred).toEqual([1, 1]);
+});
+
+it("closes a memory for the results of a search, and names them on the next", async () => {
+  instead.search = { total: 1, rows: [memory] };
+  const a = await app("answers");
+  await a.open("msub-list");
+  await a.press(opens(a));
+  await a.open("nv-search");
+  expect(a.has("b-mem-back")).toBe(true);
+  a.type("fsq", "login");
+  await a.open("fsgo");
+  expect(a.has("b-mem-back")).toBe(false);
+  await a.press(opens(a));
+  expect(a.text("b-mem-back")).toBe(PAGE.to.search);
+});
+
+it("reads a memory again as the window is opened again", async () => {
+  const a = await app("answers");
+  await a.open("msub-list");
+  await a.press(opens(a));
+  asked.length = 0;
+  page.shown = false;
+  await a.draw();
+  expect(a.has("b-mem-back")).toBe(false);
+  page.shown = true;
+  await a.draw();
+  await a.settle();
+  expect(a.has("b-mem-back")).toBe(true);
+  expect(asked).toContain("memory");
 });
 
 it("shows each side list's screens under their headings", async () => {

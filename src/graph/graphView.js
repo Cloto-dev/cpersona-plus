@@ -9,10 +9,13 @@
 // marks come from the app's one store of marks (src/agentIconStore.ts), which the profile screen changes; the
 // listeners and observers it adds outside its pane are removed when the graph goes; and the search lights the
 // hits the app ranks (the prototype's stand-in scorer is gone); and the network is drawn before the texts and the
-// recall counts of its memories are read (`tell`).
+// recall counts of its memories are read (`tell`); the memory card's two buttons do what they say; and the view's
+// moves are one thing (src/graph/move.ts).
 import { FIG_NAMES, FIGS, choiceIcon, iconVersion } from "../agentIcons";
 import { getIcon, iconImage, paintIcon } from "../agentIconStore";
 import { COLD, keepLayout, readLayout, startOf } from "./layout";
+import { centred, mover } from "./move";
+import { WORDS } from "../memoryPage/words";
 
 
   const TXT = {
@@ -668,6 +671,12 @@ import { COLD, keepLayout, readLayout, startOf } from "./layout";
         wake();
       }
       core.select = select;
+      core.move = mover(core, () => RM.matches, () => core.heat > COLD);
+      /* the memory in the middle of the view and chosen, near enough to tell it from those it is joined to */
+      core.centre = n => {
+        if (core.sel !== n) select(n);
+        core.move.go(() => centred(n, core), 380);
+      };
 
       /* the memories' texts and recall counts, which are read after the network: what is drawn before them says neither.
          The most recalled come first from here on, and a memory chosen before gets its text. null: they cannot be read */
@@ -710,6 +719,7 @@ import { COLD, keepLayout, readLayout, startOf } from "./layout";
       function onPointerDown(e) {
         if (e.button !== 0) return;
         const [x, y] = at(e);
+        core.move.stop();
         const n = pick(x, y);
         try { cv.setPointerCapture(e.pointerId); } catch {}
         if (n && n.kind === "memory" && n !== core.sel) { press = { n, x, y }; return; }
@@ -800,6 +810,7 @@ import { COLD, keepLayout, readLayout, startOf } from "./layout";
       }
       function onWheel(e) {
         e.preventDefault();
+        core.move.stop();
         core.autoFit = false;
         const [x, y] = at(e);
         const f = Math.exp(-e.deltaY * 0.0015);
@@ -1215,6 +1226,7 @@ import { COLD, keepLayout, readLayout, startOf } from "./layout";
         <div class="ag-roster" role="group" aria-label="エージェント"></div>
         <div class="gs-chip" hidden><span></span><button type="button" aria-label="検索をクリア"><svg width="10" height="10" viewBox="0 0 10 10" aria-hidden="true"><path d="M1.5 1.5l7 7M8.5 1.5l-7 7" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/></svg></button></div>
         <div class="d1-callout"></div>
+        <p class="gs-none" role="status"></p>
         <div class="d1-hint">${hintHtml}</div>
       </div>`;
 
@@ -1228,11 +1240,7 @@ import { COLD, keepLayout, readLayout, startOf } from "./layout";
       const reveal = n => {   /* bring an agent off the screen into view before it is chosen */
         const k = core.view.k, sx = n.x * k + core.view.x, sy = n.y * k + core.view.y;
         if (sx > 60 && sx < core.W - 240 && sy > 70 && sy < core.H - 70) return;
-        const tx = core.W / 2 - n.x * k, ty = core.H / 2 - n.y * k, fx = core.view.x, fy = core.view.y, t0 = performance.now();
-        if (RM.matches) { core.view.x = tx; core.view.y = ty; core.redraw(); return; }
-        const go = now => { const u = Math.min(1, (now - t0) / 260), q = 1 - Math.pow(1 - u, 3);
-          core.view.x = fx + (tx - fx) * q; core.view.y = fy + (ty - fy) * q; core.redraw(); if (u < 1) requestAnimationFrame(go); };
-        requestAnimationFrame(go);
+        core.move.go(() => ({ k, x: core.W / 2 - n.x * k, y: core.H / 2 - n.y * k }), 260);
       };
       const rosterFor = (s, tv) => {
         const rv = tv === "a4" ? "t" : "";
@@ -1367,7 +1375,7 @@ import { COLD, keepLayout, readLayout, startOf } from "./layout";
           const dot = `<i class="agm mn-agm" data-ag="${esc(n.agent)}" data-px="14"></i>`;
           calloutEl.innerHTML = `<div class="mn-in"><p class="mn-tx"></p>
             <div class="mn-mt"><span>${dot}${esc(n.agent)}</span><span>${esc(day(n.timestamp))}</span>${n.recallCount == null ? "" : `<span>想起${esc(String(n.recallCount))}回</span>`}<span>${n.deg > 0 ? `類似する記憶${n.deg}件` : "類似する記憶なし"}</span></div>
-            <div class="mn-acts"><button type="button" class="mn-lk">${TXT.openMemory}${CHEV_SVG}</button><button type="button" class="mn-lk">${TXT.centerHere}${CHEV_SVG}</button></div></div>`;
+            <div class="mn-acts"><button type="button" class="mn-lk" data-mnact="open">${TXT.openMemory}${CHEV_SVG}</button><button type="button" class="mn-lk" data-mnact="centre">${TXT.centerHere}${CHEV_SVG}</button></div></div>`;
           const ad = calloutEl.querySelector(".mn-adot");
           if (ad) ad.style.background = s.pal.agentColor(n.agent);
           const tx = calloutEl.querySelector(".mn-tx");
@@ -1441,20 +1449,31 @@ import { COLD, keepLayout, readLayout, startOf } from "./layout";
           cands.push({ id: 10, x: clamp(sx - gap - bw, safe.x0, safe.x1 - bw), y: clamp(below, safe.y0, safe.y1 - bh) });
         }
 
+        /* in a narrow pane a card beside a point in the middle would lie on the point: it goes under or over it instead */
+        const on = c => ptInRect(sx, sy, { x: c.x, y: c.y, w: bw, h: bh }, 22);
+        if (!isAg && cands.every(on)) {
+          const x = clamp(sx - bw / 2, safe.x0, safe.x1 - bw);
+          cands.push({ id: 11, x, y: clamp(sy + 52, safe.y0, safe.y1 - bh), under: 1 });
+          cands.push({ id: 13, x, y: Math.max(sy + 52, safe.y1 - bh), under: 1 });
+          cands.push({ id: 12, x, y: clamp(sy - bh - 52, safe.y0, safe.y1 - bh), under: -1 });
+        }
+
         let best = null, bestSc = Infinity;
         for (const c of cands) {
           const r = { x: Math.round(c.x), y: Math.round(c.y), w: bw, h: bh };
           let sc = 0;
           if (ptInRect(sx, sy, r, n.kind === "agent" ? gap - 12 : 22)) sc += 1e6;
           for (const seg of hotSegs) sc += segRectOverlapLen(seg[0], seg[1], seg[2], seg[3], r) * 55;
+          /* nor on a point it is joined to, or on that one's date */
+          if (c.under) for (const id of s.adj.get(n.id)) { const m = s.byId.get(id); if (m.kind === "memory" && ptInRect(...s.toScreen(m.x, m.y), { x: r.x, y: r.y - 26, w: bw, h: bh + 26 })) sc += 2e4; }
           for (const hr of hubRects) if (rectsOverlap(r, hr, 6)) sc += 3000;
           if (setOpen && rectsOverlap(r, setRect, 6)) sc += 6000;
           const attachLeft = sx <= r.x + r.w / 2;
-          const ax = attachLeft ? r.x : r.x + r.w;
-          const ay = r.y + (ui.attachY || 0);
+          const ax = c.under ? clamp(sx, r.x + 16, r.x + r.w - 16) : attachLeft ? r.x : r.x + r.w;
+          const ay = c.under ? (c.under > 0 ? r.y : r.y + r.h) : r.y + (ui.attachY || 0);
           sc += Math.hypot(ax - sx, ay - sy) * 0.35;
           if (c.id === ui.lastSlot && sc < 5e5) sc -= 220;
-          if (sc < bestSc) { bestSc = sc; best = { id: c.id, r, attachLeft, ax, ay }; }
+          if (sc < bestSc) { bestSc = sc; best = { id: c.id, r, attachLeft, ax, ay, under: c.under || 0 }; }
         }
         ui.lastSlot = best.id;
         ui.placedRect = best.r;
@@ -1472,6 +1491,7 @@ import { COLD, keepLayout, readLayout, startOf } from "./layout";
         onSelect(n, m, s) {
           anim.selT = performance.now() / 1000;
           lastSel = [n, m, s];
+          pane.querySelector(".gs-none").textContent = "";
           renderCallout(n, m, s);
         },
         onHover() {
@@ -1835,7 +1855,9 @@ import { COLD, keepLayout, readLayout, startOf } from "./layout";
             const dy = endY - startY;
             const elbowDx = clamp(Math.abs(dy) * 0.55, 8, Math.max(8, Math.abs(endX - startX) - 10));
             const midLx = startX + Math.sign(endX - startX || dir) * elbowDx;
-            const pts = [[startX, startY], [midLx, endY], [endX, endY]];
+            const v = placed.under;   /* 1: the card is under the point, -1: over it */
+            const pts = v ? [[sx, sy + v * (half + 2)], [sx, placed.ay - v * Math.abs(endX - sx)], [endX, placed.ay]]
+              : [[startX, startY], [midLx, endY], [endX, endY]];
             const seg1 = Math.hypot(pts[1][0] - pts[0][0], pts[1][1] - pts[0][1]);
             const seg2 = Math.hypot(pts[2][0] - pts[1][0], pts[2][1] - pts[1][1]);
             const totalLen = Math.max(1, seg1 + seg2);
@@ -1867,7 +1889,7 @@ import { COLD, keepLayout, readLayout, startOf } from "./layout";
               ui.lastTop = placed.r.y;
             }
             const cs = expSnap(now - anim.selT - 0.03, red);
-            const dx = red ? 0 : (1 - cs) * 5 * dir;
+            const dx = red || v ? 0 : (1 - cs) * 5 * dir;
             calloutEl.style.transform = Math.abs(dx) > 0.05 ? `translateX(${dx.toFixed(2)}px)` : "none";
             calloutEl.style.opacity = cs < 0.999 ? (0.35 + 0.65 * cs).toFixed(3) : "1";
           }
@@ -1920,6 +1942,13 @@ import { COLD, keepLayout, readLayout, startOf } from "./layout";
       };
       gear.addEventListener("click", onGear);
       gear.addEventListener("click", closeAgWin);
+      calloutEl.addEventListener("click", e => {
+        const act = e.target.closest("[data-mnact]"), n = core.sel;
+        if (!act || !n || n.kind !== "memory") return;
+        if (act.dataset.mnact === "centre") core.centre(n);
+        /* the card can be drawn again meanwhile, and its button with it */
+        else if (opts.onOpen) opts.onOpen(n.mem, () => calloutEl.querySelector("[data-mnact=open]"));
+      });
       calloutEl.addEventListener("click", e => {
         const b = e.target.closest("[data-agact]");
         if (!b || !core.sel || core.sel.kind !== "agent") return;
@@ -2039,7 +2068,7 @@ import { COLD, keepLayout, readLayout, startOf } from "./layout";
   })();
 
 /** Draw the graph of `network` (the shape /api/v1/graph answers) in `pane`. `tell` gives it each memory's text and
- * recall count ({[id]: {content, recall_count}}), which take longer to read, or null when they could not be. Returns {tell, search, pick, destroy}. */
+ * recall count ({[id]: {content, recall_count}}), which take longer to read, or null when they could not be. Returns {tell, search, pick, centre, destroy}. */
 export function mountGraph(pane, network, opts) {
   /* how many memories the graph draws at once; with `prio` the most recalled first (ties to the newer), without it
      the newest */
@@ -2061,26 +2090,28 @@ export function mountGraph(pane, network, opts) {
   const byMem = new Map(core.nodes.filter(n => n.kind === "memory").map(n => [n.mem, n]));
   const onClear = () => { if (opts.onClear) opts.onClear(); };
   clear.addEventListener("click", onClear);
-  function search(ids, q, notes = []) {
+  function search(ids, q, notes = [], stay = false) {
     q = (q || "").trim();
     if (!q) { core.search = null; chip.hidden = true; core.redraw(); return; }
     const hits = ids.map(id => byMem.get(id)).filter(Boolean).slice(0, 30);
-    core.search = new Set(hits.map(n => n.id)); core.select(null); core.hover = null;
+    core.search = new Set(hits.map(n => n.id)); if (!stay) core.select(null); core.hover = null;
     chip.hidden = false; chip.firstElementChild.textContent = `「${q}」の想起結果: ${hits.length}件`;
     if (notes.length) { const el = document.createElement("small"); el.className = "fsn"; el.textContent = notes.join("\n"); chip.firstElementChild.append(el); }
-    if (hits.length) {
+    if (hits.length && !stay) {
       let x0 = 1e9, y0 = 1e9, x1 = -1e9, y1 = -1e9;
       for (const n of hits) { x0 = Math.min(x0, n.x); y0 = Math.min(y0, n.y); x1 = Math.max(x1, n.x); y1 = Math.max(y1, n.y); }
       const W = core.W - 260, H = core.H - 160, k = Math.min(2.2, Math.max(0.02, Math.min(W / (x1 - x0 + 80), H / (y1 - y0 + 80))));
-      const tx = 40 + W / 2 - (x0 + x1) / 2 * k, ty = 80 + H / 2 - (y0 + y1) / 2 * k, f = { ...core.view }, t0 = performance.now();
-      core.autoFit = false;
-      if (RM.matches) { Object.assign(core.view, { x: tx, y: ty, k }); core.redraw(); }
-      else { const go = now => { if (!core.alive) return; const u = Math.min(1, (now - t0) / 380), e = 1 - Math.pow(1 - u, 3);
-        core.view.k = f.k + (k - f.k) * e; core.view.x = f.x + (tx - f.x) * e; core.view.y = f.y + (ty - f.y) * e; core.redraw(); if (u < 1) requestAnimationFrame(go); };
-        requestAnimationFrame(go); }
+      const to = { k, x: 40 + W / 2 - (x0 + x1) / 2 * k, y: 80 + H / 2 - (y0 + y1) / 2 * k };
+      core.move.go(() => to, 380);
     }
     core.redraw();
   }
   function pick(id) { const n = byMem.get(id); if (n) core.select(n); }
-  return { tell: core.tell, search, pick, destroy() { clear.removeEventListener("click", onClear); marks.disconnect(); mounted.destroy(); } };
+  function centre(id) {
+    const n = byMem.get(id);
+    if (n) return core.centre(n);
+    core.select(null);
+    pane.querySelector(".gs-none").textContent = WORDS.notDrawn;
+  }
+  return { tell: core.tell, search, pick, centre, destroy() { clear.removeEventListener("click", onClear); marks.disconnect(); mounted.destroy(); } };
 }

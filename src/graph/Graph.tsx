@@ -7,7 +7,9 @@ import { useDark } from "../agentMark";
 import { type ApiError, apiGet, asApiError } from "../api";
 import { Loading } from "../Loading";
 import { Unavailable } from "../memory/Unavailable";
+import type { OpenMemory } from "../memoryPage/useMemoryPages";
 import { again, Nothing } from "../Nothing";
+import { focusOn } from "../passFocus";
 import type { GraphSearch } from "../search/useSearch";
 import {
   drawnMemories,
@@ -28,11 +30,18 @@ export function Graph({
   store,
   onProfile,
   search = null,
+  onOpen,
+  centre,
+  onCentred,
 }: {
   /** The store's path: the layout is kept per store. */
   store: string;
   onProfile: (agent: string) => void;
   search?: GraphSearch | null;
+  onOpen: OpenMemory;
+  /** The memory to show in the middle, once there is a graph to show it in. */
+  centre: { id: number } | null;
+  onCentred: () => void;
 }) {
   const [loaded, setLoaded] = useState<Loaded>({ state: "loading" });
   // The texts take many pages to read, so the network is drawn without them first. null
@@ -58,6 +67,8 @@ export function Graph({
   const pane = useRef<HTMLDivElement>(null);
   const profile = useRef(onProfile);
   profile.current = onProfile;
+  const open = useRef(onOpen);
+  open.current = onOpen;
   const clear = useRef(search?.clear);
   clear.current = search?.clear;
   const [graph, setGraph] = useState<MountedGraph | null>(null);
@@ -70,6 +81,7 @@ export function Graph({
       layoutKey: `cpp.layout:${store}`,
       cap: readLimit(),
       onProfile: (agent) => profile.current(agent),
+      onOpen: (id, from) => open.current(id, from),
       onClear: () => clear.current?.(),
     });
     setGraph(graph);
@@ -94,9 +106,14 @@ export function Graph({
   const lit = search?.lit ?? null;
   // The graph last searched, so a graph never searched is left as it was drawn.
   const searched = useRef<MountedGraph | null>(null);
+  // The query that was applied as a memory was shown in the middle. Its results can come
+  // after that, and then do not take the user away from the memory.
+  const stays = useRef<{ graph: MountedGraph; query: string } | null>(null);
   useEffect(() => {
     if (!graph || failed) return;
-    if (lit) graph.search(lit.ids, lit.query, lit.notes);
+    const { current: at } = stays;
+    const stay = at?.graph === graph && at.query === lit?.query;
+    if (lit) graph.search(lit.ids, lit.query, lit.notes, stay);
     else if (searched.current === graph) graph.search([], "");
     searched.current = lit ? graph : null;
   }, [graph, lit, failed]);
@@ -107,6 +124,21 @@ export function Graph({
   useEffect(() => {
     if (graph && !failed && pickId != null) graph.pick(pickId);
   }, [graph, pickId, pickN, failed]);
+
+  const query = search?.query ?? "";
+  // After the search, which else would move the view to its results.
+  useEffect(() => {
+    if (!graph || !centre) return;
+    stays.current = { graph, query };
+    graph.centre(centre.id);
+    onCentred();
+    // The button that asked for it is gone. Something else can have the keyboard by now.
+    const on = document.activeElement;
+    if (on?.isConnected && on !== document.body) return;
+    const card = pane.current?.querySelector<HTMLElement>("[data-mnact=open]");
+    const to = card ?? pane.current?.parentElement;
+    if (to) focusOn(to);
+  }, [graph, centre, onCentred, query]);
 
   if (loaded.state === "failed")
     return (
