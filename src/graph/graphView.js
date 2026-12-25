@@ -1376,7 +1376,7 @@ import { WORDS } from "../memoryPage/words";
           if (bgv) calloutEl.classList.add("mn-bg", "mn-bg-" + bgv);
           const dot = `<i class="agm mn-agm" data-ag="${esc(n.agent)}" data-px="14"></i>`;
           calloutEl.innerHTML = `<div class="mn-in"><p class="mn-tx"></p>
-            <div class="mn-mt"><span>${dot}${esc(n.agent)}</span><span>${esc(day(n.timestamp))}</span>${n.recallCount == null ? "" : `<span>想起${esc(String(n.recallCount))}回</span>`}<span>${n.deg > 0 ? `類似する記憶${n.deg}件` : "類似する記憶なし"}</span></div>
+            <div class="mn-mt"><span>${dot}${esc(n.agent)}</span><span>${esc(day(n.timestamp))}</span>${n.recallCount == null ? "" : `<span>想起${esc(String(n.recallCount))}回</span>`}</div>
             <div class="mn-acts"><button type="button" class="mn-lk" data-mnact="open">${TXT.openMemory}${CHEV_SVG}</button><button type="button" class="mn-lk" data-mnact="centre">${TXT.centerHere}${CHEV_SVG}</button></div></div>`;
           const ad = calloutEl.querySelector(".mn-adot");
           if (ad) ad.style.background = s.pal.agentColor(n.agent);
