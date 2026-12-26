@@ -391,8 +391,8 @@ impl Credentials {
     }
 
     /// Has the sign-in to `id` be `before` again, with the note there was then, after one was
-    /// written that is not to stay. That one is revoked, so where this fails too the user is
-    /// told to sign in again.
+    /// written that is not to stay. Where this fails too, that one is revoked and the user told
+    /// to sign in again.
     pub fn put_back(&self, id: &str, before: Option<&Credential>, note: Note, turn: &Turn) {
         turn.leave(&note);
         let _ = match before {

@@ -127,10 +127,12 @@ fn a_helper_does_not_use_a_refresh_token_the_app_has_used() {
 }
 
 #[test]
-fn the_sign_in_of_before_is_given_back_when_the_user_signs_in_again() {
+fn the_sign_in_of_before_is_given_back_when_the_user_signs_in_as_another_client() {
     let w = World::new("given-back");
+    w.idp.knows("entered");
     let row = w.signed_in();
-    w.app.sign_in(&row.id, &AGAIN, &w.browser()).unwrap();
+    let entered = in_browser(Some("entered"));
+    w.app.sign_in(&row.id, &entered, &w.browser()).unwrap();
     assert_eq!(revoked(&w), ["refresh-secret-1"]);
     w.app.sign_in(&row.id, &token(TOKEN), &no_one).unwrap();
     assert_eq!(revoked(&w), ["refresh-secret-1", "refresh-secret-2"]);
@@ -388,4 +390,110 @@ fn a_sign_in_that_is_not_to_stay_leaves_what_there_was() {
         assert_eq!(turn().note(), gone, "{signed_out}");
         assert_eq!(revoked(&w).last().unwrap(), "refresh-secret-2");
     }
+}
+
+/// Has the list be one that cannot be written once the user is done in the browser.
+fn unwritable(w: &World) -> impl Fn(&str) -> Result<(), String> {
+    |page| {
+        w.browser()(page)?;
+        let in_the_way = w.home.list().with_file_name("remotes.json.tmp/in-the-way");
+        fs::create_dir_all(in_the_way).unwrap();
+        Ok(())
+    }
+}
+
+/// A server signed in to at a sign-in server where one revocation ends all of a client's.
+fn at_one_that_ends_all(name: &str) -> (World, Row) {
+    let w = World::new(name);
+    w.idp.state.lock().unwrap().ends_all = true;
+    w.idp.knows("entered");
+    let row = w.signed_in();
+    (w, row)
+}
+
+/// The sign-in that is kept is good at the server, and can be renewed.
+fn works(w: &World, row: &Row) -> bool {
+    let is_good = || get(&w.app, &row.id).is_ok();
+    is_good() && {
+        w.end_the_token();
+        is_good()
+    }
+}
+
+#[test]
+fn a_new_sign_in_is_not_ended_with_the_one_of_before() {
+    let (w, row) = at_one_that_ends_all("ends-new");
+    let again = w.app.sign_in(&row.id, &AGAIN, &w.browser()).unwrap();
+    assert_eq!(again.client_id, row.client_id);
+    assert!(works(&w, &row));
+    assert_eq!(revoked(&w), [""; 0]);
+    // One of another client is over for good, and the server can be told.
+    let entered = in_browser(Some("entered"));
+    w.app.sign_in(&row.id, &entered, &w.browser()).unwrap();
+    assert_eq!(revoked(&w), ["refresh-secret-3"]);
+    assert!(works(&w, &row));
+    // As is one that a token takes the place of.
+    w.app.sign_in(&row.id, &token(TOKEN), &no_one).unwrap();
+    assert_eq!(revoked(&w), ["refresh-secret-3", "refresh-secret-5"]);
+    // What another sign-in server gave is another client's, whatever that is called.
+    let w = World::new("ends-other-issuer");
+    w.idp.knows("entered");
+    let row = w.app.add(&w.server.url(), "", &entered, &w.browser());
+    let row = row.unwrap();
+    w.idp.state.lock().unwrap().path = "/tenant";
+    w.app.sign_in(&row.id, &entered, &w.browser()).unwrap();
+    assert_eq!(revoked(&w), ["refresh-secret-1"]);
+}
+
+#[test]
+fn a_sign_in_that_stays_is_not_ended_with_a_new_one() {
+    let elsewhere = || Some(json!("https://mail.example"));
+    for (entered, ended) in [(None, vec![]), (Some("entered"), vec!["refresh-secret-2"])] {
+        let sign_in = in_browser(entered);
+        // The list cannot be written.
+        let (w, row) = at_one_that_ends_all("ends-old");
+        let failed = w.app.sign_in(&row.id, &sign_in, &unwritable(&w));
+        assert_eq!(kind(&failed.unwrap_err()), "list_unusable");
+        assert!(works(&w, &row), "{entered:?}");
+        assert_eq!(revoked(&w), ended);
+        // The new token is for another server.
+        for locked in [false, true] {
+            let (w, row) = at_one_that_ends_all("ends-old-other");
+            w.idp.state.lock().unwrap().audience = elsewhere();
+            w.vault.close(locked);
+            let failed = w.app.sign_in(&row.id, &sign_in, &w.browser());
+            assert_eq!(kind(&failed.unwrap_err()), "bad_sign_in_server");
+            w.vault.close(false);
+            w.idp.state.lock().unwrap().audience = None;
+            assert!(works(&w, &row), "{entered:?} {locked}");
+            assert_eq!(revoked(&w), ended, "{locked}");
+        }
+    }
+    // Nor where the list cannot be read, which would tell whose the one that stays is.
+    let (w, row) = at_one_that_ends_all("ends-unread");
+    let list = fs::read_to_string(w.home.list()).unwrap();
+    let breaks = |page: &str| {
+        w.browser()(page)?;
+        fs::write(w.home.list(), "{").unwrap();
+        Ok(())
+    };
+    let failed = w.app.sign_in(&row.id, &AGAIN, &breaks);
+    assert_eq!(kind(&failed.unwrap_err()), "list_unusable");
+    fs::write(w.home.list(), list).unwrap();
+    assert!(works(&w, &row));
+    // None stays where the user had signed out, also not when the new one cannot be deleted.
+    for refuses in [0, 1] {
+        let (w, row) = at_one_that_ends_all("ends-none");
+        w.app.sign_out(&row.id).unwrap();
+        w.vault.refuse_deletes(refuses);
+        let failed = w.app.sign_in(&row.id, &AGAIN, &unwritable(&w));
+        assert_eq!(kind(&failed.unwrap_err()), "list_unusable");
+        assert_eq!(w.vault.all().len(), refuses);
+        assert_eq!(revoked(&w), ["refresh-secret-1", "refresh-secret-2"]);
+    }
+    // Nor where a token is kept, which is no client's.
+    let (w, row) = at_one_that_ends_all("ends-token");
+    w.app.sign_in(&row.id, &token(TOKEN), &no_one).unwrap();
+    w.app.sign_in(&row.id, &AGAIN, &unwritable(&w)).unwrap_err();
+    assert_eq!(revoked(&w), ["refresh-secret-1", "refresh-secret-2"]);
 }
