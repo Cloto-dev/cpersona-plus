@@ -1,0 +1,277 @@
+import { invoke } from "@tauri-apps/api/core";
+import { createElement } from "react";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { APPS, type AppId, type Note } from "../connections/apps";
+import type { Found } from "../connections/status";
+import { pickSource, sourceNow } from "../source";
+import type { Remote } from "./api";
+import { Server } from "./Server";
+import { byHand, drawScreen, HOME, WORK } from "./testScreen";
+import { errorText, WORDS } from "./words";
+
+vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn() }));
+vi.mock("../platform", () => ({ inApp: true }));
+
+const SAYS = WORDS.server;
+const REMOTE = { kind: "remote", id: HOME.id } as const;
+const LOCAL = { kind: "local" } as const;
+
+let answers: Record<string, unknown> = {};
+const asked = () =>
+  vi
+    .mocked(invoke)
+    .mock.calls.map(([name, args]) => (args ? [name, args] : [name]));
+
+let leave = async () => {};
+beforeEach(() => {
+  pickSource(LOCAL);
+  answers = { remotes: [HOME] };
+  vi.mocked(invoke).mockReset();
+  vi.mocked(invoke).mockImplementation((async (command: string) => {
+    const answer = await answers[command];
+    if (answer && typeof answer === "object" && "kind" in answer) throw answer;
+    return answer;
+  }) as typeof invoke);
+});
+afterEach(async () => {
+  await leave();
+  vi.unstubAllGlobals();
+});
+
+/** The AI apps, those named being connected to the server. */
+const apps = (...on: AppId[]): Found => ({
+  state: "ready",
+  conns: APPS.map(() => ({ state: "on" })),
+  notes: APPS.map(
+    ({ id }): Note => ({
+      blocked: null,
+      uses: on.includes(id) ? REMOTE : { kind: "remote", id: "r_0000ffff" },
+    }),
+  ),
+  set: () => {},
+  look: async () => {},
+  ask: () => {},
+  cancel: () => {},
+});
+
+async function screen(more: Partial<Remote> = {}, found: Found = apps()) {
+  let opened = 0;
+  let server = { ...HOME, ...more };
+  const s = await drawScreen(() =>
+    createElement(Server, {
+      server,
+      name: server.label,
+      found,
+      onMemory: () => opened++,
+    }),
+  );
+  leave = async () => {
+    await s.leave();
+    leave = async () => {};
+  };
+  return {
+    ...s,
+    opened: () => opened,
+    now: (next: Partial<Remote>) => {
+      server = { ...server, ...next };
+      return s.draw();
+    },
+  };
+}
+
+it.each<[string, Partial<Remote>, string[]]>([
+  ["good", {}, ["open*", "check", "sign_out", "remove"]],
+  [
+    "kept until the app ends",
+    { kept: "session" },
+    ["open*", "check", "sign_out", "remove"],
+  ],
+  ["without the API", { api: "legacy" }, ["check*", "sign_out", "remove"]],
+  [
+    "with records apart",
+    { api: "per_subject" },
+    ["check*", "sign_out", "remove"],
+  ],
+  ["expired", { signed_in: "expired", kept: null }, ["sign_in*", "remove"]],
+  [
+    "signed out",
+    { signed_in: "signed_out", kept: null },
+    ["sign_in*", "remove"],
+  ],
+  [
+    "of an unread store of secrets",
+    { signed_in: "keychain_unavailable", kept: null },
+    ["check*", "sign_in", "remove"],
+  ],
+  // What it cannot show is no matter before the user is signed in.
+  [
+    "old and expired",
+    { api: "legacy", signed_in: "expired" },
+    ["sign_in*", "remove"],
+  ],
+])(
+  "offers what helps a server that is %s, and asks nothing by itself",
+  async (_, more, ops) => {
+    const s = await screen(more);
+    expect(s.ids().filter((id) => id !== "b-rs-copy")).toEqual(
+      ops.map((op) => `b-rs-${op}`),
+    );
+    expect(asked()).toEqual([]);
+    await s.now({ checked_at: HOME.checked_at + 60 });
+    expect(asked()).toEqual([]);
+  },
+);
+
+it("tells what the server is", async () => {
+  const s = await screen({}, apps("codex", "cursor"));
+  for (const fact of [
+    HOME.base_url,
+    HOME.mcp_url,
+    HOME.issuer,
+    HOME.client_id,
+    HOME.server_version,
+    SAYS.checkedAt("2026-12-23 13:26"),
+    SAYS.canRead.v1,
+    "Codex、Cursor",
+  ])
+    expect(s.text()).toContain(fact);
+  await s.now({ api: "legacy", server_version: null });
+  expect(s.text()).toContain(SAYS.canRead.legacy);
+  expect(s.text()).toContain(SAYS.noVersion);
+});
+
+it("names no AI app before they were looked for, nor when they could not be", async () => {
+  const lost: Found = { state: "failed", again: () => {} };
+  expect((await screen({}, { state: "loading" })).text()).toContain(
+    SAYS.appsAsking,
+  );
+  await leave();
+  expect((await screen({}, lost)).text()).toContain(SAYS.appsLost);
+  await leave();
+  expect((await screen({}, apps())).text()).toContain(SAYS.noApps);
+});
+
+it("says that a sign-in kept in the app ends with it and is not for AI apps", async () => {
+  const s = await screen({ kept: "session" });
+  expect(s.text()).toContain(SAYS.notes.session);
+  // Not beside a note that says that AI apps can use it.
+  await s.now({ api: "legacy" });
+  expect(s.text()).toContain(SAYS.notes.legacy);
+  expect(s.text()).toContain(SAYS.notes.session);
+  expect(s.text()).not.toContain(SAYS.forApps);
+  await s.now({ kept: "keychain" });
+  expect(s.text()).toContain(SAYS.forApps);
+  expect(s.text()).not.toContain(SAYS.notes.session);
+});
+
+it("shows the server's memories on the memory screens", async () => {
+  const s = await screen();
+  await s.press("b-rs-open");
+  expect(sourceNow()).toEqual(REMOTE);
+  expect(s.opened()).toBe(1);
+});
+
+it("looks at the server at a press, once at a time, and says what came of it", async () => {
+  const checked = byHand<Remote>();
+  answers.remote_check = checked.promise;
+  const s = await screen();
+  await s.press("b-rs-check");
+  await s.press("b-rs-check");
+  await s.press("b-rs-sign_out");
+  expect(asked()).toEqual([["remote_check", { id: HOME.id }]]);
+  expect(s.text()).toContain(SAYS.doing.check);
+  checked.answer(HOME);
+  await s.draw();
+  expect(asked().pop()).toEqual(["remotes"]);
+  expect(s.text()).toContain(SAYS.checked);
+
+  const offline = { kind: "offline", message: "dns error" } as const;
+  answers.remote_check = offline;
+  await s.press("b-rs-check");
+  expect(s.text()).not.toContain(SAYS.checked);
+  expect(s.text()).toContain(errorText(offline));
+  // The app's own words are there to unfold, and not in the sentence.
+  const details = s.all((p) => p.nodeName === "DETAILS");
+  expect(details.map((p) => p.textContent)).toEqual([
+    `${WORDS.details}dns error`,
+  ]);
+  // That it failed can have shown that the sign-in ended, which the list has.
+  expect(asked().pop()).toEqual(["remotes"]);
+});
+
+it("signs out", async () => {
+  answers.remote_sign_out = HOME;
+  const s = await screen();
+  await s.press("b-rs-sign_out");
+  expect(asked()).toEqual([["remote_sign_out", { id: HOME.id }], ["remotes"]]);
+});
+
+it("removes a server that no AI app uses at once, and shows this computer's memories", async () => {
+  answers.remote_remove = { removed: true, apps: [] };
+  pickSource(REMOTE);
+  const s = await screen();
+  await s.press("b-rs-remove");
+  expect(asked()).toEqual([
+    ["remote_remove", { id: HOME.id, anyway: false }],
+    ["remotes"],
+  ]);
+  expect(sourceNow()).toEqual(LOCAL);
+});
+
+it("names the AI apps that use a server, and removes it only once the user agrees", async () => {
+  answers.remote_remove = { removed: false, apps: ["agy", "codex"] };
+  pickSource(REMOTE);
+  const s = await screen();
+  await s.press("b-rs-remove");
+  expect(s.text()).toContain(SAYS.removeAsks("Codex、Antigravity"));
+  expect(sourceNow()).toEqual(REMOTE);
+  await s.press("b-rs-remove-no");
+  expect(s.has("b-rs-remove-ok")).toBe(false);
+  const removals = () =>
+    asked().flatMap(([name, args]) => (name === "remote_remove" ? [args] : []));
+  expect(removals()).toEqual([{ id: HOME.id, anyway: false }]);
+
+  await s.press("b-rs-remove");
+  answers.remote_remove = { removed: true, apps: ["agy", "codex"] };
+  await s.press("b-rs-remove-ok");
+  expect(removals()).toEqual([
+    { id: HOME.id, anyway: false },
+    { id: HOME.id, anyway: false },
+    { id: HOME.id, anyway: true },
+  ]);
+  expect(sourceNow()).toEqual(LOCAL);
+});
+
+it("leaves the memories of another server shown", async () => {
+  answers.remote_remove = { removed: true, apps: [] };
+  const other = { kind: "remote", id: WORK.id } as const;
+  pickSource(other);
+  const s = await screen();
+  await s.press("b-rs-remove");
+  expect(sourceNow()).toEqual(other);
+});
+
+it("signs in again the way it was, and says so", async () => {
+  const signedIn = byHand<Remote>();
+  answers.remote_sign_in = signedIn.promise;
+  const s = await screen({ signed_in: "expired" });
+  await s.press("b-rs-sign_in");
+  // Which server, and who the sign-in is with, is there before it begins.
+  expect(s.text()).toContain(HOME.host);
+  expect(s.text()).toContain(HOME.issuer);
+  expect(asked()).toEqual([]);
+  await s.press("b-rs-go");
+  expect(asked()).toEqual([
+    ["remote_sign_in", { id: HOME.id, signIn: { kind: "oauth" } }],
+  ]);
+  signedIn.answer(HOME);
+  await s.now({ signed_in: "yes" });
+  expect(s.text()).toContain(SAYS.signedIn);
+  expect(s.has("b-rs-open")).toBe(true);
+  await leave();
+  const t = await screen({ auth: "token", signed_in: "signed_out" });
+  await t.press("b-rs-sign_in");
+  expect(t.has("rs-token")).toBe(true);
+  await t.press("b-rs-leave");
+  expect(t.has("b-rs-sign_in")).toBe(true);
+});

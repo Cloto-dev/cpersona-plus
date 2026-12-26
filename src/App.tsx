@@ -2,7 +2,6 @@ import { invoke } from "@tauri-apps/api/core";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { apiGet, asApiError, type Overview as OverviewData } from "./api";
 import { mountFlutedGallery } from "./background/flutedGallery";
-import type { Filter } from "./connections/apps";
 import { Connections, filterCounts } from "./connections/Connections";
 import { useConnections } from "./connections/status";
 import { Entities } from "./entities/Entities";
@@ -33,9 +32,17 @@ import { never } from "./never";
 import { inApp, onMac, overlaidTitleBar } from "./platform";
 import { Processes } from "./process/Process";
 import { Profiles } from "./profiles/Profiles";
+import { isFilter, Remotes, shownPlace, useServers } from "./remotes/Remotes";
+import {
+  connectionEntries,
+  listOf,
+  ServerState,
+  serverAt,
+  serverPlace,
+} from "./remotes/side";
 import { SideList } from "./SideList";
 import {
-  CONNECTION_FILTERS,
+  type ConnectionPlace,
   labelOf,
   MEMORY_SCREENS,
   type MemoryScreen,
@@ -86,7 +93,7 @@ export default function App() {
   // Counts the choices in the memory side list, as the shown screen can be chosen again.
   const [chosen, setChosen] = useState(0);
   const [section, setSection] = useState<SettingsSection>("general");
-  const [connectionFilter, setConnectionFilter] = useState<Filter>("all");
+  const [connection, setConnection] = useState<ConnectionPlace>("all");
   const [loaded, setLoaded] = useState<Loaded>({ state: "loading" });
   // While the window is closed nothing runs behind it, and when it opens again the
   // screens read again, as at launch: it may have been closed for days.
@@ -97,6 +104,8 @@ export default function App() {
   const setupStage = stage(setup.state);
   const found = useConnections(shown && view === "conn", setupStage);
   const connectionCounts = filterCounts(found);
+  const servers = useServers(shown && view === "conn");
+  const place = shownPlace(connection, servers);
   // The agent the graph view's card sends to the profile screen.
   const [profileFocus, setProfileFocus] = useState<string | null>(null);
   const takeProfileFocus = useCallback(() => setProfileFocus(null), []);
@@ -160,6 +169,14 @@ export default function App() {
     setup: () => setup.send({ type: "enter" }),
     connections: () => setView("conn"),
   };
+  const connectionCount = (of: ConnectionPlace) => {
+    if (isFilter(of))
+      return (
+        connectionCounts && <span className="c">{connectionCounts[of]}</span>
+      );
+    const server = serverAt(of, servers);
+    return server && <ServerState server={server} />;
+  };
   const main = () => {
     switch (view) {
       case "set":
@@ -175,13 +192,23 @@ export default function App() {
       case "proc":
         return null;
       case "conn":
-        return (
+        return isFilter(place) ? (
           <Connections
             found={found}
-            filter={connectionFilter}
+            filter={place}
             damaged={damaged(setup.state)}
             onStore={() => setup.send({ type: "again" })}
             onSetup={ways.setup}
+            servers={listOf(servers)}
+            onServer={(id) => setConnection(serverPlace(id))}
+          />
+        ) : (
+          <Remotes
+            place={place}
+            list={servers}
+            found={found}
+            onPlace={setConnection}
+            onMemory={() => showMemory("overview")}
           />
         );
       case "mem":
@@ -364,15 +391,11 @@ export default function App() {
           )}
           {view === "conn" && (
             <SideList
-              entries={CONNECTION_FILTERS}
+              entries={connectionEntries(servers)}
               prefix="cf"
-              current={connectionFilter}
-              onSelect={setConnectionFilter}
-              count={(filter) =>
-                connectionCounts && (
-                  <span className="c">{connectionCounts[filter]}</span>
-                )
-              }
+              current={place}
+              onSelect={setConnection}
+              count={connectionCount}
             />
           )}
           {shown && view === "proc" && (
