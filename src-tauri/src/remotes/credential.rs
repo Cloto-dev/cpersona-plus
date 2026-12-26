@@ -648,7 +648,6 @@ impl Credentials {
             return later("the program ends");
         };
         let answered = Note {
-            number: found.number,
             asked: None,
             ..note
         };
