@@ -10,15 +10,22 @@ use zbus::zvariant::ObjectPath;
 
 use super::*;
 
-const COLLECTION: &str = "/org/freedesktop/secrets/collection/login";
-const ITEM: &str = "/org/freedesktop/secrets/collection/login/1";
+const COLLECTIONS: [&str; 2] = [
+    "/org/freedesktop/secrets/collection/login",
+    "/org/freedesktop/secrets/collection/other",
+];
 const PROMPT: &str = "/org/freedesktop/secrets/prompt/1";
 const SESSION: &str = "/org/freedesktop/secrets/session/1";
 
-/// The one item the stand-in can hold, and how it is.
+/// What an item is found by, and its secret.
+type Held = (HashMap<String, String>, Vec<u8>);
+
+/// The items the stand-in holds, one in each of its collections at most, and how it is.
 #[derive(Default)]
 struct State {
-    item: Option<(HashMap<String, String>, Vec<u8>)>,
+    items: [Option<Held>; 2],
+    /// Which collection is the default one.
+    default: usize,
     locked: bool,
     /// The user dismisses its question.
     dismisses: bool,
@@ -29,13 +36,17 @@ struct State {
 
 type Shared = Arc<Mutex<State>>;
 
+fn item(at: usize) -> String {
+    format!("{}/1", COLLECTIONS[at])
+}
+
 fn path(text: &str) -> OwnedObjectPath {
     ObjectPath::try_from(text.to_owned()).unwrap().into()
 }
 
 struct Service(Shared);
-struct Collection(Shared);
-struct Item(Shared);
+struct Collection(Shared, usize);
+struct Item(Shared, usize);
 struct Prompt(Shared);
 
 #[interface(name = "org.freedesktop.Secret.Service")]
@@ -48,10 +59,10 @@ impl Service {
 
     fn read_alias(&self, name: &str) -> OwnedObjectPath {
         assert_eq!(name, "default");
-        path(if self.0.lock().unwrap().no_keyring {
-            "/"
-        } else {
-            COLLECTION
+        let state = self.0.lock().unwrap();
+        path(match state.no_keyring {
+            true => "/",
+            false => COLLECTIONS[state.default],
         })
     }
 
@@ -60,8 +71,13 @@ impl Service {
         wanted: HashMap<String, String>,
     ) -> (Vec<OwnedObjectPath>, Vec<OwnedObjectPath>) {
         let state = self.0.lock().unwrap();
-        let found = state.item.as_ref().filter(|(has, _)| *has == wanted);
-        let found: Vec<_> = found.map(|_| path(ITEM)).into_iter().collect();
+        let is_it = |at: &usize| {
+            state.items[*at]
+                .as_ref()
+                .is_some_and(|(has, _)| *has == wanted)
+        };
+        let found = [0, 1].into_iter().filter(is_it);
+        let found: Vec<_> = found.map(|at| path(&item(at))).collect();
         match state.locked {
             true => (vec![], found),
             false => (found, vec![]),
@@ -111,8 +127,8 @@ impl Collection {
         assert!(properties.contains_key("org.freedesktop.Secret.Item.Label"));
         let attributes = &properties["org.freedesktop.Secret.Item.Attributes"];
         let attributes = attributes.try_clone().unwrap().try_into().unwrap();
-        state.item = Some((attributes, secret.2));
-        (path(ITEM), path("/"))
+        state.items[self.1] = Some((attributes, secret.2));
+        (path(&item(self.1)), path("/"))
     }
 }
 
@@ -122,12 +138,19 @@ impl Item {
     fn get_secret(&self, session: OwnedObjectPath) -> (Sent,) {
         let state = self.0.lock().unwrap();
         assert!(!state.locked);
-        let bytes = state.item.as_ref().unwrap().1.clone();
+        let bytes = state.items[self.1].as_ref().unwrap().1.clone();
         ((session, vec![], bytes, "text/plain".to_owned()),)
     }
 
+    fn set_secret(&self, secret: Sent) {
+        let mut state = self.0.lock().unwrap();
+        assert!(!state.locked);
+        assert_eq!((secret.0, &*secret.3), (path(SESSION), "text/plain"));
+        state.items[self.1].as_mut().unwrap().1 = secret.2;
+    }
+
     fn delete(&self) -> OwnedObjectPath {
-        self.0.lock().unwrap().item = None;
+        self.0.lock().unwrap().items[self.1] = None;
         path("/")
     }
 }
@@ -139,20 +162,21 @@ fn open() -> (Open, Shared, Connection) {
     let service = {
         let state = state.clone();
         thread::spawn(move || {
-            Builder::async_io_unix_stream(there)
+            let mut bus = Builder::async_io_unix_stream(there)
                 .server(zbus::Guid::generate())
                 .unwrap()
                 .p2p()
                 .serve_at(ROOT, Service(state.clone()))
-                .unwrap()
-                .serve_at(COLLECTION, Collection(state.clone()))
-                .unwrap()
-                .serve_at(ITEM, Item(state.clone()))
-                .unwrap()
-                .serve_at(PROMPT, Prompt(state))
-                .unwrap()
-                .build()
-                .unwrap()
+                .unwrap();
+            for (at, collection) in COLLECTIONS.into_iter().enumerate() {
+                bus = bus
+                    .serve_at(collection, Collection(state.clone(), at))
+                    .unwrap()
+                    .serve_at(item(at), Item(state.clone(), at))
+                    .unwrap();
+            }
+            let bus = bus.serve_at(PROMPT, Prompt(state)).unwrap();
+            bus.build().unwrap()
         })
     };
     let bus = Builder::async_io_unix_stream(here).p2p().build().unwrap();
@@ -175,7 +199,7 @@ fn a_secret_is_kept_read_replaced_and_deleted() {
         assert_eq!(read(&open, "b"), None);
     }
     open.delete("a").unwrap();
-    assert!(state.lock().unwrap().item.is_none());
+    assert!(state.lock().unwrap().items[0].is_none());
     assert_eq!(read(&open, "a"), None);
     assert_eq!(open.delete("a"), Ok(()), "there is none");
 }
@@ -196,7 +220,32 @@ fn a_store_that_is_locked_asks_the_user_and_is_closed_when_they_refuse() {
     assert!(open.read("a").is_err(), "it is not said to be none");
     assert!(open.write("a", &Secret::new("two")).is_err());
     assert!(open.delete("a").is_err());
-    assert!(state.lock().unwrap().item.is_some());
+    assert!(state.lock().unwrap().items[0].is_some());
+}
+
+/// The items of all the collections are looked through, and a new one goes to the default.
+#[test]
+fn a_secret_is_written_where_it_is_when_the_default_keyring_is_another() {
+    let (open, state, _service) = open();
+    for text in ["one", "two"] {
+        open.write("a", &Secret::new(text)).unwrap();
+        assert_eq!(read(&open, "a").as_deref(), Some(text));
+        state.lock().unwrap().default = 1;
+    }
+    assert!(state.lock().unwrap().items[1].is_none());
+    // Two are there, as a program that did not look left them: neither is an old one.
+    let mut has = state.lock().unwrap();
+    has.items[1] = has.items[0].clone();
+    drop(has);
+    open.write("a", &Secret::new("three")).unwrap();
+    let bytes = |at: usize| {
+        state.lock().unwrap().items[at]
+            .clone()
+            .map(|(_, bytes)| bytes)
+    };
+    assert_eq!([0, 1].map(bytes), [0, 1].map(|_| Some(b"three".to_vec())));
+    open.delete("a").unwrap();
+    assert_eq!([0, 1].map(bytes), [None, None]);
 }
 
 #[test]
