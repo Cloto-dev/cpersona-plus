@@ -16,7 +16,8 @@
 //! `cpersona service hold` and removed by `cpersona service start`. Its service has no
 //! record any more, so without the hold a store no settings name could not be started
 //! again. A store the user stopped or started from this app stays listed while the app
-//! runs, for the same reason.
+//! runs, for the same reason. The embedding server has the same hold in its own folder
+//! (`service.hold`), written and removed by `cpersona embedding hold` and `start`.
 //!
 //! Nothing else is listed. A record left behind only tells when a listed store's
 //! service last started. CPersona's list of stores (`stores.json`) notes every store
@@ -35,8 +36,8 @@ use tauri::Manager;
 
 use crate::connections::{self, Named};
 use crate::controls::{self, Act, Acts, EMBEDDING, Stage, Verb, Verbs};
-use crate::provision;
-use crate::service::{self, Record, Settings};
+use crate::service::{self, Life, Record, Settings};
+use crate::{memory, provision};
 
 /// The state of a store's service, by the words the process screen and the menu bar menu
 /// have for it.
@@ -73,6 +74,11 @@ pub struct Store {
     pub running: bool,
     /// When its service started (seconds since 1970), from its record.
     pub started_at: Option<f64>,
+    /// The process of its service, known only while that answers its proof. It stays here.
+    #[serde(skip)]
+    pub pid: Option<u32>,
+    /// The memory that takes, in bytes. Only the screen's own look has it asked.
+    pub memory: Option<u64>,
     /// When a server last opened it, from the list of stores.
     pub last_used: Option<String>,
     /// Whether the user keeps its service stopped.
@@ -108,16 +114,21 @@ impl Store {
         }
     }
 
-    /// Whether the service is now in the state `verb` asks for. One that runs while its
-    /// store is held was not started: AI apps of a CPersona that knows the hold are refused
-    /// it until a start lifts the hold. A start also puts a newer CPersona's service in the
-    /// place of an older one's.
+    /// Whether the service is now in the state `verb` asks for. A start also puts a newer
+    /// CPersona's service in the place of an older one's.
     fn reached(&self, verb: Verb) -> bool {
-        match verb {
-            Verb::Pause => !self.running,
-            Verb::Hold => self.held && !self.running,
-            Verb::Start => self.running && !self.held && !self.behind,
-        }
+        reached(verb, self.running, self.held) && !(verb == Verb::Start && self.behind)
+    }
+}
+
+/// Whether a service, a store's or the embedding server, is in the state `verb` asks for. One
+/// that runs while it is held was not started: the clients of a CPersona that knows the hold
+/// do without it until a start lifts the hold.
+fn reached(verb: Verb, running: bool, held: bool) -> bool {
+    match verb {
+        Verb::Pause => !running,
+        Verb::Hold => held && !running,
+        Verb::Start => running && !held,
     }
 }
 
@@ -127,6 +138,13 @@ pub struct Embedding {
     pub running: bool,
     /// The version it runs; known only while it runs.
     pub version: Option<String>,
+    /// The memory it takes, in bytes; known only while it answers its proof.
+    pub memory: Option<u64>,
+    /// Whether the user keeps it stopped.
+    pub held: bool,
+    /// Whether the CPersona the app set up has the commands that hold it and start it.
+    pub holdable: bool,
+    pub startable: bool,
     pub act: Option<Act>,
 }
 
@@ -245,14 +263,14 @@ fn listed(stores: &[Store], path: &str) -> Option<usize> {
     stores.iter().position(|s| same_file(&s.path, path))
 }
 
-/// Whether each of `records`' services runs now, in their order. `alive` is asked once
+/// What `alive` says of each of `records`' services, in their order. It is asked once
 /// per record, all at once, as a service that does not answer takes seconds to give
 /// up on.
-fn ask(records: &[Record], alive: impl Fn(&Record) -> bool + Sync) -> Vec<bool> {
+fn ask<T: Default + Send>(records: &[Record], alive: impl Fn(&Record) -> T + Sync) -> Vec<T> {
     std::thread::scope(|scope| {
         let asks: Vec<_> = records.iter().map(|r| scope.spawn(|| alive(r))).collect();
         asks.into_iter()
-            .map(|ask| ask.join().unwrap_or(false))
+            .map(|ask| ask.join().unwrap_or_default())
             .collect()
     })
 }
@@ -263,7 +281,7 @@ pub fn running(records: &[Record]) -> Vec<bool> {
     ask(records, service::answers)
 }
 
-/// The stores to list: those whose record's service runs (`running`, as `ask` tells it),
+/// The stores to list: those whose record's service runs (`running`),
 /// those `configured` names (the stores the AI apps' settings have CPersona open), and
 /// those `held` names (the stores kept stopped), each once under the first spelling seen,
 /// the settings' before the records' and the holds'. `noted` only gives each listed store
@@ -283,6 +301,8 @@ pub fn gather(
         behind: false,
         running: false,
         started_at: None,
+        pid: None,
+        memory: None,
         last_used: None,
         held: false,
         holdable: false,
@@ -371,7 +391,8 @@ pub fn look(
 ) -> Vec<Store> {
     let dir = service::service_dir(home);
     let records = service::records(&dir);
-    let running = running(&records);
+    let lives = ask(&records, service::life);
+    let running: Vec<bool> = lives.iter().map(|life| life.runs()).collect();
     let configured = configured(one_runs(&records, &running, chose));
     let mut named: Vec<_> = configured.iter().map(|n| n.path.clone()).collect();
     named.extend(chose.map(str::to_owned));
@@ -386,7 +407,18 @@ pub fn look(
     if let Some(i) = chose.and_then(|path| listed(&stores, path)) {
         stores[i].chosen = true;
     }
+    let pid_of = |store: &Store| {
+        // Where two run for the store, that of the one its state is told by.
+        let mut proven = records
+            .iter()
+            .zip(&lives)
+            .filter(|(_, life)| **life == Life::Proven);
+        let (record, _) = proven
+            .find(|(r, _)| Some(r.started_at) == store.started_at && r.serves(&store.path))?;
+        record.pid()
+    };
     for store in &mut stores {
+        store.pid = pid_of(store);
         let mut by = configured
             .iter()
             .filter(|n| same_file(&n.path, &store.path));
@@ -399,20 +431,31 @@ pub fn look(
 }
 
 /// The embedding server as it is now, told like a service by its record and its proof,
-/// which it does not count as use either. None until one has run for this user, which leaves
-/// the file it held then (`service.alive`): one that never ran is not paused, as nothing here
-/// is known to start it.
-fn embedding(home: &Path, acts: &Acts) -> Option<Embedding> {
+/// which it does not count as use either. `can` is what the CPersona the app set up can do to
+/// it. None until one has run for this user, which leaves the file it held then
+/// (`service.alive`), or the user keeps it stopped: one that never ran is not paused, as
+/// nothing here is known to start it.
+fn embedding(home: &Path, acts: &Acts, can: Verbs) -> Option<Embedding> {
     let dir = embedding_dir(home);
-    let runs = service::records(&dir).into_iter().find(service::answers);
-    if runs.is_none() && !dir.join("service.alive").exists() {
+    // The file alone holds it, whatever is in it, as CPersona has it.
+    let held = dir.join("service.hold").symlink_metadata().is_ok();
+    let mut asked = service::records(&dir)
+        .into_iter()
+        .map(|r| (service::life(&r), r));
+    let runs = asked.find(|(life, _)| life.runs());
+    if runs.is_none() && !held && !dir.join("service.alive").exists() {
         return None;
     }
+    let running = runs.is_some();
+    let proven = runs.as_ref().filter(|(life, _)| *life == Life::Proven);
     Some(Embedding {
-        running: runs.is_some(),
-        // The one thing it is asked is to pause.
-        act: acts.of(EMBEDDING, |_| runs.is_none()),
-        version: runs.and_then(|r| r.version().map(str::to_string)),
+        running,
+        memory: proven.and_then(|(_, r)| r.pid()).and_then(memory::of),
+        held,
+        holdable: can.hold,
+        startable: can.start,
+        act: acts.of(EMBEDDING, |verb| reached(verb, running, held)),
+        version: runs.and_then(|(_, r)| r.version().map(str::to_string)),
     })
 }
 
@@ -424,20 +467,25 @@ pub async fn services(app: tauri::AppHandle) -> Result<Stores, String> {
         let home = app.path().home_dir().map_err(|e| e.to_string())?;
         let acts = app.state::<Acts>();
         let chosen = crate::chosen(&app);
+        let can = controls::commands(&app);
         // Both ask over the network, and one that does not answer takes seconds.
         let (stores, embedding) = std::thread::scope(|scope| {
-            let embedding = scope.spawn(|| embedding(&home, &acts));
+            let embedding =
+                scope.spawn(|| embedding(&home, &acts, can.embedding.unwrap_or_default()));
             let newest = provision::newest(&app);
-            let stores = look(&home, &acts, &newest, chosen.as_deref(), |_| {
+            let mut stores = look(&home, &acts, &newest, chosen.as_deref(), |_| {
                 connections::named_stores(&connections::Places::of_this_computer(home.clone()))
             });
+            for store in &mut stores {
+                store.memory = store.pid.and_then(memory::of);
+            }
             (stores, embedding.join())
         });
         Ok(Stores {
             home: home.to_string_lossy().into_owned(),
             stores,
             embedding: embedding.map_err(|_| "the embedding server could not be asked")?,
-            verbs: controls::verbs(&app),
+            verbs: can.service,
         })
     })
     .await
@@ -550,6 +598,8 @@ mod tests {
                 behind: false,
                 running: true,
                 started_at: Some(10.0),
+                pid: None,
+                memory: None,
                 last_used: Some("2026-12-20T10:00:00+00:00".into()),
                 held: false,
                 holdable: true,
@@ -577,6 +627,8 @@ mod tests {
                 behind: false,
                 running: false,
                 started_at: None,
+                pid: None,
+                memory: None,
                 last_used: Some("2026-12-19T10:00:00+00:00".into()),
                 held: false,
                 holdable: true,
@@ -632,6 +684,8 @@ mod tests {
                 behind: false,
                 running: false,
                 started_at: Some(20.0),
+                pid: None,
+                memory: None,
                 last_used: None,
                 held: false,
                 holdable: true,
@@ -798,6 +852,7 @@ mod tests {
             "fixture-token-value",
             "settings",
             "fixture-api-key-value",
+            "pid",
         ] {
             assert!(!shown.contains(secret), "{secret} in {shown}");
         }
@@ -808,40 +863,163 @@ mod tests {
     fn the_embedding_server_is_told_by_its_proof_once_one_has_run() {
         let f = Fixture::new("embedding");
         let acts = Acts::default();
-        assert_eq!(embedding(&f.0, &acts), None);
+        assert_eq!(embedding(&f.0, &acts, Verbs::default()), None);
         let dir = embedding_dir(&f.0);
         // The model alone is no server.
         fs::create_dir_all(dir.join("models")).unwrap();
-        assert_eq!(embedding(&f.0, &acts), None);
+        assert_eq!(embedding(&f.0, &acts, Verbs::default()), None);
 
         let shown = |running| {
             Some(Embedding {
                 running,
                 version: None,
+                memory: None,
+                held: false,
+                holdable: false,
+                startable: false,
                 act: None,
             })
         };
         let server = Standin::new(&dir, "", "{}", Stops::Untidily);
-        assert_eq!(embedding(&f.0, &acts), shown(true));
+        assert_eq!(embedding(&f.0, &acts, Verbs::default()), shown(true));
         assert!(server.asked().is_empty(), "asked no more than the proof");
         fs::write(dir.join("service.alive"), "").unwrap();
-        assert_eq!(embedding(&f.0, &acts), shown(true));
+        assert_eq!(embedding(&f.0, &acts, Verbs::default()), shown(true));
         // One that could not be paused says so while it runs, and no more once it has ended.
         acts.run(EMBEDDING, Verb::Pause, || {}, || Err(Stage::Failed));
         let failed = Some(Act {
             verb: Verb::Pause,
             stage: Stage::Failed,
         });
-        assert_eq!(embedding(&f.0, &acts).unwrap().act, failed);
+        assert_eq!(
+            embedding(&f.0, &acts, Verbs::default()).unwrap().act,
+            failed
+        );
         // Ended, its record left behind or not.
         drop(server);
-        assert_eq!(embedding(&f.0, &acts), shown(false));
+        assert_eq!(embedding(&f.0, &acts, Verbs::default()), shown(false));
         for record in fs::read_dir(&dir).unwrap().flatten() {
             if record.path().extension().is_some_and(|x| x == "json") {
                 fs::remove_file(record.path()).unwrap();
             }
         }
-        assert_eq!(embedding(&f.0, &acts), shown(false));
+        assert_eq!(embedding(&f.0, &acts, Verbs::default()), shown(false));
+    }
+
+    /// Has the record of `service` in `dir` name the process `pid`.
+    fn runs_as(dir: &Path, service: &Standin, pid: serde_json::Value) {
+        let file = dir.join(format!("{}.json", service.record.port));
+        let mut record: serde_json::Value =
+            serde_json::from_slice(&fs::read(&file).unwrap()).unwrap();
+        // In the order they are begun here.
+        record["started_at"] = fs::read_dir(dir).unwrap().count().into();
+        record["pid"] = pid;
+        fs::write(&file, record.to_string()).unwrap();
+    }
+
+    #[test]
+    fn the_embedding_server_kept_stopped_is_told_by_its_hold_alone() {
+        let f = Fixture::new("embedding-held");
+        let acts = Acts::default();
+        let dir = embedding_dir(&f.0);
+        fs::create_dir_all(&dir).unwrap();
+        let hold = dir.join("service.hold");
+        let now = |can| embedding(&f.0, &acts, can);
+        let both = Verbs {
+            hold: true,
+            start: true,
+        };
+        // One that never ran can be held, and is there to be started then. The file counts,
+        // whatever is in it.
+        for body in ["", r#"{"held_at": 5.0}"#] {
+            fs::write(&hold, body).unwrap();
+            let held = now(both).unwrap();
+            assert!(held.held && !held.running, "{body:?}");
+            assert!(held.holdable && held.startable);
+        }
+        // Each command is offered by itself.
+        let half = Verbs {
+            hold: true,
+            start: false,
+        };
+        let half = now(half).unwrap();
+        assert!(half.holdable && !half.startable);
+        // An older client started one all the same: it is neither started nor held yet.
+        let server = Standin::new(&dir, "", "{}", Stops::Untidily);
+        let left = |verb| {
+            acts.run(EMBEDDING, verb, || {}, || Err(Stage::Failed));
+            now(both).unwrap().act.is_some()
+        };
+        assert!(now(both).unwrap().held && now(both).unwrap().running);
+        assert_eq!([left(Verb::Hold), left(Verb::Start)], [true, true]);
+        fs::remove_file(&hold).unwrap();
+        assert!(!now(both).unwrap().held);
+        assert_eq!([left(Verb::Hold), left(Verb::Start)], [true, false]);
+        fs::write(&hold, "").unwrap();
+        drop(server);
+        assert_eq!([left(Verb::Hold), left(Verb::Start)], [false, true]);
+    }
+
+    #[test]
+    fn the_memory_of_a_process_is_told_once_its_service_has_answered_the_proof() {
+        let f = Fixture::new("memory");
+        let acts = Acts::default();
+        let mine = serde_json::json!(std::process::id());
+        let pids = |servers: &[(&str, &serde_json::Value, Stops)]| {
+            let dir = service::service_dir(&f.0);
+            let _ = fs::remove_dir_all(&dir);
+            let _services: Vec<_> = servers
+                .iter()
+                .map(|(store, pid, stops)| {
+                    let service = Standin::new(&dir, store, "{}", *stops);
+                    runs_as(&dir, &service, (*pid).clone());
+                    service
+                })
+                .collect();
+            let stores = look(&f.0, &acts, "", None, |_| Vec::new());
+            let told = stores.iter().map(|s| (s.path.clone(), s.running, s.pid));
+            let mut told: Vec<_> = told.collect();
+            told.sort();
+            told
+        };
+        let me = Some(std::process::id());
+        let other = serde_json::json!(7);
+        assert_eq!(
+            pids(&[
+                ("/a.db", &mine, Stops::Never),
+                ("/b.db", &other, Stops::Never),
+                // Something took its connection and says nothing, so the number is not known
+                // to be this service's.
+                ("/late.db", &mine, Stops::Silent),
+            ]),
+            [
+                ("/a.db".into(), true, me),
+                ("/b.db".into(), true, Some(7)),
+                ("/late.db".into(), true, None),
+            ]
+        );
+        // Of two for one store, that of the one the row is about.
+        let two = |last| pids(&[("/a.db", &mine, Stops::Never), ("/a.db", &other, last)]);
+        assert_eq!(two(Stops::Never), [("/a.db".into(), true, Some(7))]);
+        assert_eq!(two(Stops::Silent), [("/a.db".into(), true, None)]);
+        for odd in [serde_json::json!("12"), serde_json::json!(-1)] {
+            assert_eq!(
+                pids(&[("/a.db", &odd, Stops::Never)]),
+                [("/a.db".into(), true, None)]
+            );
+        }
+
+        let dir = embedding_dir(&f.0);
+        let memory = |stops| {
+            let server = Standin::new(&dir, "", "{}", stops);
+            runs_as(&dir, &server, mine.clone());
+            let told = embedding(&f.0, &acts, Verbs::default()).unwrap();
+            assert!(told.running);
+            told.memory
+        };
+        assert!(memory(Stops::After(std::time::Duration::ZERO)).is_some());
+        fs::remove_dir_all(&dir).unwrap();
+        assert_eq!(memory(Stops::Silent), None);
     }
 
     #[test]
@@ -1039,6 +1217,8 @@ mod tests {
             behind: false,
             running,
             started_at: None,
+            pid: None,
+            memory: None,
             last_used: None,
             held,
             holdable: true,
@@ -1072,6 +1252,8 @@ mod tests {
                 behind: false,
                 running,
                 started_at: None,
+                pid: None,
+                memory: None,
                 last_used: None,
                 held,
                 holdable: true,

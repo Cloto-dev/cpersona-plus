@@ -548,6 +548,7 @@ dependencies = [
  "getrandom 0.4.4",
  "glob",
  "hmac",
+ "libc",
  "objc2",
  "objc2-app-kit",
  "objc2-foundation",

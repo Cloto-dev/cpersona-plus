@@ -76,6 +76,8 @@ pub struct Record {
     store: Option<serde_json::Value>,
     #[serde(default)]
     version: Option<serde_json::Value>,
+    #[serde(default)]
+    pid: Option<serde_json::Value>,
     /// The store's settings the service was started with, by name, each value as a hash
     /// under `salt`.
     #[serde(default)]
@@ -98,6 +100,13 @@ impl Record {
     /// The CPersona version the service runs.
     pub fn version(&self) -> Option<&str> {
         self.version.as_ref().and_then(|v| v.as_str())
+    }
+
+    /// The number of the service's process. One that ended can have left it to another
+    /// program, so it is the service's only once that has answered its proof, and it is only
+    /// asked about: no process is ended by it.
+    pub fn pid(&self) -> Option<u32> {
+        self.pid.as_ref()?.as_u64()?.try_into().ok()
     }
 
     /// Whether the service was started with other settings of the store than `mine`, so
@@ -443,6 +452,34 @@ fn proven(record: &Record) -> Result<TcpStream, Unproven> {
     Ok(stream)
 }
 
+/// What a service said to its proof.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub enum Life {
+    /// It is not there.
+    #[default]
+    Ended,
+    /// Something took the connection and is late with its answer.
+    Late,
+    /// It answered, so its record is its own.
+    Proven,
+}
+
+impl Life {
+    /// Whether it is taken to run (see [`answers`]).
+    pub fn runs(self) -> bool {
+        self != Life::Ended
+    }
+}
+
+/// Ask the service `record` describes for its proof, and nothing more.
+pub fn life(record: &Record) -> Life {
+    match proven(record) {
+        Ok(_) => Life::Proven,
+        Err(why) if why.late => Life::Late,
+        Err(_) => Life::Ended,
+    }
+}
+
 /// Whether the service `record` describes runs now: it answers the proof, and is
 /// asked nothing more. The proof carries no token and the service does not count it
 /// as use, so asking does not keep an idle service from stopping, as a request with
@@ -453,10 +490,7 @@ fn proven(record: &Record) -> Result<TcpStream, Unproven> {
 /// would be stopped under its work. Another program that took the port of a service that has
 /// ended is told from it by its answer; one that says nothing at all is not.
 pub fn answers(record: &Record) -> bool {
-    match proven(record) {
-        Ok(_) => true,
-        Err(why) => why.late,
-    }
+    life(record).runs()
 }
 
 /// GET `/api/v1/<route>` from the service `record` describes, on a proven connection.
@@ -851,6 +885,7 @@ pub(crate) mod tests {
             proof: Some(serde_json::json!(1)),
             store: None,
             version: None,
+            pid: None,
             settings: None,
             salt: None,
         }

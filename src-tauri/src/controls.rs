@@ -1,13 +1,14 @@
-//! What the process screen and the menu bar menu do to a store's service and to the
-//! embedding server: pause it, keep a store's service stopped, start it.
+//! What the process screen and the menu bar menu do to a store's service, and the process
+//! screen to the embedding server: pause it, keep it stopped, start it.
 //!
 //! The app has no way of its own to start or stop a service. Keeping one stopped and
 //! starting one is `cpersona service hold` and `start`, run with the CPersona the app set
 //! up: the hold is kept by CPersona's clients, and a start takes the settings the store's
 //! service last ran with, as one started with this app's would refuse the AI apps that
-//! come after it. A pause is the request `cpersona service stop` sends, sent from here: it
-//! needs no CPersona set up, and the embedding server, which has no such command, takes
-//! the same one. No process is ended by its number.
+//! come after it. The embedding server is one for every store, and `cpersona embedding hold`
+//! and `start` do the same for it. A pause is the request `cpersona service stop` sends, sent
+//! from here: it needs no CPersona set up, and the embedding server, which has no such
+//! command, takes the same one. No process is ended by its number.
 //!
 //! One rule for whatever can go wrong. One act at a time runs on a service, and it is
 //! shown as running for as long as it does, in the window and in the menu, also after
@@ -29,16 +30,16 @@ use crate::provision::{self, Output};
 use crate::service::Record;
 use crate::{processes, service, tray};
 
-/// How long a `cpersona service` command may run. It ends by itself: it waits for the
-/// locks of a store's service for up to two minutes each, for services of earlier versions
-/// to stop and for a new one to answer for up to a minute each. This only keeps one that
-/// hangs from being shown as running for ever.
+/// How long a command that holds or starts a service may run. It ends by itself: it waits
+/// for the locks of a store's service for up to two minutes each, for services of earlier
+/// versions to stop and for a new one to answer for up to a minute each. This only keeps one
+/// that hangs from being shown as running for ever.
 const COMMAND_LIMIT: Duration = Duration::from_secs(15 * 60);
 /// How long the command may take to say what it can be asked.
 const USAGE_LIMIT: Duration = Duration::from_secs(60);
 /// How long until a CPersona that did not say is asked again. Longer than one asking may
-/// take, so that one has ended before the next begins.
-const ASK_AGAIN: Duration = Duration::from_secs(120);
+/// take, which runs up to two commands, so that one has ended before the next begins.
+const ASK_AGAIN: Duration = Duration::from_secs(180);
 
 /// The embedding server's name among the services acts are kept for; a store's is its path.
 pub const EMBEDDING: &str = "";
@@ -55,7 +56,7 @@ pub enum Verb {
 }
 
 impl Verb {
-    /// The word `cpersona service` has for it.
+    /// The word CPersona's commands have for it.
     pub fn word(self) -> &'static str {
         match self {
             Verb::Pause => "stop",
@@ -148,8 +149,8 @@ impl Acts {
     }
 }
 
-/// Which of the two commands the installed CPersona has. Neither while none is set up, and
-/// until it has said.
+/// Which of the two commands the installed CPersona has for one kind of service. Neither
+/// while none is set up, and until it has said.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Serialize)]
 pub struct Verbs {
     pub hold: bool,
@@ -157,21 +158,52 @@ pub struct Verbs {
 }
 
 impl Verbs {
-    /// Read from the line `cpersona service` answers a word it does not know with, which
-    /// names the ones it does. None without that line: it did not get to answer.
-    fn named_in(answer: &str) -> Option<Verbs> {
-        let usage = answer
-            .lines()
-            .find_map(|line| Some(line.split_once("usage: cpersona service ")?.1))?;
+    /// Read from the usage `cpersona <command>` answers a word it does not know with, or a
+    /// question for help, which names the words it does. None without it: it did not get to
+    /// answer.
+    fn named_in(command: &str, answer: &str) -> Option<Verbs> {
+        let begins = format!("usage: cpersona {command} ");
+        let mut lines = answer.lines();
+        let first = lines.find_map(|line| Some(line.split_once(&begins)?.1))?;
+        // A long one goes on in indented lines.
+        let usage: Vec<&str> = std::iter::once(first)
+            .chain(lines.take_while(|line| line.starts_with(' ')))
+            .collect();
         let names = |verb: Verb| {
             usage
-                .split(|c: char| !c.is_ascii_alphabetic())
+                .iter()
+                .flat_map(|line| line.split(|c: char| !c.is_ascii_alphabetic()))
                 .any(|word| word == verb.word())
         };
         Some(Verbs {
             hold: names(Verb::Hold),
             start: names(Verb::Start),
         })
+    }
+}
+
+/// What the installed CPersona can do to a store's service and to the embedding server.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Commands {
+    pub service: Verbs,
+    /// None until it has said, which can be later than for the other.
+    pub embedding: Option<Verbs>,
+}
+
+impl Commands {
+    /// What a CPersona says of itself, asked for the usage of one command after the other
+    /// (`ask`). None where it did not get to answer for the first.
+    fn told(ask: impl Fn(&str) -> Option<String>) -> Option<Commands> {
+        let said = |command: &str| Verbs::named_in(command, &ask(command)?);
+        let service = said("service")?;
+        // One from before `embedding` takes the word for nothing and starts as an MCP server,
+        // which starts the store's service. The hold of a service came after that command.
+        let embedding = if service.hold {
+            said("embedding")
+        } else {
+            Some(Verbs::default())
+        };
+        Some(Commands { service, embedding })
     }
 }
 
@@ -185,63 +217,65 @@ pub struct Asked(Mutex<Option<Asking>>);
 struct Asking {
     of: Launcher,
     at: Instant,
-    said: Option<Verbs>,
+    said: Option<Commands>,
 }
 
 impl Asked {
-    /// The verbs of `launcher` as far as it has said; and which one it is, when it is to be
-    /// asked now: the first time it is seen, and every `ASK_AGAIN` until it has said, as a
-    /// computer that is still starting up can be too busy to run it.
-    fn known(&self, launcher: &Path, now: Instant) -> (Verbs, Option<Launcher>) {
+    /// The commands of `launcher` as far as it has said; and which one it is, when it is to
+    /// be asked now: the first time it is seen, and every `ASK_AGAIN` until it has said all,
+    /// as a computer that is still starting up can be too busy to run it.
+    fn known(&self, launcher: &Path, now: Instant) -> (Commands, Option<Launcher>) {
         let Ok(of) = fs::metadata(launcher).and_then(|m| Ok((m.modified()?, m.len()))) else {
-            return (Verbs::default(), None);
+            return (Commands::default(), None);
         };
         let mut last = self.0.lock().unwrap();
-        if let Some(asking) = last.as_ref().filter(|asking| asking.of == of)
-            && (asking.said.is_some() || now < asking.at + ASK_AGAIN)
-        {
-            return (asking.said.unwrap_or_default(), None);
+        let before = last.as_ref().filter(|asking| asking.of == of);
+        let said = before.and_then(|asking| asking.said);
+        let known = said.unwrap_or_default();
+        if before.is_some_and(|asking| known.embedding.is_some() || now < asking.at + ASK_AGAIN) {
+            return (known, None);
         }
-        *last = Some(Asking {
-            of,
-            at: now,
-            said: None,
-        });
-        (Verbs::default(), Some(of))
+        *last = Some(Asking { of, at: now, said });
+        (known, Some(of))
     }
 
-    /// Take the answer of the launcher `of`, unless another has taken its place.
-    fn hear(&self, of: Launcher, answer: &Output) {
+    /// Take what the launcher `of` said, unless another has taken its place. What it said
+    /// before stands where it now did not get to answer.
+    fn hear(&self, of: Launcher, said: Option<Commands>) {
         let mut last = self.0.lock().unwrap();
         if let Some(asking) = last.as_mut().filter(|asking| asking.of == of) {
-            asking.said = Verbs::named_in(&format!(
-                "{}\n{}",
-                answer.stderr,
-                String::from_utf8_lossy(&answer.stdout)
-            ));
+            asking.said = said.or(asking.said);
         }
     }
+}
+
+/// Everything a program said.
+fn words(answer: &Output) -> String {
+    let out = String::from_utf8_lossy(&answer.stdout);
+    format!("{}\n{out}", answer.stderr)
 }
 
 /// Which commands the CPersona this app set up has, as far as it has said. It is asked
 /// beside, as that takes up to a second, or a minute when it cannot answer; the look that
 /// follows finds what it said.
-pub fn verbs(app: &AppHandle) -> Verbs {
+pub fn commands(app: &AppHandle) -> Commands {
     let Ok((launcher, _)) = provision::launcher(app) else {
-        return Verbs::default();
+        return Commands::default();
     };
-    let (verbs, ask) = app.state::<Asked>().known(&launcher, Instant::now());
+    let (known, ask) = app.state::<Asked>().known(&launcher, Instant::now());
     if let Some(of) = ask {
         let app = app.clone();
         thread::spawn(move || {
-            let words = ["service", "--help"];
-            if let Ok(answer) = provision::run_cpersona(&launcher, &words, USAGE_LIMIT) {
-                app.state::<Asked>().hear(of, &answer);
-                tray::look_again(&app);
-            }
+            let said = Commands::told(|command| {
+                let asked = [command, "--help"];
+                let answer = provision::run_cpersona(&launcher, &asked, USAGE_LIMIT);
+                answer.ok().as_ref().map(words)
+            });
+            app.state::<Asked>().hear(of, said);
+            tray::look_again(&app);
         });
     }
-    verbs
+    known
 }
 
 fn done_or_failed(done: bool) -> Result<(), Stage> {
@@ -256,9 +290,14 @@ fn pause(home: &Path, store: &str) -> Result<(), Stage> {
     done_or_failed(service::stop(&dir, &services, service::STOP_WAIT))
 }
 
-/// Have the CPersona at `launcher` hold or start `store`'s service.
-fn command(launcher: &Path, verb: Verb, store: &str) -> Result<(), Stage> {
-    let ran = provision::run_cpersona(launcher, &["service", verb.word(), store], COMMAND_LIMIT);
+/// Have the CPersona at `launcher` hold or start `target`, a store's service or the
+/// embedding server.
+fn command(launcher: &Path, verb: Verb, target: &str) -> Result<(), Stage> {
+    let words: &[&str] = match target {
+        EMBEDDING => &["embedding", verb.word()],
+        store => &["service", verb.word(), store],
+    };
+    let ran = provision::run_cpersona(launcher, words, COMMAND_LIMIT);
     // What it says is not shown: it can carry the last lines of the service's log.
     done_or_failed(ran.is_ok_and(|out| out.success))
 }
@@ -378,10 +417,11 @@ pub async fn service_renew(app: AppHandle) -> bool {
     matches!(renewed.await, Ok(Some(true)))
 }
 
-/// Pause, hold or start the service of `store`, a listed store's path.
+/// Pause, hold or start the service of `store`, a listed store's path, or the embedding
+/// server ([`EMBEDDING`]).
 #[tauri::command]
 pub async fn service_act(app: AppHandle, verb: Verb, store: String) -> Result<(), String> {
-    if !Path::new(&store).is_absolute() {
+    if store != EMBEDDING && !Path::new(&store).is_absolute() {
         return Err("not a store's path".into());
     }
     tauri::async_runtime::spawn_blocking(move || act(&app, verb, &store))
@@ -389,17 +429,9 @@ pub async fn service_act(app: AppHandle, verb: Verb, store: String) -> Result<()
         .map_err(|e| e.to_string())
 }
 
-/// Pause the embedding server.
-#[tauri::command]
-pub async fn embedding_pause(app: AppHandle) -> Result<(), String> {
-    tauri::async_runtime::spawn_blocking(move || act(&app, Verb::Pause, EMBEDDING))
-        .await
-        .map_err(|e| e.to_string())
-}
-
 #[cfg(test)]
 mod tests {
-    use std::cell::Cell;
+    use std::cell::{Cell, RefCell};
     use std::path::PathBuf;
     use std::sync::mpsc;
 
@@ -514,19 +546,20 @@ mod tests {
 
     #[test]
     fn the_commands_are_read_from_the_line_that_names_them() {
+        let named_in = |answer: &str| Verbs::named_in("service", answer);
         let both = "usage: cpersona service [list | stop [STORE | KEY] | hold [STORE | KEY] | start [STORE | KEY]]";
         let neither = "usage: cpersona service [list | stop [KEY]]";
         let verbs = |hold, start| Some(Verbs { hold, start });
-        assert_eq!(Verbs::named_in(both), verbs(true, true));
+        assert_eq!(named_in(both), verbs(true, true));
         assert_eq!(
-            Verbs::named_in(&format!("a warning first\n{both}\n")),
+            named_in(&format!("a warning first\n{both}\n")),
             verbs(true, true)
         );
-        assert_eq!(Verbs::named_in(neither), verbs(false, false));
+        assert_eq!(named_in(neither), verbs(false, false));
         // A program that does not start can say anything.
-        assert_eq!(Verbs::named_in("could not start\nplease hold on\n"), None);
-        assert_eq!(Verbs::named_in("stopped after 60 seconds"), None);
-        assert_eq!(Verbs::named_in(""), None);
+        assert_eq!(named_in("could not start\nplease hold on\n"), None);
+        assert_eq!(named_in("stopped after 60 seconds"), None);
+        assert_eq!(named_in(""), None);
     }
 
     /// A folder of a test's own, removed when it ends.
@@ -554,11 +587,21 @@ mod tests {
         let launcher = folder.0.join("cpersona");
         let asked = Asked::default();
         let start = Instant::now();
-        let usage = |words: &str| Output {
-            stderr: format!("usage: cpersona service [{words}]"),
-            ..Output::default()
+        let says = |service: &str, embedding: &str| {
+            Commands::told(|command| {
+                let said = if command == "service" {
+                    service
+                } else {
+                    embedding
+                };
+                Some(format!("usage: cpersona {command} [{said}]"))
+            })
         };
-        let neither = Verbs::default();
+        let neither = Commands::default();
+        let nothing = Commands {
+            embedding: Some(Verbs::default()),
+            ..neither
+        };
         assert_eq!(asked.known(&launcher, start), (neither, None));
 
         fs::write(&launcher, "one").unwrap();
@@ -570,37 +613,104 @@ mod tests {
         // One that was ended before it said, as on a busy computer, is asked again, later.
         asked.hear(
             one,
-            &Output {
-                stderr: "stopped after 60 seconds".into(),
-                ..Output::default()
-            },
+            Commands::told(|_| Some("stopped after 60 seconds".into())),
         );
         assert_eq!(asked.known(&launcher, start + USAGE_LIMIT), (neither, None));
         let later = start + ASK_AGAIN;
         assert_eq!(asked.known(&launcher, later), (neither, Some(one)));
         // That it has neither command is an answer too.
-        asked.hear(one, &usage("list | stop"));
+        asked.hear(one, says("list | stop", ""));
         let much_later = later + ASK_AGAIN * 100;
-        assert_eq!(asked.known(&launcher, much_later), (neither, None));
+        assert_eq!(asked.known(&launcher, much_later), (nothing, None));
 
         fs::write(&launcher, "another").unwrap();
         let (verbs, another) = asked.known(&launcher, much_later);
         assert_eq!(verbs, neither);
         let another = another.expect("asked, as a setup wrote it");
         // An answer of the one before comes too late to be this one's.
-        asked.hear(one, &usage("list | stop | hold"));
+        asked.hear(one, says("list | stop | hold", "hold"));
         assert_eq!(asked.known(&launcher, much_later), (neither, None));
-        asked.hear(another, &usage("list | stop | hold | start"));
-        let both = Verbs {
+        asked.hear(
+            another,
+            says("list | stop | hold | start", "status | hold | start"),
+        );
+        let service = Verbs {
             hold: true,
             start: true,
+        };
+        let both = Commands {
+            service,
+            embedding: Some(service),
         };
         assert_eq!(asked.known(&launcher, much_later + ASK_AGAIN), (both, None));
     }
 
     #[test]
+    fn what_a_launcher_said_stands_while_it_is_asked_for_the_rest() {
+        let folder = Folder::new("asked-half");
+        let launcher = folder.0.join("cpersona");
+        fs::write(&launcher, "one").unwrap();
+        let (asked, start) = (Asked::default(), Instant::now());
+        let of = asked.known(&launcher, start).1.unwrap();
+        // It said what it can do to a store's service, and was then ended.
+        let half = Commands::told(|command| {
+            let usage = "usage: cpersona service [hold | start]";
+            (command == "service").then(|| usage.into())
+        });
+        asked.hear(of, half);
+        let half = half.unwrap();
+        assert!(half.service.hold && half.embedding.is_none());
+        let soon = start + ASK_AGAIN / 2;
+        assert_eq!(asked.known(&launcher, soon), (half, None));
+        let later = start + ASK_AGAIN;
+        assert_eq!(asked.known(&launcher, later), (half, Some(of)));
+        asked.hear(of, None);
+        assert_eq!(asked.known(&launcher, later), (half, None));
+    }
+
+    #[test]
+    fn a_cpersona_without_the_embedding_command_is_not_given_that_word() {
+        let asked = RefCell::new(Vec::new());
+        let told = |usage: &'static str| {
+            asked.borrow_mut().clear();
+            Commands::told(|command| {
+                asked.borrow_mut().push(command.to_owned());
+                Some(format!("usage: cpersona {command} [{usage}]"))
+            })
+        };
+        let old = told("list | stop [KEY]").unwrap();
+        assert_eq!(old.embedding, Some(Verbs::default()));
+        assert_eq!(*asked.borrow(), ["service"]);
+        told("list | stop | hold | start");
+        assert_eq!(*asked.borrow(), ["service", "embedding"]);
+    }
+
+    #[test]
+    fn what_can_be_done_to_the_embedding_server_is_read_from_its_own_usage() {
+        // As Python writes it, over more lines than one where it is long.
+        let usage = |words: &str| {
+            format!(
+                "usage: cpersona embedding [-h]\n                          {{{words}}} ...\n\n\
+                 The embedding model a local service runs.\n\npositional arguments:\n  \
+                 {{{words}}}\n    status   say whether it is in place, on hold or to start\n"
+            )
+        };
+        let verbs = |words: &str| {
+            let said = Verbs::named_in("embedding", &usage(words)).unwrap();
+            (said.hold, said.start)
+        };
+        assert_eq!(verbs("install,status,remove,hold,start"), (true, true));
+        assert_eq!(verbs("install,status,remove"), (false, false));
+        assert_eq!(Verbs::named_in("service", &usage("hold,start")), None);
+        assert_eq!(
+            Verbs::named_in("embedding", "usage: cpersona service [hold]"),
+            None
+        );
+    }
+
+    #[test]
     fn a_launcher_is_not_asked_beside_itself() {
-        assert!(ASK_AGAIN > USAGE_LIMIT);
+        assert!(ASK_AGAIN > USAGE_LIMIT * 2);
     }
 
     #[cfg(unix)]
@@ -667,6 +777,14 @@ mod tests {
             assert_eq!(
                 fs::read_to_string(folder.0.join("ran")).unwrap(),
                 format!("service\n{word}\n/a folder/m's.db\n")
+            );
+            // The embedding server is one for all stores, so none is named.
+            fs::remove_file(folder.0.join("ran")).unwrap();
+            let done = command(&folder.0.join("cpersona"), verb, EMBEDDING);
+            assert_eq!(done, if code == 0 { Ok(()) } else { Err(FAILED) });
+            assert_eq!(
+                fs::read_to_string(folder.0.join("ran")).unwrap(),
+                format!("embedding\n{word}\n")
             );
         }
     }
