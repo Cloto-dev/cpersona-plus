@@ -1,0 +1,21 @@
+name: Feature request
+description: Suggest something the app could do, or do differently.
+labels: ["enhancement"]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: What problem would this solve
+      description: >
+        The situation you ran into, rather than the solution you have in mind. Knowing the
+        underlying problem often surfaces a simpler answer.
+    validations:
+      required: true
+
+  - type: textarea
+    id: proposal
+    attributes:
+      label: What you have in mind
+      description: Optional. A sketch of the screen or the behaviour you would expect.
+    validations:
+      required: false

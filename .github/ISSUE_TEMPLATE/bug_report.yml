@@ -1,0 +1,42 @@
+name: Bug report
+description: Report something in the app that does not work, or a screen that says something false.
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for taking the time to report this. Fill in what you can: a partial report is far
+        more useful than none. If this is a security vulnerability, please follow
+        [SECURITY.md](https://github.com/Cloto-dev/cpersona-plus/blob/main/SECURITY.md) instead of
+        opening a public issue. This page is public, so leave the text of your memories out.
+
+  - type: textarea
+    id: what-happened
+    attributes:
+      label: What happened
+      description: What you saw, and what you expected instead. A screenshot helps.
+    validations:
+      required: true
+
+  - type: textarea
+    id: reproduction
+    attributes:
+      label: Steps to reproduce
+      placeholder: |
+        1.
+        2.
+        3.
+    validations:
+      required: false
+
+  - type: textarea
+    id: summary
+    attributes:
+      label: Summary from the app
+      description: >
+        In the app: 設定 (Settings) → 不具合報告 (Report a problem) → 要約をコピー (Copy the summary). It names the
+        versions, the system and the AI apps connected, and holds no memory and not your user name.
+        Where the app does not open, write its version and your system.
+      render: text
+    validations:
+      required: true

@@ -1,0 +1,237 @@
+# Using CPersona+
+
+This page covers what you can do once CPersona is [set up](setup.md) and
+[connected](connecting.md): reading what is remembered, stopping and starting CPersona, checking the
+state of your store, choosing the tools AI apps are shown, recording recalls, and the icon in the menu
+bar.
+
+[Words used in these pages](setup.md#words-used-in-these-pages) explains *store*, *service* and
+*embedding*, and says which version of CPersona the app installs now.
+
+## Reading a memory or an episode
+
+The lists show the start of each record. Press one to read all of it on a page of its own: a memory in
+「記憶」 (Memories), 「概要」 (Overview) or the results of a search, or an episode in 「エピソード」
+(Episodes). On the graph, choose a point and press 「詳細を開く」 (Open details). The link at the top
+left, or the Escape key, goes back to where you were.
+
+- **The text** can be selected, and 「本文をコピー」 (Copy text) copies all of it.
+- **Under it** are the facts CPersona keeps, such as how often a memory was recalled, whether it is
+  locked, and its number after `mem:` or `ep:`, by which an AI app can name it too.
+- **「類似する記憶」 (Similar memories)** lists up to three memories closest in meaning, nearest first.
+  They are found by the embeddings, so a memory without one has no such list.
+- **「グラフビューで表示」 (Show in the graph view)** goes to the graph with that memory in the middle.
+  Episodes are not on the graph.
+
+The page is for reading. The app cannot change or delete a memory.
+
+## Stopping and starting
+
+「プロセス」 (Processes) in the side bar shows each store with the state of its service.
+
+| State | What it means |
+| --- | --- |
+| 「実行中」 (Running) | The service runs. |
+| 「起動中」 (Starting) | The app is starting it. |
+| 「待機中」 (Waiting) | It does not run, and starts when an AI app next uses memory. |
+| 「停止中」 (Stopped) | You stopped it. AI apps cannot use memory until you start it. |
+| 「未起動」 (Not started) | It does not run, and only AI apps with a CPersona before 2.7 use the store. Those versions have no service to start. |
+
+When the app does not know which CPersona one of the AI apps has, it says 「待機中」, not 「未起動」.
+
+There are three things you can do to a service. The one wanted most is a button, and the others are
+in the 「…」 menu beside it.
+
+| Button | What it does |
+| --- | --- |
+| 「一時停止」 (Pause) | Stops the service until an AI app next uses memory. |
+| 「停止」 (Stop) | Stops it until you start it. |
+| 「起動」 (Start) | Starts it, and ends a stop. |
+
+**With CPersona 2.7.0b1 only 「一時停止」 is there.** The other two are commands of CPersona,
+`cpersona service hold` and `cpersona service start`, which that version does not have.
+
+A service also stops by itself when nothing has used it for a while, 30 minutes unless CPersona is
+set otherwise. Looking at its state in the app does not count as use.
+
+### Which stores are listed
+
+- the store you [chose in the setup](setup.md#choosing-the-store), which comes first;
+- those whose service runs;
+- those the AI apps' settings name, unless the entry is turned off there; and
+- those that are stopped, and those you stopped or started from the app since you opened it.
+
+### When a button is missing or a stop does not hold
+
+- **A pause is a request that the service itself carries out.** The app does not end its process.
+- **A service starts with the settings CPersona noted for its store**, never with the app's. A store
+  that does not run and has no such settings can be neither started nor stopped from the app.
+- **When a service cannot be started**, the screen says why, and opens the setup if that helps.
+- **An AI app with an older CPersona can start a service you stopped**, because that version does not
+  know of the stop. AI apps with a newer one are still refused it. The screen says so, and 「起動」
+  ends the stop for all of them.
+
+[When something does not work](troubleshooting.md#messages-on-the-process-screen) explains the messages
+a service's row can show.
+
+### How much memory a service takes
+
+While a service or the embedding server runs, its row shows how much of the computer's memory it
+takes. That is the number the system's own monitor has for it, or the nearest the system tells
+without further rights. It is read from the system, and the service is not asked.
+
+## The embedding server
+
+One embedding server on this computer serves all of your stores. It has a row of its own,
+「CEmbedding」, once it has run or while it is stopped, with the same three buttons.
+
+- **「一時停止」** lasts until something next needs an embedding. The server is not paused while a
+  service is having embeddings made, or runs and does not say whether it is.
+- **「停止」** leaves every store searched by keyword alone, and new memories without their embedding,
+  until you start the server. The app asks before it does that.
+
+**CPersona 2.7.0b1 does not use this server.** It neither starts it nor has the commands behind
+「停止」 and 「起動」, `cpersona embedding hold` and `cpersona embedding start`.
+
+### Whether the records have their embeddings
+
+Under a store's service a row named after the embedding model says how many records lack an embedding,
+and whether CPersona is making them. 「今すぐ追加」 (Add now) has the missing ones made at once. The
+service finishes that also when you quit the app.
+
+- The row is there once the store's CPersona has told of its embeddings. 2.7.0b1 does not.
+- The tag 「リモート」 (Remote) beside the model's name says that another computer makes the
+  embeddings, as the store's settings have it. The app neither stops nor starts a server there.
+
+**The row can be out of date**, because asking counts as use of the service. The app asks
+
+- when the store is shown, and when the window gets the focus;
+- when the service starts or stops, or you stop or start the embedding server;
+- after you press the button; and
+- again and again only while embeddings are being made, while the service is too busy to answer, or
+  for a short time while CPersona waits for the embedding server: for twenty seconds after that was
+  started, and then up to four times within nine minutes.
+
+After a longer outage of the embedding server, the row is right again once the window gets the focus.
+
+## The state of the store
+
+「記憶」 (Memories) → 「記録先の状態」 (State of the store) shows what CPersona's own check finds wrong
+with the store, the worst first. Below that are the facts: how many records there are, how many lack
+their embedding, the store's files, and what a calibration, CPersona's measurement of how close a
+match has to be, found.
+
+- **The check only reads.** Nothing is repaired from this screen. Where records lack their embedding,
+  「プロセスを開く」 (Open processes) leads to the screen that can add them.
+- **It goes through the whole store**, so it runs once when you first open the screen after opening
+  the window, and then when you press 「再確認」 (Check again). Until then the last answer stays, with
+  its time. After a check that gave no answer, opening the screen again starts another.
+- **CPersona gives a check up after two minutes.** The screen then says that it failed, and does so
+  each time for a store that takes longer.
+- Where CPersona does not say how many records a finding is about, neither does the screen. A finding
+  of a newer CPersona that the app has no name for is shown by CPersona's own.
+
+## The tools AI apps are shown
+
+CPersona can show AI apps a short list of its tools instead of all of them. Which one a store begins
+with depends on its age:
+
+- **A new store has the short list**, from CPersona 2.7.0b1 on.
+- **A store made by an older CPersona keeps the full one**, as instructions written for it may name any
+  of the tools.
+
+「ツールの一覧を短縮」 (Shorten the list of tools), under 「設定」 (Settings) → 「CPersona」, shows which list
+the store has and changes it. A change takes effect with an AI app's next session. With CPersona
+2.7.0b1 the row is not there: a store has its list by the rule above, and the app cannot show or change
+it.
+
+An AI app whose own settings name a list (`CPERSONA_TOOL_SURFACE`) gets that one instead.
+
+**Instructions you wrote can stop working with the short list.** An AI app can call by name only the
+tools its list shows. Where the settings have the row, the app looks for the names that are left out
+before you change to the short list, and while it is in use. It looks in the instructions that
+Claude Code, Codex, Antigravity and Grok Build load in every project, and says which AI app's file has
+them.
+
+The app takes the names from CPersona itself. It reads those files on this computer only, and keeps
+and sends nothing of them. It does not look at
+
+- files they import;
+- further rules files; or
+- a project's own instructions.
+
+## Whether recalls are recorded
+
+A recall is a question an AI app asks of its memory. 「履歴」 (History) shows what was written to a
+store, and also its recalls if the store records them. That is off at first, because the text of each
+question is kept with them in the store's files.
+
+「想起の記録」 (Recording of recalls), under 「設定」 → 「CPersona」, turns it on and off for the store.
+The row says that the questions are kept, and how many of the newest.
+
+- Turning it off adds no more recalls, and leaves those that are there.
+- Where `CPERSONA_RECALL_LOG` is set for CPersona, that decides. The row then shows whether recalls
+  are recorded and that you cannot change it here, and not how many are kept.
+
+**CPersona 2.7.0b1 has neither the choice nor the record of what was written.** The row is then not
+there, and the history says that the running CPersona is too old to show it.
+
+### Deleting the recorded recalls
+
+「想起の記録をすべて削除」 (Delete all recorded recalls), in the 「…」 menu of the same row, deletes all of
+them at once with the texts of the questions, those of every AI app that uses the store. The app
+counts them, asks you with that number, and deletes them once you agree. **They cannot be brought
+back.** The memories and the history of what was written stay.
+
+The menu has this while there are recalls to delete and the store's CPersona can delete them, also
+when the recording is off or `CPERSONA_RECALL_LOG` decides it. If the row has no menu yet, open the
+settings again.
+
+## In the menu bar
+
+The app stays in the menu bar (the tray on Windows and Linux) when you close its window. Its icon
+stands for one store: the one you chose in the setup. If you have not chosen one, it is the first of
+these that there is:
+
+1. the store whose service runs, and of several the one started last;
+2. one whose service the app is starting;
+3. one you keep stopped;
+4. the one used last.
+
+| Icon | The service of that store |
+| --- | --- |
+| Full | runs |
+| Faint | does not run |
+| Faint and crossed out | is stopped until you start it |
+
+Click the icon to open its menu. On Linux that takes a right click; a left click opens the window
+where the desktop hands the click to the app. The menu has
+
+- the state of the service in words;
+- 「管理画面を開く」 (Open the app's screens), which opens the window;
+- 「停止」 or 「起動」 for the service, where the CPersona the app set up can do it, which 2.7.0b1
+  cannot; and
+- 「CPersona+を終了」 (Quit CPersona+).
+
+Starting the app again while it runs opens its window.
+
+**Closing the window or quitting the app does not stop CPersona's service.** AI apps keep using memory
+without the app. The icon asks the service only whether it runs, which does not count as use, so a
+service that no one uses still stops by itself.
+
+### Starting at login and hiding the icon
+
+Both are under 「設定」 → 「一般」 (General).
+
+- **「ログイン時に起動」** (Start at login) is off at first. The app then starts without opening its
+  window. It starts the copy of the app you turned it on in. When that copy is gone, as after a move,
+  the next copy you start takes its place.
+- **「メニューバーに表示」** (Show in the menu bar; 「タスクトレイに表示」 on Windows and Linux) hides the
+  icon when you turn it off.
+
+The app runs without its window only while the desktop shows its icon. With the icon hidden, or on a
+Linux desktop that shows no tray icons, closing the window ends the app, and a start at login opens
+the window.
+
+On macOS the app is also in the Dock while it runs, and macOS may bring it to the front as it starts,
+at login too.

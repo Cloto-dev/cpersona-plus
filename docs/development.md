@@ -1,0 +1,142 @@
+# Development
+
+This page covers running the app from its source, the checks a change has to pass, building
+installers, moving to another version of CPersona, Python or uv, and how the CPersona the app installs
+differs from one you install yourself.
+
+The app is a [Tauri 2](https://tauri.app/) shell, written in Rust, around screens written in React and
+TypeScript. The screens are in `src/`, and the Rust side is in `src-tauri/`.
+
+## Running the app
+
+You need Node.js 24, a stable Rust toolchain and
+[the system libraries Tauri needs on your platform](https://tauri.app/start/prerequisites/).
+
+```sh
+npm ci
+npm run tauri dev
+```
+
+A build made this way carries no uv, the program that installs CPersona, so [the setup](setup.md)
+cannot install CPersona in it. [Build an installer](#building-installers) for that.
+
+### Data to look at
+
+The screens read the store through CPersona's local service. To see data, have a CPersona 2.7 service
+running on your computer: an AI app connected to CPersona starts one when it uses memory. The app reads
+from the service of the store chosen in the setup. Where none was chosen, it takes the service that was
+started last, and stays with it while it runs.
+
+The search shows results in the order CPersona's recall gives them to an AI, which the service answers
+at `/api/v1/search?sort=relevance`. CPersona 2.7.0b1, the version the app installs, does not have that
+order yet. With a service that lacks it the search button is disabled, and it works once the running
+service has it.
+
+The button that adds missing embeddings, 「今すぐ追加」 (Add now) on the process screen, asks the service
+at `POST /api/v1/repair`.
+
+[Which store a new entry names](connecting.md#which-store-a-new-entry-names) is decided by
+`store_to_name` in [`write.rs`](../src-tauri/src/connections/write.rs), whose comment gives the reasons
+for the order.
+
+## Checks
+
+| Where | Commands |
+| --- | --- |
+| The screens, in the repository's folder | `npm run lint`, `npm test`, `npm run build` |
+| The Rust side, in `src-tauri/` | `cargo fmt --check`, `cargo clippy --all-targets --locked -- -D warnings`, `cargo test --locked` |
+
+CI runs the same commands on Linux. When a pull request changes the setup or the connections, CI also
+does a real setup on Windows, Linux and an Intel Mac, and connects AI apps there with their own commands.
+
+## Building installers
+
+```sh
+npm run bundle
+```
+
+This does two things:
+
+1. It fetches uv for your computer into `src-tauri/binaries/`, which is not kept in git, and refuses it
+   unless its SHA-256 matches the one pinned in [`scripts/fetch-uv.mjs`](../scripts/fetch-uv.mjs).
+2. It builds with [`src-tauri/tauri.bundle.conf.json`](../src-tauri/tauri.bundle.conf.json), which adds
+   uv and its license to the installer.
+
+A plain `tauri build` makes no installer, so that none is made without uv. `cargo build`, `cargo test`
+and `tauri dev` need no uv.
+
+### Trying a real setup
+
+This runs one real setup in a temporary folder that is removed afterwards. It downloads Python and
+every package.
+
+```sh
+node scripts/fetch-uv.mjs
+cd src-tauri && cargo test --locked provision::runner::tests::live -- --ignored --nocapture
+```
+
+## Moving to another version
+
+### CPersona or Python
+
+1. Change the version in [`src-tauri/runtime/pyproject.toml`](../src-tauri/runtime/pyproject.toml).
+2. Lock again with the bundled uv, which `node scripts/fetch-uv.mjs` fetches. `UV_NO_CONFIG` keeps your
+   own uv settings out, another package index for one. `<target>` is your computer's Rust target.
+
+   ```sh
+   UV_NO_CONFIG=1 src-tauri/binaries/cpersona-plus-uv-<target> lock --project src-tauri/runtime
+   ```
+
+3. Run the tests. They check that every package the lock installs has a wheel, a ready-built package,
+   for each computer the app is built for. After a change of CPersona's version one test fails until the
+   lists of CPersona's settings in `src-tauri/src/connections.rs` are compared with the new version.
+
+### uv
+
+1. In `scripts/fetch-uv.mjs`, change `UV_VERSION`, and the four hashes to the digests GitHub lists for
+   that release.
+2. Copy the release's `LICENSE-MIT` to `src-tauri/licenses/uv/`.
+3. Run [the real setup](#trying-a-real-setup). The progress the app shows is read from uv's messages and
+   cache, and shows no amount when those change.
+
+## How the installed CPersona differs
+
+### Updates are left to the app
+
+The app decides which CPersona it runs, so its setup leaves a file named `cpersona-managed-by` in the
+Python environment, with the app's name in it. A CPersona that knows the file does not ask PyPI for
+updates and offers no `pip` command. If you change the version by hand, the app reports the setup as
+damaged, and running the setup replaces it.
+
+CPersona 2.7.0b1, which the app installs now, does not know the file yet and still does both. The
+entries the app adds to AI apps' settings do not turn the update check off instead. That is a setting
+of the store, which every client of one store has to give alike, so an AI app connected to CPersona in
+another way would be refused.
+
+### Intel Macs get no cryptography package
+
+The `cryptography` package publishes no Intel Mac wheels after 48.0.1, and that version has published
+advisories that are fixed only in 49.0.0 and 50.0.0:
+[GHSA-jwv3-5hgf-82ww](https://github.com/advisories/GHSA-jwv3-5hgf-82ww),
+[GHSA-g6cj-pr64-35w5](https://github.com/advisories/GHSA-g6cj-pr64-35w5) and
+[GHSA-m2h6-j472-rp4c](https://github.com/advisories/GHSA-m2h6-j472-rp4c). The app builds nothing from
+source, so on an Intel Mac it installs CPersona without the package.
+
+CPersona uses it only to check the sign-in tokens of a server that others reach over a network with
+OAuth. On an Intel Mac the CPersona this app sets up refuses every such token, so run a server like that
+from an install of its own.
+
+### The Windows launcher keeps two Python settings
+
+`PYTHONHOME` and `PYTHONPATH` in a user's environment can make the installed Python load files from
+another one. On macOS and Linux the launcher, the file AI apps start CPersona with, is a script that
+drops both. On Windows it is a copy of the `cpersona.exe` that uv makes, which cannot drop them.
+
+When such a setting stops CPersona from starting, the setup's start check reports that, and the setup
+does not switch to the new version. How to have the Windows launcher drop them is not decided yet.
+
+## Contributing
+
+Pull requests from outside the project are not accepted yet. [CONTRIBUTING.md](../CONTRIBUTING.md) says
+why and what helps now, and [the README](../README.md#license) has the licenses of the app, CPersona and
+uv.

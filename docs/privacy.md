@@ -1,0 +1,148 @@
+# Privacy and files
+
+This page covers what CPersona+ and CPersona communicate with outside your computer, which files they
+keep on it, and what deletes those files.
+
+Your memories stay on this computer unless you or an AI app send them elsewhere. No usage data and no
+crash report is sent.
+
+## What communicates with the outside
+
+「設定」 (Settings) → 「外部通信」 (External communication) lists the first four of these. The last two are
+not in that list.
+
+| What | When | With whom | What is sent |
+| --- | --- | --- | --- |
+| Installing CPersona | In a setup, a repair or an update | Python from `releases.astral.sh` or GitHub, the packages from `files.pythonhosted.org` | The requests for the files |
+| The embedding model | Only after you agreed to it | The host the app names before you agree, `huggingface.co` | The requests for the files, about 0.6 GB in all |
+| An embedding server elsewhere | Only when a store's settings name one | That server | The text of records and of searches |
+| The links to the source code and to the page to report a problem on | When you press one | GitHub, in your browser | Nothing by the app itself |
+| CPersona's check for updates | As CPersona 2.7.0b1, which the app installs now, starts, at most once a day | PyPI (`pypi.org`) | The request for the list of CPersona's versions |
+| The AI apps | As you use them, and when CPersona+ runs their commands to connect them | Their makers | What each AI app sends, which can include the memories it recalled |
+
+- **The check for updates ends with the next CPersona.** It does not ask when the app set it up. The
+  app decides which version it installs either way.
+- **The app and CPersona's service talk inside this computer**, over an address that other computers
+  cannot reach (`127.0.0.1`).
+- **A problem is reported by you.** 「不具合報告」 (Report a problem) in the settings makes a summary
+  for you to read and copy. It holds versions, states, the connected AI apps and the stores' paths,
+  but no text of a memory and not your user name, and it is not sent.
+
+The app also looks into the AI apps' settings and, for one feature, into their instructions. What it
+reads there is not sent. Of the values in those settings it shows only the store's path. [Connecting
+AI apps](connecting.md) and [the tools AI apps are shown](using.md#the-tools-ai-apps-are-shown) say what
+it looks for.
+
+## Where your memories are
+
+A store is one database file. A new one is `~/.cpersona/memory.db`, or `memory-2.db` and so on when
+that name is taken. A store you had before stays where it was. 「設定」 → 「CPersona」 shows the path of
+yours.
+
+CPersona keeps more files beside a store. Their names begin with the store's, except for
+`update-check.json`.
+
+| File | What it holds |
+| --- | --- |
+| `memory.db` | The memories |
+| `memory.db-wal`, `memory.db-shm` | The newest changes, while the store is open. They belong to the store: copy them with it |
+| `memory.db.recall-log.db` | The history: [recorded recalls](using.md#whether-recalls-are-recorded) with the texts of the questions, when that is on |
+| `memory.db.calibration.json`, also with `.before-…` at the end | How close a match has to be to be found, and earlier versions of that |
+| `memory.db.tool-surface.json` | Which list of tools the store shows |
+| `memory.db.blocks.blockindex` | An index that speeds up the search, made from the store |
+| `update-check.json` | The answer to the last check for updates |
+
+Other files can be there when you use parts of CPersona that this app does not, such as its dashboard
+or the index files you build with its commands.
+
+## CPersona's own folders
+
+These are in your home folder on every system. `~` is `%USERPROFILE%` on Windows.
+
+| Path | What it holds |
+| --- | --- |
+| `~/.cpersona/stores.json` | The last 20 stores used: their paths, when they were used, and the settings their services ran with. **Those can include API keys** |
+| `~/.cpersona/services/` | For each store's service: how to reach it, with the token that opens it (`.json`, while it runs), two files that only mark that it runs or starts (`.alive`, `.lock`), its log (`.log`), and a mark that you stopped it (`.hold`) |
+| `~/.cpersona/operating-context.toml` | Instructions for AI apps, only if you wrote this file. CPersona reads it |
+| `~/.cembedding/models/bge-m3-int8/` | The embedding model and the note that you agreed to it. A download that was cut short is there too (`.part`) |
+| `~/.cembedding/service.*` | The same for the embedding server as `services/` has for a store's service |
+
+- CPersona creates its files so that only your account can open them, on systems where a file's mode
+  decides that, such as macOS and Linux.
+- Nothing is in `~/.cembedding` with CPersona 2.7.0b1, which does not use the model from there.
+- `CPERSONA_SERVICE_DIR` and `CPERSONA_DASHBOARD_STORES_PATH` move the first two. The app looks where
+  they say.
+
+## The app's data folder
+
+| System | Data folder |
+| --- | --- |
+| macOS | `~/Library/Application Support/dev.cloto.cpersona-plus` |
+| Windows | `%LOCALAPPDATA%\dev.cloto.cpersona-plus` |
+| Linux | `~/.local/share/dev.cloto.cpersona-plus` |
+
+| In that folder | What it holds |
+| --- | --- |
+| `bin/cpersona` (`bin\cpersona.exe` on Windows) | The launcher the AI apps start CPersona with |
+| `runtime/<version>-<number>/` | An installed CPersona with its own Python |
+| `runtime/cache/`, `runtime/checks/`, `runtime/setup.lock` | What a setup downloads and uses while it runs |
+| `settings.json` | The store you chose, whether the icon is hidden, and which copy of the app starts at login |
+| `settings-copies/` | Copies of the AI apps' settings files from before each change. **They can hold other servers' tokens.** Only you can open the folder |
+| `marketplace/` | [CPersona's plugin](connecting.md#cpersonas-plugin), from which Claude Code and Codex install it |
+| `code-agent-id` | The `agent_id`, the name an agent's memories are kept under, from a plugin that was removed from Claude Code. The next plugin gets it |
+
+## Other places
+
+| What | macOS | Windows | Linux |
+| --- | --- | --- | --- |
+| What the window remembers: the agents' icons, the graph view's layout and limit, and how far the setup came | `~/Library/WebKit/dev.cloto.cpersona-plus` | `EBWebView` in the data folder | In the data folder |
+| The window's cache | `~/Library/Caches/dev.cloto.cpersona-plus` | `EBWebView` in the data folder | In the data folder |
+| The system's preferences for the app | `~/Library/Preferences/dev.cloto.cpersona-plus.plist` | | |
+| [Starting at login](using.md#starting-at-login-and-hiding-the-icon), if you turned it on | `~/Library/LaunchAgents/CPersona+.plist` | A value `CPersona+` in the registry's `Run` key of your account | `~/.config/autostart/CPersona+.desktop` |
+| [The `cpersona` command](setup.md#the-cpersona-command-in-a-terminal), if you added it | A link in a folder on your `PATH` | The launcher's folder in your own `Path` | A link in a folder on your `PATH` |
+
+- **The AI apps' own settings** get the entry for CPersona. [Connecting AI apps](connecting.md) lists
+  those files. Claude Code and Codex also keep the plugin they installed in folders of their own.
+- **For a moment, while it writes a file**, the app has a temporary one beside it, with `.tmp` or
+  `.new` in its name. On macOS there is also a socket in `/tmp` while the app runs, by which a second
+  start finds the first.
+- **The app writes no log file.**
+
+## What deletes what
+
+Nothing in the app deletes a store or a memory. An AI app can delete memories with CPersona's tools.
+
+| What you do | What is deleted | What stays |
+| --- | --- | --- |
+| Disconnect an AI app | Its entry for CPersona and the plugin; with the last of Claude Code and Codex, `marketplace/` | The stores, the installed CPersona, the copies of the settings |
+| 「想起の記録をすべて削除」 (Delete all recorded recalls) | Every recorded recall of the store | The memories and the history of what was written |
+| Remove the `cpersona` command in the settings | The link, or the folder in `Path` | The installed CPersona |
+| Turn off 「ログイン時に起動」 (Start at login) | The entry in the system's place | |
+| `cpersona embedding remove` in a terminal, with a CPersona newer than 2.7.0b1 | The embedding model and your agreement | The embeddings in the stores |
+
+These go by themselves:
+
+- **Settings copies**: the last ten of each file are kept.
+- **Older versions of CPersona**: an update keeps the new one, the one before it, and any that a
+  program still runs. The download cache goes when a setup succeeds.
+- **`code-agent-id`**: when the next plugin has the `agent_id`.
+- **Recorded recalls**: only the newest are kept, 200 unless CPersona is set otherwise.
+- **A service's log**: it starts afresh at a start when it is larger than 5 MiB.
+- **A service's `.json`**: when the service ends.
+
+### Removing everything
+
+The app has no button for this. Disconnect the AI apps first, because their entries start the launcher
+in the data folder.
+
+1. Press 「すべての接続を解除」 (Disconnect all) on the screen 「AIアプリとの接続」 (Connections to AI
+   apps).
+2. In the settings, turn off 「ログイン時に起動」 and remove the `cpersona` command, if you use them.
+3. Quit the AI apps and pause the services on the screen 「プロセス」 (Processes), then quit CPersona+.
+4. Delete the app and [its data folder](#the-apps-data-folder). On macOS, also delete the three places
+   in `~/Library/WebKit`, `~/Library/Caches` and `~/Library/Preferences` that the table under
+   [Other places](#other-places) names. Leave the AI apps' own settings files: step 1 took the app's
+   entries out of them.
+5. Delete `~/.cembedding` if nothing else uses it.
+6. **Only if you want to lose the memories too**, delete the stores and `~/.cpersona`. This cannot be
+   undone. An install of CPersona that is not the app's uses the same folder.
