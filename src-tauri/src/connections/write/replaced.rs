@@ -37,25 +37,36 @@ fn servers(text: &str) -> Option<Vec<(String, Node)>> {
     Some(servers)
 }
 
-/// Where the tables of the server `name` are in a TOML text: each from its header to the next
-/// one.
+/// Where the tables of the server `name` are in a TOML text: each from its header to the last
+/// line of it or of its own that follow it. The empty lines and the comments after that are
+/// taken for those of what comes next, or for the user's: a server can be kept in one.
 fn tables(text: &str, name: &str) -> Vec<Range<usize>> {
     let own = ["mcp_servers", name];
     let mut found: Vec<Range<usize>> = Vec::new();
     let (mut at, mut within) = (0, false);
     for line in text.split_inclusive('\n') {
         if let Some(path) = header(line) {
+            let was_within = within;
             within = path.iter().take(own.len()).eq(own);
-            if within {
+            if within && !was_within {
                 found.push(at..at);
             }
         }
         at += line.len();
-        if within && let Some(last) = found.last_mut() {
+        // One like that in a text of several lines has the end of the text after it.
+        let says = !is_blank(line) && !line.trim_start().starts_with('#');
+        if within
+            && says
+            && let Some(last) = found.last_mut()
+        {
             last.end = at;
         }
     }
     found
+}
+
+fn is_blank(line: &str) -> bool {
+    line.trim().is_empty()
 }
 
 /// The path a line names, when it is the header of a table.
@@ -81,7 +92,11 @@ fn header(line: &str) -> Option<Vec<String>> {
 /// can give a server without a table of its own.
 fn with_entry_of(file: &Path, now: &str, then: &str, name: &str) -> Option<String> {
     let text = if switch::is_toml(file) {
-        let theirs: String = tables(then, name).into_iter().map(|t| &then[t]).collect();
+        let theirs = tables(then, name);
+        // The empty line they had after them, if they had one.
+        let after = theirs.last().map_or("", |last| &then[last.end..]);
+        let gap = after.split_inclusive('\n').next().unwrap_or_default();
+        let theirs: String = theirs.into_iter().map(|t| &then[t]).collect();
         let ours = tables(now, name);
         let mut text = now.to_owned();
         for table in ours.iter().rev() {
@@ -95,7 +110,13 @@ fn with_entry_of(file: &Path, now: &str, then: &str, name: &str) -> Option<Strin
                 "\n"
             }
         };
-        let whole = format!("{}{theirs}{}", line(&text[..at]), line(&theirs));
+        let next = text[at..].split_inclusive('\n').next();
+        let gap = if is_blank(gap) && !next.is_some_and(is_blank) {
+            gap
+        } else {
+            ""
+        };
+        let whole = format!("{}{theirs}{}{gap}", line(&text[..at]), line(&theirs));
         text.insert_str(at, &whole);
         text
     } else {
@@ -243,9 +264,30 @@ command = "npx"
             // At the end, where it is gone.
             ("a = 1", format!("a = 1\n{entry}")),
             ("", entry.to_owned()),
+            // What follows it is not its own, up to the end of the file.
+            (
+                "[mcp_servers.memory]\ncommand = 'c'\n# one\n\n  # two\n[z]\nb = 2\n",
+                format!("{entry}# one\n\n  # two\n[z]\nb = 2\n"),
+            ),
+            (
+                "[mcp_servers.memory]\r\ncommand = 'c'\r\n\r\n# one",
+                format!(
+                    "{}\r\n# one",
+                    entry.trim_end_matches('\n').to_owned() + "\n"
+                ),
+            ),
         ] {
             assert_eq!(toml(now, THEN, "memory"), Some(wanted), "{now}");
         }
+        // One between its tables is its own, and one after them was another's then.
+        let env = "[mcp_servers.memory.env]";
+        let within = THEN.replace(env, &format!("# its own\n\n{env}"));
+        let then = within.replace("[mcp_servers.files]", "# another's\n[mcp_servers.files]");
+        let wanted = &within[from..within.find("[mcp_servers.files]").unwrap()];
+        assert_eq!(toml("", &then, "memory").as_deref(), Some(wanted));
+        let with = format!("a = 1\n{wanted}# after\n");
+        let wanted = format!("a = 1\n{entry}# after\n");
+        assert_eq!(toml(&with, THEN, "memory"), Some(wanted));
         // One without a table of its own, and a text in one that looks like a header: what
         // would come of them is not what was there.
         let within = "[mcp_servers]\nmemory = { command = 'c' }\n";

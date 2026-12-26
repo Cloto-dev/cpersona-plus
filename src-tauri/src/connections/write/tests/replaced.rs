@@ -262,3 +262,21 @@ fn an_entry_is_not_replaced_where_a_terminal_has_the_app_read_elsewhere() {
         }
     }
 }
+
+/// A server that is turned off by a comment, for one.
+#[test]
+fn what_the_user_wrote_after_the_entry_stays_when_that_comes_back() {
+    for id in ["codex", "grok"] {
+        let (mut d, entry) = with_own(Platform::HERE, id, "comments");
+        d.go(id, &to(HOME)).unwrap();
+        let now = d.now(id);
+        let at = now.find("[mcp_servers.memory]").unwrap() + 1;
+        let end = now[at..].find("\n[").map_or(now.len(), |n| at + n + 1);
+        let theirs = "# for later\n# [mcp_servers.db]\n\n# command = \"db\"\n";
+        let with = format!("{}{theirs}{}", &now[..end], &now[end..]);
+        fs::write(d.file(id), with).unwrap();
+        d.go(id, &Target::Local).unwrap();
+        assert!(d.now(id).contains(theirs), "{id}: {}", d.now(id));
+        assert_eq!(d.servers(id)["memory"], entry, "{id}");
+    }
+}
