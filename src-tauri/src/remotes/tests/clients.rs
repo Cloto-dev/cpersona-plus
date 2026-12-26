@@ -219,6 +219,27 @@ fn the_client_of_before_stays_where_the_one_that_was_registered_anew_is_refused(
     }
 }
 
+/// It took the place of another sign-in to that server, which noted that nobody came back when
+/// this one had begun.
+#[test]
+fn a_page_the_user_came_back_from_counts_after_one_that_ended_meanwhile() {
+    let w = World::new("two-at-once");
+    let row = w.signed_in();
+    let refuses = |page: &str| {
+        let turn = w.app.credentials.turn(&row.id, soon()).unwrap();
+        let mut note = turn.note();
+        note.not_back = true;
+        turn.leave(&note);
+        drop(turn);
+        let back = w.idp.signs_in(page);
+        let back = back.replace("code=", "error=access_denied&was=");
+        thread::spawn(move || visit(&back));
+        Ok(())
+    };
+    assert!(w.app.sign_in(&row.id, &AGAIN, &refuses).is_err());
+    assert!(!w.app.probe_again(&row.id).unwrap().may_register_again);
+}
+
 /// One it learns of only when the code is exchanged.
 #[test]
 fn a_client_that_is_forgotten_while_the_user_signs_in_is_registered_the_next_time() {

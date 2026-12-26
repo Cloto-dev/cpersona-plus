@@ -815,15 +815,14 @@ impl Remotes {
             with.underway.goes_on()?;
             Ok(request.exchange(&self.net, &offer, &code)?)
         });
-        if let Some(Known { id, note, .. }) = known {
+        if let Some(Known { id, .. }) = known {
             let gone = matches!(&tokens, Err(Failure::SignInRefused { error })
                 if is_of_the_client(error));
-            if gone || not_back != note.not_back {
-                self.note(id, |note| {
-                    note.not_back = not_back;
-                    note.client_gone |= gone;
-                });
-            }
+            // Each time: another sign-in that ended meanwhile can have noted what became of it.
+            self.note(id, |note| {
+                note.not_back = not_back;
+                note.client_gone |= gone;
+            });
         }
         let kind = Kind::Oauth(tokens?);
         Ok(Signed {
