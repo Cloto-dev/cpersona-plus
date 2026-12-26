@@ -162,7 +162,6 @@ export const WORDS = {
   },
 
   details: "詳細",
-  again: "再読み込み",
 };
 
 /** What happened, and what to do then. */
