@@ -61,12 +61,20 @@ fn the_lock_installs_the_cpersona_and_python_the_pyproject_names() {
         .find(|p| p.get("source").and_then(|s| s.get("virtual")).is_some())
         .expect("the lock has the project itself");
     let asked = root["metadata"]["requires-dist"].as_array().unwrap();
-    assert_eq!(asked.len(), 1);
+    assert_eq!(asked.len(), 2);
     assert_eq!(asked[0]["name"].as_str(), Some("cpersona"));
+    // Without the extra CPersona still installs, and no store is searched by meaning.
+    assert_eq!(
+        asked[0]["extras"].as_array().unwrap(),
+        &["embedding".into()]
+    );
     assert_eq!(
         asked[0]["specifier"].as_str(),
         Some(format!("=={}", wanted.cpersona).as_str())
     );
+    // Without these a fresh Windows cannot load ONNX Runtime.
+    assert_eq!(asked[1]["name"].as_str(), Some("msvc-runtime"));
+    assert_eq!(asked[1]["marker"].as_str(), Some("sys_platform == 'win32'"));
 }
 
 #[test]
@@ -352,6 +360,14 @@ fn installed_on<'l>(lock: &'l toml::Table, computer: &Computer) -> Vec<&'l toml:
     out
 }
 
+/// The names of a package's wheels.
+fn wheels(package: &toml::Table) -> Vec<&str> {
+    let wheels = package.get("wheels").and_then(toml::Value::as_array);
+    let urls = wheels.into_iter().flatten().map(|w| w["url"].as_str());
+    urls.map(|url| url.unwrap().rsplit('/').next().unwrap())
+        .collect()
+}
+
 #[test]
 fn every_computer_the_app_is_built_for_gets_a_wheel_for_every_package_it_installs() {
     let lock = lock();
@@ -363,13 +379,7 @@ fn every_computer_the_app_is_built_for_gets_a_wheel_for_every_package_it_install
             computer.name
         );
         for package in installed {
-            let wheels: Vec<&str> = package
-                .get("wheels")
-                .and_then(toml::Value::as_array)
-                .into_iter()
-                .flatten()
-                .map(|w| w["url"].as_str().unwrap().rsplit('/').next().unwrap())
-                .collect();
+            let wheels = wheels(package);
             assert!(
                 wheels.iter().any(|w| installs(w, &computer)),
                 "{} {} has no wheel for {} (the app builds nothing from source); it has {wheels:?}",
@@ -379,6 +389,44 @@ fn every_computer_the_app_is_built_for_gets_a_wheel_for_every_package_it_install
             );
         }
     }
+}
+
+/// The oldest macOS a wheel installs on, as `(major, minor)`, by its tags for `mac`.
+fn oldest_macos(wheel: &str, mac: &Computer) -> (u32, u32) {
+    let platforms = wheel.strip_suffix(".whl").unwrap().rsplit('-').next();
+    let version = |tag: &str| {
+        let mut parts = tag.strip_prefix("macosx_")?.split('_');
+        let mut number = || parts.next()?.parse().ok();
+        Some((number()?, number()?))
+    };
+    let mut tags: Vec<_> = platforms.unwrap().split('.').collect();
+    tags.retain(|tag| *tag == "any" || (mac.platform)(tag));
+    let versions = tags.into_iter().map(|tag| version(tag).unwrap_or_default());
+    versions.min().unwrap()
+}
+
+/// macOS refuses to open the app on a version older than the one it names. On such a Mac the
+/// setup could not install CPersona.
+#[test]
+fn the_app_asks_for_the_oldest_macos_every_package_has_a_wheel_for() {
+    let lock = lock();
+    let mut macs = computers();
+    macs.retain(|computer| computer.markers["sys_platform"] == "darwin");
+    let needed = macs.iter().flat_map(|mac| {
+        installed_on(&lock, mac).into_iter().map(move |package| {
+            let mut fit = wheels(package);
+            fit.retain(|wheel| installs(wheel, mac));
+            let oldest = fit.into_iter().map(|wheel| oldest_macos(wheel, mac));
+            oldest.min().unwrap()
+        })
+    });
+    let (major, minor) = needed.max().unwrap();
+    let config: serde_json::Value =
+        serde_json::from_str(include_str!("../../tauri.conf.json")).unwrap();
+    assert_eq!(
+        config["bundle"]["macOS"]["minimumSystemVersion"],
+        format!("{major}.{minor}")
+    );
 }
 
 /// The last cryptography with an Intel Mac wheel has published advisories, so Intel Macs
@@ -439,8 +487,8 @@ fn the_shipped_files_name_exact_versions_and_a_change_to_what_they_say_is_anothe
     assert_ne!(relocked.fingerprint, wanted.fingerprint);
     let moved = replaced(
         PYPROJECT,
-        &format!("cpersona=={}", wanted.cpersona),
-        "cpersona==9.9.9",
+        &format!("cpersona[embedding]=={}", wanted.cpersona),
+        "cpersona[embedding]==9.9.9",
     );
     let moved = Wanted::parse(&moved, LOCK).unwrap();
     assert_eq!(moved.cpersona, "9.9.9");
@@ -583,20 +631,21 @@ fn versions_are_ordered_as_pep_440_orders_them() {
 
 #[test]
 fn a_pyproject_without_exact_pins_is_refused() {
-    let base = "[project]\nname = \"x\"\nversion = \"0\"\n";
-    let loose =
-        format!("{base}requires-python = \">=3.13\"\ndependencies = [\"cpersona==2.7.0\"]\n");
-    assert!(Wanted::parse(&loose, "").is_err());
-    let unpinned =
-        format!("{base}requires-python = \"==3.13.18\"\ndependencies = [\"cpersona>=2.7\"]\n");
-    assert!(Wanted::parse(&unpinned, "").is_err());
-    let exact =
-        format!("{base}requires-python = \"==3.13.18\"\ndependencies = [\"cpersona==2.7.0\"]\n");
-    let wanted = Wanted::parse(&exact, "").unwrap();
-    assert_eq!(
-        (wanted.cpersona.as_str(), wanted.python.as_str()),
-        ("2.7.0", "3.13.18")
-    );
+    let read = |python: &str, cpersona: &str| {
+        let text = format!(
+            "[project]\nname = \"x\"\nversion = \"0\"\n\
+             requires-python = \"{python}\"\ndependencies = [\"{cpersona}\"]\n"
+        );
+        Wanted::parse(&text, "").map(|wanted| (wanted.cpersona, wanted.python))
+    };
+    assert!(read(">=3.13", "cpersona==2.7.0").is_err());
+    for loose in ["cpersona>=2.7", "cpersona[x]>=2.7", "cpersona-x==2.7.0"] {
+        assert!(read("==3.13.18", loose).is_err(), "{loose}");
+    }
+    for exact in ["cpersona==2.7.0", "cpersona[x]==2.7.0"] {
+        let named = Ok(("2.7.0".to_owned(), "3.13.18".to_owned()));
+        assert_eq!(read("==3.13.18", exact), named, "{exact}");
+    }
 }
 
 fn os(pairs: &[(&str, &str)]) -> Vec<(OsString, OsString)> {

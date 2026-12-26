@@ -188,7 +188,7 @@ fn is_the_package(requirement: &str) -> bool {
 }
 
 /// The version a requirement names exactly (`cpersona@2.7.0`, `cpersona[x]==2.7.0`).
-fn pinned(requirement: &str) -> Option<String> {
+pub(crate) fn pinned(requirement: &str) -> Option<String> {
     let rest = &requirement[package_name(requirement).len()..];
     let extras = rest.strip_prefix('[').and_then(|r| r.split_once(']'));
     let rest = extras.map_or(rest, |(_, rest)| rest).trim_start();

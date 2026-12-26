@@ -247,6 +247,7 @@ export function Processes({
                 started={current.running ? (current.started_at ?? 0) : null}
                 without={embedding?.held || embeddingState === "starting"}
                 onModel={onModel}
+                onConnections={onConnections}
               />
             </div>
           )}
@@ -292,11 +293,13 @@ function Vectors({
   started,
   without,
   onModel,
+  onConnections,
 }: {
   store: string;
   started: number | null;
   without?: boolean;
   onModel: () => void;
+  onConnections: () => void;
 }) {
   const [answer, setAnswer] = useState<Answer | null>(null);
   const following = useRef<ReturnType<typeof followVectors> | null>(null);
@@ -317,7 +320,7 @@ function Vectors({
 
   const row = vectorsRow(answer);
   if (!row) return null;
-  const presses: Record<"add" | "model", Press> = {
+  const presses: Record<"add" | "model" | "connections", Press> = {
     add: {
       id: "b-vec-add",
       label: "今すぐ追加",
@@ -327,6 +330,11 @@ function Vectors({
       id: "b-vec-model",
       label: "モデルの設定を開く",
       onPress: onModel,
+    },
+    connections: {
+      id: "b-vec-conn",
+      label: WAYS.connections,
+      onPress: onConnections,
     },
   };
   return <Row {...row} main={row.main && presses[row.main]} />;

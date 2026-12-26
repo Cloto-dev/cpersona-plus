@@ -1700,6 +1700,22 @@ fn live() {
     let told = crate::connections::write::tests::version_told(&command, &env);
     assert_eq!(told.as_ref(), Some(&wanted.cpersona), "{command:?}");
 
+    // What runs the embedding model loads on this computer. The start check does not ask,
+    // as CPersona works without it, by keyword. The variable is the one CPersona starts it
+    // with: without it ONNX Runtime writes to the home folder and sends usage data.
+    let out = Command::new(release.python())
+        .args(["-I", "-c", "import cembedding.service, onnxruntime"])
+        .env_clear()
+        .envs(env.iter().cloned())
+        .env("ORT_DISABLE_TELEMETRY", "1")
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+
     // Ready: a second run asks nothing of uv.
     let calls = sys.0.get();
     assert_eq!(setup.run(false, &mut |_| {}), Ok(ready(&wanted.cpersona)));
@@ -1745,8 +1761,8 @@ fn live() {
 }
 
 /// Uses memory as an AI app does, through the launcher, which it gives `args`: keeps a
-/// record and finds it again, in a home folder of its own under `dir`. Then stops the
-/// service that was started for it.
+/// record and finds it again, in a home folder of its own under `dir`, and asks about
+/// updates. Then stops the service that was started for it.
 fn remembers(launcher: &Path, args: &[&str], env: &Env, dir: &Path) {
     const LIMIT: Duration = Duration::from_secs(120);
     fs::create_dir_all(dir).unwrap();
@@ -1759,8 +1775,7 @@ fn remembers(launcher: &Path, args: &[&str], env: &Env, dir: &Path) {
             .env("HOME", dir)
             .env("USERPROFILE", dir)
             .env("CPERSONA_SERVICE_DIR", dir.join("services"))
-            .env("CPERSONA_DB_PATH", dir.join("memory.db"))
-            .env("CPERSONA_UPDATE_CHECK", "0");
+            .env("CPERSONA_DB_PATH", dir.join("memory.db"));
         command
     };
     let mut relay = start(args)
@@ -1813,6 +1828,12 @@ fn remembers(launcher: &Path, args: &[&str], env: &Env, dir: &Path) {
     ));
     let found = answer(3).to_string();
     assert!(found.contains(note), "{found}");
+    // It leaves updates to the app, and asks no server for them.
+    send(call(4, "check_update", serde_json::json!({})));
+    let told = answer(4)["content"][0]["text"].as_str().unwrap().to_owned();
+    let update: serde_json::Value = serde_json::from_str(&told).unwrap();
+    assert_eq!(update["enabled"], false, "{update}");
+    assert_eq!(update["install"]["method"], "managed", "{update}");
     drop(to);
     assert!(relay.wait().unwrap().success());
 

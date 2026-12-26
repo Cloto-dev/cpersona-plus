@@ -20,8 +20,6 @@ also say why, as far as the app can tell, and offer what helps.
 | The app's CPersona no longer starts, and there is no other | Press 「セットアップを開く」. The setup also repairs it |
 | None of these is known | Use memory in a connected AI app, which starts the service. Then press 「再読み込み」 (Reload) |
 
-- **Starting a service needs a CPersona newer than 2.7.0b1**, the one the app installs now. With
-  2.7.0b1 a paused service gets the last row's message.
 - **"Has no service"** means that the AI apps' settings name a CPersona before 2.7, or that no service
   was ever noted for their store. A version that is not known is not called old.
 - **Only one store counts.** The memory screens read from the service of the store you
@@ -49,11 +47,13 @@ data failed), and the error is shown under it.
 | 「アップデートに失敗しました」 | A newer service was to take the place of an older one, and did not start. The older one still runs | Press 「アップデート」 again, and look at [the log](#the-services-log) |
 | 「一時停止に失敗しました」, 「停止に失敗しました」, 「起動に失敗しました」 | The last pause, stop or start did not work | Try again, and look at [the log](#the-services-log) |
 | 「埋め込みの追加中のため一時停止できませんでした」 | The embedding server was not paused, as a service is having embeddings made | Wait until they are made |
+| 「埋め込みモデルが使用不可のため中断中」 or 「埋め込みモデルが使用不可のため、検索はキーワード検索のみです」 | The embedding server does not start or does not answer, so memories are searched by keyword | Look at its log, `~/.cembedding/service.log`. |
+| 「別の方法でインストールしたCPersonaがCEmbeddingに非対応のため、検索はキーワード検索のみです」 | The model is downloaded, but an AI app with a CPersona of another install started the service, and that one has no `cembedding` package beside it | Press the button and switch that AI app to the app's CPersona. Then pause the service and start it again, as the one that runs does not change |
 
 ## When a part of the app is missing or disabled
 
-Some parts need a newer CPersona than 2.7.0b1, which the app installs now, or than the one an AI app
-started.
+Some parts need a newer CPersona than the one an AI app started, or than the app's own before
+[its update](setup.md#updating-cpersona).
 
 | What you see | Why |
 | --- | --- |

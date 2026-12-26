@@ -52,6 +52,7 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use tauri::{Emitter, Manager};
 
+use crate::connections::write::switch::pinned;
 pub use runner::Output;
 use runner::Setup;
 pub(crate) use runner::{Host, Slot, System, stop};
@@ -129,7 +130,8 @@ impl Wanted {
             .expect("the shipped pyproject.toml names CPersona and Python")
     }
 
-    /// The versions `pyproject` names exactly: `cpersona==X` and `requires-python = "==Y"`.
+    /// The versions `pyproject` names exactly: `cpersona==X`, with or without extras, and
+    /// `requires-python = "==Y"`.
     pub fn parse(pyproject: &str, lock: &str) -> Result<Wanted, String> {
         let said = pyproject
             .parse::<toml::Table>()
@@ -145,7 +147,7 @@ impl Wanted {
             .into_iter()
             .flatten()
             .filter_map(toml::Value::as_str)
-            .find_map(|d| d.trim().strip_prefix("cpersona=="))
+            .find_map(pinned)
             .ok_or("pyproject.toml does not pin cpersona with ==")?;
         let python = project
             .get("requires-python")
@@ -153,7 +155,7 @@ impl Wanted {
             .and_then(|r| r.trim().strip_prefix("=="))
             .ok_or("pyproject.toml does not pin Python with ==")?;
         Ok(Wanted {
-            cpersona: cpersona.trim().to_string(),
+            cpersona,
             python: python.trim().to_string(),
             fingerprint: fingerprint(&canonical(&said)?, lock),
         })

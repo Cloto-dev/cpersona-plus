@@ -574,6 +574,14 @@ impl Model {
     }
 }
 
+/// Whether the model is in place, by its record and its files' sizes, as each CPersona that
+/// is to use it asks. One that cannot be asked about is not.
+pub fn in_place(app: &tauri::AppHandle) -> bool {
+    let ready = |found: Found| found.state == State::Ready;
+    let installed = Cpersona::installed(app).ok().flatten();
+    installed.is_some_and(|cpersona| cpersona.look().is_ok_and(ready))
+}
+
 /// Stops the run in progress, as the app ends.
 pub fn stop(app: &tauri::AppHandle) {
     provision::stop(&app.state::<Model>().program);

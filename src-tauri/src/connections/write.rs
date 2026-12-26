@@ -646,8 +646,9 @@ fn named<'a>(all: &'a [App], id: &str) -> Result<&'a App, Reason> {
 
 /// What an app's entry gives the launcher. Cursor cuts a command that has no arguments at
 /// each space, and the launcher's path has one on every Mac, and where the user's name has.
-/// So its entry gives one that says what CPersona does without it: it is not among the words
-/// CPersona knows as commands, and it runs over stdio then, as with none.
+/// So its entry gives one that says what CPersona does without it. From 2.7.0b2 on `stdio` is
+/// a command that does just that, and an earlier version, which does not know the word, runs
+/// over stdio then, as with none.
 pub(super) fn given(id: &str) -> &'static [&'static str] {
     match id {
         "cursor" => &["stdio"],
@@ -1027,6 +1028,18 @@ fn differs_now(all: &[App], running: &[Record], path: &str, mine: &Settings, hom
 pub fn opened_with_its_path_alone(places: &Places, running: &[Record], path: &str) -> bool {
     let (all, home) = (apps(places), &places.home);
     !others_open(places, path) && !differs_now(&all, running, path, &Settings::default(), home)
+}
+
+/// Whether the store at `path` is known to be given one of the settings `names`: by an entry
+/// of the AI apps, whichever CPersona that starts, or by the service that runs for it. That
+/// an entry of another install may give one that is not told here does not count.
+pub fn given_any(places: &Places, running: &[Record], path: &str, names: &[&str]) -> bool {
+    let gives = |e: &Entry| {
+        let not_text = e.more.iter().any(|name| names.contains(&name.as_str()));
+        not_text || e.settings(&places.home).has_any(names)
+    };
+    services_of(path, running).any(|r| r.has_any(names))
+        || entries_of(path, &apps(places)).any(gives)
 }
 
 /// Whether an entry has a program here open the store at `path`: it gives the program that

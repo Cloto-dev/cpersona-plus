@@ -14,14 +14,16 @@ not in that list.
 | What | When | With whom | What is sent |
 | --- | --- | --- | --- |
 | Installing CPersona | In a setup, a repair or an update | Python from `releases.astral.sh` or GitHub, the packages from `files.pythonhosted.org` | The requests for the files |
-| The embedding model | Only after you agreed to it | The host the app names before you agree, `huggingface.co` | The requests for the files, about 0.6 GB in all |
+| The embedding model | Only after you agreed to it | The host the app names before you agree, `huggingface.co`, and the file servers under `hf.co` it sends the download on to | The requests for the files, about 0.6 GB in all |
 | An embedding server elsewhere | Only when a store's settings name one | That server | The text of records and of searches |
 | The links to the source code and to the page to report a problem on | When you press one | GitHub, in your browser | Nothing by the app itself |
-| CPersona's check for updates | As CPersona 2.7.0b1, which the app installs now, starts, at most once a day | PyPI (`pypi.org`) | The request for the list of CPersona's versions |
+| CPersona's check for updates | As a CPersona from another install starts, or one whose settings turn the check on, at most once a day | PyPI (`pypi.org`) | The request for the list of CPersona's versions |
 | The AI apps | As you use them, and when CPersona+ runs their commands to connect them | Their makers | What each AI app sends, which can include the memories it recalled |
 
-- **The check for updates ends with the next CPersona.** It does not ask when the app set it up. The
-  app decides which version it installs either way.
+- **The CPersona the app installs does not check for updates**, from 2.7.0b2 on. The app decides which
+  version it installs.
+- **ONNX Runtime, which runs the embedding model, is kept from sending usage data.** By itself it sends
+  some to Microsoft. CPersona turns that off in the embedding server it starts.
 - **The app and CPersona's service talk inside this computer**, over an address that other computers
   cannot reach (`127.0.0.1`).
 - **A problem is reported by you.** 「不具合報告」 (Report a problem) in the settings makes a summary
@@ -46,11 +48,11 @@ CPersona keeps more files beside a store. Their names begin with the store's, ex
 | --- | --- |
 | `memory.db` | The memories |
 | `memory.db-wal`, `memory.db-shm` | The newest changes, while the store is open. They belong to the store: copy them with it |
-| `memory.db.recall-log.db` | The history: [recorded recalls](using.md#whether-recalls-are-recorded) with the texts of the questions, when that is on |
-| `memory.db.calibration.json`, also with `.before-…` at the end | How close a match has to be to be found, and earlier versions of that |
-| `memory.db.tool-surface.json` | Which list of tools the store shows |
+| `memory.db.recall-log.db` | The history: what was written to the store, without the text of any record, and [recorded recalls](using.md#whether-recalls-are-recorded) with the texts of the questions, when that is on |
+| `memory.db.calibration.json`, also with `.before-…` or `.lock` at the end | How close a match has to be to be found, and earlier versions of that |
+| `memory.db.tool-surface.json`, and the same with `.lock` at the end | Which list of tools the store shows |
 | `memory.db.blocks.blockindex` | An index that speeds up the search, made from the store |
-| `update-check.json` | The answer to the last check for updates |
+| `update-check.json` | The answer to the last check for updates, where a CPersona made one |
 
 Other files can be there when you use parts of CPersona that this app does not, such as its dashboard
 or the index files you build with its commands.
@@ -62,16 +64,20 @@ These are in your home folder on every system. `~` is `%USERPROFILE%` on Windows
 | Path | What it holds |
 | --- | --- |
 | `~/.cpersona/stores.json` | The last 20 stores used: their paths, when they were used, and the settings their services ran with. **Those can include API keys** |
-| `~/.cpersona/services/` | For each store's service: how to reach it, with the token that opens it (`.json`, while it runs), two files that only mark that it runs or starts (`.alive`, `.lock`), its log (`.log`), and a mark that you stopped it (`.hold`) |
+| `~/.cpersona/services/` | For each store's service: how to reach it, with the token that opens it (`.json`, while it runs), two files that only mark that it runs or starts (`.alive`, `.lock`), its log (`.log`), and a mark that you stopped it (`.hold`). On macOS also a folder (`.log.start.…`) for the moment of a start, with the settings the service gets. **Those can include API keys** |
 | `~/.cpersona/operating-context.toml` | Instructions for AI apps, only if you wrote this file. CPersona reads it |
 | `~/.cembedding/models/bge-m3-int8/` | The embedding model and the note that you agreed to it. A download that was cut short is there too (`.part`) |
 | `~/.cembedding/service.*` | The same for the embedding server as `services/` has for a store's service |
 
 - CPersona creates its files so that only your account can open them, on systems where a file's mode
   decides that, such as macOS and Linux.
-- Nothing is in `~/.cembedding` with CPersona 2.7.0b1, which does not use the model from there.
 - `CPERSONA_SERVICE_DIR` and `CPERSONA_DASHBOARD_STORES_PATH` move the first two. The app looks where
   they say.
+- On macOS CPersona has `launchd`, the part of the system that starts programs, start its services, so
+  that they do not end with the app that needed them. It writes nothing to `~/Library/LaunchAgents`, and
+  nothing starts at login.
+- When the program that starts a service is itself ended just then, the `.log.start.…` folder stays until
+  the next start of that service.
 
 ## The app's data folder
 
@@ -118,7 +124,7 @@ Nothing in the app deletes a store or a memory. An AI app can delete memories wi
 | 「想起の記録をすべて削除」 (Delete all recorded recalls) | Every recorded recall of the store | The memories and the history of what was written |
 | Remove the `cpersona` command in the settings | The link, or the folder in `Path` | The installed CPersona |
 | Turn off 「ログイン時に起動」 (Start at login) | The entry in the system's place | |
-| `cpersona embedding remove` in a terminal, with a CPersona newer than 2.7.0b1 | The embedding model and your agreement | The embeddings in the stores |
+| `cpersona embedding remove` in a terminal | The embedding model and your agreement | The embeddings in the stores |
 
 These go by themselves:
 
@@ -126,7 +132,8 @@ These go by themselves:
 - **Older versions of CPersona**: an update keeps the new one, the one before it, and any that a
   program still runs. The download cache goes when a setup succeeds.
 - **`code-agent-id`**: when the next plugin has the `agent_id`.
-- **Recorded recalls**: only the newest are kept, 200 unless CPersona is set otherwise.
+- **The history**: only the newest are kept, 5,000 of what was written and 200 of the recorded recalls,
+  unless CPersona is set to keep more or fewer recalls.
 - **A service's log**: it starts afresh at a start when it is larger than 5 MiB.
 - **A service's `.json`**: when the service ends.
 
@@ -138,7 +145,8 @@ in the data folder.
 1. Press 「すべての接続を解除」 (Disconnect all) on the screen 「AIアプリとの接続」 (Connections to AI
    apps).
 2. In the settings, turn off 「ログイン時に起動」 and remove the `cpersona` command, if you use them.
-3. Quit the AI apps and pause the services on the screen 「プロセス」 (Processes), then quit CPersona+.
+3. Quit the AI apps and pause the services and CEmbedding on the screen 「プロセス」 (Processes), then
+   quit CPersona+.
 4. Delete the app and [its data folder](#the-apps-data-folder). On macOS, also delete the three places
    in `~/Library/WebKit`, `~/Library/Caches` and `~/Library/Preferences` that the table under
    [Other places](#other-places) names. Leave the AI apps' own settings files: step 1 took the app's

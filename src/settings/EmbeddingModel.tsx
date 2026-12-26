@@ -30,9 +30,9 @@ import { useEmbedding } from "./useEmbedding";
 
 export function EmbeddingModel() {
   const shown = useShown();
-  const { asked, ask, verify, asking, press } = useEmbedding(shown);
-  const { counted, count } = useMissing(shown);
   const ways = useContext(Ways);
+  const { asked, ask, verify, asking, press } = useEmbedding(shown, ways.stage);
+  const { counted, count } = useMissing(shown, ways.stage);
   const [home, setHome] = useState("");
   useEffect(() => {
     askHome().then(setHome);
@@ -46,7 +46,14 @@ export function EmbeddingModel() {
     <>
       {status?.state === "unavailable" && (
         <div className="box">
-          <Nothing line="インストール済みのCPersonaが非対応のため、埋め込みモデルを管理できません" />
+          <Nothing
+            line="インストール済みのCPersonaが非対応のため、埋め込みモデルを管理できません"
+            help={{
+              id: "b-model-update",
+              label: "アップデート",
+              onPress: ways.setup,
+            }}
+          />
         </div>
       )}
       {status?.state === "not_set_up" && (
@@ -244,13 +251,15 @@ async function countMissing(): Promise<Counted> {
   }
 }
 
-/** Counted while the window is open, and again with `count`. */
-function useMissing(shown: boolean) {
+/** Counted while the window is open, when the setup, which starts the service, came further
+ *  (`stage`), and again with `count`. */
+function useMissing(shown: boolean, stage: string) {
   const [counted, setCounted] = useState<Counted>({ state: "loading" });
   const live = useRef(false);
   const read = useCallback(() => {
     countMissing().then((next) => live.current && setCounted(next));
   }, []);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: `stage` only has it count again
   useEffect(() => {
     if (!shown) return;
     live.current = true;
@@ -258,7 +267,7 @@ function useMissing(shown: boolean) {
     return () => {
       live.current = false;
     };
-  }, [shown, read]);
+  }, [shown, stage, read]);
   const count = () => {
     setCounted({ state: "loading" });
     read();

@@ -18,6 +18,7 @@ use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Manager};
 
 use crate::controls::Stage;
+use crate::embedding;
 use crate::service::{self, ApiError, Record};
 use crate::tool_surface::{of_store, with_records};
 
@@ -77,6 +78,9 @@ pub enum Said {
     Off,
     /// The store is searched without them, as there is no model yet.
     NotSetUp,
+    /// The model is in place, and the CPersona that runs the service has no embedding server
+    /// beside it, or is told to search another way. An AI app started that CPersona.
+    NoServer,
     /// The same while the user keeps the embedding server stopped.
     Held {
         #[serde(skip)]
@@ -90,9 +94,10 @@ pub enum Said {
         remote: Option<bool>,
         repairing: bool,
         fill: Fill,
-        /// Whether nothing is wrong with the embedding server: it is in use, is starting, or
-        /// is started by its next use (`idle`), as right after the user started it again. The
-        /// fill says that it waits for the server also then, until it looks again.
+        /// Whether nothing is known to be wrong with the embedding server: it is in use, is
+        /// starting, or is started by its next use (`idle`), as right after the user started
+        /// it again. The fill says that it waits for the server also then, until it looks
+        /// again. Of one that was not asked yet (`unknown`) only that wait tells.
         server_ok: bool,
         done: u64,
         total: u64,
@@ -113,19 +118,34 @@ fn read(state: &serde_json::Value) -> Said {
         // The model was installed a moment ago, and the service has yet to take it up.
         // Until then it counts no record as one that lacks an embedding.
         ("none", "starting") => Said::Later,
-        ("none", "not_set_up") => Said::NotSetUp,
+        // Also of a service that ran with the model until its files were removed.
+        (_, "not_set_up") => Said::NotSetUp,
         ("none", _) | (_, "off") => Said::Off,
         _ => Said::Counts {
             model: told.model,
             remote: told.remote,
             repairing: told.repair_busy,
             fill: told.backfill.state,
-            server_ok: matches!(told.state.as_str(), "in_use" | "starting" | "idle"),
+            server_ok: match told.state.as_str() {
+                "in_use" | "starting" | "idle" => true,
+                "unknown" => told.backfill.state != Fill::PausedBackend,
+                _ => false,
+            },
             done: told.backfill.done,
             total: told.backfill.total,
             remaining: told.backfill.remaining,
             failed: told.backfill.failed,
         },
+    }
+}
+
+/// `said`, with what a service means that has nothing to make them with, where it is because
+/// of its CPersona and not of the model. Its own words for it are not read, and the app can
+/// look for the model itself (`in_place`).
+fn told_apart(said: Said, in_place: impl FnOnce() -> bool) -> Said {
+    match said {
+        Said::NotSetUp if in_place() => Said::NoServer,
+        said => said,
     }
 }
 
@@ -210,7 +230,7 @@ impl Vectors {
         };
         match &said {
             Said::Silent => tells(false, &None, None),
-            Said::Off | Said::NotSetUp => tells(true, &None, None),
+            Said::Off | Said::NotSetUp | Said::NoServer => tells(true, &None, None),
             Said::Held { model } => tells(true, model, None),
             Said::Counts { model, remote, .. } => tells(true, model, *remote),
             Said::Stopped | Said::Later | Said::Unreadable => {}
@@ -245,7 +265,7 @@ impl Vectors {
 #[tauri::command]
 pub async fn vectors(app: AppHandle, store: String) -> Result<Answer, ApiError> {
     with_records(app.clone(), move |_, records| {
-        let said = ask(&records, &store);
+        let said = told_apart(ask(&records, &store), || embedding::in_place(&app));
         Ok(app.state::<Vectors>().hear(&store, said))
     })
     .await

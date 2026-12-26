@@ -12,7 +12,14 @@
 name = "cpersona-plus-runtime"
 version = "0"
 requires-python = "==3.13.18"
-dependencies = ["cpersona==2.7.0b1"]
+# The extra brings CEmbedding and ONNX Runtime, which run the embedding model for a search
+# by meaning. CPersona uses them only once the user agreed to the model's download.
+dependencies = [
+  "cpersona[embedding]==2.7.0b2",
+  # ONNX Runtime loads Microsoft's Visual C++ libraries and does not bring them, and a fresh
+  # Windows lacks them. CEmbedding finds the ones this package puts into the environment.
+  "msvc-runtime==14.51.36231; sys_platform == 'win32'",
+]
 
 [tool.uv]
 # Nothing here is built or installed as a package of its own: the folder only

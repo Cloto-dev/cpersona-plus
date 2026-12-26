@@ -378,6 +378,18 @@ it("leads to the model's settings from a store that has none, and only then", as
   expect([s.models(), s.added.length]).toEqual([1, 0]);
 });
 
+it("leads to the connections from a store whose service has no embedding server", async () => {
+  const s = await opened({ [A]: 100, [B]: 100 });
+  await s.asked[0].answer({ kind: "no_server" });
+  expect(s.row(MODEL)).toMatchObject({
+    warns: true,
+    mark: "mk paused svc",
+    buttons: ["AIアプリとの接続を開く"],
+  });
+  await s.click("b-vec-conn");
+  expect([s.connections(), s.models(), s.added.length]).toEqual([1, 0, 0]);
+});
+
 /** The embedding server while it runs, under a CPersona that can hold and start it. */
 const RUNS: Embedding = {
   running: true,

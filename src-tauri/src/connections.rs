@@ -310,13 +310,18 @@ const REMOTE_URL: &str = "CPERSONA_REMOTE_URL";
 /// The CPersona version the two lists below were read from. A test compares it with the
 /// version the app installs, as the lists change from version to version.
 #[cfg(test)]
-const LISTS_READ_FROM: &str = "2.7.0b1";
+const LISTS_READ_FROM: &str = "2.7.0b2";
 
 /// The settings that describe one client's connection, in which the clients of a store
 /// may differ: `CONNECTION_SETTINGS` of CPersona's `service.py`. Every other `CPERSONA_*`
 /// and `EMBEDDING_*` setting is the store's, and CPersona refuses a client that gives
 /// another one than the store's running service has.
-const OF_A_CONNECTION: [&str; 14] = [
+///
+/// CPersona 2.7.0b1 counts `CPERSONA_AGENT_ID` among the store's, so an AI app that is
+/// pinned to that pre-release and gives it is refused once the app's CPersona runs the
+/// store's service. That is known here only where that AI app had the service started
+/// before: the service then has the setting, or CPersona noted it.
+const OF_A_CONNECTION: [&str; 15] = [
     "CPERSONA_TRANSPORT",
     "CPERSONA_REMOTE_URL",
     "CPERSONA_AUTH_TOKEN",
@@ -331,6 +336,7 @@ const OF_A_CONNECTION: [&str; 14] = [
     "CPERSONA_SERVICE_SALT",
     "CPERSONA_SERVICE_OWN",
     "CPERSONA_TOOL_SURFACE",
+    "CPERSONA_AGENT_ID",
 ];
 
 /// The settings that say something when they are empty: `EMPTY_IS_A_VALUE` of the same

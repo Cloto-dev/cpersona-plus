@@ -118,6 +118,11 @@ impl Record {
         Settings::given(self.settings.as_ref()).is_some_and(|theirs| theirs != mine)
     }
 
+    /// Whether the service was started with one of the settings `names`.
+    pub fn has_any(&self, names: &[&str]) -> bool {
+        Settings::given(self.settings.as_ref()).is_some_and(|theirs| theirs.has_any(names))
+    }
+
     /// Whether the service answers proofs. A record without the mark comes from a
     /// version that does not, and the app does not send it the token.
     fn proves(&self) -> bool {
@@ -143,6 +148,12 @@ impl Settings {
     /// Whether the store is opened with nothing but its path.
     pub fn is_empty(&self) -> bool {
         self.0.is_empty()
+    }
+
+    /// Whether one of `names` is among them, and not empty.
+    pub fn has_any(&self, names: &[&str]) -> bool {
+        let given = |name: &&str| self.0.get(*name).is_some_and(|value| !value.is_empty());
+        names.iter().any(given)
     }
 
     /// As a service records them: the start of each value's hash under the service's

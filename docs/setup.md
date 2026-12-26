@@ -11,7 +11,8 @@ kept, how the embedding model is downloaded, and how to use the `cpersona` comma
 - An **embedding** is the vector a search by meaning needs for a record. The **embedding server**
   makes them.
 
-The app installs CPersona 2.7.0b1 now. Where something needs a newer one, the pages say so.
+The app installs CPersona 2.7.0b2 now, and the pages describe the app with that one. With an older one,
+[some parts are missing or disabled](troubleshooting.md#when-a-part-of-the-app-is-missing-or-disabled).
 
 ## The four steps
 
@@ -20,9 +21,9 @@ On a computer with no CPersona, the window opens on the setup.
 | Step | What you do there |
 | --- | --- |
 | 1. 「記録先」 (Store) | See where memories will be kept, or [choose between two stores](#choosing-the-store) |
-| 2. 「埋め込みモデル」 (Embedding model) | Agree to [the model's download](#the-embedding-model), or go on without it |
+| 2. 「埋め込みモデル」 (Embedding model) | See what [the embedding model](#the-embedding-model) is for |
 | 3. 「AIアプリとの接続」 (Connections to AI apps) | Choose the AI apps to connect |
-| 4. 「インストール」 (Installation) | Watch each part being done |
+| 4. 「インストール」 (Installation) | Watch each part being done, and agree to the model's download or go on without it |
 
 You can leave the steps from the first one, with 「後でセットアップ」 (Set up later), and while the
 installation runs or has stopped, with 「管理画面を開く」 (Open the app's screens). The button
@@ -57,13 +58,10 @@ be installed, the setup goes on and says so. [Connecting AI apps](connecting.md)
 
 ### When the service starts
 
-The last part starts the store's service when it can. Otherwise the first AI app that uses the store
-starts it. That is so when
-
-- the installed CPersona has no `cpersona service start` command, as 2.7.0b1 has not; or
-- the service might run with more settings than the store's path. The command prefers the settings the
-  store's last service had, and CPersona refuses an AI app whose settings differ from those of the
-  running service. The AI apps that the setup connects give only the path.
+The last part starts the store's service, unless the service might run with more settings than the
+store's path. The first AI app that uses the store starts it then. The reason is that CPersona starts a
+service with the settings the store's last one had, and refuses an AI app whose settings differ from
+those of the running service. The AI apps that the setup connects give only the path.
 
 A store you [keep stopped](using.md#stopping-and-starting) is not started either, as starting it would
 end that.
@@ -113,11 +111,6 @@ deleted, the app looks on the computer again.
 With an embedding model CPersona finds memories by their meaning, also when they use other words than
 your question. The model is a download of about 0.6 GB. Without it, memories are searched by keyword.
 
-**CPersona 2.7.0b1, which the app installs now, cannot use the model with only the settings the app
-gives it.** The setup therefore says that the model is left out, and downloads nothing. The settings
-say that the installed CPersona does not support managing the model, and offer nothing. The rest of
-this section is about a CPersona that can.
-
 Nothing is downloaded until you agree to it with the size and the host in view. You can do that
 
 - at the second step, with 「ダウンロードして次へ」 (Download and continue);
@@ -130,6 +123,12 @@ At the first two you can choose 「ダウンロードせずに続行」 (Continu
 A download that stops, as it does when the app quits, continues from there the next time. The settings
 show whether the files are in place, and 「再検証」 (Verify again) checks them whole.
 
+Nothing has to be restarted afterwards. CPersona starts the embedding server by itself, and begins to
+make the embeddings of the memories that were there before within about a minute.
+
+On Windows the model also needs Microsoft's Visual C++ libraries. The setup installs them into the app's
+own Python environment, from the package `msvc-runtime`, so nothing has to be installed beside the app.
+
 The app runs CPersona's own command for all of this, `cpersona embedding`. The command knows the
 files, where they come from and their hashes, and keeps them in one folder for you, whichever store
 you use.
@@ -137,12 +136,18 @@ you use.
 ### When the setup offers the model
 
 The app gives a store only its path. For such a store CPersona makes embeddings when the
-`cembedding` package is installed beside it and you agreed to the model. So the setup offers the model
-when the app's own list of packages, `uv.lock`, has `cembedding`.
+`cembedding` package is installed beside it and you agreed to the model. The app installs that package
+with CPersona, so the setup offers the model.
 
-It does not offer the model for a store that gets other settings from elsewhere: from another install,
-from an entry that was [switched from one](connecting.md#switching-from-another-install), or from a
-running service. Such a store is searched as those settings have it.
+It does not offer the model for a store that is known to be given a setting of the search, such as an
+embedding server, by an AI app's entry or by the service that runs for it. Such a store is searched as
+those settings have it.
+
+A store that another install's CPersona opens too is offered the model otherwise. One service searches
+the store for all AI apps, and it uses the model when the app's CPersona started it, or another one that
+has the `cembedding` package. For the service to use it whichever AI app comes first,
+[switch the AI apps](connecting.md#switching-from-another-install) that start the other install to the
+app's CPersona.
 
 ## Updating CPersona
 
@@ -151,7 +156,8 @@ When the installed CPersona is older than the one the app comes with, the side b
 
 The update replaces CPersona and restarts the service of your store, unless you keep the service
 stopped or it is in the middle of a request. AI apps that are open keep running the older one until
-you restart them.
+you restart them. An update downloads no embedding model: 「設定」 (Settings) → 「埋め込みモデル」
+(Embedding model) offers it.
 
 A setup keeps a CPersona that is newer than the app's, which a newer copy of the app can have
 installed: the newer version may have changed the store in a way the older one cannot read.

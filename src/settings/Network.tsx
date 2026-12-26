@@ -6,7 +6,7 @@ import { Row } from "./Row";
 const REASONS = [
   [
     "CPersonaのインストール",
-    "セットアップ・修復・アップデート時にPythonとCPersonaをダウンロードします",
+    "セットアップ・修復・アップデート時にPython・CPersona・CEmbeddingをダウンロードします",
   ],
   [
     "埋め込みモデルのダウンロード",
