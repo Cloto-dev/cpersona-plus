@@ -152,6 +152,7 @@ main > .pg-line {
 /* The rail is as wide as the Japanese names need. */
 :root:lang(en) .nv button > span:last-child {
   font-size: 10px;
+  letter-spacing: -0.02em;
 }
 /* Letters that lie on their side are read slowly: only the setup's one word stays upright. */
 :root:lang(en) .vt {

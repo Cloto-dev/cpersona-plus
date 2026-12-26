@@ -19,6 +19,7 @@
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
+use std::sync::{Mutex, PoisonError};
 
 use serde::{Deserialize, Deserializer, Serialize};
 use tauri::{AppHandle, Manager};
@@ -65,6 +66,16 @@ struct Kept {
     new_store: Option<String>,
     #[serde(deserialize_with = "known")]
     language: Choice,
+}
+
+/// Change what `file` holds. One change is made after the other: each writes the whole file,
+/// and would undo one that was made since it read it.
+fn change(file: &Path, with: impl FnOnce(&mut Kept)) -> io::Result<()> {
+    static ONE: Mutex<()> = Mutex::new(());
+    let _one = ONE.lock().unwrap_or_else(PoisonError::into_inner);
+    let mut kept = Kept::read(file);
+    with(&mut kept);
+    kept.write(file)
 }
 
 /// A language this version does not know, as a later one can have kept, is that of the system,
@@ -142,14 +153,10 @@ fn set(system: &impl System, file: &Path, setting: Setting, on: bool) -> Result<
         Setting::Login if on => write_login(system, file),
         Setting::Login => system.set_login(false),
         Setting::Icon => {
-            let before = Kept::read(file);
-            let after = Kept {
-                icon: on,
-                ..before.clone()
-            };
-            after.write(file).map_err(|e| e.to_string())?;
+            let before = Kept::read(file).icon;
+            change(file, |kept| kept.icon = on).map_err(|e| e.to_string())?;
             system.show_icon(on).inspect_err(|_| {
-                let _ = before.write(file);
+                let _ = change(file, |kept| kept.icon = before);
             })
         }
     }
@@ -157,11 +164,7 @@ fn set(system: &impl System, file: &Path, setting: Setting, on: bool) -> Result<
 
 /// Write the login entry for this copy of the app.
 fn write_login(system: &impl System, file: &Path) -> Result<(), String> {
-    let kept = Kept {
-        login: system.this_copy(),
-        ..Kept::read(file)
-    };
-    kept.write(file).map_err(|e| e.to_string())?;
+    change(file, |kept| kept.login = system.this_copy()).map_err(|e| e.to_string())?;
     system.set_login(true).inspect_err(|_| {
         // Half an entry reads as one, and starts nothing.
         let _ = system.set_login(false);
@@ -259,12 +262,10 @@ pub fn choose_store(app: &AppHandle, choice: Chosen) -> Result<(), String> {
 }
 
 pub(crate) fn choose(file: &Path, choice: Chosen) -> io::Result<()> {
-    let kept = Kept {
-        store: Some(choice.path),
-        new_store: choice.new,
-        ..Kept::read(file)
-    };
-    kept.write(file)
+    change(file, |kept| {
+        kept.store = Some(choice.path);
+        kept.new_store = choice.new;
+    })
 }
 
 /// The language the user chose, by the settings in `file`.
@@ -273,11 +274,7 @@ pub fn language(file: &Path) -> Choice {
 }
 
 pub fn keep_language(file: &Path, language: Choice) -> io::Result<()> {
-    let kept = Kept {
-        language,
-        ..Kept::read(file)
-    };
-    kept.write(file)
+    change(file, |kept| kept.language = language)
 }
 
 pub fn start(app: &AppHandle) {
@@ -651,6 +648,27 @@ mod tests {
                 ..as_kept.clone()
             };
             assert_eq!(Kept::read(&app.file()), kept, "{value}");
+        }
+    }
+
+    #[test]
+    fn changes_made_at_once_are_all_kept() {
+        let app = Fake::new("at-once");
+        for _ in 0..50 {
+            change(&app.file(), |kept| *kept = Kept::default()).unwrap();
+            let file = app.file();
+            let store = Chosen {
+                path: "/s/one.db".into(),
+                new: None,
+            };
+            std::thread::scope(|s| {
+                s.spawn(|| keep_language(&file, Choice::En).unwrap());
+                s.spawn(|| choose(&file, store).unwrap());
+                s.spawn(|| change(&file, |kept| kept.icon = false).unwrap());
+            });
+            let kept = Kept::read(&file);
+            assert_eq!((kept.language, kept.icon), (Choice::En, false));
+            assert_eq!(kept.store.as_deref(), Some("/s/one.db"));
         }
     }
 

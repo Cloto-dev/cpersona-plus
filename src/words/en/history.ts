@@ -24,7 +24,7 @@ export const history: Words["history"] = {
   nothingYet: "No history",
   noMatch: "No matching history",
   tooOld: "The running version of CPersona is too old to show the history",
-  recallsOff: "The recall log is off",
+  recallsOff: '"Record recalls" is off',
   toRecording: "Open Settings",
   dropped: "Some writes could not be recorded",
   moreFailed: "Could not load more",

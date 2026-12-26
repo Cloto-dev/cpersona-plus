@@ -66,6 +66,32 @@ it("loads the window again only when the language is another one", async () => {
   expect(reload).toHaveBeenCalledTimes(1);
 });
 
+it("stays where the system's language is the one it is in", async () => {
+  const r = await row({ choice: "ja", now: "ja" }, async () => ({
+    choice: "system",
+    now: "ja",
+  }));
+  await r.choose("system");
+  expect(r.chosen()).toBe("system");
+  expect(reload).not.toHaveBeenCalled();
+});
+
+it("counts only the answer to the last of two choices", async () => {
+  const answers: ((says: Says) => void)[] = [];
+  const r = await row(
+    { choice: "ja", now: "ja" },
+    () => new Promise((resolve) => answers.push(resolve)),
+  );
+  await r.choose("en");
+  await r.choose("ja");
+  await act(async () => answers[0]({ choice: "en", now: "en" }));
+  expect(r.chosen()).toBe("ja");
+  expect(reload).not.toHaveBeenCalled();
+  await act(async () => answers[1]({ choice: "ja", now: "ja" }));
+  expect(r.chosen()).toBe("ja");
+  expect(reload).not.toHaveBeenCalled();
+});
+
 it("says a choice that did not take hold, and shows what holds", async () => {
   let answer: () => Promise<Says> = async () => ({ choice: "ja", now: "ja" });
   const r = await row({ choice: "ja", now: "ja" }, () => answer());

@@ -48,13 +48,25 @@ const AGAIN = "cpp-again";
 
 /** Loads the window again, for the language that was chosen in the settings. */
 export function reload() {
-  sessionStorage.setItem(AGAIN, "1");
+  try {
+    sessionStorage.setItem(AGAIN, "1");
+  } catch {
+    // The window then begins as it always does.
+  }
   window.location.reload();
 }
 
+let again: boolean | null = null;
+
 /** Whether the window was loaded by `reload`, and so begins in the settings. */
 export function reloaded(): boolean {
-  const it = sessionStorage.getItem(AGAIN) !== null;
-  sessionStorage.removeItem(AGAIN);
-  return it;
+  if (again === null)
+    try {
+      again = sessionStorage.getItem(AGAIN) !== null;
+      sessionStorage.removeItem(AGAIN);
+    } catch {
+      // A browser can be set to refuse a page all storage.
+      again = false;
+    }
+  return again;
 }

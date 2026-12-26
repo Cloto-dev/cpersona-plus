@@ -34,8 +34,8 @@ body:
     attributes:
       label: Summary from the app
       description: >
-        In the app: 設定 (Settings) → 不具合報告 (Report a problem) → 要約をコピー (Copy the summary). It names the
-        versions, the system and the AI apps connected, and holds no memory and not your user name.
+        In the app: Settings → Report a problem → Copy summary. It names the versions, the system and
+        the AI apps connected, and holds no memory and not your user name.
         Where the app does not open, write its version and your system.
       render: text
     validations:

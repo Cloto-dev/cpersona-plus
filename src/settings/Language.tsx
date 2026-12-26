@@ -1,7 +1,7 @@
 // The settings' row for the language of the app. The screens hold what they say, so a change
 // loads the window again, which then comes back to this row.
 import { invoke } from "@tauri-apps/api/core";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Line } from "../icons";
 import {
   type Choice,
@@ -20,6 +20,8 @@ export function Language() {
   // null until the app has said what was chosen.
   const [choice, setChoice] = useState<Choice | null>(null);
   const [failed, setFailed] = useState(false);
+  /** How often one was chosen. Only the answer to the last choice counts. */
+  const times = useRef(0);
 
   useEffect(() => {
     let live = true;
@@ -35,15 +37,19 @@ export function Language() {
 
   function choose(to: Choice) {
     const before = choice;
+    times.current += 1;
+    const mine = times.current;
     setChoice(to);
     setFailed(false);
     invoke<Languages>("language_set", { choice: to }).then(
       (answer) => {
+        if (mine !== times.current) return;
         setChoice(answer.choice);
         setFailed(answer.choice !== to);
         if (answer.now !== lang()) reload();
       },
       () => {
+        if (mine !== times.current) return;
         setChoice(before);
         setFailed(true);
       },
