@@ -857,11 +857,14 @@ fn a_second_setup_while_one_holds_the_lock_is_refused() {
     fs::create_dir_all(f.layout.runtime()).unwrap();
     let held = File::create(f.layout.lock_file()).unwrap();
     held.lock().unwrap();
+    let before = std::time::Instant::now();
     let failure = f.run(&fake, &wanted("2.7.0b1", "a")).unwrap_err();
     assert_eq!(
         (failure.stage, failure.reason),
         (Stage::Python, Reason::Busy)
     );
+    let waited = before.elapsed();
+    assert!(waited < std::time::Duration::from_secs(10), "{waited:?}");
     assert!(f.releases().is_empty());
     assert!(fake.calls.borrow().is_empty());
     drop(held);
