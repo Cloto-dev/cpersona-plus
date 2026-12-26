@@ -250,7 +250,7 @@ fn done_or_failed(done: bool) -> Result<(), Stage> {
 fn pause(home: &Path, store: &str) -> Result<(), Stage> {
     let dir = service::service_dir(home);
     let mut services = service::records(&dir);
-    services.retain(|r| r.store().is_some_and(|s| processes::same_file(s, store)));
+    services.retain(|r| r.serves(store));
     done_or_failed(service::stop(&dir, &services, service::STOP_WAIT))
 }
 

@@ -90,6 +90,18 @@ one has run. The app can pause it, but does not start it: the next client that n
 embeddings is meant to, which CPersona 2.7.0b1 does not do yet. It is not paused while a
 service is having vectors made, or runs and does not say whether it is.
 
+Under a store's service the screen also says whether its records have their embeddings,
+the vectors a search by meaning needs: how many lack one, and whether CPersona is making
+them. A button has the missing ones made now, through the service's repair route; the
+service finishes that also when the app quits. The row shows only once the store's
+CPersona has told of its embeddings, which 2.7.0b1, the version the app installs now, does
+not. The question counts as use of the service, so it is asked when the store is shown,
+when its service starts or stops, when the window gets the focus and after a press. It is
+repeated only while embeddings are being made or while the service is too busy to answer,
+and, while CPersona waits for an embedding server it cannot use, up to four times within
+nine minutes: after a longer outage the row can be out of date until the window gets the
+focus again.
+
 ## The embedding model
 
 CPersona searches memories by meaning with an embedding model of about 0.6 GB. Neither
@@ -303,6 +315,21 @@ started takes its place.
 Neither closing the window nor quitting the app stops CPersona's service: AI apps keep
 using memory without the app. The icon asks the service only whether it runs, which the
 service does not count as use, so it still stops by itself when no one uses it.
+
+## What communicates with the outside
+
+The settings list what the app and the CPersona it sets up communicate with outside the
+computer: the setup's downloads, the embedding model's once you agree to it, an embedding
+server elsewhere when a store's settings name one, which is sent the text of records and
+searches, and the links to the source and to the page to report a problem on, which open
+in your browser. No usage data and no crash report is sent.
+
+That list leaves out the following:
+
+- CPersona 2.7.0b1, which the app installs now, asks PyPI for updates as it starts, at most
+  once a day. The next version does not ask when the app set it up.
+- The AI apps and their own commands, which the app runs to connect them, may communicate
+  with their makers.
 
 ## Development
 

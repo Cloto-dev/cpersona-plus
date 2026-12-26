@@ -23,6 +23,8 @@ use hmac::{Hmac, KeyInit, Mac};
 use serde::{Deserialize, Serialize};
 use sha2::Sha256;
 
+use crate::processes;
+
 /// The proof version this client speaks; a service that recorded this version or a
 /// later one answers it.
 const PROOF_VERSION: i64 = 1;
@@ -73,6 +75,11 @@ impl Record {
     /// The database the service serves, as the service spells it.
     pub fn store(&self) -> Option<&str> {
         self.store.as_ref().and_then(|v| v.as_str())
+    }
+
+    /// Whether that is `store`, which can be spelled another way.
+    pub fn serves(&self, store: &str) -> bool {
+        self.store().is_some_and(|s| processes::same_file(s, store))
     }
 
     /// The CPersona version the service runs.
@@ -445,7 +452,7 @@ pub fn get(
     route: &str,
     query: &[(String, String)],
 ) -> Result<serde_json::Value, ApiError> {
-    request(record, route, query, None)
+    request(record, route, query, None, READ_TIMEOUT)
 }
 
 /// POST `body` to `/api/v1/<route>` of the service `record` describes, on a proven
@@ -456,7 +463,18 @@ pub fn post(
     route: &str,
     body: &serde_json::Value,
 ) -> Result<serde_json::Value, ApiError> {
-    request(record, route, &[], Some(body))
+    post_within(record, route, body, READ_TIMEOUT)
+}
+
+/// As `post`, for a route that answers only once a long work is done: waits up to `wait`
+/// for the answer.
+pub fn post_within(
+    record: &Record,
+    route: &str,
+    body: &serde_json::Value,
+    wait: Duration,
+) -> Result<serde_json::Value, ApiError> {
+    request(record, route, &[], Some(body), wait)
 }
 
 /// Ask each of `asked`, services recorded in `dir`, to stop through its own stop route,
@@ -486,7 +504,7 @@ pub fn tools(record: &Record, surface: &str) -> Result<Vec<String>, ApiError> {
     let headers = format!(
         "Accept: application/json, text/event-stream\r\nX-CPersona-Tool-Surface: {surface}\r\n"
     );
-    let (status, body) = exchange(record, "/mcp/", &headers, Some(&ask))?;
+    let (status, body) = exchange(record, "/mcp/", &headers, Some(&ask), READ_TIMEOUT)?;
     let names = (status == 200).then(|| listed(&body)).flatten();
     names.ok_or_else(|| ApiError::Http {
         status,
@@ -521,6 +539,7 @@ fn request(
     route: &str,
     query: &[(String, String)],
     body: Option<&serde_json::Value>,
+    wait: Duration,
 ) -> Result<serde_json::Value, ApiError> {
     if !valid_route(route) {
         return Err(ApiError::Http {
@@ -536,7 +555,8 @@ fn request(
             .collect();
         target = format!("{target}?{}", pairs.join("&"));
     }
-    let (status, body) = exchange(record, &target, "Accept: application/json\r\n", body)?;
+    let headers = "Accept: application/json\r\n";
+    let (status, body) = exchange(record, &target, headers, body, wait)?;
     let value: serde_json::Value = serde_json::from_slice(&body).map_err(|_| ApiError::Http {
         status,
         message: "the answer is not JSON".into(),
@@ -556,12 +576,13 @@ fn request(
 
 /// Sends one request, a POST when it has a body, to `target` of the service `record`
 /// describes, on a proven connection, and returns the status and the body it answers with.
-/// `headers` are whole lines.
+/// `headers` are whole lines, and `wait` is how long nothing may come before it is given up.
 fn exchange(
     record: &Record,
     target: &str,
     headers: &str,
     body: Option<&serde_json::Value>,
+    wait: Duration,
 ) -> Result<(u16, Vec<u8>), ApiError> {
     let unreachable = |message: String| ApiError::Unreachable { message };
     let mut stream = proven(record).map_err(|why| unreachable(why.message))?;
@@ -584,7 +605,7 @@ fn exchange(
         body.unwrap_or_default()
     );
     stream
-        .set_read_timeout(Some(READ_TIMEOUT))
+        .set_read_timeout(Some(wait))
         .map_err(|e| unreachable(e.to_string()))?;
     stream
         .write_all(request.as_bytes())
@@ -645,7 +666,11 @@ pub mod standin {
         /// Never hears of it: it takes a connection and answers nothing on it, not the
         /// proof either, as one with too much to do.
         Silent,
+        /// Refuses, and answers all but the proof only after `LATE`.
+        Late,
     }
+
+    pub const LATE: Duration = Duration::from_millis(300);
 
     impl Standin {
         /// One recorded in `dir` for `store`, which answers `says` to all but the proof and
@@ -677,8 +702,8 @@ pub mod standin {
                             continue;
                         }
                         s.set_nonblocking(false).unwrap();
-                        let line = answer(&mut s, &token, port, says, stops != Stops::Never);
-                        stopping = stops != Stops::Never
+                        let line = answer(&mut s, &token, port, says, stops);
+                        stopping = !matches!(stops, Stops::Never | Stops::Late)
                             && line.as_deref() == Some("POST /api/v1/stop HTTP/1.1");
                         asked.lock().unwrap().extend(line);
                     }
@@ -723,7 +748,7 @@ pub mod standin {
         token: &str,
         port: u16,
         says: &str,
-        stops: bool,
+        stops: Stops,
     ) -> Option<String> {
         loop {
             let mut head = Vec::new();
@@ -738,6 +763,9 @@ pub mod standin {
             s.read_exact(&mut body).ok()?;
             let line = String::from_utf8_lossy(&head).lines().next()?.to_owned();
             let proof = line.starts_with("POST /api/v1/proof ");
+            if stops == Stops::Late && !proof {
+                thread::sleep(LATE);
+            }
             let (status, said) = if proof {
                 (200, proof_answer(token, &body, port))
             } else if !line.starts_with("POST /api/v1/stop ") {
@@ -747,7 +775,7 @@ pub mod standin {
                     200
                 };
                 (status, says.to_owned())
-            } else if stops {
+            } else if !matches!(stops, Stops::Never | Stops::Late) {
                 (200, r#"{"stopping":true}"#.to_owned())
             } else {
                 (500, r#"{"error":"no"}"#.to_owned())
@@ -883,6 +911,21 @@ pub(crate) mod tests {
         };
         let served = thread::spawn(move || bodies.map(answer_next).into());
         (port, served)
+    }
+
+    #[test]
+    fn an_answer_is_waited_for_as_long_as_was_asked() {
+        let dir = std::env::temp_dir().join(format!("cpp-service-slow-{}", std::process::id()));
+        let slow = |wait| {
+            let service = Standin::new(&dir, "/a.db", r#"{"ok":true}"#, Stops::Late);
+            post_within(&service.record, "repair", &serde_json::json!({}), wait)
+        };
+        assert!(slow(standin::LATE * 20).is_ok());
+        assert!(matches!(
+            slow(standin::LATE / 10),
+            Err(ApiError::Unreachable { .. })
+        ));
+        fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]

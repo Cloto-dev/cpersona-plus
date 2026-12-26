@@ -3,8 +3,12 @@
 /**
  * Runs `look` now and then `every` ms after each one has ended, until stopped. The next
  * waits for the one before, so two never overlap and an older answer never comes last.
+ * `every` can be worked out after each look; null is not to look again until asked.
  */
-export function looks(look: () => Promise<void>, every: number) {
+export function looks(
+  look: () => Promise<void>,
+  every: number | (() => number | null),
+) {
   let timer: ReturnType<typeof setTimeout> | undefined;
   let live = true;
   let running: Promise<void> | null = null;
@@ -15,7 +19,8 @@ export function looks(look: () => Promise<void>, every: number) {
     if (!live) return Promise.resolve();
     running = look().then(() => {
       running = null;
-      if (live) timer = setTimeout(begin, every);
+      const wait = typeof every === "number" ? every : every();
+      if (live && wait !== null) timer = setTimeout(begin, wait);
     });
     return running;
   };
