@@ -267,6 +267,37 @@ mod tests {
     use super::fake::Fake;
     use super::*;
 
+    /// The system's own store, by a name no sign-in has. It is the one of whoever runs the
+    /// tests, so this runs only where it is asked for by name.
+    #[test]
+    #[ignore = "it writes to the user's own store of secrets"]
+    fn live() {
+        // Taken away also when a check fails.
+        struct Gone<'a>(&'a system::System, String);
+        impl Drop for Gone<'_> {
+            fn drop(&mut self) {
+                let _ = self.0.delete(&self.1);
+            }
+        }
+        let vault = system::System::new();
+        let gone = Gone(&vault, format!("test:{}", std::process::id()));
+        let name = &*gone.1;
+        let read = || {
+            let read = vault.read(name).unwrap();
+            read.map(|secret| secret.expose().to_owned())
+        };
+        assert_eq!(read(), None);
+        // Longer than Windows takes at once, and shorter again.
+        let long = "秘密 and more ".repeat(500);
+        for text in ["one", &long, &long[..6000], "two"] {
+            vault.write(name, &Secret::new(text)).unwrap();
+            assert_eq!(read().as_deref(), Some(text));
+        }
+        vault.delete(name).unwrap();
+        assert_eq!(read(), None);
+        assert_eq!(vault.delete(name), Ok(()), "there is none");
+    }
+
     fn text(read: Result<Option<(Secret, Kept)>, Closed>) -> Option<(String, Kept)> {
         let read = read.ok().flatten();
         read.map(|(secret, kept)| (secret.expose().to_owned(), kept))
