@@ -10,11 +10,15 @@ import {
   type Language as Languages,
   lang,
   reload,
+  reloaded,
 } from "../lang";
 import { W } from "../words";
 import { Group, Row } from "./Row";
 
 const SAYS = W.settings.language;
+
+/** Whether the keyboard is still to go back to the list, in a window that it loaded again. */
+let returns = reloaded();
 
 export function Language() {
   // null until the app has said what was chosen.
@@ -22,6 +26,8 @@ export function Language() {
   const [failed, setFailed] = useState(false);
   /** How often one was chosen. Only the answer to the last choice counts. */
   const times = useRef(0);
+  const list = useRef<HTMLSelectElement>(null);
+  const shows = choice !== null;
 
   useEffect(() => {
     let live = true;
@@ -34,6 +40,13 @@ export function Language() {
       live = false;
     };
   }, []);
+
+  // The page before had it there, and who moves by the keys would have to begin at the top.
+  useEffect(() => {
+    if (!shows || !returns) return;
+    returns = false;
+    list.current?.focus();
+  }, [shows]);
 
   function choose(to: Choice) {
     const before = choice;
@@ -63,6 +76,7 @@ export function Language() {
         <span className="rs-sel">
           <select
             id="s-lang"
+            ref={list}
             aria-label={SAYS.name}
             value={choice}
             onChange={(e) => choose(e.target.value as Choice)}

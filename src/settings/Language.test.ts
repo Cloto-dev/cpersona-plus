@@ -19,14 +19,18 @@ const NAME = "言語(Language)";
 const ALL = "システムの設定日本語English";
 
 /** The row, where the app answers `read` and then what `set` gives for a choice. */
-async function row(read: Says | null, set: (choice: string) => Promise<Says>) {
+async function row(
+  read: Says | null,
+  set: (choice: string) => Promise<Says>,
+  Shown = Language,
+) {
   vi.mocked(invoke).mockImplementation(async (command, args) => {
     if (command === "language_set")
       return set((args as { choice: string }).choice);
     if (command === "language" && read) return read;
     throw "no answer";
   });
-  const drawn = await drawRow(() => createElement(Language));
+  const drawn = await drawRow(() => createElement(Shown));
   const list = () => {
     const part = drawn.at("s-lang") as Part & Record<string, never>;
     const key = Object.keys(part).find((k) => k.startsWith("__reactProps$"));
@@ -109,4 +113,19 @@ it("can still be used where the app did not say what was chosen", async () => {
   expect(r.chosen()).toBe("ja");
   await r.choose("en");
   expect(reload).toHaveBeenCalledTimes(1);
+});
+
+it("has the keyboard again after it loaded the window, and only then", async () => {
+  const holds: Says = { choice: "en", now: "en" };
+  const set = async () => holds;
+  expect((await row(holds, set)).focused()).toBeNull();
+  vi.resetModules();
+  vi.doMock("../lang", async (real) => ({
+    ...(await real<typeof import("../lang")>()),
+    reloaded: () => true,
+  }));
+  const again = (await import("./Language")).Language;
+  expect((await row(holds, set, again)).focused()).toBe(ALL);
+  // Back at the settings later on.
+  expect((await row(holds, set, again)).focused()).toBeNull();
 });
