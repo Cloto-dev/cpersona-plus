@@ -456,6 +456,25 @@ it("runs the store's check once for the visits of one opening of the window", as
   expect(checks()).toBe(2);
 });
 
+it("shows the memories of a talk with an AI app when the user comes back from it", async () => {
+  instead.overview = routes(0).overview;
+  const a = await app("answers");
+  expect(a.heading()).toBe("記憶なし");
+  const reads = () => asked.filter((r) => r === "overview").length;
+  const before = reads();
+  await a.open("nv-set");
+  window.dispatchEvent(new Event("focus"));
+  await a.settle();
+  expect(reads()).toBe(before);
+  await a.open("nv-mem");
+  expect(reads()).toBe(before + 1);
+  expect(a.heading()).toBe("記憶なし");
+  instead.overview = routes(1).overview;
+  window.dispatchEvent(new Event("focus"));
+  await a.settle();
+  expect(a.heading()).toBe("概要");
+});
+
 it("shows the store's state where the store's memories cannot be read, and else says why", async () => {
   const a = await app("answers");
   const fails = { kind: "http", status: 500, message: "no such table" };

@@ -181,7 +181,7 @@ describe("Connections", () => {
     });
     expect(s.rows().slice(3, 5)).toEqual([
       "Cursor: 未接続",
-      "Antigravity: !使用中のOSではAIアプリと接続できません",
+      "Antigravity: !AIアプリが読み込む設定ファイルを特定できないため接続できません",
     ]);
     // What cannot be pressed is drawn so, and a press of it does nothing.
     expect(s.ids()).toEqual([

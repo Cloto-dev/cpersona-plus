@@ -8,14 +8,18 @@
 
 pub mod write;
 
+use std::ffi::OsString;
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::time::SystemTime;
 
 use serde::Serialize;
 use serde_json::Value as Json;
+use write::Reason;
 
 use crate::processes::same_file;
-use crate::provision::terminal::leads_to_launcher;
+use crate::provision::Platform;
+use crate::provision::terminal::{leads_to_launcher, program_in, same_name};
 use crate::service::Settings;
 
 /// One AI app, as the connections screen needs to know it.
@@ -25,7 +29,7 @@ pub struct AppStatus {
     pub id: &'static str,
     /// The app, its command or its settings are on this computer.
     pub present: bool,
-    /// An MCP entry starts CPersona+'s own launcher.
+    /// An MCP entry has the app start CPersona+'s own launcher.
     pub ours: bool,
     /// An MCP entry starts CPersona some other way (uvx, pip, a source checkout),
     /// reaches one on a server, or is named cpersona.
@@ -35,16 +39,31 @@ pub struct AppStatus {
     pub unreadable: bool,
 }
 
-/// Where to look. Everything is passed in, so tests point every place at a
+/// Where to look. Everything is passed in, the system too, so tests point every place at a
 /// temporary folder and never read this computer's own files.
+#[derive(Clone)]
 pub struct Places {
+    pub on: Platform,
+    /// The AI apps' places were looked up for this system; else nothing is written in any.
+    pub confirmed: bool,
     pub home: PathBuf,
-    /// Folders that hold application bundles (macOS); empty elsewhere.
+    /// Where the system has programs keep the user's settings: `~/Library/Application
+    /// Support`, `$XDG_CONFIG_HOME` or `~/.config`, `%APPDATA%`.
+    pub config: PathBuf,
+    /// Where Windows has programs keep what belongs to this computer, `%LOCALAPPDATA%`.
+    pub local: PathBuf,
+    /// Folders that hold applications: bundles on macOS, `/usr` on Linux, and the folders
+    /// Windows installs programs in.
     pub app_dirs: Vec<PathBuf>,
     /// Folders outside the home folder where package managers put commands.
     pub bin_dirs: Vec<PathBuf>,
+    /// Claude Code's own folder when CLAUDE_CONFIG_DIR moves it from ~/.claude, and with it
+    /// the settings file that is else beside that folder.
+    pub claude_home: Option<PathBuf>,
     /// Codex's own folder when CODEX_HOME moves it from ~/.codex.
     pub codex_home: Option<PathBuf>,
+    /// Grok Build's own folder when GROK_HOME moves it from ~/.grok.
+    pub grok_home: Option<PathBuf>,
     /// The launcher CPersona+'s MCP entries start. None while the app installs
     /// none, so no entry counts as ours.
     pub launcher: Option<PathBuf>,
@@ -56,25 +75,45 @@ pub struct Places {
 
 impl Places {
     pub fn of_this_computer(home: PathBuf) -> Places {
-        let app_dirs = if cfg!(target_os = "macos") {
-            vec![PathBuf::from("/Applications"), home.join("Applications")]
-        } else {
-            Vec::new()
+        Places {
+            confirmed: cfg!(any(windows, target_os = "macos", target_os = "linux")),
+            ..Places::on(Platform::HERE, home, |name| std::env::var_os(name))
+        }
+    }
+
+    /// The places on a system of this kind, for the user whose folder is `home` and whose
+    /// environment is `var`.
+    pub fn on(on: Platform, home: PathBuf, var: impl Fn(&str) -> Option<OsString>) -> Places {
+        let folder = |name: &str| var(name).filter(|v| !v.is_empty()).map(PathBuf::from);
+        // One that is relative is so to a folder that is not known here.
+        let whole = |name: &str| folder(name).filter(|dir| dir.is_absolute());
+        let config = match on {
+            Platform::Mac => home.join("Library/Application Support"),
+            Platform::Linux => whole("XDG_CONFIG_HOME").unwrap_or_else(|| home.join(".config")),
+            Platform::Windows => whole("APPDATA").unwrap_or_else(|| home.join("AppData/Roaming")),
         };
-        let bin_dirs = if cfg!(unix) {
-            vec![
-                PathBuf::from("/opt/homebrew/bin"),
-                PathBuf::from("/usr/local/bin"),
-            ]
-        } else {
-            Vec::new()
+        let local = whole("LOCALAPPDATA").filter(|_| on == Platform::Windows);
+        let local = local.unwrap_or_else(|| home.join("AppData/Local"));
+        let app_dirs = match on {
+            Platform::Mac => vec![PathBuf::from("/Applications"), home.join("Applications")],
+            Platform::Linux => vec![PathBuf::from("/usr")],
+            Platform::Windows => std::iter::once(local.join("Programs"))
+                .chain(whole("ProgramFiles"))
+                .collect(),
         };
-        let codex_home = std::env::var_os("CODEX_HOME")
-            .filter(|v| !v.is_empty())
-            .map(PathBuf::from);
+        // Not where snaps have theirs ([`Places::passes_over`]).
+        let bin_dirs = match on {
+            Platform::Mac => vec!["/opt/homebrew/bin".into(), "/usr/local/bin".into()],
+            Platform::Linux => vec![
+                "/usr/local/bin".into(),
+                "/usr/bin".into(),
+                "/home/linuxbrew/.linuxbrew/bin".into(),
+            ],
+            Platform::Windows => vec![local.join("Microsoft/WinGet/Links")],
+        };
         // Desktop, Documents, Downloads, iCloud Drive, other cloud drives,
         // other apps' data, and removable and network volumes.
-        let protected = if cfg!(target_os = "macos") {
+        let protected = if on == Platform::Mac {
             [
                 "Desktop",
                 "Documents",
@@ -92,22 +131,62 @@ impl Places {
             Vec::new()
         };
         Places {
-            home,
+            on,
+            confirmed: true,
+            config,
+            local,
             app_dirs,
             bin_dirs,
-            codex_home,
+            claude_home: whole("CLAUDE_CONFIG_DIR"),
+            codex_home: folder("CODEX_HOME"),
+            grok_home: whole("GROK_HOME"),
             launcher: None,
             protected,
+            home,
         }
     }
 
-    pub fn codex_dir(&self) -> PathBuf {
-        self.codex_home
-            .clone()
-            .unwrap_or_else(|| self.home.join(".codex"))
+    /// The places on a system of this kind for a user whose folder is `home`, with every
+    /// place outside it in the folder `root` instead.
+    #[cfg(test)]
+    pub(crate) fn under(on: Platform, root: &Path, home: PathBuf) -> Places {
+        Places {
+            app_dirs: vec![root.join("Applications")],
+            bin_dirs: vec![root.join("bin")],
+            protected: Vec::new(),
+            ..Places::on(on, home, |_| None)
+        }
     }
 
-    /// Where a command is put: the user's own bin folder, then the shared ones.
+    pub fn claude_dir(&self) -> PathBuf {
+        let moved = self.claude_home.clone();
+        moved.unwrap_or_else(|| self.home.join(".claude"))
+    }
+
+    pub fn codex_dir(&self) -> PathBuf {
+        let moved = self.codex_home.clone();
+        moved.unwrap_or_else(|| self.home.join(".codex"))
+    }
+
+    pub fn grok_dir(&self) -> PathBuf {
+        let moved = self.grok_home.clone();
+        moved.unwrap_or_else(|| self.home.join(".grok"))
+    }
+
+    /// The variables that moved an AI app's own folder. Its command is given them, so that
+    /// it edits the file that is read here.
+    fn moved(&self) -> impl Iterator<Item = (OsString, OsString)> {
+        [
+            ("CLAUDE_CONFIG_DIR", &self.claude_home),
+            ("CODEX_HOME", &self.codex_home),
+            ("GROK_HOME", &self.grok_home),
+        ]
+        .into_iter()
+        .filter_map(|(name, dir)| Some((name.into(), dir.as_ref()?.into())))
+    }
+
+    /// Where a command is put: the user's own bin folder, then the shared ones. Here and in
+    /// every other list of commands, without the ending it has on Windows.
     fn commands(&self, name: &str) -> Vec<PathBuf> {
         std::iter::once(self.home.join(".local/bin"))
             .chain(self.bin_dirs.iter().cloned())
@@ -115,22 +194,90 @@ impl Places {
             .collect()
     }
 
-    fn command(&self, name: &str) -> bool {
-        self.commands(name).iter().any(|c| c.exists())
+    /// `path` in the folder npm puts what it installs for the user in on Windows. Elsewhere
+    /// npm has no such folder by itself, and a terminal's `PATH` leads to the one it has.
+    fn of_npm(&self, path: &str) -> Option<PathBuf> {
+        let here = self.on == Platform::Windows;
+        here.then(|| self.config.join("npm").join(path))
     }
 
-    /// A path in an application bundle, in each folder that holds bundles.
-    fn in_bundles(&self, path: &str) -> Vec<PathBuf> {
+    /// The command `name` in the folder winget keeps its package `id` in on Windows. winget
+    /// links to it from the shared folder only for a user who may make links; for any other
+    /// it adds this one to the user's `Path`.
+    fn of_winget(&self, id: &str, name: &str) -> Option<PathBuf> {
+        let here = self.on == Platform::Windows;
+        let package = format!("{id}_Microsoft.Winget.Source_8wekyb3d8bbwe");
+        let packages = self.local.join("Microsoft/WinGet/Packages");
+        here.then(|| packages.join(package).join(name))
+    }
+
+    /// The program that the command `path` starts, with its ending.
+    fn program(&self, path: &Path) -> Option<PathBuf> {
+        program_in(self.on, path.parent()?, path.file_name()?.to_str()?)
+    }
+
+    fn has_command(&self, paths: &[PathBuf]) -> bool {
+        let there = |path: &PathBuf| match self.on {
+            Platform::Windows => self.program(path).is_some(),
+            _ => path.exists(),
+        };
+        paths.iter().any(there)
+    }
+
+    /// Whether the commands in the folder `dir` that have an AI app's name are others.
+    /// None of the apps comes from its maker as a snap that runs with its own home folder
+    /// or puts a command here; those of the same name are other people's, and one of them
+    /// would edit settings that are not read here. An older Claude Desktop has a `Claude.exe`
+    /// where Windows keeps the names of packaged apps, which opens its window.
+    fn passes_over(&self, dir: &Path) -> bool {
+        let end: [&str; 2] = match self.on {
+            Platform::Mac => return false,
+            Platform::Linux => ["snap", "bin"],
+            Platform::Windows => ["Microsoft", "WindowsApps"],
+        };
+        let mut last = dir.iter().rev().zip(end.iter().rev());
+        dir.iter().count() >= end.len() && last.all(|(is, end)| is.eq_ignore_ascii_case(end))
+    }
+
+    /// Whether `program`, a command named `grok`, is another one: Debian, Homebrew and npm
+    /// each have a package of that name that is not Grok Build. Its own leads to its folder,
+    /// which an install by npm fills too, or to what npm, Homebrew or winget keeps for it.
+    fn is_another_grok(&self, program: &Path) -> bool {
+        // With the links followed: one folder can have more names, as /bin has.
+        let real = |path: &Path| fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
+        let leads_to = real(program);
+        let own = [self.grok_dir(), self.home.join(".grok")];
+        let of_a_package = |part: std::path::Component| {
+            let part = part.as_os_str().to_string_lossy();
+            part == "@xai-official" || part == "grok-build" || part.starts_with("xAI.GrokBuild_")
+        };
+        !own.iter().any(|dir| leads_to.starts_with(real(dir)))
+            && !leads_to.components().any(of_a_package)
+    }
+
+    /// A path in an application's folder or bundle, in each folder that holds them.
+    fn in_apps(&self, path: &str) -> Vec<PathBuf> {
         self.app_dirs.iter().map(|d| d.join(path)).collect()
     }
 
-    fn bundle(&self, name: &str) -> bool {
-        self.in_bundles(name).iter().any(|b| b.exists())
+    /// Whether one of these is there, `paths` being an application's on macOS, Linux and
+    /// Windows, in that order.
+    fn has_app(&self, paths: [&[&str]; 3]) -> bool {
+        let [mac, linux, windows] = paths;
+        let paths = match self.on {
+            Platform::Mac => mac,
+            Platform::Linux => linux,
+            Platform::Windows => windows,
+        };
+        let mut there = paths.iter().flat_map(|path| self.in_apps(path));
+        there.any(|path| path.exists())
     }
 
     /// A project folder, or a file, that can be read without a permission dialog:
     /// an absolute path with no `..`, outside every protected folder. Names
-    /// are compared without case, as macOS's file system does.
+    /// are compared without case, as macOS's file system does. On Windows only one on a
+    /// drive: another is on a server, which can be gone and is waited for then, or in WSL,
+    /// which starts to give the file.
     pub fn readable_project(&self, folder: &Path) -> bool {
         let lower = |p: &Path| -> Vec<String> {
             p.components()
@@ -139,6 +286,7 @@ impl Places {
         };
         let folder_parts = lower(folder);
         folder.is_absolute()
+            && (self.on != Platform::Windows || on_a_drive(&folder.to_string_lossy()))
             && !folder
                 .components()
                 .any(|c| c == std::path::Component::ParentDir)
@@ -147,6 +295,12 @@ impl Places {
                 .iter()
                 .any(|d| folder_parts.starts_with(&lower(d)))
     }
+}
+
+/// Whether a path of Windows begins with a drive's letter, in its longer form too.
+fn on_a_drive(path: &str) -> bool {
+    let path = path.strip_prefix(r"\\?\").unwrap_or(path).as_bytes();
+    matches!(path, [letter, b':', b'\\' | b'/', ..] if letter.is_ascii_alphabetic())
 }
 
 const DB_PATH: &str = "CPERSONA_DB_PATH";
@@ -220,8 +374,13 @@ struct Entry {
 
 impl Entry {
     fn var(&self, name: &str) -> Option<&str> {
+        self.var_on(Platform::HERE, name)
+    }
+
+    fn var_on(&self, on: Platform, name: &str) -> Option<&str> {
         let mut env = self.env.iter();
-        env.find(|(n, _)| n == name).map(|(_, v)| v.as_str())
+        env.find(|(n, _)| same_name(on, n, name))
+            .map(|(_, v)| v.as_str())
     }
 
     /// The address of the server it reaches over a network: its own, or the one it gives
@@ -253,7 +412,7 @@ impl Entry {
 fn absolute(value: &str, home: &Path) -> Option<String> {
     let path = match value.strip_prefix('~') {
         Some("") => home.to_path_buf(),
-        Some(rest) => home.join(rest.strip_prefix('/')?),
+        Some(rest) => home.join(rest.strip_prefix(std::path::is_separator)?),
         None => PathBuf::from(value),
     };
     let mut whole = PathBuf::new();
@@ -278,6 +437,9 @@ struct Cli {
     name: &'static str,
     /// Where it is put, in the order to look.
     known: Vec<PathBuf>,
+    /// A copy another program of its maker keeps for itself, which can be an older one:
+    /// taken when there is no other.
+    last: Vec<PathBuf>,
 }
 
 /// An AI app as found: whether it is here, and each settings file its MCP
@@ -287,6 +449,8 @@ struct App {
     present: bool,
     /// The user's own settings file, which holds for every folder.
     file: PathBuf,
+    /// Why `file` is not surely the one the app reads now, so that nothing is written.
+    unplaced: Option<Reason>,
     /// The app's command that edits `file`; None where it has none.
     cli: Option<Cli>,
     /// The settings file that says which plugins are installed; None for an app that
@@ -319,6 +483,27 @@ impl App {
         entries.filter(move |e| !e.off && classify(e, launcher) == Some(Kind::Other))
     }
 
+    /// Whether an entry of ours is there, whether or not the app can start it.
+    fn holds_ours(&self, launcher: Option<&Path>) -> bool {
+        self.reads.iter().any(|read| match read {
+            Read::Entries(entries) => {
+                let mut kinds = entries.iter().map(|e| classify(e, launcher));
+                kinds.any(|kind| kind == Some(Kind::Ours))
+            }
+            Read::Absent | Read::Unreadable => false,
+        })
+    }
+
+    /// Whether the app cuts the command of `e` at a space and so starts nothing: it does that
+    /// to one without arguments, where an entry of ours has to give one ([`write::given`]).
+    /// Earlier builds wrote such entries.
+    fn cuts(&self, e: &Entry) -> bool {
+        let spaced = |command: &String| command.contains(char::is_whitespace);
+        !write::given(self.id).is_empty()
+            && e.args.is_empty()
+            && e.command.as_ref().is_some_and(spaced)
+    }
+
     /// The connections screen's answer for this app.
     fn status(&self, launcher: Option<&Path>) -> AppStatus {
         let mut status = AppStatus {
@@ -335,7 +520,7 @@ impl App {
                 Read::Entries(entries) => {
                     for e in entries {
                         match classify(e, launcher) {
-                            Some(Kind::Ours) => status.ours = true,
+                            Some(Kind::Ours) => status.ours |= !self.cuts(e),
                             Some(Kind::Other) => status.other = true,
                             None => {}
                         }
@@ -435,9 +620,8 @@ fn file_name(command: &str) -> &str {
 
 /// The file name of a command, without a Windows extension.
 fn is_cpersona_command(command: &str) -> bool {
-    let name = file_name(command);
-    let stem = name.strip_suffix(".exe").unwrap_or(name);
-    stem.eq_ignore_ascii_case("cpersona")
+    let name = file_name(command).to_lowercase();
+    name.strip_suffix(".exe").unwrap_or(&name) == "cpersona"
 }
 
 /// The name in a package requirement such as `cpersona@2.7.0`,
@@ -595,10 +779,15 @@ fn entries_of_toml(text: &str) -> Option<Vec<Entry>> {
 /// except a project's .mcp.json in a protected folder: reading it would make
 /// macOS ask the user for access. A project file that cannot be read is skipped too.
 fn claude_code(p: &Places) -> App {
-    let file = p.home.join(".claude.json");
+    let folder = p.claude_home.as_ref().unwrap_or(&p.home);
+    let file = folder.join(".claude.json");
     let mut known = p.commands("claude");
+    known.extend(p.of_winget("Anthropic.ClaudeCode", "claude"));
+    // The program itself, before the batch file beside it that starts it.
+    known.extend(p.of_npm("node_modules/@anthropic-ai/claude-code/bin/claude"));
+    known.extend(p.of_npm("claude"));
     known.push(p.home.join(".claude/local/claude"));
-    let present = file.exists() || known.iter().any(|c| c.exists());
+    let present = file.exists() || p.has_command(&known);
     let mut reads = Vec::new();
     let mut connector_seen = false;
     match read_json(&file) {
@@ -622,51 +811,181 @@ fn claude_code(p: &Places) -> App {
         id: "code",
         present,
         file,
+        unplaced: None,
         cli: Some(Cli {
             name: "claude",
             known,
+            last: Vec::new(),
         }),
-        plugins: Some(p.home.join(".claude/settings.json")),
+        plugins: Some(p.claude_dir().join("settings.json")),
         reads,
         connector_seen,
     }
 }
 
-/// The ChatGPT app carries Codex's command: in a folder of its own in later
-/// versions, and as one file in earlier ones.
+/// The ChatGPT app carries Codex's command. On macOS that is in a folder of its own in later
+/// versions, and one file in earlier ones. On Windows the app makes a copy outside its
+/// package, as no other program may start the one in it, in a folder named by its contents.
+/// It uses the settings of Codex, so it is Codex being here too.
 fn codex(p: &Places) -> App {
     let dir = p.codex_dir();
     let mut known = p.commands("codex");
-    known.extend(p.in_bundles("ChatGPT.app/Contents/Resources/codex-cli/bin/codex"));
-    known.extend(p.in_bundles("ChatGPT.app/Contents/Resources/codex-cli"));
+    let mut last = Vec::new();
+    match p.on {
+        Platform::Mac => {
+            known.extend(p.in_apps("ChatGPT.app/Contents/Resources/codex-cli/bin/codex"));
+            known.extend(p.in_apps("ChatGPT.app/Contents/Resources/codex-cli"));
+        }
+        Platform::Linux => last.extend(p.in_apps("lib/chatgpt/resources/codex")),
+        Platform::Windows => {
+            known.insert(0, p.local.join("Programs/OpenAI/Codex/bin/codex"));
+            // This package's program is not named by its command.
+            for machine in ["x86_64", "aarch64"] {
+                let name = format!("codex-{machine}-pc-windows-msvc");
+                known.extend(p.of_winget("OpenAI.Codex", &name));
+            }
+            known.extend(p.of_npm("codex"));
+            let copies = fs::read_dir(p.local.join("OpenAI/Codex/bin"));
+            let copies = copies.into_iter().flatten().flatten();
+            let made = |copy: &PathBuf| -> Option<SystemTime> {
+                fs::metadata(p.program(copy)?).ok()?.modified().ok()
+            };
+            last.extend(copies.map(|dir| dir.path().join("codex")).max_by_key(made));
+        }
+    }
+    let app = p.has_app([&[], &["bin/chatgpt"], &[]])
+        || p.local.join("Packages/OpenAI.Codex_2p2nqsd0c76g0").is_dir();
     let file = dir.join("config.toml");
     App {
         id: "codex",
-        present: dir.exists() || known.iter().any(|c| c.exists()),
+        present: dir.exists() || app || p.has_command(&known) || p.has_command(&last),
         reads: vec![toml_servers(&file)],
         plugins: Some(file.clone()),
         file,
+        unplaced: None,
         cli: Some(Cli {
             name: "codex",
             known,
+            last,
         }),
         connector_seen: false,
     }
 }
 
+const DESKTOP_SETTINGS: &str = "claude_desktop_config.json";
+/// The names Windows has for the packages Claude Desktop comes in: that of the download page
+/// and of winget, and that of the Microsoft Store.
+const DESKTOP_PACKAGES: [&str; 2] = ["Claude_pzs8sxrjxfjjc", "AnthropicPBC.Claude_fnn82j28hfe8t"];
+
+/// The settings Claude Desktop reads, and why nothing may be written there if so. On Linux
+/// only the package that puts this entry in the desktop's menu is its maker's.
 fn claude_desktop(p: &Places) -> App {
-    let file = p
-        .home
-        .join("Library/Application Support/Claude/claude_desktop_config.json");
+    let documented = p.config.join("Claude").join(DESKTOP_SETTINGS);
+    // The file it reads, as far as that is known.
+    let (here, read, unplaced) = match p.on {
+        Platform::Mac => (
+            p.has_app([&["Claude.app"], &[], &[]]),
+            Some(documented),
+            None,
+        ),
+        Platform::Linux => {
+            let entry = "share/applications/com.anthropic.Claude.desktop";
+            let theirs = p.has_app([&[], &[entry], &[]]);
+            let own = !run_by_a_company(&p.config);
+            let unplaced = (!theirs || !own).then_some(Reason::Unsupported);
+            (theirs, own.then_some(documented), unplaced)
+        }
+        Platform::Windows => match desktop_on_windows(p, documented) {
+            None => (false, None, None),
+            Some(Ok(file)) => (true, Some(file), None),
+            Some(Err(why)) => (true, None, Some(why)),
+        },
+    };
     App {
         id: "desktop",
-        present: p.bundle("Claude.app") || file.exists(),
-        reads: vec![json_servers(&file)],
-        file,
+        present: here || read.as_ref().is_some_and(|file| file.exists()),
+        reads: read.iter().map(|file| json_servers(file)).collect(),
+        file: read.unwrap_or_default(),
+        unplaced,
         cli: None,
         plugins: None,
         connector_seen: false,
     }
+}
+
+/// Whether Claude Desktop is run by a company's own settings, which it then keeps beside its
+/// usual folder, in `folder`: it reads its servers there and not in the usual file.
+fn run_by_a_company(folder: &Path) -> bool {
+    match read_json(&folder.join("Claude-3p").join(DESKTOP_SETTINGS)) {
+        Ok(None) => false,
+        Ok(Some(settings)) => settings.get("deploymentMode") != Some(&Json::from("1p")),
+        Err(()) => true,
+    }
+}
+
+/// The settings file Claude Desktop reads on Windows, or why that is not known; None when
+/// the app is not here. The one its instructions name, `documented`, is that of the `.exe`
+/// form alone. A packaged app is given a copy of the user's folders of its own, and a file
+/// another program writes there is not seen by it while the copy has one; later versions
+/// moved all of it out again, to a folder named by the package.
+///
+/// It goes by what is there now and is asked again before each write and after it, as the
+/// app moves its files when it starts. The first of these that holds:
+///
+/// | What is there | The file |
+/// | --- | --- |
+/// | both packages; a home folder on a server; signs of a copy that may or may not be read | not known |
+/// | an `.exe` form beside the package, unless both read the user's own file | not known: the user can open either |
+/// | `Claude-Data` with the package's folder | the one in it, there or not |
+/// | the package's own copy | that one |
+/// | the user's own one, as an `.exe` form left it | that one |
+/// | none of them | none yet: the app has to be opened first. One made for it would have it take the wrong folder for its own |
+///
+/// The Store's package was only seen to read the one in `Claude-Data`, so it is written to
+/// only there. An `.exe` form that was removed leaves its folder, but not its program.
+fn desktop_on_windows(p: &Places, documented: PathBuf) -> Option<Result<PathBuf, Reason>> {
+    let packages = p.local.join("Packages");
+    let here = DESKTOP_PACKAGES.map(|name| packages.join(name).is_dir());
+    let exe = p.local.join("AnthropicClaude/claude.exe").is_file();
+    let name = match here {
+        [false, false] => {
+            return exe.then(|| match run_by_a_company(&p.local) {
+                true => Err(Reason::Unsupported),
+                false => Ok(documented),
+            });
+        }
+        [true, true] => return Some(Err(Reason::Unsupported)),
+        [true, false] => DESKTOP_PACKAGES[0],
+        [false, true] => DESKTOP_PACKAGES[1],
+    };
+    let copies = packages.join(name).join("LocalCache");
+    let own = Path::new("Claude-Data").join(name.to_lowercase());
+    let config = p.config.to_string_lossy();
+    if config.starts_with(r"\\")
+        || config.starts_with("//")
+        || copies.join("Local").join(&own).exists()
+        || run_by_a_company(&p.local)
+        // Before Windows 11 a package has this folder in its own copy too.
+        || run_by_a_company(&copies.join("Local"))
+    {
+        return Some(Err(Reason::Unsupported));
+    }
+    let moved = p.local.join(own);
+    let copy = copies.join("Roaming/Claude").join(DESKTOP_SETTINGS);
+    let read = if moved.is_dir() {
+        Ok(moved.join(DESKTOP_SETTINGS))
+    } else {
+        let mut files = [&copy, &documented].into_iter();
+        match files.find(|file| file.is_file()) {
+            Some(file) if name == DESKTOP_PACKAGES[0] => Ok(file.clone()),
+            Some(_) => Err(Reason::Unsupported),
+            None => Err(Reason::NotOpened),
+        }
+    };
+    Some(match read {
+        Ok(file) if exe && file != documented => Err(Reason::Unsupported),
+        read => read,
+    })
 }
 
 /// The editor, its command line tool (`cursor-agent`, which reads the same
@@ -674,13 +993,29 @@ fn claude_desktop(p: &Places) -> App {
 fn cursor(p: &Places) -> App {
     let dir = p.home.join(".cursor");
     let file = dir.join("mcp.json");
+    let app = p.has_app([
+        &["Cursor.app"],
+        &["bin/cursor", "share/cursor/cursor"],
+        &["cursor/Cursor.exe"],
+    ]);
+    // Grok Build's installer has its own command answer to the tool's name too, where that
+    // is free.
+    let groks = fs::canonicalize(p.grok_dir());
+    let is_groks = |tool: &PathBuf| match (fs::canonicalize(tool), &groks) {
+        (Ok(real), Ok(groks)) => real.starts_with(groks),
+        _ => false,
+    };
+    let mut tools = p.commands("cursor-agent");
+    tools.push(p.local.join("cursor-agent/cursor-agent"));
+    tools.retain(|tool| !is_groks(tool));
     let present =
-        p.bundle("Cursor.app") || p.command("cursor") || p.command("cursor-agent") || dir.exists();
+        app || p.has_command(&p.commands("cursor")) || p.has_command(&tools) || dir.exists();
     App {
         id: "cursor",
         present,
         reads: vec![json_servers(&file)],
         file,
+        unplaced: None,
         cli: None,
         plugins: None,
         connector_seen: false,
@@ -688,36 +1023,57 @@ fn cursor(p: &Places) -> App {
 }
 
 /// ~/.gemini is shared with other tools, so only Antigravity's own settings
-/// file, command or bundle tell that it is here.
+/// file, command or application tell that it is here.
 fn antigravity(p: &Places) -> App {
     let file = p.home.join(".gemini/config/mcp_config.json");
+    let mut known = p.commands("agy");
+    if p.on == Platform::Windows {
+        known.insert(0, p.local.join("agy/bin/agy"));
+        known.extend(p.of_winget("Google.AntigravityCLI", "agy"));
+    }
+    let app = p.has_app([
+        &["Antigravity.app"],
+        &["bin/antigravity-app"],
+        &[
+            "antigravity/Antigravity.exe",
+            "Antigravity IDE/Antigravity IDE.exe",
+        ],
+    ]);
     App {
         id: "agy",
-        present: p.bundle("Antigravity.app") || p.command("agy") || file.exists(),
+        present: app || p.has_command(&known) || file.exists(),
         reads: vec![json_servers(&file)],
         file,
-        cli: Some(Cli {
-            name: "agy",
-            known: p.commands("agy"),
-        }),
+        unplaced: None,
+        // `agy` can add a server too, but the application comes without it, and any command
+        // of it can start its updater. All of Antigravity reads this one documented file.
+        cli: None,
         plugins: None,
         connector_seen: false,
     }
 }
 
 fn grok(p: &Places) -> App {
-    let dir = p.home.join(".grok");
+    let dir = p.grok_dir();
     let file = dir.join("config.toml");
-    let mut known = vec![dir.join("bin/grok")];
+    // Where it was installed before GROK_HOME was set, it stays.
+    let mut known = vec![dir.join("bin/grok"), p.home.join(".grok/bin/grok")];
     known.extend(p.commands("grok"));
+    known.extend(p.of_winget("xAI.GrokBuild", "grok"));
+    known.retain(|command| {
+        let found = p.program(command);
+        !p.is_another_grok(found.as_deref().unwrap_or(command))
+    });
     App {
         id: "grok",
-        present: file.exists() || known.iter().any(|c| c.exists()),
+        present: file.exists() || p.has_command(&known),
         reads: vec![toml_servers(&file)],
         file,
+        unplaced: None,
         cli: Some(Cli {
             name: "grok",
             known,
+            last: Vec::new(),
         }),
         plugins: None,
         connector_seen: false,
@@ -726,14 +1082,21 @@ fn grok(p: &Places) -> App {
 
 /// Every AI app the connections screen lists, in the screen's order.
 fn apps(p: &Places) -> [App; 6] {
-    [
+    let found = [
         claude_code(p),
         codex(p),
         claude_desktop(p),
         cursor(p),
         antigravity(p),
         grok(p),
-    ]
+    ];
+    found.map(|app| App {
+        unplaced: match p.confirmed {
+            true => app.unplaced,
+            false => Some(Reason::Unsupported),
+        },
+        ..app
+    })
 }
 
 /// A store the AI apps' MCP settings have CPersona open.
@@ -851,14 +1214,25 @@ mod tests {
         }
 
         fn places(&self) -> Places {
-            Places {
-                home: self.root.join("home"),
-                app_dirs: vec![self.root.join("Applications")],
-                bin_dirs: vec![self.root.join("bin")],
-                codex_home: None,
-                launcher: None,
-                protected: Vec::new(),
+            self.places_on(Platform::HERE)
+        }
+
+        fn places_on(&self, on: Platform) -> Places {
+            Places::under(on, &self.root, self.root.join("home"))
+        }
+
+        /// Writes Claude Desktop's settings where it reads them on this system.
+        fn write_desktops(&self, body: &str) {
+            if cfg!(windows) {
+                self.write("home/AppData/Local/AnthropicClaude/claude.exe", "");
+            } else if cfg!(target_os = "linux") {
+                self.write(DESKTOPS_LINUX_ENTRY, "");
             }
+            let file = self.places().config.join("Claude").join(DESKTOP_SETTINGS);
+            self.write(
+                file.strip_prefix(&self.root).unwrap().to_str().unwrap(),
+                body,
+            );
         }
 
         fn write(&self, rel: &str, body: &str) -> PathBuf {
@@ -878,6 +1252,9 @@ mod tests {
             let _ = fs::remove_dir_all(&self.root);
         }
     }
+
+    const DESKTOPS_LINUX_ENTRY: &str =
+        "Applications/share/applications/com.anthropic.Claude.desktop";
 
     const NOTHING: AppStatus = AppStatus {
         id: "",
@@ -909,32 +1286,613 @@ mod tests {
             }));
     }
 
+    const SYSTEMS: [Platform; 3] = [Platform::Mac, Platform::Linux, Platform::Windows];
+
     #[test]
     fn each_app_is_found_by_its_own_signal() {
-        let cases: [(&str, &str); 11] = [
+        let everywhere = [
             ("code", "home/.claude.json"),
-            ("code", "home/.local/bin/claude"),
             ("codex", "home/.codex/config.toml"),
+            ("cursor", "home/.cursor/mcp.json"),
+            ("agy", "home/.gemini/config/mcp_config.json"),
+            ("grok", "home/.grok/config.toml"),
+        ];
+        let but_on_windows = [
+            ("code", "home/.local/bin/claude"),
+            ("codex", "bin/codex"),
+            ("cursor", "home/.local/bin/cursor-agent"),
+            ("agy", "home/.local/bin/agy"),
+            ("grok", "home/.grok/bin/grok"),
+        ];
+        let mac = [
             (
                 "codex",
                 "Applications/ChatGPT.app/Contents/Resources/codex-cli",
             ),
-            ("codex", "bin/codex"),
             ("desktop", "Applications/Claude.app/Contents/Info.plist"),
-            ("cursor", "home/.local/bin/cursor-agent"),
             ("cursor", "Applications/Cursor.app/Contents/Info.plist"),
-            ("agy", "home/.local/bin/agy"),
-            ("agy", "home/.gemini/config/mcp_config.json"),
-            ("grok", "home/.grok/bin/grok"),
+            ("agy", "Applications/Antigravity.app/Contents/Info.plist"),
         ];
-        for (id, file) in cases {
-            let h = Home::new(&format!("signal-{id}"));
-            h.write(file, "");
-            for s in status(&h.places()) {
-                assert_eq!(s.present, s.id == id, "{file} made {} present", s.id);
-                assert!(!s.unreadable, "{file}: {s:?}");
+        let linux = [
+            ("codex", "Applications/bin/chatgpt"),
+            ("codex", "Applications/lib/chatgpt/resources/codex"),
+            ("desktop", DESKTOPS_LINUX_ENTRY),
+            ("cursor", "Applications/bin/cursor"),
+            ("cursor", "Applications/share/cursor/cursor"),
+            ("agy", "Applications/bin/antigravity-app"),
+        ];
+        let windows = [
+            ("code", "home/.local/bin/claude.exe"),
+            ("code", "bin/claude.exe"),
+            ("code", "home/AppData/Roaming/npm/claude.cmd"),
+            (
+                "code",
+                "home/AppData/Local/Microsoft/WinGet/Packages/\
+                 Anthropic.ClaudeCode_Microsoft.Winget.Source_8wekyb3d8bbwe/claude.exe",
+            ),
+            (
+                "codex",
+                "home/AppData/Local/Programs/OpenAI/Codex/bin/codex.exe",
+            ),
+            ("codex", "home/AppData/Roaming/npm/codex.cmd"),
+            (
+                "codex",
+                "home/AppData/Local/Microsoft/WinGet/Packages/\
+                 OpenAI.Codex_Microsoft.Winget.Source_8wekyb3d8bbwe/\
+                 codex-x86_64-pc-windows-msvc.exe",
+            ),
+            (
+                "codex",
+                "home/AppData/Local/OpenAI/Codex/bin/3f2a/codex.exe",
+            ),
+            (
+                "codex",
+                "home/AppData/Local/Packages/OpenAI.Codex_2p2nqsd0c76g0/x",
+            ),
+            ("desktop", "home/AppData/Local/AnthropicClaude/claude.exe"),
+            (
+                "desktop",
+                "home/AppData/Local/Packages/Claude_pzs8sxrjxfjjc/x",
+            ),
+            (
+                "desktop",
+                "home/AppData/Local/Packages/AnthropicPBC.Claude_fnn82j28hfe8t/x",
+            ),
+            ("cursor", "Applications/cursor/Cursor.exe"),
+            ("cursor", "home/AppData/Local/cursor-agent/cursor-agent.cmd"),
+            ("agy", "home/AppData/Local/agy/bin/agy.exe"),
+            ("agy", "Applications/antigravity/Antigravity.exe"),
+            ("agy", "Applications/Antigravity IDE/Antigravity IDE.exe"),
+            (
+                "agy",
+                "home/AppData/Local/Microsoft/WinGet/Packages/\
+                 Google.AntigravityCLI_Microsoft.Winget.Source_8wekyb3d8bbwe/agy.exe",
+            ),
+            ("grok", "home/.grok/bin/grok.exe"),
+            (
+                "grok",
+                "home/AppData/Local/Microsoft/WinGet/Packages/\
+                 xAI.GrokBuild_Microsoft.Winget.Source_8wekyb3d8bbwe/grok.exe",
+            ),
+        ];
+        let with = |more: &[(&'static str, &'static str)]| [&but_on_windows, more].concat();
+        for (on, more) in [
+            (Platform::Mac, with(&mac)),
+            (Platform::Linux, with(&linux)),
+            (Platform::Windows, windows.to_vec()),
+        ] {
+            for (id, file) in everywhere.into_iter().chain(more) {
+                let h = Home::new(&format!("signal-{on:?}-{id}"));
+                h.write(file, "");
+                for s in status(&h.places_on(on)) {
+                    assert_eq!(s.present, s.id == id, "{on:?}: {file} made {} here", s.id);
+                    assert!(!s.unreadable, "{on:?}: {file}: {s:?}");
+                }
             }
         }
+    }
+
+    #[test]
+    fn what_is_no_program_or_another_systems_app_does_not_tell_that_an_app_is_here() {
+        for (on, file) in [
+            // What npm puts beside each command, for the shells of other systems.
+            (Platform::Windows, "home/AppData/Roaming/npm/claude"),
+            (Platform::Windows, "home/AppData/Roaming/npm/claude.ps1"),
+            // An older Claude Desktop's folder after it was removed.
+            (
+                Platform::Windows,
+                "home/AppData/Local/AnthropicClaude/.dead",
+            ),
+            (
+                Platform::Windows,
+                "home/AppData/Local/Claude-Data/claude_pzs8sxrjxfjjc/x",
+            ),
+            (
+                Platform::Windows,
+                "home/AppData/Roaming/Claude/claude_desktop_config.json",
+            ),
+            (Platform::Windows, "Applications/Cursor.app/x"),
+            (Platform::Linux, "Applications/Cursor.app/x"),
+            // Another program of that name.
+            (Platform::Linux, "bin/grok"),
+            (Platform::Linux, "home/.local/bin/grok"),
+            (Platform::Windows, "home/AppData/Roaming/npm/grok.cmd"),
+            (Platform::Linux, "home/AppData/Roaming/npm/claude.cmd"),
+            (Platform::Mac, "Applications/bin/cursor"),
+        ] {
+            let h = Home::new("no-signal");
+            h.write(file, "{}");
+            for s in status(&h.places_on(on)) {
+                assert!(!s.present, "{on:?}: {file} made {} here", s.id);
+            }
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn grok_builds_own_link_named_like_cursors_tool_is_not_cursor() {
+        use std::os::unix::fs::symlink;
+        let h = Home::new("borrowed-name");
+        let groks = h.write("home/.grok/bin/grok", "");
+        fs::create_dir_all(h.root.join("home/.local/bin")).unwrap();
+        let tool = h.root.join("home/.local/bin/cursor-agent");
+        symlink(groks, &tool).unwrap();
+        assert!(!h.status(&h.places(), "cursor").present);
+        fs::remove_file(&tool).unwrap();
+        symlink(h.write("home/.local/share/cursor-agent/x", ""), &tool).unwrap();
+        assert!(h.status(&h.places(), "cursor").present);
+    }
+
+    /// The file an app reads, and why nothing may be written there.
+    fn place(p: &Places, id: &str) -> (PathBuf, Option<Reason>) {
+        let app = apps(p).into_iter().find(|app| app.id == id).unwrap();
+        (app.file, app.unplaced)
+    }
+
+    #[test]
+    fn each_systems_folders_are_where_the_system_says() {
+        // Compared part by part, so `/` stands for the system's own.
+        let home = std::env::temp_dir().join("cpp Ünï");
+        let at = |rel: &str| home.join(rel);
+        let here = std::env::temp_dir().join("else");
+        let said = |names: &'static [&'static str]| {
+            let here = here.clone();
+            move |name: &str| names.contains(&name).then(|| here.join(name).into())
+        };
+        let none = |on| Places::on(on, home.clone(), |_| None);
+        let all = |on| {
+            let names = &[
+                "XDG_CONFIG_HOME",
+                "APPDATA",
+                "LOCALAPPDATA",
+                "ProgramFiles",
+                "CLAUDE_CONFIG_DIR",
+                "CODEX_HOME",
+                "GROK_HOME",
+            ];
+            Places::on(on, home.clone(), said(names))
+        };
+
+        assert_eq!(
+            none(Platform::Mac).config,
+            at("Library/Application Support")
+        );
+        assert_eq!(none(Platform::Linux).config, at(".config"));
+        assert_eq!(none(Platform::Windows).config, at("AppData/Roaming"));
+        assert_eq!(none(Platform::Windows).local, at("AppData/Local"));
+        // Only its own system's variable moves a folder.
+        assert_eq!(all(Platform::Mac).config, none(Platform::Mac).config);
+        assert_eq!(all(Platform::Linux).config, here.join("XDG_CONFIG_HOME"));
+        assert_eq!(all(Platform::Windows).config, here.join("APPDATA"));
+        assert_eq!(all(Platform::Windows).local, here.join("LOCALAPPDATA"));
+        assert_eq!(
+            all(Platform::Windows).app_dirs,
+            [
+                here.join("LOCALAPPDATA/Programs"),
+                here.join("ProgramFiles")
+            ]
+        );
+        assert_eq!(all(Platform::Linux).app_dirs, [PathBuf::from("/usr")]);
+        let snaps = Path::new("/snap/bin");
+        assert!(!none(Platform::Linux).bin_dirs.iter().any(|d| d == snaps));
+
+        for on in SYSTEMS {
+            let (bare, moved) = (none(on), all(on));
+            for (id, own, elsewhere) in [
+                ("code", ".claude.json", "CLAUDE_CONFIG_DIR/.claude.json"),
+                ("codex", ".codex/config.toml", "CODEX_HOME/config.toml"),
+                ("grok", ".grok/config.toml", "GROK_HOME/config.toml"),
+            ] {
+                assert_eq!(place(&bare, id), (at(own), None), "{on:?} {id}");
+                assert_eq!(place(&moved, id), (here.join(elsewhere), None), "{on:?}");
+            }
+            // Nothing moves these two.
+            for (id, own) in [
+                ("cursor", ".cursor/mcp.json"),
+                ("agy", ".gemini/config/mcp_config.json"),
+            ] {
+                assert_eq!(place(&moved, id), (at(own), None), "{on:?} {id}");
+            }
+            let plugins = |p: &Places| claude_code(p).plugins.unwrap();
+            assert_eq!(plugins(&bare), at(".claude/settings.json"));
+            let elsewhere = here.join("CLAUDE_CONFIG_DIR/settings.json");
+            assert_eq!(plugins(&moved), elsewhere);
+
+            // A relative folder is one to the folder this app runs in.
+            let relative = Places::on(on, home.clone(), |_| Some("some/where".into()));
+            assert_eq!(place(&relative, "code"), (at(".claude.json"), None));
+            assert_eq!(place(&relative, "grok"), (at(".grok/config.toml"), None));
+            assert_eq!(relative.config, bare.config, "{on:?}");
+            // An empty one is none.
+            let empty = Places::on(on, home.clone(), |_| Some("".into()));
+            assert_eq!(empty.config, bare.config);
+            assert_eq!(empty.codex_home, None);
+        }
+    }
+
+    const PACKAGE: &str = "Claude_pzs8sxrjxfjjc";
+    const STORES: &str = "AnthropicPBC.Claude_fnn82j28hfe8t";
+
+    /// Claude Desktop's settings on Windows, for each thing that was seen to be there
+    /// together: the files as they are, and where it reads, as a path or a reason.
+    #[test]
+    fn claude_desktop_on_windows_is_read_where_it_is_kept_now() {
+        let local = "home/AppData/Local";
+        let real = "home/AppData/Roaming/Claude/claude_desktop_config.json";
+        let of = |name: &str, rest: &str| format!("{local}/Packages/{name}/{rest}");
+        let copy = |name| of(name, "LocalCache/Roaming/Claude/claude_desktop_config.json");
+        let moved = |name: &str| format!("{local}/Claude-Data/{}", name.to_lowercase());
+        let moved_file = |name| format!("{}/claude_desktop_config.json", moved(name));
+        let exe = format!("{local}/AnthropicClaude/claude.exe");
+        let here = |name| of(name, "x");
+        let company = format!("{local}/Claude-3p/claude_desktop_config.json");
+        let not_known = || Err(Reason::Unsupported);
+        let cases: Vec<(&str, Vec<String>, Result<String, Reason>)> = vec![
+            ("exe form", vec![exe.clone()], Ok(real.into())),
+            (
+                "exe form with settings",
+                vec![exe.clone(), real.into()],
+                Ok(real.into()),
+            ),
+            (
+                "package, never opened",
+                vec![here(PACKAGE)],
+                Err(Reason::NotOpened),
+            ),
+            // The folder of the copy stays when its files have moved, and says nothing.
+            (
+                "package, only a folder of the copy",
+                vec![of(PACKAGE, "LocalCache/Roaming/Claude/.user-data-left.x")],
+                Err(Reason::NotOpened),
+            ),
+            (
+                "package after the exe form",
+                vec![here(PACKAGE), real.into()],
+                Ok(real.into()),
+            ),
+            (
+                "package whose copy has settings",
+                vec![copy(PACKAGE)],
+                Ok(copy(PACKAGE)),
+            ),
+            (
+                "the copy counts before the user's own",
+                vec![copy(PACKAGE), real.into()],
+                Ok(copy(PACKAGE)),
+            ),
+            (
+                "package after its move, no settings yet",
+                vec![here(PACKAGE), format!("{}/x", moved(PACKAGE))],
+                Ok(moved_file(PACKAGE)),
+            ),
+            (
+                "the moved one counts before both others",
+                vec![moved_file(PACKAGE), copy(PACKAGE), real.into()],
+                Ok(moved_file(PACKAGE)),
+            ),
+            // What the exe form leaves when it is removed, its program not among it.
+            (
+                "an exe form left behind",
+                vec![
+                    format!("{local}/AnthropicClaude/.dead"),
+                    format!("{local}/AnthropicClaude/Update.exe"),
+                    format!("{local}/AnthropicClaude/app-1.0.0/claude.exe"),
+                    moved_file(PACKAGE),
+                    here(PACKAGE),
+                    real.into(),
+                ],
+                Ok(moved_file(PACKAGE)),
+            ),
+            // Each reads a file of its own, and the user can open either.
+            (
+                "both forms, the package after its move",
+                vec![exe.clone(), moved_file(PACKAGE), here(PACKAGE)],
+                not_known(),
+            ),
+            (
+                "both forms, the package after its move and without settings",
+                vec![exe.clone(), format!("{}/x", moved(PACKAGE)), here(PACKAGE)],
+                not_known(),
+            ),
+            (
+                "both forms, the package with a copy",
+                vec![exe.clone(), copy(PACKAGE), real.into()],
+                not_known(),
+            ),
+            (
+                "both forms, which read one file",
+                vec![exe.clone(), here(PACKAGE), real.into()],
+                Ok(real.into()),
+            ),
+            (
+                "both forms, neither opened yet",
+                vec![exe.clone(), here(PACKAGE)],
+                Err(Reason::NotOpened),
+            ),
+            (
+                "the other package's moved folder is not this one's",
+                vec![here(PACKAGE), moved_file(STORES)],
+                Err(Reason::NotOpened),
+            ),
+            (
+                "Store, moved",
+                vec![here(STORES), format!("{}/x", moved(STORES))],
+                Ok(moved_file(STORES)),
+            ),
+            ("Store, its copy", vec![copy(STORES)], not_known()),
+            (
+                "Store after the exe form",
+                vec![here(STORES), real.into()],
+                not_known(),
+            ),
+            (
+                "Store, never opened",
+                vec![here(STORES)],
+                Err(Reason::NotOpened),
+            ),
+            (
+                "both packages",
+                vec![here(PACKAGE), here(STORES), moved_file(PACKAGE)],
+                not_known(),
+            ),
+            (
+                "a moved folder in the package",
+                vec![
+                    moved_file(PACKAGE),
+                    of(
+                        PACKAGE,
+                        "LocalCache/Local/Claude-Data/claude_pzs8sxrjxfjjc/x",
+                    ),
+                ],
+                not_known(),
+            ),
+            (
+                "run by a company",
+                vec![moved_file(PACKAGE), here(PACKAGE), company.clone()],
+                not_known(),
+            ),
+            (
+                "run by a company, on an earlier Windows",
+                vec![
+                    moved_file(PACKAGE),
+                    of(
+                        PACKAGE,
+                        "LocalCache/Local/Claude-3p/claude_desktop_config.json",
+                    ),
+                ],
+                not_known(),
+            ),
+            (
+                "exe form run by a company",
+                vec![exe, real.into(), company],
+                not_known(),
+            ),
+        ];
+        let entry = mcp(serde_json::json!({"memory": {"command": "uvx", "args": ["cpersona"]}}));
+        for (what, files, wanted) in cases {
+            let h = Home::new("desktop-windows");
+            for file in &files {
+                h.write(file, &entry);
+            }
+            let p = h.places_on(Platform::Windows);
+            let (file, unplaced) = place(&p, "desktop");
+            let s = h.status(&p, "desktop");
+            assert!(s.present, "{what}");
+            match wanted {
+                Ok(wanted) => {
+                    assert_eq!((file, unplaced), (h.root.join(&wanted), None), "{what}");
+                    // An entry in any other of the places is not the app's.
+                    assert_eq!(s.other, files.contains(&wanted), "{what}: {s:?}");
+                }
+                Err(why) => {
+                    assert_eq!(unplaced, Some(why), "{what}");
+                    assert!(!s.other && !s.unreadable, "{what}: {s:?}");
+                }
+            }
+            // Only a place that is known can be made.
+            for file in [real, &copy(PACKAGE), &copy(STORES)] {
+                let there = files.iter().any(|f| f == file);
+                assert_eq!(h.root.join(file).exists(), there, "{what}: {file}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_company_that_gives_the_choice_back_leaves_claude_desktop_its_usual_file() {
+        let h = Home::new("company");
+        let company = "home/AppData/Local/Claude-3p/claude_desktop_config.json";
+        h.write("home/AppData/Local/AnthropicClaude/claude.exe", "");
+        let why = |body: &str| {
+            h.write(company, body);
+            place(&h.places_on(Platform::Windows), "desktop").1
+        };
+        assert_eq!(why(r#"{"deploymentMode": "1p"}"#), None);
+        for body in [
+            r#"{"deploymentMode": "3p"}"#,
+            r#"{"deploymentMode": null}"#,
+            "{}",
+            // It cannot be read, so which it is is not known.
+            "{",
+        ] {
+            assert_eq!(why(body), Some(Reason::Unsupported), "{body}");
+        }
+        // The folder is there on an ordinary computer too.
+        fs::remove_file(h.root.join(company)).unwrap();
+        assert_eq!(place(&h.places_on(Platform::Windows), "desktop").1, None);
+
+        let h = Home::new("company-linux");
+        h.write(DESKTOPS_LINUX_ENTRY, "");
+        let p = h.places_on(Platform::Linux);
+        let own = h.root.join("home/.config/Claude").join(DESKTOP_SETTINGS);
+        assert_eq!(place(&p, "desktop"), (own, None));
+        let file = "home/.config/Claude-3p/claude_desktop_config.json";
+        h.write(file, "{}");
+        assert_eq!(place(&p, "desktop").1, Some(Reason::Unsupported));
+    }
+
+    #[test]
+    fn a_network_home_leaves_claude_desktops_file_untold() {
+        let h = Home::new("network-home");
+        h.write(
+            "home/AppData/Local/Claude-Data/claude_pzs8sxrjxfjjc/claude_desktop_config.json",
+            "{}",
+        );
+        h.write("home/AppData/Local/Packages/Claude_pzs8sxrjxfjjc/x", "");
+        let mut p = h.places_on(Platform::Windows);
+        assert_eq!(place(&p, "desktop").1, None);
+        for config in [r"\\server\share\Roaming", "//server/share/Roaming"] {
+            p.config = config.into();
+            assert_eq!(place(&p, "desktop").1, Some(Reason::Unsupported));
+        }
+    }
+
+    /// On Linux others make packages of Claude Desktop too, and may have it keep its
+    /// settings elsewhere.
+    #[test]
+    fn another_package_of_claude_desktop_on_linux_is_shown_but_not_written() {
+        let h = Home::new("other-package");
+        h.write(
+            "home/.config/Claude/claude_desktop_config.json",
+            &mcp(serde_json::json!({"memory": {"command": "uvx", "args": ["cpersona"]}})),
+        );
+        let p = h.places_on(Platform::Linux);
+        assert_eq!(h.status(&p, "desktop"), is("desktop", true, false, true));
+        assert_eq!(place(&p, "desktop").1, Some(Reason::Unsupported));
+        h.write(DESKTOPS_LINUX_ENTRY, "");
+        assert_eq!(place(&p, "desktop").1, None);
+    }
+
+    #[test]
+    fn of_codexs_copies_the_newest_is_the_one_to_start() {
+        let h = Home::new("copies");
+        let file = |name: &str| format!("home/AppData/Local/OpenAI/Codex/bin/{name}/codex.exe");
+        let day = std::time::Duration::from_secs(86_400);
+        for (name, age) in [("a", 3), ("b", 1), ("c", 2)] {
+            let path = h.write(&file(name), "");
+            let made = SystemTime::now() - day * age;
+            let open = fs::File::options().write(true).open(path).unwrap();
+            open.set_modified(made).unwrap();
+        }
+        // One without the program, as while a copy is made.
+        fs::create_dir_all(h.root.join("home/AppData/Local/OpenAI/Codex/bin/d")).unwrap();
+        let p = h.places_on(Platform::Windows);
+        let last = codex(&p).cli.unwrap().last;
+        let programs: Vec<_> = last.iter().filter_map(|c| p.program(c)).collect();
+        assert_eq!(programs, [h.root.join(file("b"))]);
+    }
+
+    /// Debian's own package puts its `grok` in the shared folder, Homebrew links to its, and
+    /// npm has others by that name for a folder of the user's.
+    #[cfg(unix)]
+    #[test]
+    fn a_grok_is_grok_builds_only_when_it_leads_there() {
+        use std::os::unix::fs::{PermissionsExt, symlink};
+        for on in [Platform::Mac, Platform::Linux] {
+            for (leads_to, theirs) in [
+                (None, false),
+                (Some("Cellar/grok/0.9.2/bin/grok"), false),
+                (Some("lib/node_modules/@else/grok-cli/dist/index.js"), false),
+                (Some("Caskroom/grok-build/2.0.25/agent-host"), true),
+                (Some("lib/node_modules/@xai-official/grok/bin/grok"), true),
+                (Some("home/.grok/downloads/grok-x"), true),
+            ] {
+                let h = Home::new("another-grok");
+                let command = h.root.join("bin/grok");
+                let program = h.write(leads_to.unwrap_or("bin/grok"), "");
+                fs::set_permissions(&program, fs::Permissions::from_mode(0o755)).unwrap();
+                if leads_to.is_some() {
+                    fs::create_dir_all(command.parent().unwrap()).unwrap();
+                    symlink(&program, &command).unwrap();
+                }
+                let p = h.places_on(on);
+                let what = format!("{on:?}: {leads_to:?}");
+                assert_eq!(p.is_another_grok(&command), !theirs, "{what}");
+                assert_eq!(h.status(&p, "grok").present, theirs, "{what}");
+                let own = h.root.join("home/.local/bin/grok");
+                fs::create_dir_all(own.parent().unwrap()).unwrap();
+                symlink(&program, &own).unwrap();
+                assert_eq!(p.is_another_grok(&own), !theirs, "{what}");
+                // A GROK_HOME that was set later does not move what is installed.
+                let p = Places {
+                    grok_home: Some(h.root.join("moved")),
+                    ..p
+                };
+                assert_eq!(p.is_another_grok(&own), !theirs, "{what}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_folder_of_other_peoples_commands_is_passed_over_by_its_whole_name() {
+        let h = Home::new("passed-over");
+        for (on, dir, over) in [
+            (Platform::Linux, "/snap/bin", true),
+            (Platform::Linux, "/var/lib/snapd/snap/bin", true),
+            (Platform::Linux, "/usr/bin", false),
+            (Platform::Linux, "/opt/mysnap/bin", false),
+            (Platform::Linux, "bin", false),
+            (Platform::Mac, "/snap/bin", false),
+            (Platform::Windows, "/u/Local/Microsoft/WindowsApps", true),
+            (Platform::Windows, "/u/local/microsoft/windowsapps", true),
+            (Platform::Windows, "/u/Local/Microsoft/WinGet", false),
+            (Platform::Windows, "/snap/bin", false),
+        ] {
+            let passed = h.places_on(on).passes_over(Path::new(dir));
+            assert_eq!(passed, over, "{on:?}: {dir}");
+        }
+    }
+
+    #[test]
+    fn on_windows_only_a_project_on_a_drive_is_read() {
+        for (path, on) in [
+            (r"C:\work", true),
+            ("c:/work", true),
+            (r"\\?\C:\work", true),
+            (r"\\server\share\work", false),
+            (r"\\wsl.localhost\Debian\home", false),
+            (r"\\?\UNC\server\share", false),
+            (r"C:work", false),
+            ("/work", false),
+            ("", false),
+        ] {
+            assert_eq!(on_a_drive(path), on, "{path}");
+        }
+    }
+
+    #[test]
+    fn a_setting_is_found_whatever_the_case_of_its_name_on_windows_alone() {
+        let entry = Entry {
+            name: "cpersona".into(),
+            command: None,
+            url: None,
+            args: Vec::new(),
+            env: vec![("Cpersona_Db_Path".into(), "x".into())],
+            more: Vec::new(),
+            off: false,
+        };
+        assert_eq!(entry.var_on(Platform::Windows, DB_PATH), Some("x"));
+        assert_eq!(entry.var_on(Platform::Linux, DB_PATH), None);
+        assert_eq!(entry.var_on(Platform::Mac, DB_PATH), None);
     }
 
     #[test]
@@ -947,19 +1905,25 @@ mod tests {
 
     #[test]
     fn an_installed_app_without_settings_is_present_with_no_entry() {
-        let h = Home::new("no-settings");
-        h.write("Applications/Claude.app/Contents/Info.plist", "");
-        assert_eq!(
-            h.status(&h.places(), "desktop"),
-            is("desktop", true, false, false)
-        );
+        for (on, sign) in [
+            (Platform::Mac, "Applications/Claude.app/Contents/Info.plist"),
+            (Platform::Linux, DESKTOPS_LINUX_ENTRY),
+            (
+                Platform::Windows,
+                "home/AppData/Local/AnthropicClaude/claude.exe",
+            ),
+        ] {
+            let h = Home::new("no-settings");
+            h.write(sign, "");
+            let status = h.status(&h.places_on(on), "desktop");
+            assert_eq!(status, is("desktop", true, false, false), "{on:?}");
+        }
     }
 
     #[test]
     fn entries_for_other_servers_and_unrelated_keys_are_not_cpersona() {
         let h = Home::new("unrelated");
-        h.write(
-            "home/Library/Application Support/Claude/claude_desktop_config.json",
+        h.write_desktops(
             r#"{"preferences":{"x":true},"mcpServers":{"files":{"command":"npx","args":["-y","@example/files","/tmp/persona"]}}}"#,
         );
         h.write(
@@ -984,6 +1948,7 @@ mod tests {
             r#""memory":{"command":"uvx","args":["--from","cpersona==2.6.1","cpersona"]}"#,
             r#""memory":{"command":"/home/u/.local/bin/cpersona"}"#,
             r#""memory":{"command":"C:\\Python\\Scripts\\cpersona.exe"}"#,
+            r#""memory":{"command":"C:\\Python\\Scripts\\CPersona.EXE"}"#,
             r#""memory":{"command":"/src/.venv/bin/python","args":["-m","cpersona"]}"#,
             r#""memory":{"command":"python3","args":["/src/CPersona/server.py"]}"#,
             r#""CPersona":{"type":"http","url":"https://memory.example/mcp"}"#,
@@ -1361,6 +2326,20 @@ mod tests {
     }
 
     #[test]
+    fn a_folder_of_the_home_can_be_written_with_the_systems_own_slash() {
+        let home = &std::env::temp_dir().join("home");
+        let at = |path: PathBuf| Some(path.to_str().unwrap().to_owned());
+        let slash = std::path::MAIN_SEPARATOR;
+        assert_eq!(absolute("~", home), at(home.clone()));
+        assert_eq!(absolute("~/x", home), at(home.join("x")));
+        assert_eq!(absolute(&format!("~{slash}x"), home), at(home.join("x")));
+        assert_eq!(absolute("~other/x", home), None);
+        // On another system this is a name with a character of its own.
+        let other = absolute(r"~\x", home).is_some();
+        assert_eq!(other, cfg!(windows));
+    }
+
+    #[test]
     fn codex_home_moves_codex_settings() {
         let h = Home::new("codex-home");
         h.write(
@@ -1541,10 +2520,7 @@ mod tests {
             .iter()
             .map(|n| db(&h, &format!("{n}.db")))
             .collect();
-        h.write(
-            "home/Library/Application Support/Claude/claude_desktop_config.json",
-            &entry(&paths[0]),
-        );
+        h.write_desktops(&entry(&paths[0]));
         h.write("home/.cursor/mcp.json", &entry(&paths[1]));
         h.write("home/.gemini/config/mcp_config.json", &entry(&paths[2]));
         h.write(
@@ -1642,10 +2618,7 @@ mod tests {
         let h = Home::new("twice");
         let (a, b) = (db(&h, "a.db"), db(&h, "b.db"));
         let entry = |path: &str| serde_json::json!({"command": "uvx", "args": ["cpersona"], "env": env(path)});
-        h.write(
-            "home/Library/Application Support/Claude/claude_desktop_config.json",
-            &mcp(serde_json::json!({ "cpersona": entry(&a) })),
-        );
+        h.write_desktops(&mcp(serde_json::json!({ "cpersona": entry(&a) })));
         h.write(
             "home/.cursor/mcp.json",
             &mcp(serde_json::json!({ "cpersona": entry(&b), "memory": entry(&a) })),

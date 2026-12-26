@@ -1,18 +1,32 @@
 name: Setup
 
-# Installs Python and CPersona for real with the bundled uv, and uses memory with them, on
-# Windows, Linux and an Intel Mac. The main CI builds on Linux only, so without this the
-# Windows side of the setup would not even be compiled, and Intel Macs, which get other
-# packages than the rest, would go untried. It downloads Python and every package, so it
-# runs only when the setup changes, or when started by hand.
+# Installs Python and CPersona for real with the bundled uv, and uses memory with them, and
+# connects the AI apps with their own commands, on Windows, Linux and an Intel Mac. On the
+# Mac those are the commands npm installs, so not Antigravity's. The main CI builds on Linux
+# only, so without this the Windows side of the app would not even be compiled, and Intel
+# Macs, which get other packages than the rest, would go untried. It downloads Python, every
+# package and the AI apps' commands, so it runs only when one of the two changes, or what
+# they are built from, or when started by hand.
 on:
   pull_request:
     paths:
       - "src-tauri/src/provision.rs"
       - "src-tauri/src/provision/**"
+      - "src-tauri/src/connections.rs"
+      - "src-tauri/src/connections/**"
+      - "src-tauri/src/instructions.rs"
+      - "src-tauri/src/instructions/**"
+      - "src-tauri/src/processes.rs"
+      - "src-tauri/src/service.rs"
+      - "src-tauri/src/general.rs"
+      - "src-tauri/src/tray.rs"
+      - "src-tauri/examples/**"
+      - "src-tauri/Cargo.toml"
+      - "src-tauri/Cargo.lock"
       - "src-tauri/runtime/**"
       - "src-tauri/tauri.bundle.conf.json"
       - "scripts/fetch-uv.mjs"
+      - "scripts/fetch-ai-apps.mjs"
       - ".github/workflows/provision.yml"
   workflow_dispatch:
 
@@ -30,7 +44,7 @@ jobs:
       matrix:
         os: [ubuntu-latest, windows-latest, macos-26-intel]
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 40
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -43,6 +57,8 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y libwebkit2gtk-4.1-dev libappindicator3-dev librsvg2-dev patchelf
       - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: src-tauri
@@ -50,7 +66,23 @@ jobs:
       - run: npm ci
       - run: npm run build
       - run: node scripts/fetch-uv.mjs
+      # The code for one system alone is looked at nowhere else.
       - working-directory: src-tauri
-        run: cargo test --locked provision
+        run: cargo clippy --all-targets --locked -- -D warnings
       - working-directory: src-tauri
-        run: cargo test --locked provision::runner::tests::live -- --ignored --nocapture
+        run: cargo test --locked -- provision connections instructions processes
+      # Each of the two below is chosen by its name, and cargo is content when no test has it.
+      - working-directory: src-tauri
+        shell: bash
+        run: |
+          cargo test --locked provision::runner::tests::live -- --ignored --nocapture | tee live.log
+          grep "^test result: ok. 1 passed" live.log
+      # The AI apps' own commands, at pinned versions. None of them is signed in to.
+      - run: node scripts/fetch-ai-apps.mjs ai-apps
+      - working-directory: src-tauri
+        env:
+          CPERSONA_PLUS_AI_APPS: ${{ github.workspace }}/ai-apps
+        shell: bash
+        run: |
+          cargo test --locked connections::write::tests::live -- --ignored --nocapture | tee live.log
+          grep "^test result: ok. 1 passed" live.log

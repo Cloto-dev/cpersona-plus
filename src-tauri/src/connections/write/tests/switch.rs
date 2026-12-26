@@ -1,8 +1,14 @@
 //! Switches of entries of another install, in each AI app's own form of settings.
 
 use super::super::plugin::Plugin;
-use super::super::switch::{Plan, Start, Undo};
+use super::super::switch::{Plan, Start, Undo, python_named_in};
 use super::*;
+use crate::provision::Host;
+use crate::provision::terminal::program_in;
+
+/// The ending a program has on this system.
+const EXE: &str = std::env::consts::EXE_SUFFIX;
+const SLASH: &str = std::path::MAIN_SEPARATOR_STR;
 
 /// A setting whose value must not leave the process.
 const KEY: &str = "fixture-key-value";
@@ -55,6 +61,27 @@ fn with_uvx(d: Desk) -> Desk {
     d
 }
 
+/// The version of CPersona that the command `program` is told to start, asked on this
+/// computer as before an entry that starts it is switched.
+pub(crate) fn version_told(program: &Path, env: &Env) -> Option<String> {
+    let mut d = Desk::new("switch-told");
+    d.env = env.to_vec();
+    let mut entry = d.theirs(serde_json::json!({}));
+    entry["command"] = program.to_str().unwrap().into();
+    entry["args"] = serde_json::json!([]);
+    d.settings("cursor", serde_json::json!({NAME: entry}));
+    let shell = login_shell();
+    let plan = d.with_host(&shell, |c| {
+        // Of any version, as a newer one than the app's is not asked twice.
+        let c = Connector {
+            version: "99",
+            ..*c
+        };
+        c.plan("cursor").map_err(|f| f.reason)
+    });
+    plan.ok().map(|plan| plan.from)
+}
+
 impl Desk {
     fn plan(&self, id: &str) -> Result<Plan, Reason> {
         self.with(|c| c.plan(id)).map_err(|f| f.reason)
@@ -103,9 +130,35 @@ fn is_toml(id: &str) -> bool {
     ["codex", "grok"].contains(&id)
 }
 
+/// The arguments an entry of ours gives the launcher.
+fn args_of_ours(id: &str) -> Json {
+    match id {
+        "cursor" => serde_json::json!(["stdio"]),
+        _ => serde_json::json!([]),
+    }
+}
+
+/// The launcher's path as text of a settings file of the app `id`.
+fn launcher_in(d: &Desk, id: &str) -> String {
+    match is_toml(id) {
+        // One with a `\\` in it, as on Windows, is written in the quotes that take it so.
+        true => toml::Value::from(d.launcher()).to_string(),
+        false => Json::from(d.launcher()).to_string(),
+    }
+}
+
+/// What a command that the Python at `python` runs holds: a script names it in its first
+/// line, and a program of Windows has its path among what else it is made of.
+fn script(python: &str) -> Vec<u8> {
+    match cfg!(windows) {
+        true => format!("MZ launcher.exe\0{python}\0PK").into_bytes(),
+        false => format!("#!{python}\nimport sys\n").into_bytes(),
+    }
+}
+
 /// What [`JSON`] or [`TOML`] is once `memory` starts the launcher.
 fn after(d: &Desk, id: &str, before: &str) -> String {
-    let launcher = Json::from(d.launcher()).to_string();
+    let launcher = launcher_in(d, id);
     let (command, now) = match is_toml(id) {
         true => ("command = 'uvx'", format!("command = {launcher}")),
         false => (
@@ -121,7 +174,9 @@ fn after(d: &Desk, id: &str, before: &str) -> String {
         ),
         (1, 1)
     );
-    before.replace(command, &now).replace(args, "[]")
+    before
+        .replace(command, &now)
+        .replace(args, &args_of_ours(id).to_string())
 }
 
 #[test]
@@ -167,7 +222,7 @@ fn a_switch_changes_what_one_entry_starts_and_no_other_byte() {
 
         // The AI app's own command is not run, and no value is given to any program.
         for call in d.fake.calls.borrow().iter() {
-            let tool = call.program.file_name().unwrap();
+            let tool = call.program.file_stem().unwrap();
             assert!(tool == "shell" || tool == "uvx", "{id}: {tool:?}");
             let given = format!("{:?} {:?}", call.args, call.env);
             assert!(!given.contains("fixture-"), "{id}: {given}");
@@ -203,6 +258,59 @@ fn undoing_a_switch_gives_the_file_back() {
         assert!(d.undo(id).is_ok());
         assert_eq!(d.now(id), before, "{id}");
     }
+}
+
+/// An earlier build switched Cursor's entry to one without arguments, by which Cursor starts
+/// nothing. Connecting puts it right, and the switch can be undone as any other.
+#[test]
+fn an_entry_an_earlier_build_switched_for_cursor_is_put_right_and_can_be_put_back() {
+    for with_arguments in [true, false] {
+        let mut d = desk("switched-earlier");
+        let link = d.program("theirs/cpersona");
+        let python = whole(r"\venv\python.exe").replace('\\', SLASH);
+        fs::write(&link, script(&python)).unwrap();
+        let mut before = d.theirs(serde_json::json!({"EMBEDDING_API_KEY": KEY}));
+        if !with_arguments {
+            before["command"] = link.to_str().unwrap().into();
+            before.as_object_mut().unwrap().remove("args");
+        }
+        d.settings("cursor", serde_json::json!({"memory": before}));
+        let before = d.now("cursor");
+        d.switch("cursor").unwrap();
+        let switched = d.now("cursor");
+        assert_eq!(switched.matches("stdio").count(), 1);
+        // As that build left the file.
+        let earlier = match with_arguments {
+            true => switched.replace(r#"["stdio"]"#, "[]"),
+            false => switched.replace(r#", "args": ["stdio"]"#, ""),
+        };
+        assert_ne!(earlier, switched);
+        d.text("cursor", &earlier);
+        let row = d.row("cursor");
+        assert!(!row.app.ours && row.blocked.is_none(), "{row:?}");
+
+        // Whatever else the setup would say of an entry that is new.
+        d.noted = vec![note(&d.store, Some(true))];
+        let row = d.connect("cursor").unwrap();
+        assert_eq!((row.app.ours, row.undo), (true, Some(Undo::Ready)));
+        assert_eq!(d.now("cursor"), switched);
+        assert!(d.undo("cursor").unwrap().app.other);
+        assert_eq!(d.now("cursor"), before);
+    }
+}
+
+/// As for connecting: the row would say that the user's own app is connected.
+#[test]
+fn an_entry_is_not_switched_where_a_terminal_has_the_app_read_elsewhere() {
+    let d = desk("switch-elsewhere");
+    let before = d.written("codex");
+    let plan = d.plan("codex").unwrap();
+    let moved = d.root.join("moved").to_str().unwrap().to_owned();
+    *d.fake.folders.borrow_mut() = vec![("CODEX_HOME", moved)];
+    assert_eq!(d.agree("codex", &plan), Err(Reason::Unsupported));
+    assert_eq!(d.now("codex"), before);
+    d.fake.folders.borrow_mut().clear();
+    assert!(d.agree("codex", &plan).unwrap().app.ours);
 }
 
 #[test]
@@ -377,7 +485,7 @@ fn a_switch_is_undone_only_where_the_places_were_confirmed() {
     let mut d = desk("undo-unconfirmed");
     d.written("cursor");
     d.switch("cursor").unwrap();
-    d.confirmed = false;
+    d.places.confirmed = false;
     let switched = d.now("cursor");
     assert_eq!(d.undo("cursor"), Err(Reason::Unsupported));
     assert_eq!(d.now("cursor"), switched);
@@ -441,8 +549,14 @@ fn an_entry_that_is_not_this_computers_or_does_not_tell_all_is_not_switched() {
             ),
             (started("ssh", &["host", "cpersona"]), Reason::NotTold),
             (started("docker", &["run", "cpersona"]), Reason::NotTold),
-            (started("/bin/sh", &["-c", "cpersona"]), Reason::NotTold),
-            (started("/home/someone/start-memory", &[]), Reason::NotTold),
+            (
+                started(&whole("/bin/sh"), &["-c", "cpersona"]),
+                Reason::NotTold,
+            ),
+            (
+                started(&whole("/home/x/start-memory"), &[]),
+                Reason::NotTold,
+            ),
             (started("uvx", &["a-wrapper", "cpersona"]), Reason::NotTold),
             (started("uvx", &["cpersona", "--more"]), Reason::NotTold),
             (uvx(serde_json::json!({})), Reason::NotTold),
@@ -469,7 +583,7 @@ fn an_entry_that_is_not_this_computers_or_does_not_tell_all_is_not_switched() {
         for entry in [
             env("CPERSONA_REMOTE_URL", ""),
             env("CPERSONA_ACL_FILE", "~/acl.json"),
-            env("CPERSONA_ACL_FILE", "/etc/acl.json"),
+            env("CPERSONA_ACL_FILE", &whole("/etc/acl.json")),
             env("CPERSONA_ACL_FILE", ""),
             env("NOT_CPERSONAS_FILE", "relative.json"),
             with("startup_timeout_sec", 5.into()),
@@ -483,7 +597,7 @@ fn an_entry_that_is_not_this_computers_or_does_not_tell_all_is_not_switched() {
             assert!(d.switch(id).unwrap().app.ours, "{id}: {entry}");
             let mut wanted = entry;
             wanted["command"] = d.launcher().into();
-            wanted["args"] = Json::Array(Vec::new());
+            wanted["args"] = args_of_ours(id);
             assert_eq!(d.servers(id)[NAME], wanted, "{id}");
         }
     }
@@ -518,15 +632,15 @@ fn an_entry_only_a_folder_or_another_app_holds_is_not_switched() {
 fn what_keeps_an_app_from_being_connected_keeps_it_from_a_switch() {
     for id in ALL {
         let mut d = desk(&format!("as-connecting-{id}"));
-        let whole = d.written(id);
-        d.text(id, &whole[..whole.len() / 2]);
+        let all = d.written(id);
+        d.text(id, &all[..all.len() / 2]);
         stays(&d, id, Reason::Unreadable);
-        d.text(id, &whole);
+        d.text(id, &all);
         d.set_up = false;
         stays(&d, id, Reason::NotSetUp);
-        d.confirmed = false;
+        d.places.confirmed = false;
         stays(&d, id, Reason::Unsupported);
-        d.confirmed = true;
+        d.places.confirmed = true;
         // Nothing of another install is there: the row offers to connect.
         d.set_up = true;
         d.settings(id, serde_json::json!({}));
@@ -566,18 +680,18 @@ fn the_clients_of_a_store_have_to_give_the_settings_the_entry_gives() {
             (none(), serde_json::json!({"TOKEN": "x"}), true),
             // One file, named in two ways.
             (
-                serde_json::json!({"CPERSONA_ACL_FILE": "/etc/./x/../acl.json"}),
-                serde_json::json!({"CPERSONA_ACL_FILE": "/etc//acl.json"}),
+                serde_json::json!({"CPERSONA_ACL_FILE": whole("/etc/./x/../acl.json")}),
+                serde_json::json!({"CPERSONA_ACL_FILE": whole("/etc//acl.json")}),
                 true,
             ),
             (
-                serde_json::json!({"CPERSONA_ACL_FILE": "/etc/acl.json"}),
-                serde_json::json!({"CPERSONA_ACL_FILE": "/etc/acl2.json"}),
+                serde_json::json!({"CPERSONA_ACL_FILE": whole("/etc/acl.json")}),
+                serde_json::json!({"CPERSONA_ACL_FILE": whole("/etc/acl2.json")}),
                 false,
             ),
             (
-                serde_json::json!({"CPERSONA_DOCS_DIR": "/etc/./x/../docs"}),
-                serde_json::json!({"CPERSONA_DOCS_DIR": "/etc//docs"}),
+                serde_json::json!({"CPERSONA_DOCS_DIR": whole("/etc/./x/../docs")}),
+                serde_json::json!({"CPERSONA_DOCS_DIR": whole("/etc//docs")}),
                 true,
             ),
         ]
@@ -605,7 +719,7 @@ fn the_clients_of_a_store_have_to_give_the_settings_the_entry_gives() {
             let d = desk(&format!("apart-{id}-{n}"));
             d.settings(id, serde_json::json!({"memory": d.theirs(mine)}));
             let mut env = key("another-key");
-            env[DB_PATH] = "/another.db".into();
+            env[DB_PATH] = whole("/another.db").into();
             d.settings(other, serde_json::json!({"memory": uvx(env)}));
             assert_eq!(d.row(id).switch_blocked, None, "{id} {n}");
         }
@@ -674,7 +788,7 @@ fn a_client_that_does_not_tell_all_keeps_the_others_of_its_store_from_a_switch()
         };
         let untold = |store: &str| {
             let key = "EMBEDDING_API_KEY=$(op read x) exec uvx cpersona";
-            let whole = format!("CPERSONA_DB_PATH='{store}' {key}");
+            let line = format!("CPERSONA_DB_PATH='{store}' {key}");
             let set = format!("CPERSONA_DB_PATH={store}");
             let mut member = started("uvx", &["cpersona"], store);
             member["envFile"] = "/x.env".into();
@@ -688,11 +802,14 @@ fn a_client_that_does_not_tell_all_keeps_the_others_of_its_store_from_a_switch()
                 gives("UV_ENV_FILE", "/x.env".into(), store),
                 member,
                 // The store is told to the shell alone.
-                serde_json::json!({"command": "/bin/sh", "args": ["-c", whole]}),
+                serde_json::json!({"command": "/bin/sh", "args": ["-c", line]}),
                 serde_json::json!({"command": "env", "args": [set, "uvx", "cpersona"]}),
             ]
         };
-        for (here, there) in untold(&d.store).into_iter().zip(untold("/another.db")) {
+        for (here, there) in untold(&d.store)
+            .into_iter()
+            .zip(untold(&whole("/another.db")))
+        {
             let _ = fs::remove_file(d.file(id));
             // Under a name that does not say it is CPersona.
             d.settings(id, serde_json::json!({"notes": here}));
@@ -710,7 +827,8 @@ fn a_client_that_does_not_tell_all_keeps_the_others_of_its_store_from_a_switch()
         }
         // One no launcher of ours is known to start alike is compared under any name.
         let _ = fs::remove_file(d.file(id));
-        let uv = ["--directory", "/src/cpersona", "run", "server.py"];
+        let checkout = whole("/src/cpersona");
+        let uv = ["--directory", &checkout, "run", "server.py"];
         d.settings(
             id,
             serde_json::json!({"notes": started("uv", &uv, &d.store)}),
@@ -721,10 +839,10 @@ fn a_client_that_does_not_tell_all_keeps_the_others_of_its_store_from_a_switch()
         d.settings(id, serde_json::json!({"notes": keyed}));
         stays(&d, other, Reason::StoreSettings);
         // A file that cannot be read, when it names a store.
-        let whole = d.written(id);
-        d.text(id, &format!("{whole}\n<<<<<<< mine"));
+        let all = d.written(id);
+        d.text(id, &format!("{all}\n<<<<<<< mine"));
         stays(&d, other, Reason::NotTold);
-        d.text(id, &format!("{}\n<<<<<<<", whole.replace(DB_PATH, "OTHER")));
+        d.text(id, &format!("{}\n<<<<<<<", all.replace(DB_PATH, "OTHER")));
         assert_eq!(d.row(other).switch_blocked, None, "{id}");
     }
 }
@@ -846,24 +964,35 @@ fn a_store_a_newer_cpersona_opens_is_not_taken_over() {
 #[test]
 fn the_install_is_asked_as_the_ai_app_starts_it() {
     let d = desk("asked");
-    let pip = d.root.join("venv/bin/python");
-    let script = d.program("bin/cpersona");
-    fs::write(&script, format!("#!{}\nimport sys\n", pip.display())).unwrap();
+    let python_of = |folder: &Path| {
+        let own = match cfg!(windows) {
+            true => ".venv/Scripts/python.exe",
+            false => ".venv/bin/python",
+        };
+        folder.join(own).to_str().unwrap().to_owned()
+    };
+    let pip = d.root.join(format!("venv/bin/python{EXE}"));
+    let command = d.program("bin/cpersona");
+    fs::write(&command, script(pip.to_str().unwrap())).unwrap();
     d.program("bin/python3");
     d.program("theirs/uvx");
-    let server = d.root.join("src/cpersona/server.py");
-    let (server, checkout) = (server.to_str().unwrap(), d.root.join("src/cpersona"));
-    let (checkout, script) = (checkout.to_str().unwrap(), script.to_str().unwrap());
-    let own = d.root.join("proj/.venv/bin/python");
-    let (own, proj) = (own.to_str().unwrap(), d.root.join("proj"));
-    let (proj, uv) = (proj.to_str().unwrap(), "/opt/uv");
-    let venv = &*format!("{checkout}/.venv/bin/python");
-    let src = d.root.join("src");
-    let own_from_src = src.join("../proj/.venv/bin/python");
-    let (src, own_from_src) = (src.to_str().unwrap(), own_from_src.to_str().unwrap());
-    let pip = pip.to_str().unwrap();
-    let bin = |tool: &str| d.root.join("bin").join(tool).to_str().unwrap().to_owned();
+    let (src, proj) = (d.root.join("src"), d.root.join("proj"));
+    // As CPersona+ spells it to the checkout's Python.
+    let checkout = src.join("cpersona");
+    let server = checkout.join("server.py");
+    let own = &*python_of(&proj);
+    let venv = &*python_of(&checkout);
+    let own_from_src = &*python_of(&src.join("../proj"));
+    let (server, checkout) = (server.to_str().unwrap(), checkout.to_str().unwrap());
+    let (src, proj) = (src.to_str().unwrap(), proj.to_str().unwrap());
+    let (pip, script) = (pip.to_str().unwrap(), command.to_str().unwrap());
+    let bin = |tool: &str| {
+        let program = d.root.join("bin").join(format!("{tool}{EXE}"));
+        program.to_str().unwrap().to_owned()
+    };
     let (uvx, python) = (&*bin("uvx"), &*bin("python3"));
+    let (uv, own_uvx) = (&*whole("/opt/uv"), &*whole("/opt/uvx"));
+    let newer = &*whole("/v/bin/python3.13");
     let from = ["--offline", "--from", "cpersona", "python"];
 
     // The command and arguments of an entry, how the plan names it, and what is run: the
@@ -880,10 +1009,10 @@ fn the_install_is_asked_as_the_ai_app_starts_it() {
         ("uvx", &["cpersona"], Start::Uvx, uvx, &from, &[]),
         ("uvx", &["cpersona@latest"], Start::Uvx, uvx, &from, &[]),
         (
-            "/opt/uvx",
+            own_uvx,
             &["-q", "--python", "3.12", "--from=cpersona>=2.6", "cpersona"],
             Start::Uvx,
-            "/opt/uvx",
+            own_uvx,
             &[
                 "--offline",
                 "-q",
@@ -913,10 +1042,10 @@ fn the_install_is_asked_as_the_ai_app_starts_it() {
             &[],
         ),
         (
-            "/v/bin/python3.13",
+            newer,
             &["-u", "-X", "utf8", "-m", "cpersona"],
             Start::Python,
-            "/v/bin/python3.13",
+            newer,
             &["-u", "-X", "utf8"],
             &[],
         ),
@@ -1069,6 +1198,7 @@ fn the_install_is_asked_as_the_ai_app_starts_it() {
             .map(|(n, _)| n.to_str().unwrap())
             .collect();
         names.sort();
+        names.retain(|name| *name != "USERPROFILE");
         assert_eq!(
             names,
             ["HOME", "PATH", "PYTHONPATH", "UV_CACHE_DIR"],
@@ -1084,7 +1214,55 @@ fn the_install_is_asked_as_the_ai_app_starts_it() {
     d.settings("cursor", serde_json::json!({NAME: entry}));
     d.fake.calls.borrow_mut().clear();
     d.plan("cursor").unwrap();
-    assert_eq!(d.fake.calls.borrow()[0].program, d.root.join("theirs/uvx"));
+    let theirs = d.root.join(format!("theirs/uvx{EXE}"));
+    assert_eq!(d.fake.calls.borrow()[0].program, theirs);
+}
+
+#[test]
+fn the_python_a_windows_command_starts_is_the_last_that_is_named_in_it() {
+    let named = |parts: &[&[u8]]| python_named_in(&parts.concat());
+    let python = r"C:\Users\Ünï code\venv\Scripts\python.exe";
+    let some = Some(python.to_owned());
+    let bytes = python.as_bytes();
+    // As pip's has it, before the script it starts, and as uv's has it, among its own data.
+    assert_eq!(named(&[b"MZ\x90\0", b"#!", bytes, b"\r\nPK\x03\x04"]), some);
+    assert_eq!(
+        named(&[b"MZ\0uv.exe\0", bytes, b"\0\0\x2d\0\0\0UVUV"]),
+        some
+    );
+    assert_eq!(named(&[b"MZ\0#!\"", bytes, b"\" -E\n"]), some);
+    let older = br"D:\old\python.exe";
+    assert_eq!(named(&[older, b"\0", bytes, b"\0a.exe b.EXE"]), some);
+    let upper = br"d:\py\PYTHONW.EXE";
+    assert_eq!(
+        named(&[b"\0", upper, b"\0"]).as_deref(),
+        Some(r"d:\py\PYTHONW.EXE")
+    );
+    for none in [
+        b"MZ".as_slice(),
+        b"",
+        b".exe",
+        b"python.exe",
+        br"\python.exe",
+        br"C:\tools\node.exe",
+        b"C:\\\xff\\python.exe",
+    ] {
+        assert_eq!(named(&[none]), None, "{none:?}");
+    }
+}
+
+#[test]
+fn a_setting_for_uv_or_python_is_known_whatever_its_case_on_windows_alone() {
+    for on in SYSTEMS {
+        let d = with_uvx(Desk::on(on, &format!("switch-own-names-{on:?}")));
+        let mut entry = d.theirs(serde_json::json!({}));
+        entry["env"]["Uv_Cache_Dir"] = "/cache".into();
+        entry["env"]["é"] = "x".into();
+        d.settings("cursor", serde_json::json!({NAME: entry}));
+        d.plan("cursor").unwrap();
+        let given = var(&d.commands()[0], "Uv_Cache_Dir").is_some();
+        assert_eq!(given, on == Platform::Windows, "{on:?}");
+    }
 }
 
 #[cfg(unix)]
@@ -1095,7 +1273,7 @@ fn a_command_that_leads_to_the_launcher_is_switched_as_the_version_the_launcher_
         let link = d.link_to_launcher("bin");
         let mut entry = d.theirs(serde_json::json!({}));
         entry["command"] = "cpersona".into();
-        entry["args"] = Json::Array(Vec::new());
+        entry["args"] = args_of_ours(id);
         d.settings(id, serde_json::json!({"memory": entry}));
         // Which `cpersona` the AI app finds depends on its own PATH.
         let row = d.row(id);
@@ -1168,6 +1346,8 @@ fn an_install_that_cannot_be_asked_is_not_switched() {
 #[test]
 fn command_lines_that_say_more_than_to_start_cpersona_are_not_taken_over() {
     let d = desk("command-lines");
+    let (checkout, another) = (&*whole("/src/cpersona"), &*whole("/src/other"));
+    let server = &*whole("/src/cpersona/server.py");
     for (command, args) in [
         ("uvx", vec!["--env-file", ".env", "cpersona"]),
         ("uvx", vec!["--env-file=.env", "cpersona"]),
@@ -1175,6 +1355,7 @@ fn command_lines_that_say_more_than_to_start_cpersona_are_not_taken_over() {
         ("uvx", vec!["--from", "wrapper", "wrapper", "cpersona"]),
         ("uvx", vec!["--unknown", "value", "cpersona"]),
         ("cpersona", vec!["service", "list"]),
+        ("cpersona", vec!["stdio", "--more"]),
         ("uv", vec!["tool", "cpersona"]),
         // A folder that is not told, or is not changed to.
         ("uv", vec!["run", "server.py"]),
@@ -1182,9 +1363,9 @@ fn command_lines_that_say_more_than_to_start_cpersona_are_not_taken_over() {
             "uv",
             vec!["--directory", "src/cpersona", "run", "server.py"],
         ),
-        ("uv", vec!["--project", "/src/cpersona", "run", "server.py"]),
-        ("uv", vec!["--directory", "/src/other", "run", "server.py"]),
-        ("uv", vec!["--directory", "/src/cpersona", "sync", "run"]),
+        ("uv", vec!["--project", checkout, "run", "server.py"]),
+        ("uv", vec!["--directory", another, "run", "server.py"]),
+        ("uv", vec!["--directory", checkout, "sync", "run"]),
         ("uv", vec!["run", "--env-file=.env", "cpersona"]),
         ("uv", vec!["run", "wrapper.py", "cpersona"]),
         ("uv", vec!["run", "python", "wrapper.py", "-m", "cpersona"]),
@@ -1192,7 +1373,7 @@ fn command_lines_that_say_more_than_to_start_cpersona_are_not_taken_over() {
         ("python3", vec!["-m", "cpersona", "dashboard"]),
         ("python3", vec!["-c", "pass", "-m", "cpersona"]),
         ("python3", vec!["src/cpersona/server.py"]),
-        ("python3", vec!["/src/cpersona/server.py", "--more"]),
+        ("python3", vec![server, "--more"]),
         ("pipx", vec!["cpersona"]),
         ("pipx", vec!["run", "cpersona", "tools"]),
     ] {
@@ -1299,7 +1480,8 @@ fn a_switch_worked_only_when_the_settings_say_so() {
         // Or lost a setting, or an argument is left.
         d.text(id, &switched.replace("HTTPS_PROXY", "ALL_PROXY"));
         assert_eq!(ended(), Err(Reason::Failed), "{id}");
-        d.text(id, &switched.replace("[]", r#"["cpersona"]"#));
+        let ours = args_of_ours(id).to_string();
+        d.text(id, &switched.replace(&ours, r#"["cpersona"]"#));
         assert_eq!(ended(), Err(Reason::Failed), "{id}");
         d.text(id, &switched);
         assert!(ended().unwrap().app.ours, "{id}");
@@ -1337,7 +1519,7 @@ fn a_plan_names_the_apps_that_stay_on_another_install() {
         // It goes on starting nothing, or CPersona+'s, or opens another store.
         let mut off = entry("cpersona", &d.store);
         off["enabled"] = false.into();
-        for entry in [off, d.ours(), entry("cpersona", "/another.db")] {
+        for entry in [off, d.ours(), entry("cpersona", &whole("/another.db"))] {
             theirs(entry.clone());
             assert!(others().is_empty(), "{id}: {entry}");
         }
@@ -1431,7 +1613,7 @@ fn of_several_entries_the_first_that_can_be_is_switched() {
 fn the_last_switch_is_undone_first_wherever_its_entry_is() {
     for id in ALL {
         let d = desk(&format!("undo-order-{id}"));
-        let elsewhere = uvx(serde_json::json!({DB_PATH: "/another.db"}));
+        let elsewhere = uvx(serde_json::json!({DB_PATH: whole("/another.db")}));
         let first = d.theirs(serde_json::json!({}));
         d.settings(id, serde_json::json!({"a": first, "b": elsewhere}));
         let before = d.now(id);
@@ -1457,7 +1639,6 @@ fn the_last_switch_is_undone_first_wherever_its_entry_is() {
 fn every_way_toml_and_json_spell_an_entry_is_switched_in_place() {
     let d = desk("spellings");
     let s = Json::from(d.store.as_str()).to_string();
-    let ours = Json::from(d.launcher()).to_string();
     // `COMMAND` and `ARGS` stand for the texts that change.
     let toml = [
         "[mcp_servers.memory]\ncommand = COMMAND\nenv = { CPERSONA_DB_PATH = {s} }\nargs = ARGS # why\n",
@@ -1475,7 +1656,8 @@ fn every_way_toml_and_json_spell_an_entry_is_switched_in_place() {
     let forms = toml
         .map(|t| ("codex", t))
         .into_iter()
-        .chain(json.map(|j| ("cursor", j)));
+        .chain(json.map(|j| ("cursor", j)))
+        .chain(json.map(|j| ("desktop", j)));
     for (id, form) in forms {
         for (command, args) in [
             (r#""uvx""#, r#"["cpersona"]"#),
@@ -1490,26 +1672,37 @@ fn every_way_toml_and_json_spell_an_entry_is_switched_in_place() {
             d.text(id, &text(command, args));
             let row = d.switch(id);
             assert!(row.as_ref().is_ok_and(|r| r.app.ours), "{row:?} {form}");
-            assert_eq!(d.now(id), text(&ours, "[]"), "{form}");
+            let wanted = text(&launcher_in(&d, id), &args_of_ours(id).to_string());
+            assert_eq!(d.now(id), wanted, "{form}");
         }
     }
-    // An entry that gives no arguments is not given any.
-    for (id, form) in [
+    // An entry that gives no arguments is given some only where the app needs them.
+    let json = r#"{"mcpServers":{"memory":{"command":COMMAND,"env":{"CPERSONA_DB_PATH":{s}}}}}"#;
+    for (id, form, given) in [
         (
             "codex",
             "[mcp_servers.memory]\ncommand = COMMAND\nenv = { CPERSONA_DB_PATH = {s} }\n",
+            "",
         ),
-        (
-            "cursor",
-            r#"{"mcpServers":{"memory":{"command":COMMAND,"env":{"CPERSONA_DB_PATH":{s}}}}}"#,
-        ),
+        ("desktop", json, ""),
+        ("cursor", json, r#", "args": ["stdio"]"#),
     ] {
-        let script = d.program("bin/cpersona");
-        fs::write(script, "#!/v/bin/python\n").unwrap();
+        let command = d.program("bin/cpersona");
+        fs::write(
+            command,
+            script(&whole(r"\v\python.exe").replace('\\', SLASH)),
+        )
+        .unwrap();
         let form = form.replace("{s}", &s);
-        d.text(id, &form.replace("COMMAND", r#""cpersona""#));
+        let before = form.replace("COMMAND", r#""cpersona""#);
+        d.text(id, &before);
         assert!(d.switch(id).unwrap().app.ours, "{form}");
+        let ours = launcher_in(&d, id) + given;
         assert_eq!(d.now(id), form.replace("COMMAND", &ours));
+        assert!(d.undo(id).is_ok(), "{form}");
+        assert_eq!(d.now(id), before);
+        // The next app opens the same store.
+        fs::remove_file(d.file(id)).unwrap();
     }
 }
 
@@ -1547,13 +1740,17 @@ fn a_plan_names_the_settings_and_holds_no_value() {
 }
 
 /// The question put to a real Python, where there is one.
-#[cfg(unix)]
 #[test]
 fn a_python_says_the_version_of_its_cpersona_or_of_the_checkouts() {
-    let d = desk("real-python");
+    let mut d = desk("real-python");
+    // Python does not start on Windows without what the system gives every program.
+    d.env = std::env::vars_os().collect();
     let path = std::env::var_os("PATH").unwrap_or_default();
-    let mut on_path = std::env::split_paths(&path).map(|dir| dir.join("python3"));
-    let Some(python) = on_path.find(|p| can_run(p)) else {
+    let name = if cfg!(windows) { "python" } else { "python3" };
+    let dirs = std::env::split_paths(&path);
+    // Windows has a program of that name there that only opens its store.
+    let mut dirs = dirs.filter(|dir| !d.places.passes_over(dir));
+    let Some(python) = dirs.find_map(|dir| program_in(Platform::HERE, &dir, name)) else {
         return;
     };
     d.write("lib/cpersona/__init__.py", "__version__ = \"2.6.4\"\n");

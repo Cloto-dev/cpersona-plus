@@ -230,8 +230,11 @@ written stay.
 
 Connecting an AI app adds one MCP server entry, `cpersona`, to that app's own settings.
 The entry holds the launcher's absolute path and `CPERSONA_DB_PATH`, the store to open, and
-nothing else. Every entry names a store, because without one CPersona opens a file in
-whatever folder the AI app starts it in. Claude Code and Codex also get
+nothing else. Cursor's also gives the launcher the word `stdio`, which changes nothing in
+CPersona: Cursor splits a command without arguments at each space in its path. An entry of
+the app's that lacks the word and would be split so does not count as connected, and
+connecting adds the word to it. Every entry names a store, because without one CPersona
+opens a file in whatever folder the AI app starts it in. Claude Code and Codex also get
 [CPersona's plugin](#cpersonas-plugin).
 
 The store is the one you [chose in the setup](#how-the-app-sets-cpersona-up). When the
@@ -245,20 +248,36 @@ name that same path.
 
 | AI app | How its settings are changed | The settings file |
 | --- | --- | --- |
-| Claude Code | `claude mcp add` and `remove`, for the user | `~/.claude.json` |
+| Claude Code | `claude mcp add` and `remove`, for the user | `~/.claude.json`, or in `CLAUDE_CONFIG_DIR` |
 | Codex | `codex mcp add` and `remove` | `~/.codex/config.toml`, or in `CODEX_HOME` |
-| Antigravity | `agy mcp add` and `remove` | `~/.gemini/config/mcp_config.json` |
-| Grok Build | `grok mcp add` and `remove`, for the user | `~/.grok/config.toml` |
-| Claude Desktop | the file itself | `~/Library/Application Support/Claude/claude_desktop_config.json` |
+| Grok Build | `grok mcp add` and `remove`, for the user | `~/.grok/config.toml`, or in `GROK_HOME` |
+| Claude Desktop | the file itself | [depends on the system](#where-claude-desktop-keeps-its-settings) |
 | Cursor | the file itself | `~/.cursor/mcp.json` |
+| Antigravity | the file itself | `~/.gemini/config/mcp_config.json` |
+
+On Windows `~` is your user folder (`%USERPROFILE%`).
+
+`CLAUDE_CONFIG_DIR`, `CODEX_HOME` and `GROK_HOME` count as the app itself was started with
+them. When a terminal opened now has another folder in one of them (your shell's file sets
+it and the app was started from the desktop, or it was set on Windows after the app was
+started), that AI app is not connected and no entry of it is switched, as its command in
+your terminal would not read what was written. The row then says that the place of the
+settings could not be confirmed. Quit the app and start it with the same value to connect.
+
+Grok Build's command writes `config.toml` anew each time it adds or removes an entry: every
+setting stays, but comments in the file are lost. They are in the copy that is kept first.
 
 The entry is added and removed only through the AI app's own command where it has one. The
-command is looked for where it is usually installed and on the `PATH` of your login shell;
-when it is not found, nothing is changed and the row says so. A file the app edits itself
-keeps every other value as it is written and its permissions, and is replaced whole. The
-app gives up when another program changed the file meanwhile, and never writes a file it
-cannot read as JSON, comments in it included. After every change the settings are read
-again, and the screen shows what they hold.
+command is looked for where it is usually installed and on the `PATH` a terminal opened now
+has: that of your login shell, or on Windows the one in the registry. When it is not found,
+nothing is changed and the row says so. A `claude` or `codex` installed as a snap is not
+used: those packages are not from the apps' makers and keep their settings in a home folder
+of their own. Neither is a `grok` that does not lead to Grok Build, as Debian, Homebrew
+and npm have other programs of that name. A file the app edits itself keeps
+every other value as it is written and its permissions (on Windows its access list), and is
+replaced whole. The app gives up when another program changed the file meanwhile, and never
+writes a file it cannot read as JSON, comments in it included. After every change the
+settings are read again, and the screen shows what they hold.
 
 Disconnecting removes only entries that start this app's launcher, by its path or by that of
 a link to it, from the settings file in the table. An app that already starts a CPersona
@@ -280,10 +299,31 @@ other servers' tokens.** `~/.claude/settings.json`, where Claude Code notes its 
 copied too before the plugin is added or removed. The last ten of each file are kept. They
 are for you to look into; the app puts one back only when you undo a switch.
 
-This works on macOS only so far. On Windows and Linux the rows show what was found and
-connect nothing, until the settings' places there have been checked. Grok Build may also
-load the servers in Claude Code's and Cursor's settings, so it can use CPersona through
-them while its own row is not connected; the row says when that can be.
+Grok Build may also load the servers in Claude Code's and Cursor's settings, so it can use
+CPersona through them while its own row is not connected; the row says when that can be.
+
+### Where Claude Desktop keeps its settings
+
+The file is `claude_desktop_config.json`, in a folder that depends on how Claude Desktop
+was installed:
+
+| System | The folder |
+| --- | --- |
+| macOS | `~/Library/Application Support/Claude` |
+| Linux, Anthropic's own package | `~/.config/Claude`, or `Claude` in `XDG_CONFIG_HOME` |
+| Windows, the `.exe` installer | `%APPDATA%\Claude` |
+| Windows, the package (download page, Microsoft Store) | one in `%LOCALAPPDATA%\Claude-Data`; until Claude Desktop has moved its files there, the package's own copy of `%APPDATA%\Claude`, or that folder itself |
+
+On Windows the app looks for the file Claude Desktop reads now each time, as it can move
+them when it starts. A file in one of the other folders is not read by it and does not
+count as connected. Open the package's Claude Desktop once before you connect it: until
+then it has no folder for its settings, and the row says so.
+
+Nothing is changed, and the row says so, where it cannot be told which file is read: on
+Linux with a package that is not Anthropic's, and on Windows with both packages installed,
+with a package beside the `.exe` form when the two read different files, with the Microsoft
+Store's before it moved its files, or with `%APPDATA%` on a server. The same goes for a
+Claude Desktop that a company runs with settings of its own (`Claude-3p`), on both systems.
 
 ### CPersona's plugin
 

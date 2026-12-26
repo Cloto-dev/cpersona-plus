@@ -91,6 +91,25 @@ impl Os {
     }
 }
 
+/// The system, for what differs between macOS and Linux too: where the AI apps are and keep
+/// their settings, and what a terminal starts from. A setup differs by [`Os`] alone.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Platform {
+    Mac,
+    Linux,
+    Windows,
+}
+
+impl Platform {
+    pub const HERE: Platform = if cfg!(windows) {
+        Platform::Windows
+    } else if cfg!(target_os = "macos") {
+        Platform::Mac
+    } else {
+        Platform::Linux
+    };
+}
+
 /// What this app installs.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Wanted {
@@ -1334,7 +1353,7 @@ pub async fn provision_run(
     .unwrap_or_else(|e| Err(Failure::new(Stage::Python, Reason::Other, e.to_string())))
 }
 
-#[cfg(test)]
+#[cfg(all(test, unix))]
 pub(crate) use runner::tests::starts_programs;
 
 #[cfg(test)]

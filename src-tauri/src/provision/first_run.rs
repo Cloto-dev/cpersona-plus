@@ -401,6 +401,7 @@ mod tests {
     use std::ffi::OsString;
     use std::io;
 
+    use super::super::Platform;
     use super::super::runner::Output;
     use super::*;
 
@@ -464,12 +465,8 @@ version = 1\n\
         /// As [`Home::here`], where the user keeps the stores `held` stopped.
         fn here_holding(&self, running: &[Record], noted: &[Noted], held: &[String]) -> Here {
             let places = Places {
-                home: self.0.clone(),
-                app_dirs: Vec::new(),
-                bin_dirs: Vec::new(),
-                codex_home: None,
                 launcher: Some(LAUNCHER.into()),
-                protected: Vec::new(),
+                ..Places::under(Platform::HERE, &self.0, self.0.clone())
             };
             let chosen = general::chosen(&self.settings());
             Here::of(&places, running, noted, held, chosen.as_ref(), "2.7.1")
