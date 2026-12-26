@@ -52,15 +52,24 @@ export interface Probed {
   issuer: string | null;
   /** The user has to enter a client id for that. */
   client_id_needed: boolean;
+  /** The user did not come back from the last sign-in in the browser. The sign-in server may
+   * have shown there that it does not know the app any more, which only the user can see. */
+  may_register_again: boolean;
 }
 
 /** How the user signs in: with an access token, or in the browser. A client id is entered
  * only where who runs the sign-in server gave one. `issuer` is the one of `Probed` that the
  * user was shown: where the server names another by then, it fails with "bad_sign_in_server"
- * and no browser is opened. */
+ * and no browser is opened. `register_again` has the app register with the sign-in server anew
+ * in place of what it is known there as. */
 export type SignIn =
   | { kind: "token"; token: string }
-  | { kind: "oauth"; client_id?: string; issuer?: string };
+  | {
+      kind: "oauth";
+      client_id?: string;
+      issuer?: string;
+      register_again?: boolean;
+    };
 
 /** Why something about a server was not done. `message` is for a report, in English. */
 export type RemoteError =

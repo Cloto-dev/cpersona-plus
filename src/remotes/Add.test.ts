@@ -16,6 +16,7 @@ const FOUND: Probed = {
   sign_in: "oauth",
   issuer: "https://signin.example",
   client_id_needed: false,
+  may_register_again: false,
 };
 const TOKEN = "cpk-never-kept";
 

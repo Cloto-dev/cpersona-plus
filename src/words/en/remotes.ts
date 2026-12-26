@@ -51,6 +51,9 @@ export const remotes: Words["remotes"] = {
     clientIdHint:
       "Get the client ID from the administrator of the sign-in server.",
     byBrowser: "Sign in with browser",
+    registerAgain: "Register again and sign in",
+    registerAgainHint:
+      'The last sign-in in the browser was not completed. Select "Register again and sign in" only if the sign-in page showed an error.',
     byToken: "Sign in",
     state: "Status",
     waiting: "Waiting for sign-in…",

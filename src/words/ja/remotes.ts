@@ -56,6 +56,9 @@ export const remotes = {
     clientId: "クライアントID",
     clientIdHint: "クライアントIDはログイン先の管理者から入手してください。",
     byBrowser: "ブラウザでログイン",
+    registerAgain: "再登録してログイン",
+    registerAgainHint:
+      "前回のブラウザでのログインが完了していません。ログイン先の画面にエラーが表示された場合のみ、「再登録してログイン」を選択してください。",
     byToken: "ログイン",
     state: "状態",
     waiting: "ログイン完了待ち",

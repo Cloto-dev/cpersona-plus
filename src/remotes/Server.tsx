@@ -112,10 +112,18 @@ export function Server({
           first={signing.sign_in === "token" ? "token" : server.auth}
           tokenOnly={signing.sign_in === "token"}
           clientIdNeeded={signing.client_id_needed}
+          mayRegisterAgain={signing.may_register_again}
           go={(signIn) => remotes.signIn(id, signIn)}
           onDone={() => {
             setSigning(null);
             setSaid(SAYS.signedIn);
+          }}
+          // Whether the app may register anew is known by now. Without an answer all stays.
+          onNotBack={() => {
+            remotes.probeAgain(id).then(
+              (found) => setSigning((was) => was && found),
+              () => {},
+            );
           }}
           onLeave={() => setSigning(null)}
         />
