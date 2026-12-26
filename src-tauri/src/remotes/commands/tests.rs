@@ -73,7 +73,7 @@ fn what_the_screens_send_and_get_has_the_form_they_know() {
         serde_json::to_value(why).unwrap(),
         json!({"kind": "bad_address", "why": "not_https"})
     );
-    let legacy = super::super::look::legacy(Some("2.6.19".into()));
+    let legacy = super::super::look::without_the_api(Some("2.6.19".into()));
     let legacy = serde_json::to_value(legacy).unwrap();
     assert_eq!(
         (&legacy["kind"], &legacy["version"]),

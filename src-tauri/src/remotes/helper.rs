@@ -109,7 +109,9 @@ impl From<Without> for Answer {
                 Error::KeychainUnavailable,
                 "The system's store of secrets, which has the sign-in, cannot be used.",
             ),
-            Without::Offline(_) => not(Error::Offline, "The sign-in could not be renewed for now."),
+            Without::Offline(_) | Without::Untrusted(_) => {
+                not(Error::Offline, "The sign-in could not be renewed for now.")
+            }
         }
     }
 }

@@ -24,10 +24,10 @@ export interface Remote {
    * the server names the two to let the app in. */
   issuer: string | null;
   client_id: string | null;
-  /** Whether its memories can be read here: a server from before it had the API ("legacy") or
-   * one that keeps the records of each user apart ("per_subject") can only be used by AI
-   * apps. */
-  api: "v1" | "legacy" | "per_subject";
+  /** Whether its memories can be read here: a server that has not turned that on
+   * ("not_open"), one from before it could ("legacy") and one that keeps the records of each
+   * user apart ("per_subject") can only be used by AI apps. `check` tells when it can. */
+  api: "v1" | "not_open" | "legacy" | "per_subject";
   /** Null where the server does not say it, as all before 2.7 do not. */
   server_version: string | null;
   signed_in: "yes" | "expired" | "signed_out" | "keychain_unavailable";

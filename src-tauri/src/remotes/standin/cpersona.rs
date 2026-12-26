@@ -15,6 +15,11 @@ pub const TOKEN: &str = "entered-secret";
 pub enum Line {
     /// It has `/api/v1`.
     New,
+    /// It has `/api/v1` and is not set to serve it to other computers, so its MCP endpoint
+    /// answers there, as it does for each address there is not.
+    Shut,
+    /// The same, from the pre-release before `/api/v1`.
+    First,
     /// 2.6: its MCP endpoint is at `/` too and answers for each address there is not.
     Old,
     /// The API does not read for its clients, as it keeps their users apart.
@@ -140,7 +145,11 @@ fn mcp(line: Line, seen: &Seen) -> Reply {
     let asked: Json = seen.json();
     assert_eq!(asked["method"], "initialize");
     // The version of 2.6 is that of the library it is made with.
-    let version = if old { "1.26.0" } else { "2.7.0" };
+    let version = match line {
+        Line::Old => "1.26.0",
+        Line::First => "2.7.0a1",
+        _ => "2.7.0",
+    };
     let said = json!({
         "jsonrpc": "2.0", "id": asked["id"],
         "result": {"serverInfo": {"name": "cloto-mcp-cpersona", "version": version}},

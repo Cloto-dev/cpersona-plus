@@ -33,7 +33,11 @@ pub enum Auth {
 #[serde(rename_all = "snake_case")]
 pub enum Api {
     V1,
-    /// It is a CPersona from before it had one. AI apps use it all the same.
+    /// It has the API and does not serve it, as who runs it has not turned that on. AI apps use
+    /// it all the same.
+    NotOpen,
+    /// It is a CPersona from before it had one, or one that does not say its version. AI apps
+    /// use it all the same.
     Legacy,
     /// It keeps the records of each user of a client apart, which the API does not do yet.
     /// AI apps use it all the same.

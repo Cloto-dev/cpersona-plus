@@ -235,6 +235,7 @@ impl From<Without> for Failure {
             Without::Expired | Without::Moved => Failure::AuthExpired,
             Without::Closed(message) => Failure::KeychainUnavailable { message },
             Without::Offline(message) => Failure::Offline { message },
+            Without::Untrusted(message) => Failure::Untrusted { message },
         }
     }
 }
@@ -858,8 +859,8 @@ impl Remotes {
         };
         let remote = self.list.find(id).map_err(|Unusable(why)| unknown(&why))?;
         let remote = remote.ok_or_else(|| unknown("no remote server is registered by that id"))?;
-        if remote.api == Api::Legacy {
-            return Err(look::legacy(remote.server_version));
+        if matches!(remote.api, Api::Legacy | Api::NotOpen) {
+            return Err(look::without_the_api(remote.server_version));
         }
         let address = remote.address().ok_or(Without::Moved)?;
         let query = query_text(query);
@@ -867,14 +868,20 @@ impl Remotes {
             let (net, wait) = (&self.net, patience(route));
             let answer = look::read(net, &address, route, &query, Some(token), wait);
             let answer = answer.map_err(|lost| match lost {
-                Lost::Offline(message) | Lost::Unanswered(message) | Lost::Untrusted(message) => {
+                Lost::Offline(message) | Lost::Unanswered(message) => {
                     ApiError::Unreachable { message }
                 }
+                Lost::Untrusted(message) => ApiError::Untrusted { message },
             })?;
             if answer.status == 401 {
                 return Ok(None);
             }
-            look::told(&answer, remote.server_version.clone(), token).map(Some)
+            // It can be another than it was: put back to an older one, or shut.
+            let version = || match look::version(net, &address, token) {
+                Ok(version) => version,
+                Err(_) => remote.server_version.clone(),
+            };
+            look::told(&answer, version, token).map(Some)
         })
     }
 
@@ -968,6 +975,7 @@ impl From<Without> for ApiError {
             },
             Without::Closed(message) => ApiError::KeychainUnavailable { message },
             Without::Offline(message) => ApiError::Unreachable { message },
+            Without::Untrusted(message) => ApiError::Untrusted { message },
         }
     }
 }

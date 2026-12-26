@@ -233,6 +233,8 @@ pub enum Without {
     Closed(String),
     /// The sign-in may be good, and could not be renewed now.
     Offline(String),
+    /// The same, as the system does not trust the sign-in server's certificate.
+    Untrusted(String),
 }
 
 impl From<Closed> for Without {
@@ -597,7 +599,8 @@ fn renewed(net: &Net, tokens: &Tokens, refresh: &Secret) -> Result<Tokens, Unren
         RENEWAL_LIMIT,
     );
     let answer = answer.map_err(|lost| match lost {
-        Lost::Offline(why) | Lost::Untrusted(why) => Unrenewed::Not(Without::Offline(why)),
+        Lost::Offline(why) => Unrenewed::Not(Without::Offline(why)),
+        Lost::Untrusted(why) => Unrenewed::Not(Without::Untrusted(why)),
         Lost::Unanswered(why) => Unrenewed::Unanswered(why),
     })?;
     let not = |why: String| Unrenewed::Not(Without::Offline(why));

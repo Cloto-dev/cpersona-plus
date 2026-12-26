@@ -22,6 +22,15 @@ const PER_SUBJECT: &str = "This connection is scoped per user";
 /// The first version whose MCP server says CPersona's version: before it, it says that of the
 /// library it is made with.
 const SAYS_ITS_VERSION: &str = "2.7.dev0";
+/// The first version with `/api/v1`. It serves that to other computers only when who runs it
+/// turned it on (`CPERSONA_DASHBOARD_REMOTE`), and answers for it with its MCP endpoint else,
+/// as one from before does.
+const HAS_THE_API: &str = "2.7.0a2";
+
+/// Whether a server that does not answer for the API has it, by the version it says.
+fn has_the_api(version: Option<&str>) -> bool {
+    version.is_some_and(|version| !older(version, HAS_THE_API))
+}
 
 /// What a server is, as its answers tell.
 #[derive(Debug, PartialEq)]
@@ -148,10 +157,14 @@ pub fn look(net: &Net, address: &Address, token: &Secret) -> Result<Looked, Unkn
             api,
             version: greeting.ok().and_then(|a| greeted(&a).ok()).flatten(),
         }),
-        None => Ok(Looked {
-            api: Api::Legacy,
-            version: greeted(&greeting?)?,
-        }),
+        None => {
+            let version = greeted(&greeting?)?;
+            let api = match has_the_api(version.as_deref()) {
+                true => Api::NotOpen,
+                false => Api::Legacy,
+            };
+            Ok(Looked { api, version })
+        }
     }
 }
 
@@ -174,9 +187,18 @@ fn shown(message: &str, token: &Secret) -> String {
     seen.take(LONGEST).collect()
 }
 
-/// What a route's answer to `token` is to the screens; `version` is the server's as it was
-/// last known.
-pub fn told(answer: &Answer, version: Option<String>, token: &Secret) -> Result<Json, ApiError> {
+/// The version a server says it is of, where it says one.
+pub fn version(net: &Net, address: &Address, token: &Secret) -> Result<Option<String>, Unknown> {
+    greeted(&greet(net, address, Some(token))?)
+}
+
+/// What a route's answer to `token` is to the screens. `version` gives the server's, for one
+/// that does not answer for the API any more.
+pub fn told(
+    answer: &Answer,
+    version: impl FnOnce() -> Option<String>,
+    token: &Secret,
+) -> Result<Json, ApiError> {
     if answer.sends_on() {
         return Err(ApiError::Http {
             status: answer.status,
@@ -189,7 +211,7 @@ pub fn told(answer: &Answer, version: Option<String>, token: &Secret) -> Result<
         .json()
         .is_some_and(|said| said.get("jsonrpc").is_some())
     {
-        return Err(legacy(version));
+        return Err(without_the_api(version()));
     }
     answered(answer.status, &answer.body).map_err(|error| match error {
         ApiError::Http {
@@ -206,9 +228,18 @@ pub fn told(answer: &Answer, version: Option<String>, token: &Secret) -> Result<
     })
 }
 
-pub fn legacy(version: Option<String>) -> ApiError {
-    ApiError::LegacyServer {
-        version,
-        message: "the server is a CPersona from before its memories could be read here".into(),
+/// Why nothing is read from a server of this version that does not answer for the API.
+pub fn without_the_api(version: Option<String>) -> ApiError {
+    match version {
+        Some(version) if has_the_api(Some(&version)) => ApiError::NotOpen {
+            version,
+            message: "the server is not set to have its memories read from another computer \
+                      (CPERSONA_DASHBOARD_REMOTE)"
+                .into(),
+        },
+        version => ApiError::LegacyServer {
+            version,
+            message: "the server is a CPersona from before its memories could be read here".into(),
+        },
     }
 }
