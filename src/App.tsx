@@ -181,6 +181,10 @@ export default function App() {
     setup: () => setup.send({ type: "enter" }),
     connections: () => setView("conn"),
     remote: openRemote,
+    register: () => {
+      setView("conn");
+      setConnection("add");
+    },
   };
   const connectionCount = (of: ConnectionPlace) => {
     if (isFilter(of))
@@ -355,7 +359,9 @@ export default function App() {
       )}
       {shown && <WindowBackground />}
       <div id="wb">
-        {opened && setup.state.open && <Setup {...setup} />}
+        {opened && setup.state.open && (
+          <Setup {...setup} onRemote={ways.register} />
+        )}
         <div className="ap" hidden={setup.state.open}>
           <nav className="nv" aria-label="表示">
             <button

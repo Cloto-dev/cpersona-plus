@@ -12,6 +12,7 @@ import { failure, type Stores, serviceState, shortPath } from "../process/data";
 import { remotes } from "../remotes/api";
 import { known } from "../remotes/known";
 import { VIEWING, whyNot } from "../remotes/viewingWords";
+import { WORDS } from "../remotes/words";
 import { useSource } from "../source";
 import { type Facts, followReach, type Why, whyOf } from "./reach";
 import { backHere } from "./Source";
@@ -27,6 +28,8 @@ export const Ways = createContext({
   connections: () => {},
   /** The connections screen at a registered server. */
   remote: (_id: string | null) => {},
+  /** Where a CPersona on another computer is registered. */
+  register: () => {},
 });
 
 const look = async (): Promise<Facts> => {
@@ -89,6 +92,7 @@ function ServiceUnavailable({ error, onRetry, onClear }: Lost) {
         onClear={onClear}
         onSetup={ways.setup}
         onConnections={ways.connections}
+        onRegister={ways.register}
         onStart={(store) => following.current?.start(store)}
       />
     );
@@ -133,7 +137,7 @@ export function reachText(why: Why, needed: boolean): string {
         needed ? "CPersona+のセットアップ後、" : ""
       }「接続」画面でCPersona+に付属するCPersonaに切り替えると、次の記憶の使用後に表示されます。`;
     case "remote":
-      return "AIアプリはネットワーク上のCPersonaに接続しています。CPersona+での記憶の表示には対応していませんが、AIアプリでは使用できます。";
+      return "AIアプリはネットワーク上のCPersonaに接続しています。CPersona+で記憶を表示するには、サーバーを追加してください。";
     case "unset":
       return `CPersona+のセットアップが完了していないため、記憶を表示できません。セットアップ後、AIアプリで記憶を使用してください。${
         why.connector
@@ -156,6 +160,7 @@ export function Unreachable(props: {
   onClear?: () => void;
   onSetup: () => void;
   onConnections: () => void;
+  onRegister: () => void;
   onStart: (store: string) => void;
 }) {
   const { why, home, needed, onRetry, onClear } = props;
@@ -168,7 +173,8 @@ export function Unreachable(props: {
     why?.is === "damaged" ||
     (needed && (why?.is === "no-service" || stuck));
   const connections = why?.is === "no-service";
-  const helps = off?.can || setup || connections;
+  const elsewhere = why?.is === "remote";
+  const helps = off?.can || setup || connections || elsewhere;
   return (
     <main>
       <div>
@@ -218,6 +224,11 @@ export function Unreachable(props: {
           >
             AIアプリとの接続を開く
           </button>
+        )}
+        {elsewhere && (
+          <Go id="b-na-register" main onPress={props.onRegister}>
+            {WORDS.side.add}
+          </Go>
         )}
         <Retry onRetry={onRetry} main={!helps} />
         <Clear onClear={onClear} />

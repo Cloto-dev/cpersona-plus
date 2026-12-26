@@ -14,6 +14,7 @@ import { Buttons, Setup, StoreStep } from "./Setup";
 
 // The AI apps' marks look at the system's appearance as they load.
 vi.hoisted(() => vi.stubGlobal("matchMedia", () => ({ matches: false })));
+const onRemote = () => {};
 
 describe("the setup's button to go on", () => {
   // The next step's button takes the place of the one pressed.
@@ -79,7 +80,9 @@ describe("the setup's button to the app's screens", () => {
       state = reduce(state, event);
     };
     const said = () => {
-      const html = renderToStaticMarkup(createElement(Setup, { state, send }));
+      const html = renderToStaticMarkup(
+        createElement(Setup, { state, send, onRemote }),
+      );
       return html.match(/id="b-setup-leave"[^>]*>([^<]*)</)?.[1];
     };
     expect(said()).toBe("後でセットアップ");
@@ -111,6 +114,7 @@ describe("an update", () => {
         createElement(Setup, {
           state: { ...initial(null), open: true, step: 4 as const, run },
           send: () => {},
+          onRemote,
         }),
       );
     const going = drawn();
@@ -154,7 +158,7 @@ describe("the step for the model", () => {
     } as StoreInUse;
     const state = { ...initial(null), step: 2 as const, store, model };
     return renderToStaticMarkup(
-      createElement(Setup, { state, send: () => {} }),
+      createElement(Setup, { state, send: () => {}, onRemote }),
     );
   };
 
@@ -199,6 +203,7 @@ describe("the step for the model", () => {
         createElement(Setup, {
           state: { ...initial(null), step: 4 as const, run: now },
           send: () => {},
+          onRemote,
         }),
       );
     expect(drawn(offered)).toMatch(
@@ -381,5 +386,20 @@ describe("the step for the store", () => {
       "別の記録先を使用中のAIアプリ(Cursor)とは記憶を共有しません",
     );
     expect(made).not.toContain("引き続き");
+  });
+});
+
+describe("the setup's way to a CPersona on another computer", () => {
+  it("is on the first step alone, where the store on this computer is told of", () => {
+    const offers = ([1, 2, 3] as const).map((step) =>
+      renderToStaticMarkup(
+        createElement(Setup, {
+          state: { ...initial(null), step },
+          send: () => {},
+          onRemote,
+        }),
+      ).includes('id="b-setup-remote"'),
+    );
+    expect(offers).toEqual([true, false, false]);
   });
 });

@@ -75,6 +75,7 @@ async function shown(
     setup: () => did.push("setup"),
     connections: () => did.push("connections"),
     remote: (id: string | null) => did.push(`remote ${id}`),
+    register: () => did.push("register"),
   };
   const screen = createElement(Unavailable, {
     error,
@@ -85,7 +86,7 @@ async function shown(
     await act(async () => root.unmount());
     end = async () => {};
   };
-  const ids = ["start", "setup", "conn"].map((id) => `b-na-${id}`);
+  const ids = ["start", "setup", "conn", "register"].map((id) => `b-na-${id}`);
   return {
     did,
     text: place.textContent,
@@ -174,12 +175,14 @@ it("offers the setup and the switch for another install without a service", asyn
   expect(after.offers()).toEqual(["b-na-conn"]);
 });
 
-it("says of a CPersona on a server that it goes on being used", async () => {
+it("leads to where the server that the AI apps use can be registered", async () => {
   const apps = [{ other: true, remote: "set" as const }];
   const s = await shown({ apps }, true);
-  expect(s.text).toContain("記憶の表示には対応していません");
-  expect(s.text).toContain("AIアプリでは使用できます。");
-  expect(s.offers()).toEqual([]);
+  expect(s.text).toContain("ネットワーク上のCPersonaに接続しています。");
+  expect(s.text).toContain("サーバーを追加してください。");
+  expect(s.offers()).toEqual(["b-na-register"]);
+  await s.click("b-na-register");
+  expect(s.did.slice(2)).toEqual(["register"]);
 });
 
 it("offers the setup where nothing is set up, and claims no connector", async () => {

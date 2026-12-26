@@ -234,8 +234,46 @@ is not included, as CPersona's package does not carry it.
 
 ## A CPersona on a server
 
-An AI app that uses a CPersona on a server keeps using it: the app adds no entry beside that one,
-and neither switches nor removes it. An entry counts as such when both are true:
+You can register a CPersona that runs on another computer. The app then shows [its
+memories](using.md#memories-on-another-computer), and connects the AI apps of this computer to it.
+
+### Registering a server
+
+1. Under 「接続」 (Connections), press 「リモートを追加」 (Add a remote) in the side list.
+2. Enter the server's address and press 「確認」 (Check). It has to begin with `https://`. A `/mcp` at its
+   end can be left out.
+3. Compare the server and the sign-in server that are shown with those you expect. A host name in
+   another script is shown in both of its spellings, as one letter can look like another.
+4. Sign in, with the browser or with an access token. If the sign-in server lets no app register itself,
+   the screen asks for the client ID that whoever runs it gave you.
+
+The server's own screen then says whether you are signed in, which CPersona it runs and which AI apps
+use it. From there you can check it again, sign out or remove it. **Removing takes only the registration
+and the sign-in from this computer.** The memories on the server stay. An AI app that is connected to
+it has no memory until you choose another place for it, so the app names those first and asks.
+
+[Privacy and files](privacy.md#other-places) says where the sign-in is kept.
+
+### Connecting an AI app to a registered server
+
+With a server registered, the row of each AI app has a list to choose from: 「このPC」 (This PC) or a server.
+Choose, and press 「接続」, or 「切り替え」 (Switch) for an AI app that is connected already.
+
+- **No memory is moved or deleted.** The AI app stores and recalls in the place you chose from its next
+  start on.
+- **The entry holds no address, token or password.** It gives the launcher the words `proxy --remote` and
+  the server's id. The CPersona installed here then asks the app for the address and the sign-in, and
+  passes the AI app's requests on. So the app's setup has to be finished, with a CPersona from 2.7.0b3
+  on. The window need not be open.
+- **You have to be signed in**, and the sign-in has to be in your system's place for secrets. One the app
+  could keep only until it quits serves no AI app.
+- **When the sign-in ends**, the AI app's requests are answered with an error that asks you to sign in
+  again in CPersona+.
+
+### An entry you made yourself
+
+An AI app that uses a CPersona on a server through an entry of your own keeps using it: the app adds no
+entry beside that one, and neither switches nor removes it. An entry counts as such when both are true:
 
 - It reaches a server over a network, by a URL or through CPersona's relay (`CPERSONA_REMOTE_URL`).
 - Its name, or the host or the path of its address, has `cpersona` in it.
@@ -250,9 +288,10 @@ documented, and it does not tell whether the connector is still there.
 A connector with `cpersona` in its name therefore has two effects only:
 
 - The setup does not open by itself.
-- The memory screens say that they cannot show the memories of such a CPersona, if you use one.
+- The memory screens, where they have no memories to show, say that those of such a connector are not
+  among them. Register its server to look at them.
 
-Neither a server's address nor a connector's name is shown or logged.
+The address in such an entry and a connector's name are neither shown nor logged.
 
 ## Switching from another install
 

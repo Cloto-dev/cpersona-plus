@@ -36,6 +36,10 @@ export const WORDS = {
     openExisting: "登録済みのサーバーを開く",
   },
 
+  /** The setup's first step. */
+  setup: {
+    remote: "リモートのCPersonaに接続",
+  },
   signIn: {
     title: "再ログイン",
     host: "接続先",

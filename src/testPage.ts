@@ -4,7 +4,7 @@
 export class Part extends EventTarget {
   nodeType = 1;
   namespaceURI = "http://www.w3.org/1999/xhtml";
-  style = {};
+  style = { setProperty() {} };
   id = "";
   parentNode: Part | null = null;
   children: Part[] = [];

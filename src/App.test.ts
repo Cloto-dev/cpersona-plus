@@ -28,13 +28,15 @@ vi.mock("@tauri-apps/api/path", () => ({ homeDir: async () => "/h" }));
 vi.mock("@tauri-apps/api/event", () => ({ listen: async () => () => {} }));
 /** What the screens ask of the setup. */
 const sent = vi.hoisted((): object[] => []);
+/** What takes the place of the setup's state, where a test needs it to be open. */
+const setup = vi.hoisted(() => ({ instead: {} }));
 vi.mock("./setup/useSetup", async (original) => {
   const { useSetup } = await original<typeof import("./setup/useSetup")>();
   return {
     useSetup: (shown: boolean) => {
       const { state, send } = useSetup(shown);
       return {
-        state,
+        state: { ...state, ...setup.instead },
         send: (event: Parameters<typeof send>[0]) => {
           sent.push(event);
           send(event);
@@ -270,6 +272,7 @@ beforeEach(() => {
   asked.length = 0;
   instead = {};
   sent.length = 0;
+  setup.instead = {};
   page.shown = true;
   platform.inApp = true;
   vi.useFakeTimers();
@@ -546,6 +549,17 @@ it("opens the setup from the connections where that is what is missing", async (
   const a = await app("answers");
   await a.open("nv-conn", `b-su-${APPS[0].id}`);
   expect(sent).toEqual([{ type: "enter" }]);
+});
+
+it("leads from the setup to where a CPersona on another computer is registered", async () => {
+  setup.instead = { open: true, step: 1 };
+  const a = await app("answers");
+  await a.open("b-setup-remote");
+  expect(sent).toEqual([{ type: "leave" }]);
+  setup.instead = {};
+  await a.draw();
+  await a.settle();
+  expect([a.heading(), a.has("b-rs-look")]).toEqual([REMOTE.add.title, true]);
 });
 
 it("keeps the keyboard on the screen that is read again", async () => {
