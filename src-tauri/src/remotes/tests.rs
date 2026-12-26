@@ -120,6 +120,12 @@ impl World {
         added.unwrap()
     }
 
+    /// How long the store of secrets is left alone after it did not take a sign-in.
+    pub fn gives_again_after(&mut self, again: Duration) {
+        let credentials = Arc::get_mut(&mut self.app.credentials);
+        credentials.expect("nothing else has it yet").keeper.again = again;
+    }
+
     /// What the store of secrets has, as JSON.
     pub fn kept(&self) -> Vec<Json> {
         let all = self.vault.all().into_iter();

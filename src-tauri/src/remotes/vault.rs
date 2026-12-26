@@ -132,10 +132,8 @@ impl Keeper {
             wrote = self.system.write(name, secret);
         }
         match (wrote, &self.held) {
-            (Ok(()), held) => {
-                if let Some(held) = held {
-                    held.lock().unwrap().remove(name);
-                }
+            (Ok(()), _) => {
+                self.let_go(name);
                 Ok(Kept::Keychain)
             }
             (Err(_), Some(held)) => {
@@ -150,6 +148,25 @@ impl Keeper {
         }
     }
 
+    /// The names of all that is held here.
+    pub fn held(&self) -> Vec<String> {
+        let held = self.held.iter();
+        held.flat_map(|held| held.lock().unwrap().keys().cloned().collect::<Vec<_>>())
+            .collect()
+    }
+
+    /// Holds nothing under `name` here any more; what the system's store has stays.
+    pub fn let_go(&self, name: &str) {
+        if let Some(held) = &self.held {
+            held.lock().unwrap().remove(name);
+        }
+    }
+
+    /// What the system's store has under `name`, whatever is held here.
+    pub fn stored(&self, name: &str) -> Result<Option<Secret>, Closed> {
+        self.system.read(name)
+    }
+
     /// Takes what the system's store has under `name` out of it; what is held here stays.
     pub fn clear(&self, name: &str) -> Result<(), Closed> {
         self.system.delete(name)
@@ -160,9 +177,7 @@ impl Keeper {
     pub fn delete(&self, name: &str, only_here: bool) -> Result<(), Closed> {
         let done = self.system.delete(name);
         if done.is_ok() || only_here {
-            if let Some(held) = &self.held {
-                held.lock().unwrap().remove(name);
-            }
+            self.let_go(name);
             return Ok(());
         }
         done

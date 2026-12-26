@@ -57,9 +57,10 @@ pub use list::is_id;
 /// How long a token is waited for, a renewal under way elsewhere included.
 const TOKEN_LIMIT: Duration = Duration::from_secs(30);
 
-/// How long the app waits for a renewal as it ends. A sign-in server answers within a second or
-/// so, and the system may end an app that takes long to.
-const LAST_RENEWAL: Duration = Duration::from_secs(5);
+/// How long the app waits for a renewal as it ends, and for the system's store of secrets to
+/// take what it did not before. A sign-in server answers within a second or so, and the system
+/// may end an app that takes long to.
+const LAST: Duration = Duration::from_secs(5);
 
 /// Which CPersona the screens read from, or an AI app is to use.
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
@@ -328,7 +329,7 @@ pub type Browser<'a> = &'a dyn Fn(&str) -> Result<(), String>;
 /// All that is needed of this computer for remote servers.
 pub struct Remotes {
     list: Arc<List>,
-    credentials: Credentials,
+    credentials: Arc<Credentials>,
     net: Net,
     waiting: Waiting,
     /// Where the AI apps' settings are.
@@ -387,12 +388,12 @@ impl Remotes {
     fn with(places: Places, helper: PathBuf, keeper: Keeper, net: Net) -> Remotes {
         let list = Arc::new(List::new(&places.home, helper));
         Remotes {
-            credentials: Credentials {
+            credentials: Arc::new(Credentials {
                 list: keeper.holds().then(|| list.clone()),
                 keeper,
                 folder: list::folder(&places.home),
                 renewals: Renewals::default(),
-            },
+            }),
             list,
             net,
             waiting: Waiting::default(),
@@ -408,9 +409,12 @@ impl Remotes {
     }
 
     /// Before the app ends: a renewal that was sent is waited for a little, as the refresh
-    /// token that works from then on is in its answer.
+    /// token that works from then on is in its answer, and what is only held here is given to
+    /// the system's store.
     pub fn end(&self) {
-        self.credentials.renewals.end(LAST_RENEWAL);
+        let until = Instant::now() + LAST;
+        self.credentials.renewals.end(LAST);
+        self.credentials.end(until);
     }
 
     fn named(&self, id: &str) -> Result<Remote, Failure> {
