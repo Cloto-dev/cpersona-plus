@@ -354,6 +354,34 @@ fn a_used_refresh_token_the_store_still_has_is_not_used() {
     );
 }
 
+/// They come in no order, so that it is done several times.
+#[test]
+fn one_sign_in_whose_turn_another_process_has_does_not_keep_the_app_from_giving_the_others() {
+    let given = |nth: usize| {
+        let w = World::new(&format!("others-{nth}"));
+        w.vault.close(true);
+        let row = w.signed_in();
+        let servers = [(); 2].map(|()| Server::new(&w.by, Some(&w.idp)));
+        for server in &servers {
+            let added = w
+                .app
+                .add(&server.url(), "", &in_browser(None), &w.browser());
+            added.unwrap();
+        }
+        w.vault.close(false);
+        let _turn = w.helper().credentials.turn(&row.id, soon()).unwrap();
+        w.app
+            .credentials
+            .end(Instant::now() + Duration::from_secs(1));
+        // The app is gone by then.
+        w.vault.all().len()
+    };
+    thread::scope(|scope| {
+        let given = [0, 1, 2, 3, 4, 5].map(|nth| scope.spawn(move || given(nth)));
+        assert_eq!(given.map(|one| one.join().unwrap()), [2; 6]);
+    });
+}
+
 /// Those the user is told of before a server is removed are those the screens show.
 #[test]
 fn a_server_is_shown_with_every_ai_app_that_uses_it() {

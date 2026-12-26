@@ -419,17 +419,17 @@ impl Credentials {
     /// Before the app ends: gives the system's store all that it did not take, once and up to
     /// `until`. What it is given then is left to it.
     pub fn end(self: &Arc<Self>, until: Instant) {
-        let held = self.keeper.end();
-        if held.is_empty() {
-            return;
-        }
-        let (own, (tell, told)) = (self.clone(), mpsc::channel());
-        thread::spawn(move || {
-            for name in held {
+        let (tells, told) = mpsc::channel::<()>();
+        for name in self.keeper.end() {
+            // Each on its own, as one whose turn another process has would hold up the others.
+            let (own, tells) = (self.clone(), tells.clone());
+            thread::spawn(move || {
                 own.give(&name, until);
-            }
-            tell.send(())
-        });
+                drop(tells);
+            });
+        }
+        // Nothing is sent: it ends once each is done.
+        drop(tells);
         let _ = told.recv_timeout(until.saturating_duration_since(Instant::now()));
     }
 
