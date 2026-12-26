@@ -665,7 +665,14 @@ fn what_the_app_holds_is_given_to_the_store_as_it_ends() {
     w.vault.refuse_writes(1);
     assert!(get(&w.app, &row.id).is_ok());
     assert_eq!(w.vault.all(), []);
+    // Also when another process has the turn just then.
+    let turn = w.helper().credentials.turn(&row.id, soon()).unwrap();
+    let ends = thread::spawn(move || {
+        thread::sleep(Duration::from_millis(300));
+        drop(turn);
+    });
     w.app.end();
+    ends.join().unwrap();
     assert_eq!(w.kept()[0]["refresh_token"], "refresh-secret-2");
     assert!(get(&restarted(&w), &row.id).is_ok());
     // One that asks the user is not waited for longer than a renewal is.
