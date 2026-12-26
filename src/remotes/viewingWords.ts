@@ -48,7 +48,7 @@ export const VIEWING = {
 
 /** How a server stands in the list to choose from, which has little room. */
 export function standing({ api, signed_in }: Remote): string {
-  if (api !== "v1") return "表示に非対応";
+  if (api !== "v1") return "表示不可";
   switch (signed_in) {
     case "yes":
       return "ログイン済み";
@@ -85,13 +85,19 @@ export function whyNot(error: ApiError): {
         line: "再ログインが必要です",
       };
     case "legacy_server":
-      return {
-        title: "このサーバーの記憶は表示できません",
-        text: `サーバーのCPersona${
-          error.version ? `(バージョン${error.version})` : ""
-        }が古く、CPersona+での表示に対応していません。AIアプリからは使用できます。`,
-        line: "CPersonaのバージョンが古いため表示できません",
-      };
+      // A CPersona says its version from 2.7 on, and those can be read from once a setting of
+      // the server allows it. One that says none is older.
+      return error.version
+        ? {
+            title: "このサーバーの記憶は表示できません",
+            text: `サーバーのCPersona(バージョン${error.version})で、記憶の読み取りが有効になっていません。サーバーの設定「CPERSONA_DASHBOARD_REMOTE」を有効にする必要があります。AIアプリからは使用できます。`,
+            line: "サーバーで記憶の読み取りが無効です",
+          }
+        : {
+            title: "このサーバーの記憶は表示できません",
+            text: "サーバーのCPersonaが古く、CPersona+での表示に対応していません。AIアプリからは使用できます。",
+            line: "CPersonaのバージョンが古いため表示できません",
+          };
     case "per_subject":
       return {
         title: "このサーバーの記憶は表示できません",

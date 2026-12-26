@@ -35,9 +35,10 @@ look at it: whether it answers, and whether its records have their embeddings.
 
 - **The app only reads from a server.** It cannot repair, stop or start anything there. A line over the
   screen says that you are looking at another computer, with a button that goes back to this one.
-- **The server needs CPersona 2.7 or later.** The memories of an older one cannot be shown here, nor those
-  of a server that keeps the records of each user apart. AI apps can use both. After an older server was
-  updated, press 「再確認」 (Check again) on the screen that says so.
+- **The server needs CPersona 2.7 with `CPERSONA_DASHBOARD_REMOTE` set to `true`.** That setting is off
+  unless whoever runs the server turned it on. The memories of an older server cannot be shown here, nor
+  those of one that keeps the records of each user apart. AI apps can use all of them. After the server
+  was updated or its setting changed, press 「再確認」 (Check again) on the screen that says so.
 - **When the sign-in has ended**, the screen says that too, and leads to where you sign in again.
 - **A server is asked when you open a screen, search or press a button**, and for the overview also when
   the window gets the focus. It is not asked again and again while a screen is open.

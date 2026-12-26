@@ -5,6 +5,7 @@ import { createRoot } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import type { ApiError } from "./api";
 import { APPS } from "./connections/apps";
+import { WORDS as HEALTH } from "./health/words";
 import { WORDS as HISTORY } from "./history/words";
 import { AGAIN } from "./Nothing";
 import type { Remote } from "./remotes/api";
@@ -647,7 +648,11 @@ it("does not go back to this computer's memories for a service that made way lat
 const ERRORS: [ApiError, string[]][] = [
   [{ kind: "auth_expired", message: "m" }, ["b-na-remote", "b-retry"]],
   [
-    { kind: "legacy_server", version: "2.6.19", message: "m" },
+    { kind: "legacy_server", version: null, message: "m" },
+    ["b-na-check", "b-na-remote"],
+  ],
+  [
+    { kind: "legacy_server", version: "2.7.0", message: "m" },
     ["b-na-check", "b-na-remote"],
   ],
   [{ kind: "per_subject", message: "m" }, ["b-retry", "b-na-remote"]],
@@ -673,8 +678,6 @@ it.each(ERRORS)(
       );
       expect(a.has("b-src-back")).toBe(true);
     }
-    if (error.kind === "legacy_server")
-      expect(a.main()?.textContent).toContain("2.6.19");
     const own = ["services", "service_renew", "service_act", "setup_service"];
     expect(asked.filter((what) => own.includes(what))).toEqual([]);
 
@@ -701,6 +704,18 @@ it("has other words for each of them", () => {
   const said = ERRORS.map(([error]) => whyNot(error));
   expect(new Set(said.map(({ line }) => line)).size).toBe(ERRORS.length);
   expect(new Set(said.map(({ text }) => text)).size).toBe(ERRORS.length);
+});
+
+it("does not call a server old that only has its reading turned off", () => {
+  const said = (version: string | null) =>
+    whyNot({ kind: "legacy_server", version, message: "" });
+  // A version is only told by those that can be read from.
+  const off = said("2.7.0");
+  expect(off.text).toContain("2.7.0");
+  expect(off.text).toContain("CPERSONA_DASHBOARD_REMOTE");
+  expect(off.text + off.line).not.toContain("古");
+  expect(said(null).text).toContain("古");
+  expect(said(null).text).not.toContain("CPERSONA_DASHBOARD_REMOTE");
 });
 
 it("looks at an older server again before it is read from again", async () => {
@@ -766,6 +781,16 @@ it("says of the state's one half that failed that the server did not answer", as
   expect(a.heading()).toBe("記録先の状態");
   expect(a.main()?.textContent).toContain(VIEWING.noAnswer);
   expect(a.main()?.textContent).toContain(AGAIN);
+});
+
+it("leaves out the server's check where it is not for this sign-in", async () => {
+  // A server gives it to who may read all of its store, and answers another with this.
+  instead[`${HOME} health`] = fails({ kind: "http", status: 404, message: "" });
+  const a = await app(HOME);
+  await a.click("msub-health");
+  expect(a.has("b-hl-check")).toBe(false);
+  expect(a.main()?.textContent).not.toContain(HEALTH.checkFailed);
+  expect(a.main()?.textContent).toContain("バージョン2");
 });
 
 it("offers nothing that changes a store but on this computer", async () => {

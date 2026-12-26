@@ -245,8 +245,8 @@ function ServerUnavailable({
     };
   }, []);
   const [checking, setChecking] = useState<"asked" | "failed" | null>(null);
-  // The app keeps that a server is of an older CPersona, and asks it for no memory until it
-  // has looked at it again.
+  // The app keeps that a server does not serve its memories, being too old or not set to, and
+  // asks it for none until it has looked at it again.
   const check = () => {
     setChecking("asked");
     const over = (then: () => void) => () => {
