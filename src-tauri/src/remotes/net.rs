@@ -10,14 +10,18 @@
 //!   asked for a tunnel, so it sees which server is reached and nothing else.
 //! - Within a time, and up to a length.
 
-use std::io::ErrorKind;
+use std::cell::Cell;
 use std::sync::Arc;
 use std::time::Duration;
 
 use rustls::crypto::ring;
 use serde_json::Value as Json;
 use ureq::tls::{RootCerts, TlsConfig};
-use ureq::{Agent, Proxy, Timeout, http};
+use ureq::unversioned::resolver::{DefaultResolver, ResolvedSocketAddrs, Resolver};
+use ureq::unversioned::transport::{
+    ConnectionDetails, Connector, DefaultConnector, NextTimeout, Transport,
+};
+use ureq::{Agent, Proxy, config::Config, http};
 
 use super::secret::Secret;
 
@@ -27,7 +31,7 @@ const CONNECT_LIMIT: Duration = Duration::from_secs(10);
 /// Why a request got no answer.
 #[derive(Debug, PartialEq)]
 pub enum Lost {
-    /// The server was not reached.
+    /// The server was not reached: the request was not sent.
     Offline(String),
     /// The request was sent, or may have been, and no answer came to it.
     Unanswered(String),
@@ -79,6 +83,50 @@ pub struct Net {
     agent: Agent,
 }
 
+thread_local! {
+    /// Whether the request this thread makes failed before it had a connection. A request is
+    /// made by one thread, and what is wrong tells no more of it: that a name is not found
+    /// and that a network is gone can look like an answer that was lost.
+    static UNSENT: Cell<bool> = const { Cell::new(false) };
+}
+
+/// Does what comes before a request is sent.
+fn before_it_is_sent<T>(work: impl FnOnce() -> Result<T, ureq::Error>) -> Result<T, ureq::Error> {
+    let done = work();
+    UNSENT.set(done.is_err());
+    done
+}
+
+#[derive(Debug, Default)]
+struct Names(DefaultResolver);
+
+impl Resolver for Names {
+    fn resolve(
+        &self,
+        uri: &http::Uri,
+        config: &Config,
+        timeout: NextTimeout,
+    ) -> Result<ResolvedSocketAddrs, ureq::Error> {
+        before_it_is_sent(|| self.0.resolve(uri, config, timeout))
+    }
+}
+
+/// Makes the connections, those through a proxy included.
+#[derive(Debug, Default)]
+struct Connections(DefaultConnector);
+
+impl Connector for Connections {
+    type Out = Box<dyn Transport>;
+
+    fn connect(
+        &self,
+        details: &ConnectionDetails,
+        chained: Option<()>,
+    ) -> Result<Option<Self::Out>, ureq::Error> {
+        before_it_is_sent(|| self.0.connect(details, chained))
+    }
+}
+
 impl Net {
     /// As this computer reaches others.
     pub fn of_this_computer() -> Net {
@@ -108,7 +156,7 @@ impl Net {
             .root_certs(authorities)
             .unversioned_rustls_crypto_provider(provider)
             .build();
-        let agent = Agent::config_builder()
+        let config = Agent::config_builder()
             .tls_config(tls)
             .https_only(true)
             .max_redirects(0)
@@ -116,8 +164,8 @@ impl Net {
             .proxy(proxy)
             .timeout_connect(Some(CONNECT_LIMIT))
             .user_agent(concat!("cpersona-plus/", env!("CARGO_PKG_VERSION")))
-            .build()
-            .new_agent();
+            .build();
+        let agent = Agent::with_parts(config, Connections::default(), Names::default());
         Net { agent }
     }
 
@@ -172,6 +220,7 @@ impl Net {
 
 fn lost(error: ureq::Error) -> Lost {
     use rustls::Error as Tls;
+    let unsent = UNSENT.take();
     let tls = match &error {
         ureq::Error::Rustls(e) => Some(e),
         // The handshake's error comes as one of reading or writing.
@@ -181,13 +230,9 @@ fn lost(error: ureq::Error) -> Lost {
     if let Some(Tls::InvalidCertificate(_)) = tls {
         return Lost::Untrusted(error.to_string());
     }
-    // What comes before a request is sent, and else it may have been.
-    let lost: fn(String) -> Lost = match &error {
-        ureq::Error::HostNotFound
-        | ureq::Error::ConnectionFailed
-        | ureq::Error::Timeout(Timeout::Resolve | Timeout::Connect) => Lost::Offline,
-        ureq::Error::Io(e) if e.kind() == ErrorKind::ConnectionRefused => Lost::Offline,
-        _ => Lost::Unanswered,
+    let lost = match unsent {
+        true => Lost::Offline,
+        false => Lost::Unanswered,
     };
     lost(match error {
         ureq::Error::Io(e) => format!("the server did not answer: {e}"),
@@ -330,13 +375,66 @@ mod macos {
 
 #[cfg(test)]
 mod tests {
-    use std::io::Read;
-    use std::net::TcpListener;
+    use std::io::{Read, Write};
+    use std::net::{SocketAddr, TcpListener, TcpStream};
     use std::process::{Command, Stdio};
     use std::sync::mpsc;
     use std::thread;
 
     use super::*;
+    use crate::remotes::standin::{Authority, Reply};
+
+    fn lost_at(net: &Net, url: &str) -> Lost {
+        let answer = net.ask(&Ask {
+            url,
+            token: None,
+            accept: "application/json",
+            body: Body::Form(&[("a", "b")]),
+            most: 1024,
+            within: Duration::from_secs(5),
+        });
+        answer.err().expect("nobody answers")
+    }
+
+    /// Has what connects to a port of this computer be served by `serves`, once.
+    fn at_a_port(serves: impl FnOnce(TcpStream) + Send + 'static) -> SocketAddr {
+        let listener = TcpListener::bind(("127.0.0.1", 0)).unwrap();
+        let at = listener.local_addr().unwrap();
+        thread::spawn(move || serves(listener.accept().unwrap().0));
+        at
+    }
+
+    #[test]
+    fn what_fails_before_there_is_a_connection_was_not_sent() {
+        let net = Net::for_tests(None);
+        // No name has a part of this length, so that nobody is asked for it, and nothing can
+        // be reached at that port.
+        let name = format!("https://{}.invalid/", "a".repeat(64));
+        for url in [&name, "https://127.0.0.1:0/"] {
+            let lost = lost_at(&net, url);
+            assert!(matches!(lost, Lost::Offline(_)), "{url}: {lost:?}");
+        }
+        // A proxy that makes none to the server.
+        let refuses = at_a_port(|mut stream| {
+            let _ = stream.read(&mut [0; 1024]);
+            let _ = stream.write_all(b"HTTP/1.1 503 X\r\nContent-Length: 0\r\n\r\n");
+        });
+        let proxy = Proxy::new(&format!("http://{refuses}")).unwrap();
+        let through = Net::trusting(RootCerts::PlatformVerifier, Some(proxy));
+        let lost = lost_at(&through, "https://127.0.0.1:1/");
+        assert!(matches!(lost, Lost::Offline(_)), "{lost:?}");
+        // One that ends before the two know each other.
+        let lost = lost_at(&net, &format!("https://{}/", at_a_port(drop)));
+        assert!(matches!(lost, Lost::Offline(_)), "{lost:?}");
+        // One that ends later can have brought the request, also after one that failed before.
+        let by = Authority::new();
+        let site = by.site(|_| Reply::none());
+        let net = by.net();
+        lost_at(&net, &name);
+        let lost = lost_at(&net, &site.url());
+        assert!(matches!(lost, Lost::Unanswered(_)), "{lost:?}");
+        assert_eq!(site.seen().len(), 1);
+    }
 
     /// Tells a process that it is the one that asks: for what.
     const URL: &str = "CPP_TEST_NET_URL";

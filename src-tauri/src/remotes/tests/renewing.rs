@@ -302,23 +302,26 @@ fn a_clock_that_was_set_back_does_not_make_a_token_new() {
     assert_eq!(another.unwrap().expose(), SECOND);
 }
 
-/// What was never sent can be sent at once.
+/// What was never sent can be sent at once, as when the computer wakes before its network.
 #[test]
 fn a_renewal_that_did_not_reach_the_server_is_made_again() {
-    let w = World::new("not-reached");
-    let row = w.signed_in();
-    w.end_the_token();
-    let (name, text) = w.vault.all().remove(0);
-    // Nothing listens there any more.
+    // Nothing listens at the first any more, and the second is no name there can be.
     let gone = std::net::TcpListener::bind(("127.0.0.1", 0)).unwrap();
-    let mut said: Json = serde_json::from_str(&text).unwrap();
-    said["token_endpoint"] = format!("https://{}", gone.local_addr().unwrap()).into();
+    let port = gone.local_addr().unwrap().port();
     drop(gone);
-    w.vault.put(&name, &said.to_string());
-    let error = get(&w.app, &row.id).unwrap_err();
-    assert_eq!(kind(&error), "unreachable");
-    w.vault.put(&name, &text);
-    assert!(get(&w.app, &row.id).is_ok());
+    for host in [format!("127.0.0.1:{port}"), "a".repeat(64) + ".invalid"] {
+        let w = World::new("not-reached");
+        let row = w.signed_in();
+        w.end_the_token();
+        let (name, text) = w.vault.all().remove(0);
+        let mut said: Json = serde_json::from_str(&text).unwrap();
+        said["token_endpoint"] = format!("https://{host}/token").into();
+        w.vault.put(&name, &said.to_string());
+        let error = get(&w.app, &row.id).unwrap_err();
+        assert_eq!(kind(&error), "unreachable");
+        w.vault.put(&name, &text);
+        assert!(get(&w.app, &row.id).is_ok(), "{host}");
+    }
 }
 
 /// The process can be ended while it waits, and the next one is to know.
