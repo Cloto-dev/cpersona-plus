@@ -740,8 +740,7 @@ impl Remotes {
         };
         let is_of_the_client = signed.is_of_the_client(remote.oauth.as_ref());
         let note = turn.note();
-        let before = self.credentials.read(id).ok().flatten();
-        let before = before.map(|(credential, _)| credential);
+        let before = self.credentials.last(id, &turn);
         self.credentials.write(id, &signed.credential, &turn)?;
         // Last, as AI apps that are open ask for the sign-in once they see this written. It is
         // also when it says the same of the new one, which can be another user's.
@@ -1036,9 +1035,9 @@ impl Remotes {
 
     /// Takes a sign-in away, and gives what it was.
     fn taken(&self, id: &str, turn: &Turn) -> Result<Option<Credential>, Failure> {
-        let kept = self.credentials.read(id).ok().flatten();
+        let last = self.credentials.last(id, turn);
         self.credentials.delete(id, turn)?;
-        Ok(kept.map(|(credential, _)| credential))
+        Ok(last)
     }
 
     /// Tells the sign-in server of a sign-in that is over. By its own rules that can end what

@@ -457,6 +457,15 @@ impl Credentials {
         Ok(found)
     }
 
+    /// The sign-in to `id` that is to be ended, or to come back, for one who has `turn`: the
+    /// newest, or the one held here where the system's store does not say whether that is it.
+    pub fn last(&self, id: &str, turn: &Turn) -> Option<Credential> {
+        match self.newest(id, turn.note()) {
+            Ok(newest) => newest.map(|(credential, _)| credential),
+            Err(_) => Credential::of(&self.keeper.held(&name(id))?),
+        }
+    }
+
     /// Keeps a new sign-in. `turn` is that server's.
     pub fn write(&self, id: &str, credential: &Credential, turn: &Turn) -> Result<Kept, Closed> {
         self.keep(id, credential, None, turn, Note::default())

@@ -634,19 +634,26 @@ fn a_refresh_token_that_still_works_is_not_taken_out_of_the_store() {
     }
 }
 
+/// The app holds a sign-in with the first refresh token, which a helper has used since: the
+/// store has the third.
+fn renewed_by_a_helper(name: &str) -> (World, Row) {
+    let w = World::new(name);
+    w.idp.state.lock().unwrap().rotates = false;
+    let row = w.signed_in();
+    w.end_the_token();
+    w.vault.refuse_writes(1);
+    assert!(get(&w.app, &row.id).is_ok());
+    w.idp.state.lock().unwrap().rotates = true;
+    assert!(get(&w.helper(), &row.id).is_ok());
+    assert_eq!(w.kept()[0]["refresh_token"], "refresh-secret-3");
+    (w, row)
+}
+
 /// A helper can renew the one in the store meanwhile, and be given a new refresh token.
 #[test]
 fn what_a_helper_renewed_is_not_written_over_by_what_the_app_holds() {
     for is_given in [false, true] {
-        let w = World::new("renewed-there");
-        w.idp.state.lock().unwrap().rotates = false;
-        let row = w.signed_in();
-        w.end_the_token();
-        w.vault.refuse_writes(1);
-        assert!(get(&w.app, &row.id).is_ok());
-        w.idp.state.lock().unwrap().rotates = true;
-        assert!(get(&w.helper(), &row.id).is_ok());
-        assert_eq!(w.kept()[0]["refresh_token"], "refresh-secret-3");
+        let (w, row) = renewed_by_a_helper("renewed-there");
         if is_given {
             w.gives(&row);
             assert_eq!(w.app.rows().unwrap()[0].kept, Some(Kept::Keychain));
@@ -662,18 +669,31 @@ fn what_a_helper_renewed_is_not_written_over_by_what_the_app_holds() {
     }
 }
 
+#[test]
+fn the_newest_sign_in_is_what_the_user_signs_out_of_and_what_comes_back() {
+    let (w, row) = renewed_by_a_helper("newest-out");
+    w.app.sign_out(&row.id).unwrap();
+    assert_eq!(revoked(&w), ["refresh-secret-3"]);
+    assert_eq!(w.vault.all(), []);
+    // What is known of is ended where the store does not say what it has.
+    let (w, row) = renewed_by_a_helper("newest-unknown");
+    w.vault.refuse_reads(true);
+    w.app.sign_out(&row.id).unwrap();
+    assert_eq!(revoked(&w), ["refresh-secret-1"]);
+    assert_eq!(w.vault.all(), []);
+    let (w, row) = renewed_by_a_helper("newest-back");
+    let failed = w.app.sign_in(&row.id, &AGAIN, &unwritable(&w));
+    assert_eq!(kind(&failed.unwrap_err()), "list_unusable");
+    fs::remove_dir_all(w.home.list().with_file_name("remotes.json.tmp")).unwrap();
+    assert_eq!(w.kept()[0]["refresh_token"], "refresh-secret-3");
+    assert!(works(&w, &row));
+    assert_eq!(w.idp.state.lock().unwrap().reused, 0);
+}
+
 /// What the store does not say can be that a helper renewed the one there.
 #[test]
 fn what_the_app_holds_is_neither_renewed_nor_given_while_the_store_may_have_a_newer_one() {
-    let w = World::new("not-told");
-    w.idp.state.lock().unwrap().rotates = false;
-    let row = w.signed_in();
-    w.end_the_token();
-    w.vault.refuse_writes(1);
-    assert!(get(&w.app, &row.id).is_ok());
-    w.idp.state.lock().unwrap().rotates = true;
-    assert!(get(&w.helper(), &row.id).is_ok());
-    assert_eq!(w.kept()[0]["refresh_token"], "refresh-secret-3");
+    let (w, row) = renewed_by_a_helper("not-told");
     let renewals = w.idp.renewals();
     w.vault.refuse_reads(true);
     w.gives(&row);

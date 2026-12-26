@@ -152,10 +152,8 @@ impl Keeper {
     /// What is held here comes first: it is there only since the system's store failed, and
     /// what that still has is older.
     pub fn read(&self, name: &str) -> Result<Option<(Secret, Kept)>, Closed> {
-        if let Some(held) = &self.held
-            && let Some(held) = held.lock().unwrap().all.get(name)
-        {
-            return Ok(Some((held.secret.clone(), Kept::Session)));
+        if let Some(secret) = self.held(name) {
+            return Ok(Some((secret, Kept::Session)));
         }
         let secret = self.system.read(name)?;
         Ok(secret.map(|secret| (secret, Kept::Keychain)))
@@ -187,6 +185,12 @@ impl Keeper {
             }
             (Err(closed), None) => Err(closed),
         }
+    }
+
+    /// What is held here under `name`, whatever the system's store has.
+    pub fn held(&self, name: &str) -> Option<Secret> {
+        let held = self.held.as_ref()?.lock().unwrap();
+        held.all.get(name).map(|held| held.secret.clone())
     }
 
     /// Holds nothing under `name` here any more; what the system's store has stays.
