@@ -2,7 +2,7 @@
 // the short one, and the store's own choice. It has no counterpart in the design prototype
 // and is built from its settings rows, switch and buttons. A service from before the
 // choice does not answer for it, and there is no row; nor is there one in a browser, which
-// cannot make the choice.
+// cannot make the choice. Where the list could not be read, the row says so.
 //
 // An AI app cannot call a tool its list does not show, so before a change to the short
 // list the AI apps' instructions are looked at for the names it leaves out, and what is
@@ -12,11 +12,11 @@
 import { invoke } from "@tauri-apps/api/core";
 import { Fragment, type ReactNode, useEffect, useState } from "react";
 import { Actions } from "../Actions";
-import { apiGet, asApiError } from "../api";
+import { asApiError } from "../api";
 import { inApp } from "../platform";
-import { useShown } from "../useShown";
-import { Panel, Row } from "./Row";
-import { askStore } from "./store";
+import { useSlow } from "../useSlow";
+import { Panel, Row, Switch } from "./Row";
+import { LostRow, reset, type Setting, useStoreChoice } from "./storeChoice";
 import {
   type Checked,
   canShorten,
@@ -34,19 +34,6 @@ import {
   toolLine,
 } from "./toolSurface";
 
-/** The list, and the store it was read from. */
-interface Read {
-  list: ToolSurface;
-  store: string;
-}
-
-/** Null when the service does not answer for its list, or cannot be reached. */
-async function askList(): Promise<Read | null> {
-  const list = readToolSurface(await apiGet("tool-surface").catch(() => null));
-  const store = list && (await askStore());
-  return store ? { list, store } : null;
-}
-
 /** Looks at the AI apps' instructions, for the names `store`'s short list leaves out. */
 const checkInstructions = (store: string): Promise<Checked> =>
   invoke<Instructions[]>("tool_surface_instructions", { store }).then(
@@ -61,31 +48,29 @@ interface Picked extends Pick {
 
 const NAME = "ツールの一覧を短縮";
 
-/** The row and what is open under it; null while there is none to show. */
-export function useToolList(): ReactNode {
-  const shown = useShown();
-  const [read, setRead] = useState<Read | null>(null);
-  const [choosing, setChoosing] = useState(false);
-  const [failed, setFailed] = useState(false);
+const LIST: Setting<ToolSurface> = {
+  route: "tool-surface",
+  read: readToolSurface,
+};
+
+/** The row and what is open under it; null while there is none to show. `unset`: the first
+ *  setup is not done, before which there need not be a service to ask. */
+export function useToolList(unset = false): ReactNode {
+  const { shown, held, lost, choosing, failed, choose, forget, retry } =
+    useStoreChoice(LIST);
   // The list was changed since the user came to the row.
   const [changed, setChanged] = useState(false);
   const [checked, setChecked] = useState<Checked | null>(null);
   const [picked, setPicked] = useState<Picked | null>(null);
   // What was found is shown at the user's press.
   const [open, setOpen] = useState(false);
-  const short = read?.list.surface === "default";
-  const shortIn = short ? read.store : null;
+  const short = held?.now.surface === "default";
+  const shortIn = short ? held.store : null;
 
   useEffect(() => {
-    if (!inApp || !shown) return;
-    let live = true;
-    setFailed(false);
+    if (!shown) return;
     setChanged(false);
     setOpen(false);
-    askList().then((answer) => live && setRead(answer));
-    return () => {
-      live = false;
-    };
   }, [shown]);
 
   useEffect(() => {
@@ -102,41 +87,37 @@ export function useToolList(): ReactNode {
     if (shown) return picked?.goBack;
   }, [shown, picked]);
 
-  if (!read) return null;
-  const { list, store } = read;
+  if (!held)
+    return (
+      lost &&
+      !unset && (
+        <LostRow
+          name={NAME}
+          failure="ツールの一覧の状態の取得に失敗しました"
+          lost={lost}
+          id="b-tools-again"
+          onAgain={retry}
+          key="tools"
+        />
+      )
+    );
+  const { now: list, store } = held;
 
-  const choose = async (choice: ToolChoice | null) => {
-    setChoosing(true);
-    setFailed(false);
-    const show = (now: Read | null) => {
-      setRead(now);
-      if (now && now.list.surface !== list.surface) setChanged(true);
-    };
-    try {
-      const answer = await invoke("tool_surface_choose", { store, choice });
-      const now = readToolSurface(answer);
-      show(now && { list: now, store });
-    } catch {
-      // The service may have taken the choice before it stopped answering, so what
-      // holds now is read again; if that fails too, what was shown stays.
-      const now = await askList();
-      if (now) show(now);
-      if (now?.store !== store || now.list.store_choice !== choice)
-        setFailed(true);
-    }
-    setChoosing(false);
+  const send = async (choice: ToolChoice | null) => {
+    const now = await choose(choice);
+    if (now && now.surface !== list.surface) setChanged(true);
   };
 
   const pick = (choice: ToolChoice | null) => {
     setOpen(false);
-    if (!canShorten(list, choice)) return choose(choice);
+    if (!canShorten(list, choice)) return send(choice);
     setChecked(null);
-    setFailed(false);
+    forget();
     const step = pickShort({
       check: () => checkInstructions(store),
       show: setChecked,
       close: () => setPicked(null),
-      send: () => choose(choice),
+      send: () => send(choice),
     });
     setPicked({ ...step, choice });
   };
@@ -164,29 +145,17 @@ export function useToolList(): ReactNode {
           }
           more={
             mine && list.store_choice !== null
-              ? [
-                  {
-                    label: "初期設定に戻す",
-                    id: "b-tools-reset",
-                    disabled: waits,
-                    onPress: () => pick(null),
-                  },
-                ]
+              ? [reset("b-tools-reset", waits, () => pick(null))]
               : []
           }
         />
-        <button
-          type="button"
-          className="sw"
-          role="switch"
+        <Switch
           id="sw-tools"
-          aria-checked={short}
-          aria-label={NAME}
+          label={NAME}
+          on={short}
           disabled={!mine || waits}
-          onClick={() => pick(otherList(list))}
-        >
-          <i />
-        </button>
+          onPress={() => pick(otherList(list))}
+        />
       </Row>
       {(picked || (offers && open)) && (
         <Found said={said} picked={picked} fixed={!mine} />
@@ -194,9 +163,6 @@ export function useToolList(): ReactNode {
     </Fragment>
   );
 }
-
-/** How long a check may take before the panel says that it runs. */
-const SAY_IT_RUNS_MS = 500;
 
 /** What the check found, or that it still runs, which a short check never shows. With a
  *  pick it asks whether to make the change. */
@@ -210,11 +176,7 @@ function Found({
   /** The switch cannot be used, which the row's line does not say beside what was found. */
   fixed: boolean;
 }) {
-  const [slow, setSlow] = useState(false);
-  useEffect(() => {
-    const timer = setTimeout(() => setSlow(true), SAY_IT_RUNS_MS);
-    return () => clearTimeout(timer);
-  }, []);
+  const slow = useSlow();
   if (!said && !slow) return null;
   return (
     <Panel focus={picked !== null}>

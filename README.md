@@ -73,7 +73,7 @@ stores, also when an AI app has made the new one meanwhile. An AI app that is co
 already is not moved, whether CPersona+ connected it or it starts another install: it goes
 on using the store its settings name. Under the store you choose, the step names the AI
 apps whose settings name another one, as they do not share memories with it. Once the
-setup is done, the general settings open these steps again to choose another store, and so
+setup is done, the settings for CPersona open these steps again to choose another store, and so
 does the screen that connects the AI apps where the settings of the store you chose keep an
 app from being connected. Leaving the steps before the installation goes back to the store
 you had.
@@ -161,6 +161,19 @@ app uses memory. A version that is not known is not called old. The app looks wh
 screen opens and after a start, and once more when the CPersona it set up had not yet said
 what it can do. Looking does not count as use of a service.
 
+## The state of the store
+
+This screen shows what CPersona's own check finds wrong with the store, the worst first, and
+under it the facts of the store: how many records it has and how many lack their embedding,
+its files, and what a calibration measured. The check only reads. It goes through the whole
+store, so it runs once when the screen is first opened after the window was, and then when
+you ask for it; until then the screen shows the last answer with its time. CPersona gives a
+check up after two minutes, and the screen then says that it failed, as it does each time for
+a store that takes longer. Where CPersona does not say how many records a finding is about,
+neither does the screen. A finding of a newer CPersona that the app has no name for is shown
+by CPersona's own. Nothing is repaired from this screen: where records lack their embedding,
+a button opens the process screen.
+
 ## The embedding model
 
 CPersona searches memories by meaning with an embedding model of about 0.6 GB. Neither
@@ -183,6 +196,24 @@ in the instructions that Claude Code, Codex, Antigravity and Grok Build load in 
 project, and says in which app's file they are. It takes the names from CPersona itself.
 It reads those files on this computer only and keeps and sends nothing of them. It does not
 look at files they import, at further rules files, or at a project's own instructions.
+
+## Whether recalls are recorded
+
+The history shows what was written to a store. What was asked of it is there only when the
+store records its recalls, which is off at first, as the text of each question is kept with
+them in the store. The settings turn it on and off for a store, where its CPersona has that
+choice, and say that the questions are kept and how many of the newest. Turning it off adds
+no more and leaves those that are there. Where `CPERSONA_RECALL_LOG` is set for CPersona,
+that decides. The settings then show whether recalls are recorded and that they cannot
+change it, and not how many of the newest are kept.
+
+The recalls a store has kept can be deleted there too, the questions' texts with them, where
+its CPersona can do that. The "…" menu of the same row has it while there are any, also when
+the recording is off or `CPERSONA_RECALL_LOG` decides it. Where the row had nothing to put
+in a menu, it gets one when the settings are opened again. All of the recalls are deleted at
+once, those of every AI app that uses the store, after the app counted them again and asked
+with that number, and they cannot be brought back. The memories and the history of what was
+written stay.
 
 ## How the app connects AI apps
 
@@ -349,7 +380,7 @@ with its settings.
 
 ## The `cpersona` command in a terminal
 
-The general settings look for the `cpersona` a terminal opened now would find, by asking
+The settings for CPersona look for the `cpersona` a terminal opened now would find, by asking
 your shell for its `PATH`, say when that is not the app's, and offer to add the app's own. No administrator rights are needed,
 and removing takes away only what the app added.
 

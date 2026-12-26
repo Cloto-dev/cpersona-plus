@@ -1,17 +1,19 @@
-// The settings screen: the section chosen in the side list. A section whose
-// workings the app does not have yet shows its heading only. While the window is
-// closed (`shown` is false) no section is there, so that each reads again what it
-// shows when the window opens.
+// The settings screen: the section chosen in the side list. While the window is closed
+// (`shown` is false) no section is there, so that each reads again what it shows when the
+// window opens.
+
+import { APP_ONLY, Nothing } from "../Nothing";
+import { never } from "../never";
 import { inApp } from "../platform";
-import { SETTINGS_SECTIONS, type SettingsSection } from "../screens";
+import { labelOf, SETTINGS_SECTIONS, type SettingsSection } from "../screens";
 import { About } from "./About";
 import { useCommandLine } from "./CommandLine";
 import { EmbeddingModel } from "./EmbeddingModel";
 import { General } from "./General";
 import { GraphLimit } from "./GraphLimit";
 import { Network } from "./Network";
+import { useRecallRecording } from "./RecallRecording";
 import { Report } from "./Report";
-import { Group } from "./Row";
 import { StoreRow } from "./StoreRow";
 import { useToolList } from "./ToolList";
 import "./settings.css";
@@ -29,43 +31,63 @@ export function Settings({
   /** Has the user choose another store. */
   onStore: () => void;
 }) {
-  const title = SETTINGS_SECTIONS.find(([id]) => id === section)?.[1] ?? "";
-  return (
-    <main>
-      <h1>{title}</h1>
-      {shown && section === "general" && (
-        <>
-          <General />
-          <GraphLimit />
-          {/* Asked anew once the setup, which can go on behind it, is done. */}
+  const contents = () => {
+    switch (section) {
+      case "general":
+        return inApp ? <General /> : <AppOnly />;
+      case "graph":
+        return <GraphLimit />;
+      case "cpersona":
+        // Asked anew once the setup, which can go on behind it, is done.
+        return inApp ? (
           <CPersona
             key={unset ? "unset" : "set"}
             unset={unset}
             onStore={onStore}
           />
-        </>
-      )}
-      {shown && section === "model" && <EmbeddingModel />}
-      {shown && section === "network" && <Network />}
-      {shown && section === "report" && <Report />}
-      {shown && section === "about" && <About />}
+        ) : (
+          <AppOnly />
+        );
+      case "model":
+        return <EmbeddingModel />;
+      case "network":
+        return <Network />;
+      case "report":
+        return <Report />;
+      case "about":
+        return <About />;
+      default:
+        return never(section);
+    }
+  };
+  return (
+    <main>
+      <h1>{labelOf(SETTINGS_SECTIONS, section)}</h1>
+      {shown && contents()}
     </main>
   );
 }
 
-/** The group for CPersona itself. Each of its rows knows only once it has asked whether it
- *  has something to show, and the group is there only when one of them has. */
+/** In place of what a browser can neither see nor change. */
+const AppOnly = () => (
+  <div className="box">
+    <Nothing line={APP_ONLY} />
+  </div>
+);
+
+/** The rows for CPersona itself. The one for its command is there from the start; whether
+ *  the service has a setting to show is known only once it was asked. */
 function CPersona(props: { unset: boolean; onStore: () => void }) {
-  const tools = useToolList();
+  const tools = useToolList(props.unset);
+  const recording = useRecallRecording(props.unset);
   const command = useCommandLine();
-  // The first setup has the choice of a store too.
-  const store = inApp && !props.unset;
-  if (!store && !tools && !command) return null;
   return (
-    <Group title="CPersona">
-      {store && <StoreRow onChange={props.onStore} />}
+    <div className="box">
+      {/* The first setup has the choice of a store too. */}
+      {!props.unset && <StoreRow onChange={props.onStore} />}
       {tools}
+      {recording}
       {command}
-    </Group>
+    </div>
   );
 }

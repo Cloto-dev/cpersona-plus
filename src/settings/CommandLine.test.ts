@@ -18,7 +18,7 @@ function asked() {
   const calls: {
     said: unknown[];
     answer: (look: Look) => Promise<void>;
-    refuse: (look: Look | null) => Promise<void>;
+    refuse: (look: Look | object | string | null) => Promise<void>;
   }[] = [];
   vi.mocked(invoke).mockImplementation(
     (...said) =>
@@ -90,8 +90,10 @@ it("adds with the command the screen showed, and looks and removes without one",
   ]);
 });
 
-it("is in the general section of the settings, and in no other", () => {
-  for (const [section] of SETTINGS_SECTIONS) {
+it("is in the settings' section for CPersona, and in no other", () => {
+  for (const entry of SETTINGS_SECTIONS) {
+    if (!("id" in entry)) continue;
+    const section = entry.id;
     const html = renderToStaticMarkup(
       createElement(Settings, {
         section,
@@ -100,7 +102,7 @@ it("is in the general section of the settings, and in no other", () => {
         onStore: () => {},
       }),
     );
-    expect(html.includes(NAME), section).toBe(section === "general");
+    expect(html.includes(NAME), section).toBe(section === "cpersona");
   }
 });
 
@@ -202,7 +204,7 @@ it("asks again once the first setup is done", async () => {
   let unset = true;
   const row = await drawRow(() =>
     createElement(Settings, {
-      section: "general",
+      section: "cpersona",
       shown: true,
       unset,
       onStore: () => {},
@@ -220,11 +222,30 @@ it("asks again once the first setup is done", async () => {
   expect(row.text().endsWith(`${NAME}${NONE}追加`), row.text()).toBe(true);
 });
 
-it("shows nothing when the app could not look", async () => {
-  const calls = asked();
-  const row = await drawRow(useCommandLine);
-  await calls[0].refuse(null);
-  expect(row.text()).toBe("");
+it("says that the app could not look, and looks again at the press", async () => {
+  const lost = "コマンドの確認に失敗しました";
+  const refusals = [null, "Command terminal_command not found", { why: "no" }];
+  for (const why of refusals) {
+    const calls = asked();
+    const row = await drawRow(useCommandLine);
+    await calls[0].refuse(why);
+    expect(row.text()).toBe(`${NAME}${lost}再読み込み`);
+    expect(row.warned()).toEqual([{ said: lost, alert: false }]);
+    await row.press("b-cmd-again", true);
+    expect(row.text()).toBe(`${NAME}確認中…再読み込み`);
+    expect([row.warned(), row.ids()]).toEqual([[], ["b-cmd-again-"]]);
+    // The keyboard stays at the button, which does nothing until the answer.
+    expect(row.focused()).toBe("再読み込み");
+    await row.press("b-cmd-again");
+    expect(calls.map((c) => c.said)).toEqual([
+      ["terminal_command"],
+      ["terminal_command"],
+    ]);
+    await calls[1].answer(OURS);
+    expect(row.text()).toBe(`${NAME}削除`);
+    expect(row.focused()).toBe(`${NAME}削除`);
+    await row.leave();
+  }
 });
 
 it("shows the steps under the row at a press, and looks again from there", async () => {

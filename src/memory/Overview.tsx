@@ -63,9 +63,13 @@ export function Overview({ data }: { data: Data }) {
       </div>
       <div className="grid2">
         <Card title="最近の記憶" caption="保存日時の新しい順に表示します。">
-          {recent.map((r) => (
-            <MemoryItem key={r.id} row={r} prefix="rr-" recalls={false} />
-          ))}
+          {recent.length ? (
+            recent.map((r) => (
+              <MemoryItem key={r.id} row={r} prefix="rr-" recalls={false} />
+            ))
+          ) : (
+            <p className="none">最近の記憶はありません。</p>
+          )}
         </Card>
         <Card
           title="よく想起される記憶"

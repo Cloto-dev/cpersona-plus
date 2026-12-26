@@ -53,7 +53,8 @@
 .numf:has(:disabled) {
   opacity: 0.45;
 }
-.sw:disabled {
+.sw:disabled,
+.sw[aria-disabled="true"] {
   opacity: 0.4;
   cursor: default;
 }

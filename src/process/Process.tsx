@@ -11,12 +11,14 @@ import { invoke } from "@tauri-apps/api/core";
 import { useEffect, useRef, useState } from "react";
 import { Actions, type Press } from "../Actions";
 import { Loading } from "../Loading";
+import { APP_ONLY, again, Nothing } from "../Nothing";
 import { inApp } from "../platform";
 import {
   chosen,
   failure,
   type Line,
   looked,
+  noStore,
   type Own,
   type ProcessState,
   pressed,
@@ -139,12 +141,40 @@ export function Processes({
     return { ...line, main: main ?? null, more };
   };
 
+  /** What stands in the place of the stores. */
+  const nothing = () => {
+    if (!inApp) return <Nothing line={APP_ONLY} />;
+    if (!data)
+      return (
+        <Nothing
+          line="サービスの状態の取得に失敗しました"
+          failed
+          help={again("b-proc-again", () => {
+            setScreen((now) => ({ ...now, loading: true }));
+            looking.current?.now();
+          })}
+        />
+      );
+    const { why, way } = noStore(own);
+    return (
+      <Nothing
+        line={why}
+        help={{
+          id: "b-proc-way",
+          label: WAYS[way],
+          onPress: way === "setup" ? onSetup : onConnections,
+        }}
+      />
+    );
+  };
+
   return (
     <>
       <div className="sd" style={{ gap: 4 }}>
         <div className="h" style={{ padding: "0 8px 6px" }}>
           記録先
         </div>
+        {data && !stores.length && <p className="nost">なし</p>}
         {stores.map((s, i) => (
           <button
             type="button"
@@ -167,6 +197,7 @@ export function Processes({
       ) : (
         <main>
           <h1>プロセス</h1>
+          {!current && <div className="box">{nothing()}</div>}
           {current && (
             // Made anew for each store, so none shows what was said of another.
             <div className="box" key={current.path}>
@@ -183,7 +214,7 @@ export function Processes({
               />
             </div>
           )}
-          {current && embedding && (
+          {embedding && (
             <div>
               <h2 className="shd">全記録先で共有</h2>
               <div className="box">

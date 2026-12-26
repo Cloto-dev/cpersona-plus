@@ -13,6 +13,7 @@ import {
 import { choiceIcon, PICTURE_TYPES } from "../agentIcons";
 import { AgentMark } from "../agentMark";
 import type { Overview } from "../api";
+import { Nothing } from "../Nothing";
 import {
   iconChoices,
   type Notes,
@@ -183,6 +184,7 @@ export function Profiles({
         </p>
       </div>
       <div className="box pf-list">
+        {!rows.length && <Nothing line="エージェントはありません" />}
         {rows.map((r) => (
           <section
             className={r.agent === hit ? "pf-row pf-hit" : "pf-row"}

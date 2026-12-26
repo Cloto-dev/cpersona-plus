@@ -7,6 +7,7 @@ import { useDark } from "../agentMark";
 import { type ApiError, apiGet, asApiError } from "../api";
 import { Loading } from "../Loading";
 import { Unavailable } from "../memory/Unavailable";
+import { again, Nothing } from "../Nothing";
 import type { GraphSearch } from "../search/useSearch";
 import {
   drawnMemories,
@@ -124,6 +125,18 @@ export function Graph({
     );
   if (loaded.state === "loading")
     return <Loading title="グラフビュー" what="グラフ用の記憶を読み込み中…" />;
+  if (!loaded.network.nodes.length)
+    return (
+      <main>
+        <h1>グラフビュー</h1>
+        <div className="box">
+          <Nothing
+            line="グラフに表示できる記憶はありません"
+            help={again("b-graph-again", () => setAsked((n) => n + 1))}
+          />
+        </div>
+      </main>
+    );
   return (
     <main data-net="">
       <div

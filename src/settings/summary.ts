@@ -2,7 +2,8 @@
 // is put together from the facts named here and nothing else: each is a word of the
 // app's own, a version that reads as one, or a store's path without the user's name.
 // What the app's process answers besides (ports, times, settings) is never copied,
-// and a fact the app does not have leaves its line out.
+// and a fact the app does not have leaves its line out. One that was asked for and could
+// not be had says so instead, as who reads the report would else take it for not asked.
 import { APPS, type AppStatus, connsOf } from "../connections/apps";
 import { ordered, type Stores, serviceWord, shortPath } from "../process/data";
 
@@ -93,6 +94,12 @@ function setupLine(setup: Setup): string | null {
   }
 }
 
+/** The version of the CPersona the app set up; null where none is, or it is not told. */
+export function installedVersion(setup: Setup | undefined): string | null {
+  if (setup?.state === "ready") return version(setup.version);
+  return setup?.state === "other_version" ? version(setup.installed) : null;
+}
+
 /** The connected AI apps. With none, null unless each app could be read and none has a
  *  CPersona from another install: such an app does use memory, and the report has no
  *  word for that. */
@@ -108,44 +115,54 @@ function appsLine(found: AppStatus[]): string | null {
   return found.some((a) => a.unreadable || a.other) ? null : "なし";
 }
 
-/** The summary's text, a line for each thing the app knows. */
-export function report({ app, computer, setup, stores, apps }: Facts): string {
+const LOST = "取得失敗";
+
+/** The summary's text, a line for each thing the app knows, and for each of `lost`, those it
+ *  asked for and could not have. */
+export function report(
+  { app, computer, setup, stores, apps }: Facts,
+  lost: (keyof Facts)[] = [],
+): string {
   const listed = stores && ordered(stores.stores);
   // The CPersona whose memories the screens show, else the one the app set up. A
   // running one whose version is not known can be from another install, so the version
   // set up is not given for it.
   const shown = listed?.find((s) => s.chosen) ?? listed?.find((s) => s.running);
   const running = shown?.running ? shown : undefined;
-  const cpersona = version(
-    running
-      ? running.version
-      : setup?.state === "ready"
-        ? setup.version
-        : setup?.state === "other_version"
-          ? setup.installed
-          : null,
-  );
+  const cpersona = running ? version(running.version) : installedVersion(setup);
   const system = computer && systemName(computer.system);
   const arch = computer && systemName(computer.arch);
   const head = [
-    version(app) && `CPersona+ ${version(app)}`,
+    lost.includes("app")
+      ? `CPersona+ (${LOST})`
+      : version(app) && `CPersona+ ${version(app)}`,
     cpersona && `CPersona ${cpersona}`,
-    system &&
-      [system, version(computer.version), arch && `(${arch})`]
-        .filter(Boolean)
-        .join(" "),
+    lost.includes("computer")
+      ? `OS (${LOST})`
+      : system &&
+        [system, version(computer.version), arch && `(${arch})`]
+          .filter(Boolean)
+          .join(" "),
   ];
-  const line = (name: string, value: string | null | undefined) =>
-    value ? `${name}: ${value}` : null;
+  const line = (
+    of: keyof Facts,
+    name: string,
+    value: string | null | undefined,
+  ) => {
+    const said = lost.includes(of) ? LOST : value;
+    return said ? `${name}: ${said}` : null;
+  };
   return [
     head.filter(Boolean).join(" / "),
-    line("初回セットアップ", setup && setupLine(setup)),
+    line("setup", "初回セットアップ", setup && setupLine(setup)),
     line(
+      "stores",
       "サービス",
       listed?.map((s, i) => `${serviceWord(s)}(記録先${i + 1})`).join("、"),
     ),
-    line("AIアプリとの接続", apps && appsLine(apps)),
+    line("apps", "AIアプリとの接続", apps && appsLine(apps)),
     line(
+      "stores",
       "記録先",
       listed &&
         (listed.map((s) => storeName(s.path, stores.home)).join("、") ||

@@ -3,6 +3,7 @@
 // when the list opens, and the next one when its last row comes into view.
 import { useCallback, useEffect, useRef, useState } from "react";
 import { type ApiError, apiGet, asApiError } from "../api";
+import type { CutAt } from "../Nothing";
 import { appendPage } from "./paging";
 
 /** How many rows one request asks for. */
@@ -11,7 +12,13 @@ export const PAGE = 50;
 export type Paged<T> =
   | { state: "loading" }
   | { state: "failed"; error: ApiError }
-  | { state: "ready"; total: number; rows: T[] };
+  | {
+      state: "ready";
+      total: number;
+      rows: T[];
+      /** The page after these could not be read. */
+      cut?: CutAt;
+    };
 
 interface Page<T> {
   total: number;
@@ -48,6 +55,9 @@ export function usePaged<T extends { id: number }>(route: string) {
       if (asking.current) return;
       const g = generation.current;
       asking.current = true;
+      setShown((s) =>
+        s.state === "ready" && s.cut ? { ...s, cut: "again" } : s,
+      );
       apiGet<Page<T>>(route, {
         limit: String(PAGE),
         offset: String(from),
@@ -67,7 +77,9 @@ export function usePaged<T extends { id: number }>(route: string) {
         },
         () => {
           // The rows already shown stay; scrolling back to the end asks again.
-          if (g === generation.current) asking.current = false;
+          if (g !== generation.current) return;
+          asking.current = false;
+          setShown((s) => (s.state === "ready" ? { ...s, cut: true } : s));
         },
       );
     },
@@ -92,5 +104,5 @@ export function usePaged<T extends { id: number }>(route: string) {
   );
   useEffect(() => () => observer.current?.disconnect(), []);
 
-  return { shown, retry: first, last };
+  return { shown, retry: first, last, more: () => next(count) };
 }

@@ -6,6 +6,7 @@
 import { Fragment, type ReactNode, useEffect, useRef, useState } from "react";
 import { Actions, type Press } from "../Actions";
 import { Loading } from "../Loading";
+import { APP_ONLY, again, Nothing } from "../Nothing";
 import {
   type Action,
   APPS,
@@ -28,7 +29,7 @@ export function filterCounts(found: Found): Record<Filter, number> | null {
 }
 
 interface Ways {
-  filter: string;
+  filter: Filter;
   /** CPersona+'s own CPersona is set up and does not start. */
   damaged: boolean;
   /** Has the user choose another store. */
@@ -43,9 +44,21 @@ export function Connections({ found, ...ways }: { found: Found } & Ways) {
   return (
     <main>
       <h1>AIアプリとの接続</h1>
-      {/* Outside the desktop app, or when the apps could not be looked for, only the
-          title is shown. */}
-      {found.state === "ready" && <Rows found={found} {...ways} />}
+      {found.state === "ready" ? (
+        <Rows found={found} {...ways} />
+      ) : (
+        <div className="box">
+          {found.state === "failed" ? (
+            <Nothing
+              line="AIアプリの設定の確認に失敗しました"
+              failed
+              help={again("b-conn-again", found.again)}
+            />
+          ) : (
+            <Nothing line={APP_ONLY} />
+          )}
+        </div>
+      )}
     </main>
   );
 }
@@ -190,9 +203,7 @@ function Rows({
             );
           })
         ) : (
-          <div className="row">
-            <span className="d">該当するAIアプリはありません</span>
-          </div>
+          <Nothing line="該当するAIアプリはありません" />
         )}
       </div>
       {asked === "every" && holds ? (

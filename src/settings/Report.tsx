@@ -5,6 +5,7 @@ import { getVersion } from "@tauri-apps/api/app";
 import { invoke } from "@tauri-apps/api/core";
 import { useEffect, useRef, useState } from "react";
 import type { AppStatus } from "../connections/apps";
+import { again, Nothing } from "../Nothing";
 import { inApp } from "../platform";
 import type { Stores } from "../process/data";
 import { ISSUES_URL } from "./appInfo";
@@ -21,24 +22,42 @@ const ASKS: Asks = {
   apps: () => invoke<AppStatus[]>("connections_status"),
 };
 
+const NAMES = Object.keys(ASKS) as (keyof Facts)[];
+
 type Copied = "no" | "done" | "failed";
 
 export function Report() {
-  const [facts, setFacts] = useState<Facts>({});
+  const [answers, setAnswers] = useState<Facts>({});
+  // What was known when the user asked again, which stands until each new answer.
+  const [before, setBefore] = useState<Facts>({});
+  const [asks, setAsks] = useState(0);
   const [copied, setCopied] = useState<Copied>("no");
   const shown = useRef<HTMLDivElement>(null);
   const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
 
+  // biome-ignore lint/correctness/useExhaustiveDependencies: `asks` counts the retries
   useEffect(() => {
     if (!inApp) return;
-    const end = followFacts(ASKS, setFacts, window);
+    const end = followFacts(ASKS, setAnswers, window);
     return () => {
       end();
       clearTimeout(timer.current);
     };
-  }, []);
+  }, [asks]);
 
-  const text = report(facts);
+  const facts = { ...before, ...answers };
+  // Each fact is told of once it was asked for, also when it could not be had. What is lost
+  // is said when all were, as until then more can come.
+  const lost = NAMES.every((n) => n in facts)
+    ? NAMES.filter((n) => facts[n] === undefined)
+    : [];
+  const none = lost.length === NAMES.length;
+  const text = none ? "" : report(facts, lost);
+  const askAgain = () => {
+    setBefore(facts);
+    setAnswers({});
+    setAsks((n) => n + 1);
+  };
 
   function copy() {
     clearTimeout(timer.current);
@@ -68,6 +87,20 @@ export function Report() {
           {text && (
             <div className="box rep" ref={shown}>
               {text}
+            </div>
+          )}
+          {lost.length > 0 && (
+            <div className="box">
+              <Nothing
+                line={
+                  none
+                    ? "要約の作成に必要な情報の取得に失敗しました"
+                    : "一部の情報の取得に失敗しました"
+                }
+                failed
+                busy={!NAMES.every((name) => name in answers)}
+                help={again("b-report-again", askAgain)}
+              />
             </div>
           )}
           {copied === "failed" && (

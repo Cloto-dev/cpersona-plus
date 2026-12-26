@@ -7,6 +7,7 @@ import { AgentMark } from "../agentMark";
 import type { EpisodeRow } from "../api";
 import { fmt, whenStored } from "../format";
 import { Loading } from "../Loading";
+import { Cut, Nothing } from "../Nothing";
 import { SearchHead } from "../search/SearchHead";
 import { useHitScroll } from "../search/useHitScroll";
 import type { ListSearch } from "../search/useSearch";
@@ -20,7 +21,7 @@ export function Episodes({
 }: {
   search?: ListSearch<EpisodeRow> | null;
 }) {
-  const { shown, retry, last } = usePaged<EpisodeRow>("episodes");
+  const { shown, retry, last, more } = usePaged<EpisodeRow>("episodes");
   const box = useHitScroll("ep", search?.hit);
   const ranked = search?.ranked;
   if (ranked && "error" in ranked)
@@ -72,11 +73,17 @@ export function Episodes({
               </div>
             ))
           ) : (
-            <div className="lr none">
-              {search
-                ? "一致するエピソードはありません。"
-                : "エピソードはありません。"}
-            </div>
+            // The search's own line above has the button that clears it.
+            <Nothing
+              line={
+                search
+                  ? "一致するエピソードはありません"
+                  : "エピソードはありません"
+              }
+            />
+          )}
+          {!search && shown.cut && (
+            <Cut id="b-more" cut={shown.cut} onAgain={more} />
           )}
         </div>
       )}

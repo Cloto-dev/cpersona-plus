@@ -20,10 +20,24 @@ body {
   top: 1px;
 }
 
+/* A side list that begins with a heading begins as high as one that does not. */
+.sd > .gh:first-child {
+  padding-top: 0;
+}
+
 /* The rail's search button while the running service has no search. */
 .nv button.srch:disabled {
   opacity: 0.45;
   background: none;
+}
+
+/* A button that waits for what it asked for keeps the keyboard, and looks as a disabled one. */
+.btn[aria-disabled="true"],
+.btn[aria-disabled="true"]:hover:not(:disabled) {
+  border: 1px solid var(--line-soft);
+  background: var(--base);
+  color: var(--faint);
+  cursor: default;
 }
 
 /* A row is a name, one line under it and what can be done with it. The line says the state,

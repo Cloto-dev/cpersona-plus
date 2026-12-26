@@ -66,11 +66,12 @@ beforeEach(() => {
   }) as typeof apiGet);
   vi.mocked(invoke).mockImplementation((async (
     command: string,
-    said: { choice: unknown },
+    said: { store: string; route: string; choice: unknown },
   ) => {
     if (command === "tool_surface_instructions") return check();
     // The other groups' rows are not looked at here.
-    if (command !== "tool_surface_choose") return Promise.reject(null);
+    if (command !== "store_choose") return Promise.reject(null);
+    expect([said.store, said.route]).toEqual(["/s.db", "tool-surface"]);
     sent.push(said.choice);
     return choose(said.choice);
   }) as typeof invoke);
@@ -121,8 +122,10 @@ it("asks first where an AI app's instructions name a tool of the long list", asy
   // The switch it came from cannot be pressed now, so the keyboard goes on in the panel.
   expect(row.focused()).toBe(panel);
   expect(row.ids()).toEqual(["sw-tools-", "b-tools-back", "b-tools-on"]);
-  await row.press("b-tools-back");
+  await row.press("b-tools-back", true);
   expect([sent, row.text()]).toEqual([[], NAME]);
+  // The panel goes with its button, and the keyboard back to the row.
+  expect(row.focused()).toBe(NAME);
 
   await row.press("sw-tools");
   await row.press("b-tools-on");
@@ -260,6 +263,12 @@ it("says that a change failed, and not where it did take hold", async () => {
   choose = () => Promise.reject({ kind: "unreachable", message: "gone" });
   await row.press("sw-tools");
   expect(row.warned()).toEqual([FAILED]);
+  // Nor beside the question that the next press asks first.
+  found = named;
+  await row.press("sw-tools");
+  expect(row.warned()).toEqual([]);
+  await row.press("b-tools-back");
+  found = [{ id: "code", state: "nothing" }];
   choose = async () => {
     list = by("default", "default");
     throw { kind: "unreachable", message: "gone" };
@@ -298,11 +307,73 @@ it("cannot be changed where the environment decided", async () => {
   );
 });
 
-it("has no group for CPersona where none of its rows has something to show", async () => {
+it("says that the list could not be read, and reads it again at the press", async () => {
+  const lost = "ツールの一覧の状態の取得に失敗しました";
+  const refusals: [object, string][] = [
+    [{ kind: "http", status: 500, message: "" }, lost],
+    [{ kind: "unreachable", message: "" }, "CPersonaサービスに接続できません"],
+  ];
+  const answers = vi.mocked(apiGet).getMockImplementation() as typeof apiGet;
+  for (const [why, said] of refusals) {
+    vi.mocked(apiGet).mockRejectedValue(why);
+    const row = await drawRow(useToolList);
+    expect([row.text(), row.ids()]).toEqual([
+      `${NAME}${said}再読み込み`,
+      ["b-tools-again"],
+    ]);
+    // Still not there.
+    await row.press("b-tools-again");
+    expect(row.text()).toBe(`${NAME}${said}再読み込み`);
+    // Until the answer it says that it asks.
+    let refuse: (why: object) => void = () => {};
+    vi.mocked(apiGet).mockReturnValue(
+      new Promise((_, no) => {
+        refuse = no;
+      }),
+    );
+    await row.press("b-tools-again", true);
+    expect([row.text(), row.ids(), row.warned()]).toEqual([
+      `${NAME}確認中…再読み込み`,
+      ["b-tools-again-"],
+      [],
+    ]);
+    await act(async () => refuse(why));
+    expect(row.focused()).toBe("再読み込み");
+    vi.mocked(apiGet).mockImplementation(answers);
+    await row.press("b-tools-again");
+    expect([row.text(), row.ids()]).toEqual([NAME, ["sw-tools"]]);
+    expect(row.focused()).toBe(NAME);
+    await row.leave();
+    // Before the first setup there need not be a service.
+    vi.mocked(apiGet).mockRejectedValue(why);
+    const unset = await drawRow(() => useToolList(true));
+    expect(unset.text()).toBe("");
+    await unset.leave();
+  }
+});
+
+it("has no row where the service has no such choice, or one the app does not know", async () => {
+  const old = { kind: "http", status: 404, message: "not found" };
+  vi.mocked(apiGet).mockRejectedValue(old);
+  expect((await drawRow(useToolList)).text()).toBe("");
+  vi.mocked(apiGet).mockResolvedValue({ surface: "another" });
+  expect((await drawRow(useToolList)).text()).toBe("");
+});
+
+it("keeps its row where the answer to a change cannot be read", async () => {
+  choose = async () => ({});
+  const row = await drawRow(useToolList);
+  await row.press("sw-tools");
+  expect(row.ids()).toEqual(["b-tools-again"]);
+  await row.press("b-tools-again");
+  expect(row.ids()).toEqual(["sw-tools"]);
+});
+
+it("has no row for the list before the first setup or in a browser where there is none", async () => {
   const drawn = async (unset: boolean) => {
     const row = await drawRow(() =>
       createElement(Settings, {
-        section: "general",
+        section: "cpersona",
         shown: true,
         unset,
         onStore: () => {},
@@ -312,14 +383,17 @@ it("has no group for CPersona where none of its rows has something to show", asy
     return row.text();
   };
   // Before the first setup, with a service that answers for its list and with none.
-  expect(await drawn(true)).toMatch(new RegExp(`CPersona${NAME}$`));
+  const command = "cpersonaコマンド";
+  expect(await drawn(true)).toMatch(new RegExp(`^CPersona${NAME}${command}`));
   list = null;
-  expect(await drawn(true)).toMatch(/優先する$/);
-  expect(await drawn(false)).toMatch(/CPersona記録先変更$/);
+  expect(await drawn(true)).toMatch(new RegExp(`^CPersona${command}`));
+  expect(await drawn(false)).toMatch(
+    new RegExp(`^CPersona記録先.*変更${NAME}CPersonaサービス.*${command}`),
+  );
   // A browser is offered none of them, whatever the service answers.
   list = by("full", null);
   platform.inApp = false;
   expect(await drawn(false)).toBe(
-    "一般グラフビュー表示件数の上限件よく想起される記憶を優先する",
+    "CPersonaこの画面はCPersona+アプリでのみ使用できます",
   );
 });

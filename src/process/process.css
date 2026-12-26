@@ -19,3 +19,9 @@
   color: var(--faint);
   padding: 0 2px 6px;
 }
+/* In the side list, where no store is listed. */
+.sd .nost {
+  padding: 0 8px;
+  font-size: 13px;
+  color: var(--faint);
+}

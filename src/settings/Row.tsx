@@ -1,6 +1,7 @@
 // What the settings' sections are built from: a group of rows under its heading, a row
 // with one line under its name, and the panel that opens under a row.
-import { type ReactNode, useEffect, useRef } from "react";
+import { type ReactNode, useEffect } from "react";
+import { useLentFocus } from "../passFocus";
 
 export function Group(props: { title: string; children: ReactNode }) {
   return (
@@ -22,8 +23,9 @@ export function Row({
   line?: ReactNode;
   /** The line is a problem. */
   warn?: boolean;
-  /** The last change did not take hold, which is said in place of the line. */
-  failed?: boolean;
+  /** The last change did not take hold, which is said in place of the line; the words where
+   *  it was not one of the setting. */
+  failed?: boolean | string;
   /** What can be done with the row. */
   children?: ReactNode;
 }) {
@@ -34,7 +36,7 @@ export function Row({
         {/* A line of its own, not the other one changed: a screen reader then says it. */}
         {failed ? (
           <div className="d w" role="alert" key="failed">
-            設定の変更に失敗しました
+            {failed === true ? "設定の変更に失敗しました" : failed}
           </div>
         ) : (
           line && <div className={warn ? "d w path" : "d path"}>{line}</div>
@@ -45,18 +47,50 @@ export function Row({
   );
 }
 
+/** Why a row's switch cannot be used. */
+export const decidedBy = (variable: string) =>
+  `環境変数${variable}で指定済みのため変更できません`;
+
+/** The switch at the end of a row. */
+export function Switch(props: {
+  id: string;
+  /** What it switches, for who does not see the row. */
+  label: string;
+  on: boolean;
+  disabled?: boolean;
+  /** What it was pressed for is on its way. It keeps the keyboard then, which `disabled`
+   *  would take from it. */
+  busy?: boolean;
+  onPress: () => void;
+}) {
+  return (
+    <button
+      type="button"
+      className="sw"
+      role="switch"
+      id={props.id}
+      aria-checked={props.on}
+      aria-label={props.label}
+      aria-disabled={props.busy || undefined}
+      disabled={props.disabled}
+      onClick={props.busy ? undefined : props.onPress}
+    >
+      <i />
+    </button>
+  );
+}
+
 /** Comes into view as it opens, as the last rows are at the window's end. */
 export function Panel(props: {
   /** What opened it can no longer be pressed, so the keyboard goes on from here. */
   focus?: boolean;
   children: ReactNode;
 }) {
-  const panel = useRef<HTMLDivElement>(null);
   const { focus } = props;
+  const panel = useLentFocus<HTMLDivElement>(focus);
   useEffect(() => {
-    if (focus) panel.current?.focus();
-    else panel.current?.scrollIntoView?.({ block: "nearest" });
-  }, [focus]);
+    if (!focus) panel.current?.scrollIntoView?.({ block: "nearest" });
+  }, [focus, panel]);
   return (
     <div
       className="help arrive"

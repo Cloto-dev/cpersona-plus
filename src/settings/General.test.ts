@@ -7,7 +7,10 @@ import { drawRow } from "./testRow";
 
 vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn() }));
 vi.mock("../platform", () => ({ inApp: true, onMac: true }));
-afterEach(() => vi.unstubAllGlobals());
+afterEach(() => {
+  vi.useRealTimers();
+  vi.unstubAllGlobals();
+});
 
 const LINE = "オフの場合、ウィンドウを閉じるとCPersona+が終了します";
 const ROWS = `起動ログイン時に起動メニューバーに表示${LINE}`;
@@ -56,7 +59,63 @@ it("warns where the icon cannot be shown", async () => {
 });
 
 it("has no heading over nothing while there is no answer", async () => {
-  vi.mocked(invoke).mockImplementation(() => Promise.reject("no"));
+  vi.mocked(invoke).mockImplementation(() => new Promise(() => {}));
   const row = await drawRow(() => createElement(General));
   expect(row.text()).toBe("");
+});
+
+it("says that it waits once the answer takes long", async () => {
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  let answer: (now: GeneralSettings) => void = () => {};
+  vi.mocked(invoke).mockImplementation(
+    () =>
+      new Promise((resolve) => {
+        answer = resolve;
+      }),
+  );
+  const row = await drawRow(() => createElement(General));
+  await act(async () => vi.advanceTimersByTime(499));
+  expect(row.text()).toBe("");
+  await act(async () => vi.advanceTimersByTime(1));
+  // It is asked already, so there is nothing to press.
+  expect([row.text(), row.warned(), row.ids()]).toEqual([
+    "起動確認中…",
+    [],
+    [],
+  ]);
+  await act(async () => answer({ login: true, icon: true }));
+  expect(row.text()).toBe(ROWS);
+});
+
+it("says that the settings could not be read, and reads them again at the press", async () => {
+  const lost = "起動の設定の取得に失敗しました";
+  let answer = () => Promise.reject<GeneralSettings>("no");
+  vi.mocked(invoke).mockImplementation(() => answer());
+  const row = await drawRow(() => createElement(General));
+  expect(row.text()).toBe(`起動${lost}再読み込み`);
+  // Until the answer it says that it asks, and fails again the same way.
+  let refuse: (why: string) => void = () => {};
+  answer = () =>
+    new Promise((_, no) => {
+      refuse = no;
+    });
+  await row.press("b-general-again", true);
+  const asked = vi.mocked(invoke).mock.calls.length;
+  await row.press("b-general-again");
+  expect(vi.mocked(invoke).mock.calls.length).toBe(asked);
+  expect([row.text(), row.ids()]).toEqual([
+    "起動確認中…再読み込み",
+    ["b-general-again-"],
+  ]);
+  await act(async () => refuse("no"));
+  expect(row.text()).toBe(`起動${lost}再読み込み`);
+  answer = async () => ({ login: true, icon: true });
+  await row.press("b-general-again");
+  expect(row.text()).toBe(ROWS);
+  // The keyboard goes on from the first row that came.
+  expect(row.focused()).toBe("ログイン時に起動");
+  // What was read stands when a later read fails.
+  answer = () => Promise.reject("no");
+  await act(async () => window.dispatchEvent(new Event("focus")));
+  expect(row.text()).toBe(ROWS);
 });

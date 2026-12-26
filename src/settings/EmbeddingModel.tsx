@@ -2,8 +2,10 @@
 // meaning with, whether its files are in place, and fetching them once the user agrees,
 // as the design prototype lays the facts out. There is one model for the user; the count
 // of records without a vector is the store's that the screens read, so it names it.
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useContext, useEffect, useRef, useState } from "react";
 import { type ApiError, apiGet, asApiError } from "../api";
+import { Ways } from "../memory/Unavailable";
+import { ASKING, again, HelpButton, NO_SERVICE, Nothing } from "../Nothing";
 import { shortPath } from "../process/data";
 import { useShown } from "../useShown";
 import {
@@ -29,6 +31,8 @@ import { useEmbedding } from "./useEmbedding";
 export function EmbeddingModel() {
   const shown = useShown();
   const { asked, ask, verify, asking, press } = useEmbedding(shown);
+  const { counted, count } = useMissing(shown);
+  const ways = useContext(Ways);
   const [home, setHome] = useState("");
   useEffect(() => {
     askHome().then(setHome);
@@ -41,19 +45,26 @@ export function EmbeddingModel() {
   return (
     <>
       {status?.state === "unavailable" && (
-        <p className="sub" style={{ margin: 0 }}>
-          インストール済みのCPersonaが非対応のため、埋め込みモデルを管理できません
-        </p>
+        <div className="box">
+          <Nothing line="インストール済みのCPersonaが非対応のため、埋め込みモデルを管理できません" />
+        </div>
       )}
       {status?.state === "not_set_up" && (
-        <p className="sub" style={{ margin: 0 }}>
-          初回セットアップが未完了のため、埋め込みモデルを管理できません
-        </p>
+        <div className="box">
+          <Nothing
+            line="初回セットアップが未完了のため、埋め込みモデルを管理できません"
+            help={{
+              id: "b-model-setup",
+              label: "セットアップを開く",
+              onPress: ways.setup,
+            }}
+          />
+        </div>
       )}
       <div className="box kv" style={{ border: "1px solid var(--line)" }}>
         {status?.model && <Facts status={status} model={status.model} />}
         <span className="k2">埋め込み欠損</span>
-        <MissingVectors shown={shown} home={home} />
+        <MissingVectors counted={counted} home={home} />
         {status?.dir && (
           <>
             <span className="k2">保存先</span>
@@ -107,15 +118,13 @@ export function EmbeddingModel() {
             {downloadLabel(status)}
           </button>
         )}
-        {asked.state === "failed" && (
-          <button
-            type="button"
-            className="btn"
-            id="b-model-again"
-            onClick={() => ask()}
-          >
-            再読み込み
-          </button>
+        {(asked.state === "failed" || counted.state === "failed") && (
+          <HelpButton
+            help={again("b-model-again", () => {
+              if (asked.state === "failed") ask();
+              if (counted.state === "failed") count();
+            })}
+          />
         )}
       </div>
     </>
@@ -225,31 +234,46 @@ type Counted =
   | { state: "failed"; error: ApiError | null }
   | { state: "ready"; missing: Missing; store: string | null };
 
-function MissingVectors({ shown, home }: { shown: boolean; home: string }) {
+async function countMissing(): Promise<Counted> {
+  try {
+    const missing = readMissing(await apiGet("state"));
+    if (!missing) return { state: "failed", error: null };
+    return { state: "ready", missing, store: await askStore() };
+  } catch (e) {
+    return { state: "failed", error: asApiError(e) };
+  }
+}
+
+/** Counted while the window is open, and again with `count`. */
+function useMissing(shown: boolean) {
   const [counted, setCounted] = useState<Counted>({ state: "loading" });
+  const live = useRef(false);
+  const read = useCallback(() => {
+    countMissing().then((next) => live.current && setCounted(next));
+  }, []);
   useEffect(() => {
     if (!shown) return;
-    let live = true;
-    const count = async (): Promise<Counted> => {
-      const missing = readMissing(await apiGet("state"));
-      if (!missing) return { state: "failed", error: null };
-      return { state: "ready", missing, store: await askStore() };
-    };
-    count()
-      .catch((e): Counted => ({ state: "failed", error: asApiError(e) }))
-      .then((next) => live && setCounted(next));
+    live.current = true;
+    read();
     return () => {
-      live = false;
+      live.current = false;
     };
-  }, [shown]);
-  if (counted.state === "loading") return <span>確認中…</span>;
+  }, [shown, read]);
+  const count = () => {
+    setCounted({ state: "loading" });
+    read();
+  };
+  return { counted, count };
+}
+
+function MissingVectors({ counted, home }: { counted: Counted; home: string }) {
+  if (counted.state === "loading") return <span>{ASKING}</span>;
   if (counted.state === "failed")
-    return (
-      <span className="d">
-        {counted.error?.kind === "unreachable"
-          ? "CPersonaサービスに接続できません"
-          : "取得不可"}
-      </span>
+    // A service that is not used stops by itself, so that none answers is not a problem yet.
+    return counted.error?.kind === "unreachable" ? (
+      <span className="d">{NO_SERVICE}</span>
+    ) : (
+      <span className="w">件数の取得に失敗しました</span>
     );
   return (
     <span>

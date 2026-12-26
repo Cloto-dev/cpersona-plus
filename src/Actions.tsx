@@ -1,6 +1,7 @@
 // The buttons at the end of a row: the one that is wanted most, and a menu of the others,
 // so that a row's text keeps its width however much can be done with it.
 import { useEffect, useId, useRef, useState } from "react";
+import { usePassedFocus } from "./passFocus";
 
 export interface Press {
   id: string;
@@ -17,50 +18,66 @@ export function Actions({
   of,
   main,
   more = [],
+  onMenu,
 }: {
   of: string;
   main: Press | null;
   more?: Press[];
+  /** The menu opens. */
+  onMenu?: () => void;
 }) {
   return (
     <div className="acts">
-      {main && (
-        <button
-          type="button"
-          className={main.primary ? "btn p" : "btn"}
-          id={main.id}
-          key={main.id}
-          disabled={main.disabled}
-          aria-expanded={main.open}
-          onClick={main.onPress}
-        >
-          {main.label}
-        </button>
-      )}
-      {more.length > 0 && <Menu of={of} items={more} />}
+      {main && <Main {...main} key={main.id} />}
+      {more.length > 0 && <Menu of={of} items={more} onOpen={onMenu} />}
     </div>
   );
 }
 
-function Menu({ of, items }: { of: string; items: Press[] }) {
+/** It can go with its own press, as it has another take its place or leads elsewhere. */
+function Main(props: Press) {
+  return (
+    <button
+      ref={usePassedFocus<HTMLButtonElement>()}
+      type="button"
+      className={props.primary ? "btn p" : "btn"}
+      id={props.id}
+      disabled={props.disabled}
+      aria-expanded={props.open}
+      onClick={props.onPress}
+    >
+      {props.label}
+    </button>
+  );
+}
+
+function Menu({
+  of,
+  items,
+  onOpen,
+}: {
+  of: string;
+  items: Press[];
+  onOpen?: () => void;
+}) {
   const [open, setOpen] = useState(false);
   // What the row can do changes with its state, and an open menu would then have another
-  // item where the user is about to press.
+  // item where the user is about to press. One that comes after the others moves none.
   const now = items.map((m) => m.id).join();
   const [shown, setShown] = useState(now);
   if (shown !== now) {
     setShown(now);
-    setOpen(false);
+    if (!now.startsWith(`${shown},`)) setOpen(false);
   }
   const id = useId();
   const box = useRef<HTMLDivElement>(null);
-  const opener = useRef<HTMLButtonElement>(null);
+  // What was picked can leave nothing to pick, and the menu then goes with its button.
+  const opener = usePassedFocus<HTMLButtonElement>();
   const list = useRef<HTMLDivElement>(null);
 
+  // biome-ignore lint/correctness/useExhaustiveDependencies: `opener` is a ref
   useEffect(() => {
     if (!open) return;
-    // The last row's menu can reach under the window's end.
-    list.current?.scrollIntoView?.({ block: "nearest" });
     step(list.current, 1);
     const away = (e: Event) => {
       if (!box.current?.contains(e.target as Node)) setOpen(false);
@@ -74,6 +91,12 @@ function Menu({ of, items }: { of: string; items: Press[] }) {
       if (document.activeElement === document.body) opener.current?.focus();
     };
   }, [open]);
+
+  // The last row's menu can reach under the window's end, also with an item that comes later.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: `now` is what the menu holds
+  useEffect(() => {
+    if (open) list.current?.scrollIntoView?.({ block: "nearest" });
+  }, [open, now]);
 
   const close = () => {
     setOpen(false);
@@ -91,7 +114,10 @@ function Menu({ of, items }: { of: string; items: Press[] }) {
         aria-haspopup="menu"
         aria-expanded={open}
         aria-controls={open ? id : undefined}
-        onClick={() => setOpen((o) => !o)}
+        onClick={() => {
+          if (!open) onOpen?.();
+          setOpen(!open);
+        }}
       >
         …
       </button>
@@ -134,7 +160,7 @@ function Menu({ of, items }: { of: string; items: Press[] }) {
 }
 
 /** Has the next item that can be pressed take the keyboard, around the ends. */
-function step(list: HTMLElement | null, by: 1 | -1) {
+export function step(list: HTMLElement | null, by: 1 | -1) {
   const items = [
     ...(list?.querySelectorAll?.<HTMLElement>("button:not(:disabled)") ?? []),
   ];
