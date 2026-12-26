@@ -436,13 +436,19 @@ impl Credentials {
     /// is the turn, which is waited for until `until`: none is written over a newer one, or
     /// after it was taken away.
     pub fn give(&self, name: &str, until: Instant) {
-        if let Some(id) = name.strip_prefix(KEPT_AS)
-            && let Ok(turn) = self.turn(id, until)
-            && let note = turn.note()
-            && let Ok(Some((credential, Kept::Session))) = self.newest(id, note)
-            && !note.has_a_newer(&credential)
-        {
-            let _ = self.keep(id, &credential, &turn, note);
+        let Some(id) = name.strip_prefix(KEPT_AS) else {
+            return;
+        };
+        let Ok(turn) = self.turn(id, until) else {
+            return;
+        };
+        let note = turn.note();
+        match self.newest(id, note) {
+            Ok(Some((credential, Kept::Session))) if !note.has_a_newer(&credential) => {
+                let _ = self.keep(id, &credential, &turn, note);
+            }
+            // It can have had the user asked all the same, as where it is locked.
+            _ => self.keeper.waits_longer(name),
         }
     }
 

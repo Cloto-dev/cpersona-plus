@@ -365,6 +365,40 @@ fn a_store_that_goes_on_refusing_is_asked_less_and_less() {
     w.app.end();
 }
 
+/// Also where nothing is given in the end: the store does not say what it has, or what is held
+/// was used by a helper that lost what came of it.
+#[test]
+fn a_store_is_asked_less_and_less_for_what_cannot_be_given() {
+    for is_lost in [false, true] {
+        let (mut w, row) = renewed_by_a_helper("asked-less");
+        if is_lost {
+            w.end_the_token();
+            w.vault.refuse_writes(2);
+            assert!(get(&w.helper(), &row.id).is_err());
+        } else {
+            w.vault.refuse_reads(true);
+        }
+        let name = format!("remote:{}", row.id);
+        let credentials = Arc::get_mut(&mut w.app.credentials).unwrap();
+        let mut least = Duration::from_millis(20);
+        let held = credentials.keeper.held(&name).unwrap();
+        credentials.keeper.let_go(&name);
+        credentials.keeper.again = least;
+        w.vault.refuse_writes(1);
+        let mut before = Instant::now();
+        assert_eq!(credentials.keeper.write(&name, &held), Ok(Kept::Session));
+        for _ in 0..5 {
+            assert_eq!(credentials.keeper.due(), Some(vec![name.clone()]));
+            let waited = before.elapsed();
+            assert!(waited >= least, "{is_lost}: {waited:?} {least:?}");
+            least *= 2;
+            before = Instant::now();
+            credentials.give(&name, soon());
+        }
+        assert!(credentials.keeper.held(&name).is_some());
+    }
+}
+
 /// The store takes nothing new and gives nothing away: what it has is used up.
 #[test]
 fn a_used_refresh_token_the_store_still_has_is_not_used() {

@@ -68,6 +68,14 @@ struct Held {
     next: Instant,
 }
 
+impl Held {
+    /// Has it be tried again after twice the time.
+    fn waits_longer(&mut self) {
+        self.wait = (self.wait * 2).min(AGAIN_AT_MOST);
+        self.next = Instant::now() + self.wait;
+    }
+}
+
 /// All that is held, by its name.
 #[derive(Default)]
 struct Holding {
@@ -81,7 +89,7 @@ pub struct Keeper {
     system: Box<dyn Vault>,
     /// None in the helper, which has nobody to hold anything for.
     held: Option<Mutex<Holding>>,
-    /// Told of each secret that is held from then on, and of the end.
+    /// Told of each name that something is held under from then on, and of the end.
     changed: Condvar,
     /// [`AGAIN`], but in tests.
     pub(super) again: Duration,
@@ -172,18 +180,31 @@ impl Keeper {
             }
             (Err(_), Some(held)) => {
                 let mut held = held.lock().unwrap();
-                let before = held.all.get(name).map(|before| before.wait);
-                let wait = before.map_or(self.again, |wait| (wait * 2).min(AGAIN_AT_MOST));
-                let one = Held {
-                    secret: secret.clone(),
-                    wait,
-                    next: Instant::now() + wait,
-                };
-                held.all.insert(name.to_owned(), one);
-                self.changed.notify_all();
+                if let Some(one) = held.all.get_mut(name) {
+                    one.secret = secret.clone();
+                    one.waits_longer();
+                } else {
+                    let one = Held {
+                        secret: secret.clone(),
+                        wait: self.again,
+                        next: Instant::now() + self.again,
+                    };
+                    held.all.insert(name.to_owned(), one);
+                    self.changed.notify_all();
+                }
                 Ok(Kept::Session)
             }
             (Err(closed), None) => Err(closed),
+        }
+    }
+
+    /// Has what is held here under `name` be [`due`](Keeper::due) after twice the time, as after
+    /// the system's store did not take it.
+    pub fn waits_longer(&self, name: &str) {
+        if let Some(held) = &self.held
+            && let Some(one) = held.lock().unwrap().all.get_mut(name)
+        {
+            one.waits_longer();
         }
     }
 
