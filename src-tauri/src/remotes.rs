@@ -622,7 +622,8 @@ impl Remotes {
         let id = self.new_id()?;
         let turn = self.turn(&id)?;
         with.underway.settle()?;
-        let kept = self.credentials.write(&id, &signed.credential, &turn)?;
+        let new = &signed.credential;
+        let kept = self.credentials.write(&id, new, None, &turn)?;
         let now = now();
         let remote = Remote {
             id: id.clone(),
@@ -741,7 +742,8 @@ impl Remotes {
         let is_of_the_client = signed.is_of_the_client(remote.oauth.as_ref());
         let note = turn.note();
         let before = self.credentials.last(id, &turn);
-        self.credentials.write(id, &signed.credential, &turn)?;
+        let new = &signed.credential;
+        self.credentials.write(id, new, before.as_ref(), &turn)?;
         // Last, as AI apps that are open ask for the sign-in once they see this written. It is
         // also when it says the same of the new one, which can be another user's.
         let noted = self.list.change_anew(|all| {
@@ -763,7 +765,7 @@ impl Remotes {
             Ok(None) => Failure::UnknownRemote,
             Err(why) => why.into(),
         };
-        self.credentials.put_back(id, before.as_ref(), note, &turn);
+        self.credentials.put_back(id, before, note, &turn);
         Err(why)
     }
 
@@ -780,7 +782,11 @@ impl Remotes {
                 let token = token.entered().ok_or(Failure::BadToken)?;
                 let kind = Kind::Token(token);
                 return Ok(Signed {
-                    credential: Credential { bound, kind },
+                    credential: Credential {
+                        bound,
+                        number: 0,
+                        kind,
+                    },
                     oauth: None,
                 });
             }
@@ -825,7 +831,11 @@ impl Remotes {
         }
         let kind = Kind::Oauth(tokens?);
         Ok(Signed {
-            credential: Credential { bound, kind },
+            credential: Credential {
+                bound,
+                number: 0,
+                kind,
+            },
             oauth: Some(oauth),
         })
     }

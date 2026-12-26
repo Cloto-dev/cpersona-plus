@@ -22,7 +22,23 @@
 //! | No answer comes, as the network fails, or what stands before the server says that it got none | Whoever has the lock next does not send the same token at once, which a server that took it would hold for a theft ([`Note::asked`]). It is sent once more later: where the server did take it, that ends the sign-in, and the user signs in again |
 //! | The app ends, or the helper has to answer | The renewal is waited for ([`Renewals`]), by the app for a few seconds |
 //! | The process is killed, as the relay does to a helper that did not answer in 20 seconds | As if no answer came |
-//! | The system's store does not take what came | The app holds it until the store does, tries that again by itself ([`Credentials::gives_again`]), and once more as it ends. An older one that the store has stays where it has the same refresh token, as it can be renewed still. Any other is taken out, and where it cannot be that is noted ([`Note::newer_elsewhere`]). A helper has nobody to hold it for: the sign-in is lost |
+//! | The system's store does not take what came | The app holds it until the store does, tries that again by itself ([`Credentials::gives_again`]), and once more as it ends. An older one that the store has stays where it has the same refresh token, as it can be renewed still, and any other is taken out. A helper has nobody to hold it for: the sign-in is lost |
+//!
+//! The app can hold one sign-in while the system's store has another, and either can be the
+//! newer one. So they are numbered ([`Credential::number`]), by the refresh token they have,
+//! and the last number that was given is noted ([`Note::number`]) before anything is kept
+//! under it. One with a lower number than that is not renewed ([`Note::has_a_newer`]).
+//!
+//! | What happens | The number |
+//! | --- | --- |
+//! | The user signs in | The next one |
+//! | The app or a helper renews it | The next one where another refresh token came, and else the same, as what the store still has is then as good |
+//! | A sign-in that did not come about is taken back, and the one of before comes back | The next one again, for whatever is left of the other. One that had a lower number than was noted does not come back |
+//! | The user signs out | It stays noted, for the next sign-in |
+//! | The server is removed | It goes with the note. No other server gets that id |
+//! | The process ends after the number was noted and before the store has the sign-in | The one in the store has a lower number. Where a renewal was made it was used, and where the user signed in they do so again |
+//! | The note is gone, or cannot be read | It counts as zero, so that nothing has a lower number: of what is held and what the store has the higher one is the newer, and the next number comes after that |
+//! | The store does not say what it has | What is held is the newest where it has the number that is noted, or the store is known to have none. Else nothing is renewed or written until the store says it |
 //!
 //! [`bound`]: Credential::bound
 
@@ -101,6 +117,8 @@ pub struct Client {
 pub struct Credential {
     /// The address the sign-in was made at.
     pub bound: String,
+    /// Which refresh token of this server it has, counted from one; zero until it is kept.
+    pub number: u64,
     pub kind: Kind,
 }
 
@@ -110,10 +128,12 @@ pub struct Credential {
 enum Stored {
     Token {
         bound_base_url: String,
+        number: u64,
         access_token: String,
     },
     Oauth {
         bound_base_url: String,
+        number: u64,
         access_token: String,
         expires_at: Option<u64>,
         refresh_token: Option<String>,
@@ -125,15 +145,17 @@ enum Stored {
 
 impl Credential {
     fn stored(&self) -> Secret {
-        let bound_base_url = self.bound.clone();
+        let (bound_base_url, number) = (self.bound.clone(), self.number);
         let text = |secret: &Secret| secret.expose().to_owned();
         let stored = match &self.kind {
             Kind::Token(token) => Stored::Token {
                 bound_base_url,
+                number,
                 access_token: text(token),
             },
             Kind::Oauth(tokens) => Stored::Oauth {
                 bound_base_url,
+                number,
                 access_token: text(&tokens.access),
                 expires_at: tokens.expires_at,
                 refresh_token: tokens.refresh.as_ref().map(text),
@@ -144,33 +166,21 @@ impl Credential {
         Secret::new(serde_json::to_string(&stored).expect("texts and numbers are JSON"))
     }
 
-    fn refresh(&self) -> Option<&Secret> {
-        match &self.kind {
-            Kind::Token(_) => None,
-            Kind::Oauth(tokens) => tokens.refresh.as_ref(),
-        }
-    }
-
-    /// Whether another refresh token came since `other`, which is of the same sign-in.
-    fn follows(&self, other: &Credential) -> bool {
-        let (Kind::Oauth(own), Kind::Oauth(others)) = (&self.kind, &other.kind) else {
-            return false;
-        };
-        own.refresh != others.refresh && own.renewed_at >= others.renewed_at
-    }
-
     /// None when it is not one of the app's.
     fn of(stored: &Secret) -> Option<Credential> {
         Some(match serde_json::from_str(stored.expose()).ok()? {
             Stored::Token {
                 bound_base_url,
+                number,
                 access_token,
             } => Credential {
                 bound: bound_base_url,
+                number,
                 kind: Kind::Token(Secret::new(access_token)),
             },
             Stored::Oauth {
                 bound_base_url,
+                number,
                 access_token,
                 expires_at,
                 refresh_token,
@@ -178,6 +188,7 @@ impl Credential {
                 client,
             } => Credential {
                 bound: bound_base_url,
+                number,
                 kind: Kind::Oauth(Tokens {
                     access: Secret::new(access_token),
                     expires_at,
@@ -280,6 +291,8 @@ pub struct Turn {
 #[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Note {
+    /// The last number that a sign-in was given ([`Credential::number`]).
+    pub number: u64,
     /// When the refresh token that is kept was sent, if no answer came to that.
     asked: Option<u64>,
     /// The sign-in server knows the client no more.
@@ -287,9 +300,20 @@ pub struct Note {
     /// The user did not come back from the last page that was opened with the client: they
     /// can have closed it, or the sign-in server knows the client no more and told them alone.
     pub not_back: bool,
-    /// The system's store has an older sign-in than the app holds, whose refresh token is
-    /// used up.
-    newer_elsewhere: bool,
+}
+
+impl Note {
+    /// Whether another refresh token came after the one of `credential`, or another sign-in took
+    /// its place. It is not renewed then, and given to nobody.
+    fn has_a_newer(&self, credential: &Credential) -> bool {
+        credential.number < self.number
+    }
+
+    /// The number that comes after all that were given, of which `before` has one: it tells
+    /// where the note was gone.
+    fn next(&self, before: Option<&Credential>) -> u64 {
+        self.number.max(before.map_or(0, |before| before.number)) + 1
+    }
 }
 
 impl Turn {
@@ -411,8 +435,9 @@ impl Credentials {
             && let Ok(turn) = self.turn(id, until)
             && let note = turn.note()
             && let Ok(Some((credential, Kept::Session))) = self.newest(id, note)
+            && !note.has_a_newer(&credential)
         {
-            let _ = self.keep(id, &credential, Some(&credential), &turn, note);
+            let _ = self.keep(id, &credential, &turn, note);
         }
     }
 
@@ -439,17 +464,17 @@ impl Credentials {
         Ok(stored.as_ref().and_then(Credential::of))
     }
 
-    /// The sign-in to `id` for one who has the turn, which `note` was left for. What is held
-    /// here is not the newest where the system's store has another that is not known to be
-    /// older: a helper renewed the one there. So where the store does not say what it has, it
-    /// is not known which is the newest, and none is told.
+    /// The newest sign-in to `id` there is, for one who has the turn, which `note` was left
+    /// for. What is held here is not the newest where a helper renewed the one in the system's
+    /// store. So where the note tells of another one, and the store does not say what it has,
+    /// it is not known which is the newest, and none is told.
     fn newest(&self, id: &str, note: Note) -> Result<Option<(Credential, Kept)>, Closed> {
         let found = self.read(id)?;
         if let Some((held, Kept::Session)) = &found
-            && !note.newer_elsewhere
+            && held.number != note.number
             && !self.only_here(id)
             && let Some(stored) = self.stored(id)?
-            && stored.follows(held)
+            && stored.number > held.number
         {
             self.keeper.let_go(&name(id));
             return Ok(Some((stored, Kept::Keychain)));
@@ -466,45 +491,68 @@ impl Credentials {
         }
     }
 
-    /// Keeps a new sign-in. `turn` is that server's.
-    pub fn write(&self, id: &str, credential: &Credential, turn: &Turn) -> Result<Kept, Closed> {
-        self.keep(id, credential, None, turn, Note::default())
-    }
-
-    /// Has the sign-in to `id` be `before` again, with the note there was then, after one was
-    /// written that is not to stay. Where this fails too, that one is revoked and the user told
-    /// to sign in again.
-    pub fn put_back(&self, id: &str, before: Option<&Credential>, note: Note, turn: &Turn) {
-        turn.leave(&note);
-        let _ = match before {
-            Some(credential) => self.keep(id, credential, None, turn, note).map(drop),
-            None => self.delete(id, turn),
-        };
-    }
-
-    /// Keeps a sign-in, and has `note` say how the system's store is then. `before` is what
-    /// this was before it was renewed, which the store has unless `note` says that it has an
-    /// older one; None for a new sign-in.
-    fn keep(
+    /// Keeps a new sign-in, in the place of `before`. `turn` is that server's.
+    pub fn write(
         &self,
         id: &str,
         credential: &Credential,
         before: Option<&Credential>,
         turn: &Turn,
-        mut note: Note,
     ) -> Result<Kept, Closed> {
-        let kept = self.keeper.write(&name(id), &credential.stored())?;
-        // An older one that stays there is used by a helper, and by the app when it starts
-        // again. So it has to go where its refresh token was used, and is good where not.
-        let before = before.filter(|_| !note.newer_elsewhere);
-        let is_good = before.is_some_and(|before| before.refresh() == credential.refresh());
-        let has_older = kept == Kept::Session
-            && !self.only_here(id)
-            && (is_good || self.keeper.clear(&name(id)).is_err());
-        self.mark(id, kept == Kept::Session && !has_older);
-        note.newer_elsewhere = has_older && !is_good;
-        turn.leave(&note);
-        Ok(kept)
+        let new = Credential {
+            number: turn.note().next(before),
+            ..credential.clone()
+        };
+        self.keep(id, &new, turn, Note::default())
+    }
+
+    /// Has the sign-in to `id` be `before` again, with what `note` told then, after another one
+    /// was written that is not to stay. Where this fails too, that one is revoked and the user
+    /// told to sign in again.
+    pub fn put_back(&self, id: &str, before: Option<Credential>, note: Note, turn: &Turn) {
+        // The one that was written has the number before this.
+        let number = note.next(before.as_ref()) + 1;
+        let _ = match before.filter(|before| !note.has_a_newer(before)) {
+            Some(before) => {
+                let again = Credential { number, ..before };
+                self.keep(id, &again, turn, note).map(drop)
+            }
+            None => {
+                turn.leave(&Note { number, ..note });
+                self.delete(id, turn)
+            }
+        };
+    }
+
+    /// Keeps a sign-in, whose number is noted first, with the rest of `note`.
+    fn keep(
+        &self,
+        id: &str,
+        credential: &Credential,
+        turn: &Turn,
+        note: Note,
+    ) -> Result<Kept, Closed> {
+        let number = credential.number;
+        turn.leave(&Note { number, ..note });
+        let kept = self.keeper.write(&name(id), &credential.stored());
+        let has_one = kept == Ok(Kept::Keychain)
+            || !self.only_here(id) && self.has_one_still(id, credential.number);
+        self.mark(id, !has_one);
+        kept
+    }
+
+    /// Whether the system's store still has a sign-in to `id` after it did not take the one with
+    /// `number`. An older one is of no use to anybody, and is taken out of it.
+    fn has_one_still(&self, id: &str, number: u64) -> bool {
+        match self.keeper.stored(&name(id)) {
+            Ok(None) => false,
+            Ok(Some(there)) => {
+                let is_good = Credential::of(&there).is_some_and(|there| there.number >= number);
+                is_good || self.keeper.clear(&name(id)).is_err()
+            }
+            // It is not asked for more, as it can have the user asked each time.
+            Err(_) => true,
+        }
     }
 
     /// Whether the system's store is known to have no sign-in to `id`, as for a server that
@@ -550,7 +598,7 @@ impl Credentials {
         want: Want,
         until: Instant,
     ) -> Result<Secret, Without> {
-        let (found, _) = made_at(address, self.read(id)?)?;
+        let found = made_at(address, self.read(id)?)?;
         if let Some(token) = at_hand(&found, want)? {
             return Ok(token);
         }
@@ -558,7 +606,7 @@ impl Credentials {
         let note = turn.note();
         // Another process can have renewed it, and the user signed in again or out, while
         // the turn was waited for.
-        let (found, kept) = made_at(address, self.newest(id, note)?)?;
+        let found = made_at(address, self.newest(id, note)?)?;
         if let Some(token) = at_hand(&found, want)? {
             return Ok(token);
         }
@@ -572,12 +620,12 @@ impl Credentials {
             let _ = self.delete(id, &turn);
             Err(Without::Expired)
         };
-        if note.newer_elsewhere && kept == Kept::Keychain {
+        if note.has_a_newer(&found) {
             return match self.keeper.holds() {
-                // The app that held the newer one has ended.
+                // The process that had the newer one has ended.
                 true => over(note),
                 false => Err(Without::Closed(
-                    "it did not take the newest sign-in, which the app holds".into(),
+                    "it did not take the newest sign-in, which the app may hold".into(),
                 )),
             };
         }
@@ -600,6 +648,7 @@ impl Credentials {
             return later("the program ends");
         };
         let answered = Note {
+            number: found.number,
             asked: None,
             ..note
         };
@@ -610,8 +659,10 @@ impl Credentials {
         match renewed(net, tokens, refresh) {
             Ok(tokens) => {
                 let token = tokens.access.clone();
+                let is_another = tokens.refresh.as_ref() != Some(refresh);
                 let credential = Credential {
                     bound: found.bound.clone(),
+                    number: found.number + u64::from(is_another),
                     kind: Kind::Oauth(tokens),
                 };
                 // The sign-in server knows the client, whatever was noted of that.
@@ -620,7 +671,7 @@ impl Credentials {
                     not_back: false,
                     ..answered
                 };
-                self.keep(id, &credential, Some(&found), &turn, note)?;
+                self.keep(id, &credential, &turn, note)?;
                 Ok(token)
             }
             Err(Unrenewed::Over { client_gone }) => over(Note {
@@ -637,12 +688,9 @@ impl Credentials {
 }
 
 /// The sign-in that was found, if it was made at `address`.
-fn made_at(
-    address: &Address,
-    found: Option<(Credential, Kept)>,
-) -> Result<(Credential, Kept), Without> {
-    let found = found.ok_or(Without::Expired)?;
-    match found.0.bound == address.as_str() {
+fn made_at(address: &Address, found: Option<(Credential, Kept)>) -> Result<Credential, Without> {
+    let (found, _) = found.ok_or(Without::Expired)?;
+    match found.bound == address.as_str() {
         true => Ok(found),
         false => Err(Without::Moved),
     }

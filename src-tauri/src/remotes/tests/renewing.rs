@@ -155,6 +155,7 @@ fn a_refresh_token_stays_where_no_new_one_comes() {
         let kept = &w.kept()[0];
         assert_eq!(kept["access_token"], format!("access-secret-{nth}"));
         assert_eq!(kept["refresh_token"], "refresh-secret-1");
+        assert_eq!(kept["number"], 1);
     }
 }
 

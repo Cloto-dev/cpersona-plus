@@ -149,8 +149,8 @@ impl Keeper {
         held.all.keys().cloned().collect()
     }
 
-    /// What is held here comes first: it is there only since the system's store failed, and
-    /// what that still has is older.
+    /// What is held here comes first, as the system's store failed when that came. The store can
+    /// have a newer one since, which another process gave it.
     pub fn read(&self, name: &str) -> Result<Option<(Secret, Kept)>, Closed> {
         if let Some(secret) = self.held(name) {
             return Ok(Some((secret, Kept::Session)));

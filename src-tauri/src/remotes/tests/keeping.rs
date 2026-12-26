@@ -141,6 +141,13 @@ fn the_sign_in_of_before_is_given_back_when_the_user_signs_in_as_another_client(
     assert!(get(&w.app, &row.id).is_ok());
 }
 
+/// The note of a server where nothing is to be told but that this number was given last.
+fn noted(number: u64) -> Note {
+    let mut note = Note::default();
+    note.number = number;
+    note
+}
+
 #[test]
 fn a_server_is_registered_once_however_often_it_is_added_at_one_time() {
     let w = World::new("at-once");
@@ -185,7 +192,7 @@ fn a_server_goes_also_where_there_is_no_store_of_secrets() {
     let row = w.signed_in();
     w.app.sign_in(&row.id, &token(TOKEN), &no_one).unwrap();
     let turn = w.app.credentials.turn(&row.id, soon()).unwrap();
-    assert_eq!(turn.note(), Default::default());
+    assert_eq!(turn.note(), noted(2));
     drop(turn);
     w.app.remove(&row.id, true).unwrap();
     assert_eq!(w.listed(), 0);
@@ -200,11 +207,12 @@ fn a_server_goes_also_where_there_is_no_store_of_secrets() {
     // What was held for one that is in no list goes too, as when it could not be added.
     let credential = Credential {
         bound: w.server.url(),
+        number: 0,
         kind: Kind::Token(Secret::new(TOKEN)),
     };
     let credentials = &w.app.credentials;
     let turn = credentials.turn("r_00000001", soon()).unwrap();
-    let kept = credentials.write("r_00000001", &credential, &turn);
+    let kept = credentials.write("r_00000001", &credential, None, &turn);
     assert_eq!(kept, Ok(Kept::Session));
     credentials.delete("r_00000001", &turn).unwrap();
     assert!(credentials.read("r_00000001").is_err(), "nothing is held");
@@ -474,16 +482,19 @@ fn a_sign_in_that_is_not_to_stay_leaves_what_there_was() {
         if signed_out {
             w.app.sign_out(&row.id).unwrap();
         }
-        let mut gone = Note::default();
+        let mut gone = noted(1);
         gone.client_gone = true;
         let turn = || w.app.credentials.turn(&row.id, soon()).unwrap();
         turn().leave(&gone);
-        let before = w.vault.all();
+        let mut before = w.kept();
         let in_the_way = w.home.list().with_file_name("remotes.json.tmp/in-the-way");
         fs::create_dir_all(&in_the_way).unwrap();
         let failed = w.app.sign_in(&row.id, &AGAIN, &w.browser());
         assert_eq!(kind(&failed.unwrap_err()), "list_unusable");
-        assert_eq!(w.vault.all(), before, "{signed_out}");
+        // All of it, under the number after the one that was taken back.
+        gone.number = 3;
+        before.iter_mut().for_each(|one| one["number"] = 3.into());
+        assert_eq!(w.kept(), before, "{signed_out}");
         assert_eq!(turn().note(), gone, "{signed_out}");
         assert_eq!(revoked(&w).last().unwrap(), "refresh-secret-2");
     }
@@ -713,6 +724,165 @@ fn what_the_app_holds_is_neither_renewed_nor_given_while_the_store_may_have_a_ne
     assert_eq!(w.idp.state.lock().unwrap().reused, 0);
 }
 
+/// The process can end at any time: here between what it does with one sign-in and the next.
+#[test]
+fn a_refresh_token_is_known_to_be_used_wherever_the_process_ends() {
+    // Once the store has the newest one, which it had refused before.
+    let w = World::new("ends-after");
+    let row = w.signed_in();
+    w.end_the_token();
+    w.vault.refuse_writes(1);
+    w.vault.refuse_deletes(1);
+    assert!(get(&w.app, &row.id).is_ok());
+    let keeper = &w.app.credentials.keeper;
+    let name = format!("remote:{}", row.id);
+    let (held, _) = keeper.read(&name).unwrap().unwrap();
+    keeper.write(&name, &held).unwrap();
+    for remotes in [restarted(&w), w.helper()] {
+        w.end_the_token();
+        assert!(get(&remotes, &row.id).is_ok());
+    }
+    assert_eq!(w.kept()[0]["refresh_token"], "refresh-secret-4");
+    // Before it has what a renewal brought: that is lost, and what it has was used for it.
+    for in_a_helper in [false, true] {
+        let w = World::new("ends-before");
+        let row = w.signed_in();
+        w.end_the_token();
+        w.vault.watch(|| panic!("the process ends here"));
+        thread::scope(|scope| {
+            let remotes = if in_a_helper {
+                w.helper()
+            } else {
+                restarted(&w)
+            };
+            let id = &row.id;
+            let gets = scope.spawn(move || get(&remotes, id));
+            assert!(gets.join().is_err(), "it ended");
+        });
+        w.vault.watch(|| {});
+        assert_eq!(w.kept()[0]["refresh_token"], "refresh-secret-1");
+        let error = get(&w.helper(), &row.id).unwrap_err();
+        assert_eq!(kind(&error), "keychain_unavailable");
+        let error = get(&restarted(&w), &row.id).unwrap_err();
+        assert_eq!(kind(&error), "auth_expired");
+        assert_eq!((w.idp.renewals(), w.vault.all().len()), (1, 0));
+        assert_eq!(w.idp.state.lock().unwrap().reused, 0);
+    }
+}
+
+/// A helper has nobody to hold what the store does not take.
+#[test]
+fn what_the_app_holds_is_not_given_for_the_newest_where_a_helper_lost_that() {
+    let w = World::new("lost-there");
+    w.idp.state.lock().unwrap().rotates = false;
+    let row = w.signed_in();
+    w.end_the_token();
+    w.vault.refuse_writes(1);
+    assert!(get(&w.app, &row.id).is_ok());
+    w.idp.state.lock().unwrap().rotates = true;
+    w.vault.refuse_writes(2);
+    let error = get(&w.helper(), &row.id).unwrap_err();
+    assert_eq!(kind(&error), "keychain_unavailable");
+    assert_eq!(w.vault.all(), [], "it was used");
+    w.gives(&row);
+    assert_eq!(w.vault.all(), []);
+    assert!(
+        get(&w.app, &row.id).is_ok(),
+        "its access token is good still"
+    );
+    let renewals = w.idp.renewals();
+    w.idp.state.lock().unwrap().good.remove("access-secret-2");
+    let error = get(&w.app, &row.id).unwrap_err();
+    assert_eq!(kind(&error), "auth_expired");
+    assert_eq!(w.app.rows().unwrap()[0].signed_in, SignedIn::Expired);
+    assert_eq!(w.idp.renewals(), renewals);
+}
+
+/// The note says that it is, so that a store that does not say what it has is not waited for.
+#[test]
+fn what_the_app_holds_is_renewed_and_given_where_nothing_came_after_it() {
+    for is_gone in [false, true] {
+        let w = World::new("nothing-after");
+        w.idp.state.lock().unwrap().rotates = is_gone;
+        let row = w.signed_in();
+        w.end_the_token();
+        w.vault.refuse_writes(1);
+        assert!(get(&w.app, &row.id).is_ok());
+        w.vault.refuse_reads(true);
+        // Without the note it is known where the store has none.
+        if is_gone {
+            assert!(w.app.list.find(&row.id).unwrap().unwrap().session_only);
+            w.forgets_the_note(&row);
+        }
+        w.idp.state.lock().unwrap().good.clear();
+        assert!(get(&w.app, &row.id).is_ok());
+        assert_eq!(w.idp.renewals(), 2);
+        assert_eq!(w.app.rows().unwrap()[0].kept, None, "it is in the store");
+        w.vault.refuse_reads(false);
+        assert_eq!(w.kept()[0]["access_token"], "access-secret-3");
+    }
+}
+
+#[test]
+fn each_sign_in_has_a_higher_number_than_those_before() {
+    let w = World::new("numbers");
+    let row = w.signed_in();
+    let is = |number: u64| {
+        let turn = w.app.credentials.turn(&row.id, soon()).unwrap();
+        assert_eq!(turn.note(), noted(number));
+        assert_eq!(w.kept()[0]["number"], number);
+    };
+    is(1);
+    let signs_in = |how: &SignIn| {
+        w.app.sign_in(&row.id, how, &w.browser()).unwrap();
+    };
+    signs_in(&AGAIN);
+    is(2);
+    w.end_the_token();
+    assert!(get(&w.helper(), &row.id).is_ok());
+    is(3);
+    // Signed out of, there is none to tell.
+    w.app.sign_out(&row.id).unwrap();
+    signs_in(&token(TOKEN));
+    is(4);
+    // Nor a note, but the sign-in.
+    w.forgets_the_note(&row);
+    signs_in(&AGAIN);
+    is(5);
+    w.forgets_the_note(&row);
+    w.end_the_token();
+    assert!(get(&w.app, &row.id).is_ok());
+    is(6);
+}
+
+/// Nor one that was used when another one was tried.
+#[test]
+fn a_sign_in_that_was_taken_back_is_not_renewed() {
+    let w = World::new("taken-back");
+    let row = w.signed_in();
+    w.app.sign_out(&row.id).unwrap();
+    w.vault.refuse_deletes(1);
+    let failed = w.app.sign_in(&row.id, &AGAIN, &unwritable(&w));
+    assert_eq!(kind(&failed.unwrap_err()), "list_unusable");
+    assert_eq!(w.kept()[0]["refresh_token"], "refresh-secret-2");
+    w.end_the_token();
+    assert!(get(&w.helper(), &row.id).is_err());
+    let error = get(&w.app, &row.id).unwrap_err();
+    assert_eq!(kind(&error), "auth_expired");
+    assert_eq!((w.idp.renewals(), w.vault.all().len()), (0, 0));
+    let w = World::new("used-before");
+    let row = w.signed_in();
+    w.end_the_token();
+    w.vault.refuse_writes(1);
+    w.vault.refuse_deletes(1);
+    assert!(get(&w.app, &row.id).is_ok());
+    let app = restarted(&w);
+    let failed = app.sign_in(&row.id, &AGAIN, &unwritable(&w));
+    assert_eq!(kind(&failed.unwrap_err()), "list_unusable");
+    assert_eq!(w.vault.all(), []);
+    assert_eq!(app.rows().unwrap()[0].signed_in, SignedIn::Expired);
+}
+
 /// The older one can have the same refresh token, or one that was used without that being
 /// noted, as when the folder cannot be written to.
 #[test]
@@ -727,13 +897,7 @@ fn an_older_sign_in_in_the_store_is_written_over() {
         assert!(get(&w.app, &row.id).is_ok());
         assert_eq!(w.kept()[0]["access_token"], "access-secret-1");
         w.has_it_renewed_at(5);
-        fs::remove_file(
-            w.app
-                .credentials
-                .folder
-                .join(format!("remote-{}.lock", row.id)),
-        )
-        .unwrap();
+        w.forgets_the_note(&row);
         w.gives(&row);
         assert_eq!(w.kept()[0]["access_token"], "access-secret-2");
         assert_eq!(w.app.rows().unwrap()[0].kept, Some(Kept::Keychain));

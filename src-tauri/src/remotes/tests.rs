@@ -133,6 +133,12 @@ impl World {
         self.app.credentials.give(&name, soon());
     }
 
+    /// Has what is noted of the server of `row` be gone, as when the user cleans up.
+    pub fn forgets_the_note(&self, row: &Row) {
+        let lock = format!("remote-{}.lock", row.id);
+        fs::remove_file(self.app.credentials.folder.join(lock)).unwrap();
+    }
+
     /// Has the one sign-in in the store of secrets say that it was renewed at `time`.
     pub fn has_it_renewed_at(&self, time: u32) {
         let (name, _) = self.vault.all().remove(0);
