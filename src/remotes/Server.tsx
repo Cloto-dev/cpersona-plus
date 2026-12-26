@@ -168,12 +168,16 @@ export function Server({
         {!helped && button(first)}
         {others.map(button)}
       </div>
-      {typeof said === "string" ? (
-        <p className="d" role="status">
-          {said}
-        </p>
-      ) : (
-        said && <Failure error={said} />
+      {said && (
+        <div ref={intoView}>
+          {typeof said === "string" ? (
+            <p className="d" role="status">
+              {said}
+            </p>
+          ) : (
+            <Failure error={said} />
+          )}
+        </div>
       )}
       {inUse && (
         <div className="box">
@@ -191,6 +195,10 @@ export function Server({
     </main>
   );
 }
+
+/** For what comes below the buttons, where a small window ends. */
+const intoView = (part: HTMLElement | null) =>
+  part?.scrollIntoView?.({ block: "nearest" });
 
 const Heading = (props: { title: string; server: Remote }) => (
   <div>

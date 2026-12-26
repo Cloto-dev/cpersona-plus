@@ -4,6 +4,7 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { APPS, type AppId, type Note } from "../connections/apps";
 import type { Found } from "../connections/status";
 import { pickSource, sourceNow } from "../source";
+import { Part } from "../testPage";
 import type { Remote } from "./api";
 import { Server } from "./Server";
 import { byHand, drawScreen, HOME, WORK } from "./testScreen";
@@ -197,6 +198,21 @@ it("looks at the server at a press, once at a time, and says what came of it", a
   ]);
   // That it failed can have shown that the sign-in ended, which the list has.
   expect(asked().pop()).toEqual(["remotes"]);
+});
+
+it("brings what came of a press into view", async () => {
+  const viewed: string[] = [];
+  Object.assign(Part.prototype, {
+    scrollIntoView(this: Part) {
+      viewed.push(this.textContent);
+    },
+  });
+  answers.remote_check = HOME;
+  const s = await screen();
+  expect(viewed).toEqual([]);
+  await s.press("b-rs-check");
+  expect(viewed).toEqual([SAYS.checked]);
+  Reflect.deleteProperty(Part.prototype, "scrollIntoView");
 });
 
 it("signs out", async () => {
