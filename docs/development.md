@@ -31,8 +31,8 @@ The search shows results in the order CPersona's recall gives them to an AI, whi
 at `/api/v1/search?sort=relevance`. With an older service, which lacks that order, the search button is
 disabled.
 
-The button that adds missing embeddings, 「今すぐ追加」 (Add now) on the process screen, asks the service
-at `POST /api/v1/repair`.
+The button that adds missing embeddings, **Add now** on the process screen, asks the service at
+`POST /api/v1/repair`.
 
 [Which store a new entry names](connecting.md#which-store-a-new-entry-names) is decided by
 `store_to_name` in [`write.rs`](../src-tauri/src/connections/write.rs), whose comment gives the reasons

@@ -17,7 +17,7 @@ It sets CPersona up, connects it to the AI apps on your computer, and shows what
 
 </div>
 
-**The app is in early development.** There is no release yet, and the screens are in Japanese.
+**The app is in early development.** There is no release yet.
 
 ## Why CPersona+
 
@@ -115,8 +115,8 @@ flowchart LR
 
 ## Status and languages
 
-The screens are in Japanese today, and English is planned for the first public beta. The pages here quote
-the Japanese labels with their meaning in English.
+The app is in English and Japanese. It begins in your system's language, and you can
+[choose another](docs/using.md#the-language). The pages here are in English.
 
 The app is made for these systems:
 

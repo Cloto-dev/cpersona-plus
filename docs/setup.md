@@ -20,16 +20,15 @@ On a computer with no CPersona, the window opens on the setup.
 
 | Step | What you do there |
 | --- | --- |
-| 1. 「記録先」 (Store) | See where memories will be kept, or [choose between two stores](#choosing-the-store) |
-| 2. 「埋め込みモデル」 (Embedding model) | See what [the embedding model](#the-embedding-model) is for |
-| 3. 「AIアプリとの接続」 (Connections to AI apps) | Choose the AI apps to connect |
-| 4. 「インストール」 (Installation) | Watch each part being done, and agree to the model's download or go on without it |
+| 1. **Store** | See where memories will be kept, or [choose between two stores](#choosing-the-store) |
+| 2. **Embedding model** | See what [the embedding model](#the-embedding-model) is for |
+| 3. **AI app connections** | Choose the AI apps to connect |
+| 4. **Install** | Watch each part being done, and agree to the model's download or go on without it |
 
-You can leave the steps from the first one, with 「後でセットアップ」 (Set up later), and while the
-installation runs or has stopped, with 「管理画面を開く」 (Open the app's screens). The button
-「セットアップ」 (Setup) in the app's side bar opens them again. An installation that runs goes on behind the
-app's screens, and shows again when the window is opened the next time. Steps you left while nothing
-ran do not come back by themselves.
+You can leave the steps from the first one, with **Set up later**, and while the installation runs or
+has stopped, with **Open CPersona+**. The button **Setup** in the app's side bar opens them again. An
+installation that runs goes on behind the app's screens, and shows again when the window is opened the
+next time. Steps you left while nothing ran do not come back by themselves.
 
 The window does not open on the steps, and only that button offers them, when CPersona may already be
 in use:
@@ -39,24 +38,24 @@ in use:
 - Claude Code has noted a claude.ai connector with `cpersona` in its name.
 - A CPersona service runs, or is kept stopped.
 
-**If your CPersona is on another computer**, press 「リモートのCPersonaに接続」 (Connect to a remote
-CPersona) on the first step. It leaves the steps and opens the screen that [registers the
-server](connecting.md#registering-a-server). You can look at its memories without the rest of the
-setup. To connect the AI apps of this computer to it, finish the setup first, as they reach the server
-through the CPersona that is installed here.
+**If your CPersona is on another computer**, press **Connect to a remote CPersona** on the first step.
+It leaves the steps and opens the screen that [registers the
+server](connecting.md#registering-a-server). You can look at its memories without the rest of the setup.
+To connect the AI apps of this computer to it, finish the setup first, as they reach the server through
+the CPersona that is installed here.
 
 ### While the installation runs
 
 Each part shows its progress with the amounts the programs report, and no amount where they report
 none.
 
-- **A part fails.** It stops there and shows the reason, until you press 「再試行」 (Try again).
-- **A part cannot be done** by this build of the app or by the installed CPersona. It is marked so
-  and skipped.
+- **A part fails.** It stops there and shows the reason, until you press **Try again**.
+- **A part cannot be done** by this build of the app or by the installed CPersona. It is marked so and
+  skipped.
 - **You close the window.** The setup goes on, as long as the app stays [in the menu
   bar](using.md#in-the-menu-bar).
-- **You quit the app.** The setup goes on at the next start. One that had stopped at a failure waits
-  for you instead.
+- **You quit the app.** The setup goes on at the next start. One that had stopped at a failure waits for
+  you instead.
 
 The AI apps are connected in the same way as on the app's own screen for that, with [CPersona's
 plugin](connecting.md#cpersonas-plugin) where one belongs to the AI app. When only the plugin cannot
@@ -74,9 +73,9 @@ end that.
 
 ## Choosing the store
 
-Where no store is found, there is nothing to choose: the first step shows the path of the new one,
-which then counts as your choice. Where there is one, you choose between 「既存の記録先を使用」 (Use the
-existing store), which is selected at first, and 「新規作成」 (Create a new one).
+Where no store is found, there is nothing to choose: the first step shows the path of the new one, which
+then counts as your choice. Where there is one, you choose between **Use the existing store**, which is
+selected at first, and **Create a new store**.
 
 **The existing store** is the first of these that applies:
 
@@ -107,10 +106,10 @@ deleted, the app looks on the computer again.
 
 - **Before the installation runs, or after it failed**, go back to the first step. It offers the same
   two stores, also when an AI app has created the new one meanwhile.
-- **After the setup is done**, open 「設定」 (Settings) → 「CPersona」 and press 「変更」 (Change) in the row
-  「記録先」 (Store). The screen that connects the AI apps has a button for it too, 「記録先を変更」 (Change
-  the store), where the settings of the store you chose keep an app from being connected. Leaving the
-  steps before the installation goes back to the store you had.
+- **After the setup is done**, open **Settings** → **CPersona** and press **Change** in the row
+  **Store**. The screen that connects the AI apps has a button for it too, **Change store**, where the
+  settings of the store you chose keep an app from being connected. Leaving the steps before the
+  installation goes back to the store you had.
 
 ## The embedding model
 
@@ -119,15 +118,15 @@ your question. The model is a download of about 0.6 GB. Without it, memories are
 
 Nothing is downloaded until you agree to it with the size and the host in view. You can do that
 
-- at the second step, with 「ダウンロードして次へ」 (Download and continue);
-- during the installation, when CPersona is only installed then, as it is CPersona that tells the
-  size and the host; or
-- later, under 「設定」 (Settings) → 「埋め込みモデル」 (Embedding model).
+- at the second step, with **Download and continue**;
+- during the installation, when CPersona is only installed then, as it is CPersona that tells the size
+  and the host; or
+- later, under **Settings** → **Embedding model**.
 
-At the first two you can choose 「ダウンロードせずに続行」 (Continue without downloading) instead.
+At the first two you can choose **Skip the download** instead.
 
 A download that stops, as it does when the app quits, continues from there the next time. The settings
-show whether the files are in place, and 「再検証」 (Verify again) checks them whole.
+show whether the files are in place, and **Verify again** checks them whole.
 
 Nothing has to be restarted afterwards. CPersona starts the embedding server by itself, and begins to
 make the embeddings of the memories that were there before within about a minute.
@@ -158,12 +157,11 @@ app's CPersona.
 ## Updating CPersona
 
 When the installed CPersona is older than the one the app comes with, the side bar has a button
-「アップデート」 (Update). The older one works until you press it.
+**Update**. The older one works until you press it.
 
-The update replaces CPersona and restarts the service of your store, unless you keep the service
-stopped or it is in the middle of a request. AI apps that are open keep running the older one until
-you restart them. An update downloads no embedding model: 「設定」 (Settings) → 「埋め込みモデル」
-(Embedding model) offers it.
+The update replaces CPersona and restarts the service of your store, unless you keep the service stopped
+or it is in the middle of a request. AI apps that are open keep running the older one until you restart
+them. An update downloads no embedding model: **Settings** → **Embedding model** offers it.
 
 A setup keeps a CPersona that is newer than the app's, which a newer copy of the app can have
 installed: the newer version may have changed the store in a way the older one cannot read.
@@ -193,15 +191,15 @@ kept for AI apps that still run it.
 
 ## The `cpersona` command in a terminal
 
-To use `cpersona` in a terminal, open 「設定」 (Settings) → 「CPersona」 and press 「追加」 (Add) in the row
-「cpersonaコマンド」 (`cpersona` command). No administrator rights are needed.
+To use `cpersona` in a terminal, open **Settings** → **CPersona** and press **Add** in the row
+**cpersona command**. No administrator rights are needed.
 
 - **On macOS and Linux** the app makes a link to its launcher in `~/.local/bin`, `~/bin`,
   `/usr/local/bin` or `/opt/homebrew/bin`: the first that is on your `PATH` and that you can write to.
   When there is none, it shows the line to add to your shell's file. It never writes that file itself.
 - **On Windows** it adds the launcher's folder to the end of your own `Path`.
 
-「削除」 (Remove) takes away only what the app added.
+**Remove** takes away only what the app added.
 
 ### When another `cpersona` is installed
 

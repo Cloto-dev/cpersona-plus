@@ -29,7 +29,7 @@ export const viewing: Words["viewing"] = {
   asking: "Checking…",
   connected: "Connected",
   noEmbeddings:
-    "Keyword search only because the embedding model cannot be used",
+    "Keyword search only because the embedding model is unavailable",
   startingEmbeddings: "Preparing the embedding model…",
 
   network: "Remote servers",
