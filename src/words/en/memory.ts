@@ -108,7 +108,7 @@ export const memory: Words["memory"] = {
     started: "Started",
     ended: "Ended",
     keywords: "Keywords",
-    number: "Record number",
+    number: "Record",
 
     similar: "Similar memories",
     noSimilar: "No similar memories",
