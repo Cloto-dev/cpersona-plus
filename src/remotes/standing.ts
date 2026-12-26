@@ -4,10 +4,13 @@ import { never } from "../never";
 import type { Remote } from "./api";
 import { WORDS } from "./words";
 
-/** What a server is called: its label, with its address where another one has the same. */
+/** What a server is called: its label, with its address where that alone could be taken for
+ * another one, or for this computer. */
 export function nameOf(server: Remote, all: Remote[]): string {
   const { id, label, base_url } = server;
-  const twice = all.some((other) => other.id !== id && other.label === label);
+  const twice =
+    label === WORDS.apps.here ||
+    all.some((other) => other.id !== id && other.label === label);
   return twice
     ? WORDS.apps.apart(label, base_url.replace("https://", ""))
     : label;

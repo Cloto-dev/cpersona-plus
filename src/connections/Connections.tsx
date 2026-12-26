@@ -112,7 +112,6 @@ function Rows({
     !!a?.asks &&
     asked !== "every" &&
     a.id === asked?.id &&
-    placeKey(a.to) === placeKey(asked.to) &&
     a.asks.said.join() === asked.asks?.said.join();
   const holds =
     asked === "every"

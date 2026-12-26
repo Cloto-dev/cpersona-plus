@@ -50,6 +50,10 @@ it("lists the servers under the filters, and the way to add one also without any
 });
 
 it("tells two servers of one name apart by their addresses", () => {
+  const here = { ...HOME, label: WORDS.apps.here };
+  expect(drawn(connectionEntries(ready(here)))[5]).toBe(
+    `${HOME.id} ${WORDS.apps.here}(home.example)`,
+  );
   const twin = { ...WORK, label: HOME.label };
   expect(drawn(connectionEntries(ready(HOME, twin))).slice(5, 7)).toEqual([
     `${HOME.id} Home(home.example)`,

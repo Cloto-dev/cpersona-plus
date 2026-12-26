@@ -139,8 +139,8 @@ it("takes a connected app to another place once the user agrees", async () => {
 });
 
 it("asks anew where another place is chosen while it asks", async () => {
-  // Two that are called alike differ by their addresses alone.
-  const servers = [HOME, WORK];
+  // Two that the user called alike.
+  const servers = [HOME, { ...WORK, label: HOME.label }];
   const s = await screen({ servers, on: { cursor: LOCAL } });
   await s.fill("s-to-cursor", HOME.id);
   await s.press("b-mv-cursor");

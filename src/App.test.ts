@@ -7,7 +7,7 @@ import { APPS } from "./connections/apps";
 import { WORDS } from "./history/words";
 import { WORDS as PAGE } from "./memoryPage/words";
 import { APP_ONLY } from "./Nothing";
-import { byHand, given, HOME } from "./remotes/testScreen";
+import { byHand, given, HOME, WORK } from "./remotes/testScreen";
 import { WORDS as REMOTE } from "./remotes/words";
 import { MEMORY_SCREENS, SETTINGS_SECTIONS } from "./screens";
 import { pickSource, sourceNow } from "./source";
@@ -823,6 +823,21 @@ it("stays where the user went while a sign-in was waited for", async () => {
   await b.open("nv-set");
   await b.end();
   expect(b.heading()).toBe("一般");
+});
+
+it("says nothing of one server on the screen of another", async () => {
+  const checked = byHand<unknown>();
+  instead.remotes = [HOME, WORK];
+  instead.remote_check = checked.promise;
+  const a = await app("answers");
+  await a.open("nv-conn", `cf-${HOME.id}`, "b-rs-check");
+  expect(a.says()).toContain(REMOTE.server.doing.check);
+  await a.open(`cf-${WORK.id}`);
+  const before = a.says();
+  expect(before).not.toContain(REMOTE.server.doing.check);
+  checked.answer(HOME);
+  await a.settle();
+  expect([a.heading(), a.says()]).toEqual(["Work", before]);
 });
 
 it("reads the list of servers as the connections open and the user comes back, and asks no server", async () => {
