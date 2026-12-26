@@ -373,6 +373,7 @@ fn a_sign_in_is_made_with_the_sign_in_server_that_was_shown_alone() {
     let shown = |issuer: Option<String>| SignIn::Oauth {
         client_id: None,
         issuer,
+        register_again: false,
     };
     let issuer = w.app.probe(&w.server.url()).unwrap().issuer;
     let sees = shown(issuer.clone());

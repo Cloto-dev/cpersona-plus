@@ -7,13 +7,8 @@ use crate::remotes::credential::Note;
 const AGAIN: SignIn = SignIn::Oauth {
     client_id: None,
     issuer: None,
+    register_again: false,
 };
-
-/// Until when a turn is waited for that nobody has. A program that another test starts just
-/// then can hold it a moment longer than who had it.
-fn soon() -> Instant {
-    Instant::now() + Duration::from_secs(5)
-}
 
 fn revoked(w: &World) -> Vec<String> {
     w.idp.state.lock().unwrap().revoked.clone()
@@ -146,6 +141,13 @@ fn the_sign_in_of_before_is_given_back_when_the_user_signs_in_as_another_client(
     assert!(get(&w.app, &row.id).is_ok());
 }
 
+/// The note of a server where nothing is to be told but that this number was given last.
+fn noted(number: u64) -> Note {
+    let mut note = Note::default();
+    note.number = number;
+    note
+}
+
 #[test]
 fn a_server_is_registered_once_however_often_it_is_added_at_one_time() {
     let w = World::new("at-once");
@@ -190,7 +192,7 @@ fn a_server_goes_also_where_there_is_no_store_of_secrets() {
     let row = w.signed_in();
     w.app.sign_in(&row.id, &token(TOKEN), &no_one).unwrap();
     let turn = w.app.credentials.turn(&row.id, soon()).unwrap();
-    assert_eq!(turn.note(), Default::default());
+    assert_eq!(turn.note(), noted(2));
     drop(turn);
     w.app.remove(&row.id, true).unwrap();
     assert_eq!(w.listed(), 0);
@@ -205,11 +207,12 @@ fn a_server_goes_also_where_there_is_no_store_of_secrets() {
     // What was held for one that is in no list goes too, as when it could not be added.
     let credential = Credential {
         bound: w.server.url(),
+        number: 0,
         kind: Kind::Token(Secret::new(TOKEN)),
     };
     let credentials = &w.app.credentials;
     let turn = credentials.turn("r_00000001", soon()).unwrap();
-    let kept = credentials.write("r_00000001", &credential, &turn);
+    let kept = credentials.write("r_00000001", &credential, None, &turn);
     assert_eq!(kept, Ok(Kept::Session));
     credentials.delete("r_00000001", &turn).unwrap();
     assert!(credentials.read("r_00000001").is_err(), "nothing is held");
@@ -227,32 +230,99 @@ fn what_the_store_has_is_noted_when_the_list_could_not_be_written() {
     assert_eq!(w.listed(), 1);
 }
 
+/// Waits until the store of secrets has `count` sign-ins.
+fn until_it_has(w: &World, count: usize) {
+    let until = soon();
+    while w.vault.all().len() != count {
+        assert!(Instant::now() < until, "it was not tried again");
+        thread::sleep(Duration::from_millis(5));
+    }
+}
+
 #[test]
-fn the_store_is_given_what_it_did_not_take_when_that_is_read() {
+fn the_store_is_given_what_it_did_not_take_without_being_asked_for_it() {
+    let kept = |w: &World| w.app.rows().unwrap()[0].kept;
     let mut w = World::new("again");
+    w.gives_again_after(Duration::from_millis(30));
     w.vault.close(true);
     let row = w.signed_in();
-    let kept = |w: &World| w.app.rows().unwrap()[0].kept;
-    assert_eq!(kept(&w), Some(Kept::Session));
     w.vault.close(false);
-    // It can ask the user each time, so not with each read.
+    until_it_has(&w, 1);
+    assert_eq!(kept(&w), Some(Kept::Keychain));
+    assert!(!w.app.list.find(&row.id).unwrap().unwrap().session_only);
+    assert!(get(&w.helper(), &row.id).is_ok());
+    // Not while another process has the turn: that one writes too.
+    w.vault.refuse_writes(usize::MAX);
+    w.app.sign_in(&row.id, &AGAIN, &w.browser()).unwrap();
+    let turn = w.helper().credentials.turn(&row.id, soon()).unwrap();
+    w.vault.refuse_writes(0);
+    thread::sleep(Duration::from_millis(300));
     assert_eq!(kept(&w), Some(Kept::Session));
     assert_eq!(w.vault.all(), []);
-    w.app.credentials.keeper.again = Duration::ZERO;
-    assert_eq!(kept(&w), Some(Kept::Keychain));
-    assert_eq!(w.kept()[0]["refresh_token"], "refresh-secret-1");
-    assert!(get(&w.helper(), &row.id).is_ok());
-    // Not while another process has the turn: that one writes too. It is tried as it is kept
-    // and then for the row.
-    w.vault.refuse_writes(2);
-    w.app.sign_in(&row.id, &AGAIN, &w.browser()).unwrap();
-    let turn = w.helper().credentials.turn(&row.id, soon());
-    assert_eq!(kept(&w), Some(Kept::Session));
     drop(turn);
-    let until = soon();
-    while kept(&w) != Some(Kept::Keychain) {
-        assert!(Instant::now() < until, "it was not tried again");
+    until_it_has(&w, 1);
+    assert_eq!(w.kept()[0]["refresh_token"], "refresh-secret-2");
+    w.app.end();
+    // It can ask the user each time, so not with each read.
+    let w = World::new("not-each-read");
+    w.vault.close(true);
+    w.signed_in();
+    w.vault.close(false);
+    assert_eq!(
+        (kept(&w), kept(&w)),
+        (Some(Kept::Session), Some(Kept::Session))
+    );
+    assert_eq!(w.vault.all(), []);
+}
+
+/// A store that asks the user can take minutes for its answer.
+#[test]
+fn what_is_held_is_read_at_once_while_the_store_is_given_it() {
+    let mut w = World::new("slow-store");
+    w.gives_again_after(Duration::from_millis(30));
+    w.vault.close(true);
+    let row = w.signed_in();
+    w.vault.close(false);
+    let (tell, asked) = std::sync::mpsc::channel();
+    w.vault.watch(move || {
+        let _ = tell.send(());
+        thread::sleep(Duration::from_secs(3));
+    });
+    let is_asked = asked.recv_timeout(Duration::from_secs(5));
+    let before = Instant::now();
+    assert!(get(&w.app, &row.id).is_ok());
+    assert_eq!(w.app.rows().unwrap()[0].signed_in, SignedIn::Yes);
+    let took = before.elapsed();
+    assert!(took < Duration::from_secs(2), "{took:?}");
+    assert_eq!(is_asked, Ok(()));
+    // It is in the store or not, and nothing is written after the user signed out.
+    w.app.sign_out(&row.id).unwrap();
+    assert_eq!(w.vault.all(), []);
+    thread::sleep(Duration::from_millis(100));
+    assert_eq!(w.vault.all(), []);
+    w.app.end();
+}
+
+/// Each time can be a question to the user.
+#[test]
+fn a_store_that_goes_on_refusing_is_asked_less_and_less() {
+    let mut w = World::new("less-and-less");
+    let first = Duration::from_millis(20);
+    w.gives_again_after(first);
+    w.vault.close(true);
+    let (tell, asked) = std::sync::mpsc::channel();
+    w.vault.watch(move || _ = tell.send(Instant::now()));
+    w.signed_in();
+    let asked: Vec<_> = (0..6)
+        .map(|_| asked.recv_timeout(Duration::from_secs(5)).unwrap())
+        .collect();
+    let mut least = first;
+    for two in asked.windows(2) {
+        let waited = two[1] - two[0];
+        assert!(waited >= least, "{waited:?} {least:?}");
+        least *= 2;
     }
+    w.app.end();
 }
 
 /// The store takes nothing new and gives nothing away: what it has is used up.
@@ -269,13 +339,20 @@ fn a_used_refresh_token_the_store_still_has_is_not_used() {
     let error = get(&w.helper(), &row.id).unwrap_err();
     assert_eq!(kind(&error), "keychain_unavailable");
     assert!(get(&w.app, &row.id).is_ok());
+    // Nor after it refused the newer one again, whatever the times say of the two.
+    w.has_it_renewed_at(u32::MAX);
+    w.vault.refuse_writes(1);
+    w.vault.refuse_deletes(1);
+    w.gives(&row);
+    assert_eq!(w.app.rows().unwrap()[0].kept, Some(Kept::Session));
+    let error = get(&w.helper(), &row.id).unwrap_err();
+    assert_eq!(kind(&error), "keychain_unavailable");
     // It is not said to have none, so the server stays while it cannot be asked.
     w.vault.close(true);
     assert!(w.app.remove(&row.id, true).is_err());
     w.vault.close(false);
     // The app starts again, and what it held is gone.
-    let keeper = Keeper::over(Box::new(w.vault.clone()), true);
-    let app = Remotes::with(w.home.places(), PathBuf::new(), keeper, w.by.net());
+    let app = restarted(&w);
     assert_eq!(kind(&get(&app, &row.id).unwrap_err()), "auth_expired");
     assert_eq!(app.rows().unwrap()[0].signed_in, SignedIn::Expired);
     assert_eq!(w.vault.all(), []);
@@ -283,6 +360,34 @@ fn a_used_refresh_token_the_store_still_has_is_not_used() {
         (w.idp.renewals(), w.idp.state.lock().unwrap().reused),
         (1, 0)
     );
+}
+
+/// They come in no order, so that it is done several times.
+#[test]
+fn one_sign_in_whose_turn_another_process_has_does_not_keep_the_app_from_giving_the_others() {
+    let given = |nth: usize| {
+        let w = World::new(&format!("others-{nth}"));
+        w.vault.close(true);
+        let row = w.signed_in();
+        let servers = [(); 2].map(|()| Server::new(&w.by, Some(&w.idp)));
+        for server in &servers {
+            let added = w
+                .app
+                .add(&server.url(), "", &in_browser(None), &w.browser());
+            added.unwrap();
+        }
+        w.vault.close(false);
+        let _turn = w.helper().credentials.turn(&row.id, soon()).unwrap();
+        w.app
+            .credentials
+            .end(Instant::now() + Duration::from_secs(1));
+        // The app is gone by then.
+        w.vault.all().len()
+    };
+    thread::scope(|scope| {
+        let given = [0, 1, 2, 3, 4, 5].map(|nth| scope.spawn(move || given(nth)));
+        assert_eq!(given.map(|one| one.join().unwrap()), [2; 6]);
+    });
 }
 
 /// Those the user is told of before a server is removed are those the screens show.
@@ -377,16 +482,19 @@ fn a_sign_in_that_is_not_to_stay_leaves_what_there_was() {
         if signed_out {
             w.app.sign_out(&row.id).unwrap();
         }
-        let mut gone = Note::default();
+        let mut gone = noted(1);
         gone.client_gone = true;
         let turn = || w.app.credentials.turn(&row.id, soon()).unwrap();
         turn().leave(&gone);
-        let before = w.vault.all();
+        let mut before = w.kept();
         let in_the_way = w.home.list().with_file_name("remotes.json.tmp/in-the-way");
         fs::create_dir_all(&in_the_way).unwrap();
         let failed = w.app.sign_in(&row.id, &AGAIN, &w.browser());
         assert_eq!(kind(&failed.unwrap_err()), "list_unusable");
-        assert_eq!(w.vault.all(), before, "{signed_out}");
+        // All of it, under the number after the one that was taken back.
+        gone.number = 3;
+        before.iter_mut().for_each(|one| one["number"] = 3.into());
+        assert_eq!(w.kept(), before, "{signed_out}");
         assert_eq!(turn().note(), gone, "{signed_out}");
         assert_eq!(revoked(&w).last().unwrap(), "refresh-secret-2");
     }
@@ -496,4 +604,332 @@ fn a_sign_in_that_stays_is_not_ended_with_a_new_one() {
     w.app.sign_in(&row.id, &token(TOKEN), &no_one).unwrap();
     w.app.sign_in(&row.id, &AGAIN, &unwritable(&w)).unwrap_err();
     assert_eq!(revoked(&w), ["refresh-secret-1", "refresh-secret-2"]);
+}
+
+/// The app as it starts again, with what the store of secrets has.
+fn restarted(w: &World) -> Remotes {
+    let keeper = Keeper::over(Box::new(w.vault.clone()), true);
+    Remotes::with(w.home.places(), PathBuf::new(), keeper, w.by.net())
+}
+
+/// Many sign-in servers give no new one with a renewal. The app can end at any time, and the
+/// one in the store is then all that is left of the sign-in.
+#[test]
+fn a_refresh_token_that_still_works_is_not_taken_out_of_the_store() {
+    // Also where the store does not say what it has.
+    for (rotates, closed) in [(false, false), (false, true), (true, false)] {
+        let w = World::new("still-works");
+        w.idp.state.lock().unwrap().rotates = rotates;
+        let row = w.signed_in();
+        w.end_the_token();
+        w.vault.refuse_writes(1);
+        if closed {
+            let vault = w.vault.clone();
+            w.vault.watch(move || vault.close(true));
+        }
+        assert!(get(&w.app, &row.id).is_ok());
+        w.vault.watch(|| {});
+        w.vault.close(false);
+        assert_eq!(w.app.rows().unwrap()[0].kept, Some(Kept::Session));
+        assert_eq!(w.vault.all().len(), usize::from(!rotates));
+        let noted = w.app.list.find(&row.id).unwrap().unwrap();
+        assert_eq!(noted.session_only, rotates);
+        // Nor when the store refuses it once more.
+        w.vault.refuse_writes(1);
+        w.gives(&row);
+        assert_eq!(w.vault.all().len(), usize::from(!rotates));
+        assert_eq!(get(&restarted(&w), &row.id).is_ok(), !rotates);
+        assert_eq!(get(&w.helper(), &row.id).is_ok(), !rotates);
+        assert!(get(&w.app, &row.id).is_ok());
+        assert_eq!(w.idp.state.lock().unwrap().reused, 0);
+    }
+}
+
+/// The app holds a sign-in with the first refresh token, which a helper has used since: the
+/// store has the third.
+fn renewed_by_a_helper(name: &str) -> (World, Row) {
+    let w = World::new(name);
+    w.idp.state.lock().unwrap().rotates = false;
+    let row = w.signed_in();
+    w.end_the_token();
+    w.vault.refuse_writes(1);
+    assert!(get(&w.app, &row.id).is_ok());
+    w.idp.state.lock().unwrap().rotates = true;
+    assert!(get(&w.helper(), &row.id).is_ok());
+    assert_eq!(w.kept()[0]["refresh_token"], "refresh-secret-3");
+    (w, row)
+}
+
+/// A helper can renew the one in the store meanwhile, and be given a new refresh token.
+#[test]
+fn what_a_helper_renewed_is_not_written_over_by_what_the_app_holds() {
+    for is_given in [false, true] {
+        let (w, row) = renewed_by_a_helper("renewed-there");
+        if is_given {
+            w.gives(&row);
+            assert_eq!(w.app.rows().unwrap()[0].kept, Some(Kept::Keychain));
+        } else {
+            w.idp.state.lock().unwrap().good.remove("access-secret-2");
+            assert!(get(&w.app, &row.id).is_ok());
+        }
+        assert_eq!(w.kept()[0]["refresh_token"], "refresh-secret-3");
+        w.end_the_token();
+        assert!(get(&w.app, &row.id).is_ok());
+        assert_eq!(w.kept()[0]["refresh_token"], "refresh-secret-4");
+        assert_eq!(w.idp.state.lock().unwrap().reused, 0);
+    }
+}
+
+#[test]
+fn the_newest_sign_in_is_what_the_user_signs_out_of_and_what_comes_back() {
+    let (w, row) = renewed_by_a_helper("newest-out");
+    w.app.sign_out(&row.id).unwrap();
+    assert_eq!(revoked(&w), ["refresh-secret-3"]);
+    assert_eq!(w.vault.all(), []);
+    // What is known of is ended where the store does not say what it has.
+    let (w, row) = renewed_by_a_helper("newest-unknown");
+    w.vault.refuse_reads(true);
+    w.app.sign_out(&row.id).unwrap();
+    assert_eq!(revoked(&w), ["refresh-secret-1"]);
+    assert_eq!(w.vault.all(), []);
+    let (w, row) = renewed_by_a_helper("newest-back");
+    let failed = w.app.sign_in(&row.id, &AGAIN, &unwritable(&w));
+    assert_eq!(kind(&failed.unwrap_err()), "list_unusable");
+    fs::remove_dir_all(w.home.list().with_file_name("remotes.json.tmp")).unwrap();
+    assert_eq!(w.kept()[0]["refresh_token"], "refresh-secret-3");
+    assert!(works(&w, &row));
+    assert_eq!(w.idp.state.lock().unwrap().reused, 0);
+}
+
+/// What the store does not say can be that a helper renewed the one there.
+#[test]
+fn what_the_app_holds_is_neither_renewed_nor_given_while_the_store_may_have_a_newer_one() {
+    let (w, row) = renewed_by_a_helper("not-told");
+    let renewals = w.idp.renewals();
+    w.vault.refuse_reads(true);
+    w.gives(&row);
+    assert_eq!(w.kept()[0]["refresh_token"], "refresh-secret-3");
+    // The token at hand is as good as before.
+    assert!(get(&w.app, &row.id).is_ok());
+    w.idp.state.lock().unwrap().good.remove("access-secret-2");
+    let error = get(&w.app, &row.id).unwrap_err();
+    assert_eq!(kind(&error), "keychain_unavailable");
+    assert_eq!(w.idp.renewals(), renewals);
+    assert_eq!(w.kept()[0]["refresh_token"], "refresh-secret-3");
+    w.vault.refuse_reads(false);
+    assert!(get(&w.app, &row.id).is_ok());
+    w.end_the_token();
+    assert!(get(&w.app, &row.id).is_ok());
+    assert_eq!(w.kept()[0]["refresh_token"], "refresh-secret-4");
+    assert_eq!(w.idp.state.lock().unwrap().reused, 0);
+}
+
+/// The process can end at any time: here between what it does with one sign-in and the next.
+#[test]
+fn a_refresh_token_is_known_to_be_used_wherever_the_process_ends() {
+    // Once the store has the newest one, which it had refused before.
+    let w = World::new("ends-after");
+    let row = w.signed_in();
+    w.end_the_token();
+    w.vault.refuse_writes(1);
+    w.vault.refuse_deletes(1);
+    assert!(get(&w.app, &row.id).is_ok());
+    let keeper = &w.app.credentials.keeper;
+    let name = format!("remote:{}", row.id);
+    let (held, _) = keeper.read(&name).unwrap().unwrap();
+    keeper.write(&name, &held).unwrap();
+    for remotes in [restarted(&w), w.helper()] {
+        w.end_the_token();
+        assert!(get(&remotes, &row.id).is_ok());
+    }
+    assert_eq!(w.kept()[0]["refresh_token"], "refresh-secret-4");
+    // Before it has what a renewal brought: that is lost, and what it has was used for it.
+    for in_a_helper in [false, true] {
+        let w = World::new("ends-before");
+        let row = w.signed_in();
+        w.end_the_token();
+        w.vault.watch(|| panic!("the process ends here"));
+        thread::scope(|scope| {
+            let remotes = if in_a_helper {
+                w.helper()
+            } else {
+                restarted(&w)
+            };
+            let id = &row.id;
+            let gets = scope.spawn(move || get(&remotes, id));
+            assert!(gets.join().is_err(), "it ended");
+        });
+        w.vault.watch(|| {});
+        assert_eq!(w.kept()[0]["refresh_token"], "refresh-secret-1");
+        let error = get(&w.helper(), &row.id).unwrap_err();
+        assert_eq!(kind(&error), "keychain_unavailable");
+        let error = get(&restarted(&w), &row.id).unwrap_err();
+        assert_eq!(kind(&error), "auth_expired");
+        assert_eq!((w.idp.renewals(), w.vault.all().len()), (1, 0));
+        assert_eq!(w.idp.state.lock().unwrap().reused, 0);
+    }
+}
+
+/// A helper has nobody to hold what the store does not take.
+#[test]
+fn what_the_app_holds_is_not_given_for_the_newest_where_a_helper_lost_that() {
+    let w = World::new("lost-there");
+    w.idp.state.lock().unwrap().rotates = false;
+    let row = w.signed_in();
+    w.end_the_token();
+    w.vault.refuse_writes(1);
+    assert!(get(&w.app, &row.id).is_ok());
+    w.idp.state.lock().unwrap().rotates = true;
+    w.vault.refuse_writes(2);
+    let error = get(&w.helper(), &row.id).unwrap_err();
+    assert_eq!(kind(&error), "keychain_unavailable");
+    assert_eq!(w.vault.all(), [], "it was used");
+    w.gives(&row);
+    assert_eq!(w.vault.all(), []);
+    assert!(
+        get(&w.app, &row.id).is_ok(),
+        "its access token is good still"
+    );
+    let renewals = w.idp.renewals();
+    w.idp.state.lock().unwrap().good.remove("access-secret-2");
+    let error = get(&w.app, &row.id).unwrap_err();
+    assert_eq!(kind(&error), "auth_expired");
+    assert_eq!(w.app.rows().unwrap()[0].signed_in, SignedIn::Expired);
+    assert_eq!(w.idp.renewals(), renewals);
+}
+
+/// The note says that it is, so that a store that does not say what it has is not waited for.
+#[test]
+fn what_the_app_holds_is_renewed_and_given_where_nothing_came_after_it() {
+    for is_gone in [false, true] {
+        let w = World::new("nothing-after");
+        w.idp.state.lock().unwrap().rotates = is_gone;
+        let row = w.signed_in();
+        w.end_the_token();
+        w.vault.refuse_writes(1);
+        assert!(get(&w.app, &row.id).is_ok());
+        w.vault.refuse_reads(true);
+        // Without the note it is known where the store has none.
+        if is_gone {
+            assert!(w.app.list.find(&row.id).unwrap().unwrap().session_only);
+            w.forgets_the_note(&row);
+        }
+        w.idp.state.lock().unwrap().good.clear();
+        assert!(get(&w.app, &row.id).is_ok());
+        assert_eq!(w.idp.renewals(), 2);
+        assert_eq!(w.app.rows().unwrap()[0].kept, None, "it is in the store");
+        w.vault.refuse_reads(false);
+        assert_eq!(w.kept()[0]["access_token"], "access-secret-3");
+    }
+}
+
+#[test]
+fn each_sign_in_has_a_higher_number_than_those_before() {
+    let w = World::new("numbers");
+    let row = w.signed_in();
+    let is = |number: u64| {
+        let turn = w.app.credentials.turn(&row.id, soon()).unwrap();
+        assert_eq!(turn.note(), noted(number));
+        assert_eq!(w.kept()[0]["number"], number);
+    };
+    is(1);
+    let signs_in = |how: &SignIn| {
+        w.app.sign_in(&row.id, how, &w.browser()).unwrap();
+    };
+    signs_in(&AGAIN);
+    is(2);
+    w.end_the_token();
+    assert!(get(&w.helper(), &row.id).is_ok());
+    is(3);
+    // Signed out of, there is none to tell.
+    w.app.sign_out(&row.id).unwrap();
+    signs_in(&token(TOKEN));
+    is(4);
+    // Nor a note, but the sign-in.
+    w.forgets_the_note(&row);
+    signs_in(&AGAIN);
+    is(5);
+    w.forgets_the_note(&row);
+    w.end_the_token();
+    assert!(get(&w.app, &row.id).is_ok());
+    is(6);
+}
+
+/// Nor one that was used when another one was tried.
+#[test]
+fn a_sign_in_that_was_taken_back_is_not_renewed() {
+    let w = World::new("taken-back");
+    let row = w.signed_in();
+    w.app.sign_out(&row.id).unwrap();
+    w.vault.refuse_deletes(1);
+    let failed = w.app.sign_in(&row.id, &AGAIN, &unwritable(&w));
+    assert_eq!(kind(&failed.unwrap_err()), "list_unusable");
+    assert_eq!(w.kept()[0]["refresh_token"], "refresh-secret-2");
+    w.end_the_token();
+    assert!(get(&w.helper(), &row.id).is_err());
+    let error = get(&w.app, &row.id).unwrap_err();
+    assert_eq!(kind(&error), "auth_expired");
+    assert_eq!((w.idp.renewals(), w.vault.all().len()), (0, 0));
+    let w = World::new("used-before");
+    let row = w.signed_in();
+    w.end_the_token();
+    w.vault.refuse_writes(1);
+    w.vault.refuse_deletes(1);
+    assert!(get(&w.app, &row.id).is_ok());
+    let app = restarted(&w);
+    let failed = app.sign_in(&row.id, &AGAIN, &unwritable(&w));
+    assert_eq!(kind(&failed.unwrap_err()), "list_unusable");
+    assert_eq!(w.vault.all(), []);
+    assert_eq!(app.rows().unwrap()[0].signed_in, SignedIn::Expired);
+}
+
+/// The older one can have the same refresh token, or one that was used without that being
+/// noted, as when the folder cannot be written to.
+#[test]
+fn an_older_sign_in_in_the_store_is_written_over() {
+    for rotates in [false, true] {
+        let w = World::new("older");
+        w.idp.state.lock().unwrap().rotates = rotates;
+        let row = w.signed_in();
+        w.end_the_token();
+        w.vault.refuse_writes(1);
+        w.vault.refuse_deletes(1);
+        assert!(get(&w.app, &row.id).is_ok());
+        assert_eq!(w.kept()[0]["access_token"], "access-secret-1");
+        w.has_it_renewed_at(5);
+        w.forgets_the_note(&row);
+        w.gives(&row);
+        assert_eq!(w.kept()[0]["access_token"], "access-secret-2");
+        assert_eq!(w.app.rows().unwrap()[0].kept, Some(Kept::Keychain));
+    }
+}
+
+#[test]
+fn what_the_app_holds_is_given_to_the_store_as_it_ends() {
+    let w = World::new("given-last");
+    let row = w.signed_in();
+    w.end_the_token();
+    w.vault.refuse_writes(1);
+    assert!(get(&w.app, &row.id).is_ok());
+    assert_eq!(w.vault.all(), []);
+    // Also when another process has the turn just then.
+    let turn = w.helper().credentials.turn(&row.id, soon()).unwrap();
+    let ends = thread::spawn(move || {
+        thread::sleep(Duration::from_millis(300));
+        drop(turn);
+    });
+    w.app.end();
+    ends.join().unwrap();
+    assert_eq!(w.kept()[0]["refresh_token"], "refresh-secret-2");
+    assert!(get(&restarted(&w), &row.id).is_ok());
+    // One that asks the user is not waited for longer than a renewal is.
+    let w = World::new("given-slowly");
+    w.vault.close(true);
+    w.signed_in();
+    w.vault.close(false);
+    w.vault.watch(|| thread::sleep(Duration::from_secs(20)));
+    let before = Instant::now();
+    w.app.end();
+    let took = before.elapsed().as_secs();
+    assert!((4..8).contains(&took), "{took}");
 }

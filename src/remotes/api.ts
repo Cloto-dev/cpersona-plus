@@ -52,16 +52,19 @@ export interface Probed {
   issuer: string | null;
   /** The user has to enter a client id for that. */
   client_id_needed: boolean;
-  /** The user did not come back from the last sign-in in the browser. The sign-in server may
-   * have shown there that it does not know the app any more, which only the user can see. */
+  /** The user did not come back from the last sign-in in the browser to this registered
+   * server. They can have closed the page, or the sign-in server showed them there that it
+   * does not know the app any more, which it tells nobody else. Offer `register_again` then.
+   * Always false for a server that is not registered yet. */
   may_register_again: boolean;
 }
 
 /** How the user signs in: with an access token, or in the browser. A client id is entered
  * only where who runs the sign-in server gave one. `issuer` is the one of `Probed` that the
  * user was shown: where the server names another by then, it fails with "bad_sign_in_server"
- * and no browser is opened. `register_again` has the app register with the sign-in server anew
- * in place of what it is known there as. */
+ * and no browser is opened. `register_again` has the app register itself anew and not use the
+ * client it is there, for `Probed.may_register_again`. It is for the user to say: who runs the
+ * server may have let in the client of before alone, and has to let in the new one then. */
 export type SignIn =
   | { kind: "token"; token: string }
   | {
