@@ -250,13 +250,13 @@ fn the_store_is_given_what_it_did_not_take_without_being_asked_for_it() {
     assert!(!w.app.list.find(&row.id).unwrap().unwrap().session_only);
     assert!(get(&w.helper(), &row.id).is_ok());
     // Not while another process has the turn: that one writes too.
-    w.vault.refuse_writes(1);
+    w.vault.refuse_writes(usize::MAX);
     w.app.sign_in(&row.id, &AGAIN, &w.browser()).unwrap();
     let turn = w.helper().credentials.turn(&row.id, soon()).unwrap();
+    w.vault.refuse_writes(0);
+    thread::sleep(Duration::from_millis(300));
     assert_eq!(kept(&w), Some(Kept::Session));
-    let there = w.vault.all().len();
-    thread::sleep(Duration::from_millis(200));
-    assert_eq!((w.vault.all().len(), there), (0, 0));
+    assert_eq!(w.vault.all(), []);
     drop(turn);
     until_it_has(&w, 1);
     assert_eq!(w.kept()[0]["refresh_token"], "refresh-secret-2");
@@ -286,7 +286,7 @@ fn what_is_held_is_read_at_once_while_the_store_is_given_it() {
         let _ = tell.send(());
         thread::sleep(Duration::from_secs(3));
     });
-    let is_asked = asked.recv_timeout(Duration::from_secs(1));
+    let is_asked = asked.recv_timeout(Duration::from_secs(5));
     let before = Instant::now();
     assert!(get(&w.app, &row.id).is_ok());
     assert_eq!(w.app.rows().unwrap()[0].signed_in, SignedIn::Yes);

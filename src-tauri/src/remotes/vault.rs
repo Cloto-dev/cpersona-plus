@@ -4,9 +4,9 @@
 //!
 //! Where that store cannot be used, as on a Linux desktop without one, a sign-in is held in
 //! this process alone until the store takes it ([`Keeper::due`]), and is gone when the app
-//! ends before that. It is never written to a file instead,
-//! and the screens are told ([`Kept`]), as the helper the AI apps' relays run is another
-//! process and then has nothing to give.
+//! ends before that. It is never written to a file instead, and the screens are told
+//! ([`Kept`]), as the helper the AI apps' relays run is another process and then has nothing
+//! to give.
 
 #[cfg(target_os = "linux")]
 #[path = "vault/linux.rs"]
