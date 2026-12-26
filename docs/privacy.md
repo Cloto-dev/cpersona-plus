@@ -117,6 +117,10 @@ These are in your home folder on every system. `~` is `%USERPROFILE%` on Windows
 
 - **The AI apps' own settings** get the entry for CPersona. [Connecting AI apps](connecting.md) lists
   those files. Claude Code and Codex also keep the plugin they installed in folders of their own.
+- **Another program that runs under your account can get at the servers too.** An AI app has no
+  sign-in of its own, so CPersona asks the app's program for an access token when it needs one, and any
+  program of yours can ask in the same way. It gets a token for as long as that lasts, and one that you
+  entered yourself may not end at all. What renews a sign-in with the browser is not given out.
 - **Where the system's place for secrets cannot be used**, as on a Linux desktop without a keyring, the
   app keeps a sign-in in its own memory until you quit it, and writes it to no file.
 - **For a moment, while it writes a file**, the app has a temporary one beside it, with `.tmp` or

@@ -38,7 +38,7 @@ look at it: whether it answers, and whether its records have their embeddings.
 - **The server needs CPersona 2.7 with `CPERSONA_DASHBOARD_REMOTE` set to `true`.** That setting is off
   unless whoever runs the server turned it on. The memories of an older server cannot be shown here, nor
   those of one that keeps the records of each user apart. AI apps can use all of them. After the server
-  was updated or its setting changed, press 「再確認」 (Check again) on the screen that says so.
+  was updated or its setting changed, press 「再読み込み」 (Reload) on the screen that says so.
 - **When the sign-in has ended**, the screen says that too, and leads to where you sign in again.
 - **A server is asked when you open a screen, search or press a button**, and for the overview also when
   the window gets the focus. It is not asked again and again while a screen is open.

@@ -240,8 +240,8 @@ memories](using.md#memories-on-another-computer), and connects the AI apps of th
 ### Registering a server
 
 1. Under 「接続」 (Connections), press 「リモートを追加」 (Add a remote) in the side list.
-2. Enter the server's address and press 「確認」 (Check). It has to begin with `https://`. A `/mcp` at its
-   end can be left out.
+2. Enter the server's address and press 「接続を確認」 (Check the connection). It has to begin with
+   `https://`. A `/mcp` at its end can be left out.
 3. Compare the server and the sign-in server that are shown with those you expect. A host name in
    another script is shown in both of its spellings, as one letter can look like another.
 4. Sign in, with the browser or with an access token. If the sign-in server lets no app register itself,
@@ -268,7 +268,8 @@ Choose, and press 「接続」, or 「切り替え」 (Switch) for an AI app tha
 - **You have to be signed in**, and the sign-in has to be in your system's place for secrets. One the app
   could keep only until it quits serves no AI app.
 - **When the sign-in ends**, the AI app's requests are answered with an error that asks you to sign in
-  again in CPersona+.
+  again in CPersona+. Press 「再ログイン」 (Sign in again) on the server's screen. It asks the server first
+  who the sign-in is with, and shows you that.
 
 ### An entry you made yourself
 
