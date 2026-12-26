@@ -11,6 +11,7 @@ import { useCommandLine } from "./CommandLine";
 import { EmbeddingModel } from "./EmbeddingModel";
 import { General } from "./General";
 import { GraphLimit } from "./GraphLimit";
+import { Language } from "./Language";
 import { Network } from "./Network";
 import { useRecallRecording } from "./RecallRecording";
 import { Report } from "./Report";
@@ -34,7 +35,14 @@ export function Settings({
   const contents = () => {
     switch (section) {
       case "general":
-        return inApp ? <General /> : <AppOnly />;
+        return inApp ? (
+          <>
+            <Language />
+            <General />
+          </>
+        ) : (
+          <AppOnly />
+        );
       case "graph":
         return <GraphLimit />;
       case "cpersona":

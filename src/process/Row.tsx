@@ -2,6 +2,7 @@
 // with the mark of its state also beside a problem, and its buttons. `log` is the id of the
 // log's item in the menu.
 import { Actions, type Press } from "../Actions";
+import { W } from "../words";
 import type { Line, ProcessState } from "./data";
 import type { Tag } from "./vectors";
 
@@ -24,7 +25,7 @@ export function Row({
 }) {
   const logs =
     log && more.length
-      ? [{ id: log, label: "ログを表示", disabled: true, onPress: () => {} }]
+      ? [{ id: log, label: W.process.log, disabled: true, onPress: () => {} }]
       : [];
   return (
     <div className="row">

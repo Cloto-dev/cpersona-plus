@@ -1,6 +1,6 @@
 // What the service answers about the history (/api/v1/recalls and /api/v1/recall), and how
 // the screen asks for it.
-import { WORDS } from "./words";
+import { W } from "../words";
 
 /** The start of a record as it is now; `missing` when it is gone, or not this viewer's. */
 export interface RecordText {
@@ -81,7 +81,7 @@ export const rowKey = (r: HistoryRow) => `${r.kind}-${r.id}`;
 export type Effect = "recall" | "add" | "change" | "remove";
 
 export interface Kind {
-  id: keyof typeof WORDS.kinds;
+  id: keyof typeof W.history.kinds;
   effect: Effect;
   tools: string[];
 }
@@ -108,14 +108,16 @@ export const KINDS: Kind[] = [
   { id: "batch", effect: "change", tools: ["batch"] },
 ];
 
+const TOOLS: Record<string, string> = W.history.tools;
+
 /** A row's kind in words. A tool this app does not know goes by its own name. */
 export function kindOf(row: HistoryRow): { word: string; effect: Effect } {
   if (row.kind === "recall")
-    return { word: WORDS.kinds.recall, effect: "recall" };
+    return { word: W.history.kinds.recall, effect: "recall" };
   const kind = KINDS.find((k) => k.tools.includes(row.tool));
   return kind
     ? {
-        word: WORDS.tools[row.tool] ?? WORDS.kinds[kind.id],
+        word: TOOLS[row.tool] ?? W.history.kinds[kind.id],
         effect: kind.effect,
       }
     : { word: row.tool, effect: "change" };

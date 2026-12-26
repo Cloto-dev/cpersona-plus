@@ -2,7 +2,10 @@
 import type { Overview as Data, OverviewRow } from "../api";
 import { fmt, ymdStored } from "../format";
 import type { OpenRecord } from "../memoryPage/useMemoryPages";
+import { W } from "../words";
 import { OpenRow } from "./OpenRow";
+
+const WORDS = W.memory.overview;
 
 /** How many memories each card lists. */
 const ROWS = 3;
@@ -21,7 +24,7 @@ function MemoryItem({
   return (
     <div className="mi" data-k={`${prefix}${row.id}`}>
       <OpenRow of={row} text={row.snippet} onOpen={onOpen}>
-        {recalls && <span>想起回数: {row.recall_count}</span>}
+        {recalls && <span>{W.memory.recalls(row.recall_count)}</span>}
       </OpenRow>
     </div>
   );
@@ -45,21 +48,27 @@ export function Overview({ data, onOpen }: { data: Data; onOpen: OpenRecord }) {
   const recent = data.recent.slice(0, ROWS);
   const recalled = data.recalled.slice(0, ROWS);
   const top = data.agents.length ? data.agents[0].count : 1;
+  const { memories, episodes } = data.counts;
   const [first, last] = data.span;
   return (
     <main>
       <div>
-        <h1>概要</h1>
+        <h1>{W.shell.screens.overview}</h1>
         <p className="sub">
-          記憶<span data-b="n">{fmt(data.counts.memories)}</span>件、エピソード
-          {fmt(data.counts.episodes)}件、エージェント{data.agents.length}件。
-          {first && last
-            ? `${ymdStored(first)}から${ymdStored(last)}までの記録が保存されています。`
-            : ""}
+          {WORDS.before}
+          <span data-b="n">{fmt(memories)}</span>
+          {WORDS.after(
+            memories,
+            episodes,
+            data.agents.length,
+            first && last
+              ? { first: ymdStored(first), last: ymdStored(last) }
+              : null,
+          )}
         </p>
       </div>
       <div className="grid2">
-        <Card title="最近の記憶" caption="保存日時の新しい順に表示します。">
+        <Card title={WORDS.recent} caption={WORDS.recentOrder}>
           {recent.length ? (
             recent.map((r) => (
               <MemoryItem
@@ -71,14 +80,12 @@ export function Overview({ data, onOpen }: { data: Data; onOpen: OpenRecord }) {
               />
             ))
           ) : (
-            <p className="none">最近の記憶はありません。</p>
+            <p className="none">{WORDS.noRecent}</p>
           )}
         </Card>
         <Card
-          title="よく想起される記憶"
-          caption={
-            recalled.length ? "想起回数の多い順に表示します。" : undefined
-          }
+          title={WORDS.recalled}
+          caption={recalled.length ? WORDS.recalledOrder : undefined}
         >
           {recalled.length ? (
             recalled.map((r) => (
@@ -91,12 +98,12 @@ export function Overview({ data, onOpen }: { data: Data; onOpen: OpenRecord }) {
               />
             ))
           ) : (
-            <p className="none">想起された記憶はありません。</p>
+            <p className="none">{WORDS.noRecalled}</p>
           )}
         </Card>
       </div>
       <section className="cd">
-        <h2 className="bh">エージェント別</h2>
+        <h2 className="bh">{WORDS.byAgent}</h2>
         {data.agents.map((a) => (
           <div className="br" key={a.id}>
             <span>{a.id}</span>

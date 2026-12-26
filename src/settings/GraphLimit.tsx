@@ -3,11 +3,10 @@
 import { useState } from "react";
 import type { GraphCap } from "../graph/graphView";
 import { countOf, FEWEST, GIVEN, keepLimit, readLimit } from "../graph/limit";
+import { W } from "../words";
 import { Row, Switch } from "./Row";
 
-// Without the section's heading beside it the row's name does not say of what.
-const LIMIT = "グラフビューの表示件数の上限";
-const PRIO = "よく想起される記憶を優先する";
+const SAYS = W.settings.graph;
 
 export function GraphLimit() {
   const [limit, setLimit] = useState(readLimit);
@@ -32,7 +31,7 @@ export function GraphLimit() {
 
   return (
     <div className="box">
-      <Row name="表示件数の上限" failed={failed === "cap"}>
+      <Row name={SAYS.limit} failed={failed === "cap"}>
         <label className="numf">
           <input
             id="gcap-n"
@@ -42,7 +41,7 @@ export function GraphLimit() {
             max={GIVEN}
             step={100}
             value={typed}
-            aria-label={LIMIT}
+            aria-label={SAYS.limitOfGraph}
             disabled={!limit.cap}
             onChange={(e) => setTyped(e.target.value)}
             onBlur={take}
@@ -50,19 +49,19 @@ export function GraphLimit() {
               if (e.key === "Enter") take();
             }}
           />
-          <span>件</span>
+          <span>{SAYS.unit}</span>
         </label>
         <Switch
           id="sw-gcap"
-          label={LIMIT}
+          label={SAYS.limitOfGraph}
           on={limit.cap}
           onPress={() => change({ cap: !limit.cap })}
         />
       </Row>
-      <Row name={PRIO} failed={failed === "prio"}>
+      <Row name={SAYS.often} failed={failed === "prio"}>
         <Switch
           id="sw-gprio"
-          label={PRIO}
+          label={SAYS.often}
           on={limit.prio}
           disabled={!limit.cap}
           onPress={() => change({ prio: !limit.prio })}

@@ -4,6 +4,9 @@
 import { useEffect, useRef } from "react";
 import { useDark } from "../agentMark";
 import { mountFlutedGallery } from "../background/flutedGallery";
+import { W } from "../words";
+
+const WORDS = W.entities.empty;
 
 export function EntitiesEmpty({ onConnect }: { onConnect: () => void }) {
   const ref = useRef<HTMLElement>(null);
@@ -21,15 +24,13 @@ export function EntitiesEmpty({ onConnect }: { onConnect: () => void }) {
   }, [dark]);
   return (
     <main className="em" data-ent="" ref={ref}>
-      <h1 className="vt">エンティティなし</h1>
+      <h1 className="vt">{WORDS.title}</h1>
       <div className="emc">
-        <p>
-          エンティティは、エージェントが宣言する人・プロジェクト・場所などの名前です。同じ対象に関する記憶の関連付けに使用されます。
-        </p>
+        <p>{WORDS.what}</p>
         <p className="en-ask">
-          接続したAIアプリで次のように指示すると、エンティティを追加できます。
+          {WORDS.how}
           <br />
-          「CarolineとMelanieは友達だと記憶してください」
+          {WORDS.example}
         </p>
         <button
           type="button"
@@ -37,7 +38,7 @@ export function EntitiesEmpty({ onConnect }: { onConnect: () => void }) {
           id="b-ent-go"
           onClick={onConnect}
         >
-          AIアプリとの接続を開く
+          {W.shell.openConnections}
         </button>
       </div>
     </main>

@@ -6,6 +6,7 @@ import { mountFlutedGallery } from "../background/flutedGallery";
 import { APPS, type AppId } from "../connections/apps";
 import { shortPath } from "../process/data";
 import { WORDS } from "../remotes/words";
+import { W } from "../words";
 import { Loader } from "./Loader";
 import {
   canGoBack,
@@ -32,12 +33,13 @@ import {
   rowsOf,
   rowView,
   runHead,
-  STORES,
   setupName,
   steps,
   storeTitle,
 } from "./view";
 import "./setup.css";
+
+const { apps: APP, buttons: BUTTONS, model: MODEL, store: STORE } = W.setup;
 
 type Send = (event: SetupEvent) => void;
 
@@ -58,7 +60,7 @@ export function Setup({
       <div className="su-r">
         {!updates(state) && (
           <div className="k" id="sk">
-            ステップ{state.step}/4
+            {W.setup.step(state.step)}
           </div>
         )}
         <div id="sc" className="in" key={state.step}>
@@ -158,15 +160,12 @@ function Steps({ state }: { state: State }) {
               );
             })}
           </div>
-          <p className="foot">AIアプリの接続はセットアップ後も変更できます。</p>
+          <p className="foot">{W.setup.changeable}</p>
         </div>
       )}
     </div>
   );
 }
-
-const EMPTY = "空の記録先を作成します";
-const MADE = "前回のセットアップで作成済みの記録先です";
 
 // With no store there yet the step only shows the one that is made: there is nothing to
 // choose.
@@ -177,12 +176,10 @@ export function StoreStep({ state, send }: { state: State; send: Send }) {
   return (
     <>
       <h2>{storeTitle(state)}</h2>
-      <p className="lead">記憶の保存先はこのPC内のファイルです</p>
-      {store === "asking" && <p className="small">確認中…</p>}
-      {store === "failed" && (
-        <p className="d w">記録先の情報を読み込めませんでした</p>
-      )}
-      {unkept && <p className="d w">記録先の選択の保存に失敗しました</p>}
+      <p className="lead">{STORE.lead}</p>
+      {store === "asking" && <p className="small">{W.setup.asking}</p>}
+      {store === "failed" && <p className="d w">{STORE.lost}</p>}
+      {unkept && <p className="d w">{STORE.unkept}</p>}
       {known && (
         <div className="opts">
           {known.existing && choice ? (
@@ -194,7 +191,7 @@ export function StoreStep({ state, send }: { state: State; send: Send }) {
                 send={send}
               >
                 <StoreText
-                  title={STORES.existing}
+                  title={STORE.options.existing}
                   text={lastUsed(known.existing.last_used)}
                   path={shortPath(known.existing.path, known.home)}
                 />
@@ -206,8 +203,8 @@ export function StoreStep({ state, send }: { state: State; send: Send }) {
                 send={send}
               >
                 <StoreText
-                  title={STORES.new}
-                  text={known.new.made ? MADE : EMPTY}
+                  title={STORE.options.new}
+                  text={known.new.made ? STORE.made : STORE.empty}
                   path={shortPath(known.new.path, known.home)}
                 />
               </StoreOption>
@@ -216,8 +213,8 @@ export function StoreStep({ state, send }: { state: State; send: Send }) {
             <div className="opt">
               <span className="oc">
                 <StoreText
-                  title={STORES.new}
-                  text={EMPTY}
+                  title={STORE.options.new}
+                  text={STORE.empty}
                   path={shortPath(known.path, known.home)}
                 />
               </span>
@@ -270,21 +267,19 @@ function EmbeddingStep(props: { model: ModelStep; store: State["store"] }) {
   if (model.state === "absent")
     return (
       <>
-        <h2>埋め込みモデル</h2>
+        <h2>{MODEL.title}</h2>
         <p className="lead">{noModel(store)}</p>
       </>
     );
   const rows: [string, React.ReactNode][] =
     model.state === "offer" || model.state === "ready"
       ? model.rows
-      : [["モデル", "bge-m3 (int8)"]];
+      : [[MODEL.facts.model, "bge-m3 (int8)"]];
   return (
     <>
-      <h2>埋め込みモデル</h2>
+      <h2>{MODEL.title}</h2>
       <p className="lead">
-        {model.state === "ready"
-          ? "埋め込みモデルはダウンロード済みです"
-          : "検索語と表現が異なる記憶の検索に使用するモデルです"}
+        {model.state === "ready" ? MODEL.ready : MODEL.lead}
       </p>
       <div className="kv">
         {rows.map(([name, value]) => (
@@ -293,19 +288,15 @@ function EmbeddingStep(props: { model: ModelStep; store: State["store"] }) {
           </Pair>
         ))}
         {(model.state === "offer" || model.state === "ready") && model.dir && (
-          <Pair name="保存先">
+          <Pair name={MODEL.facts.dir}>
             <span className="mono" style={{ paddingTop: 2 }}>
               {model.dir}
             </span>
           </Pair>
         )}
       </div>
-      {model.state === "asking" && <p className="small">確認中…</p>}
-      {model.state === "later" && (
-        <p className="small">
-          サイズとダウンロード元はインストール後に表示し、許可するまでダウンロードしません
-        </p>
-      )}
+      {model.state === "asking" && <p className="small">{W.setup.asking}</p>}
+      {model.state === "later" && <p className="small">{MODEL.later}</p>}
       {model.state === "offer" && model.said && (
         <p className="small" lang="en">
           {model.said}
@@ -328,11 +319,9 @@ function AppsStep({ state, send }: { state: State; send: Send }) {
   const { apps } = state;
   return (
     <>
-      <h2>AIアプリとの接続</h2>
-      <p className="lead s">接続するAIアプリを選択します</p>
-      {apps === "failed" && (
-        <p className="d w">AIアプリの設定を読み込めませんでした</p>
-      )}
+      <h2>{APP.title}</h2>
+      <p className="lead s">{APP.lead}</p>
+      {apps === "failed" && <p className="d w">{APP.lost}</p>}
       {typeof apps !== "string" && (
         <div className="lst">
           {APPS.map(({ id, name }) => {
@@ -407,7 +396,7 @@ function Task(props: { id: RowId; state: State; run: Run; send: Send }) {
           id="b-setup-retry"
           onClick={() => send({ type: "retry" })}
         >
-          再試行
+          {BUTTONS.retry}
         </button>
       )}
       {offer && (
@@ -418,7 +407,7 @@ function Task(props: { id: RowId; state: State; run: Run; send: Send }) {
             id="b-setup-decline"
             onClick={() => send({ type: "decline" })}
           >
-            ダウンロードせずに続行
+            {BUTTONS.skip}
           </button>
           <button
             type="button"
@@ -426,7 +415,7 @@ function Task(props: { id: RowId; state: State; run: Run; send: Send }) {
             id="b-setup-agree"
             onClick={() => send({ type: "agree" })}
           >
-            ダウンロード
+            {BUTTONS.download}
           </button>
         </>
       )}
@@ -445,12 +434,12 @@ export function Buttons(props: { state: State; model: ModelStep; send: Send }) {
   const agrees = step === 2 && model.state === "offer";
   const next =
     step === 4
-      ? "完了"
+      ? BUTTONS.done
       : agrees
-        ? "ダウンロードして次へ"
+        ? BUTTONS.downloadNext
         : step === 3 && picked(state).length
-          ? "接続して次へ"
-          : "次へ";
+          ? BUTTONS.connectNext
+          : BUTTONS.next;
   // Not while a choice of store is being kept, which takes a moment: a button that is
   // disabled loses the keyboard's focus. A press then does nothing.
   const waits =
@@ -468,7 +457,7 @@ export function Buttons(props: { state: State; model: ModelStep; send: Send }) {
             id="back"
             onClick={() => send({ type: "back" })}
           >
-            戻る
+            {BUTTONS.back}
           </button>
         )}
         {leave && (
@@ -479,7 +468,7 @@ export function Buttons(props: { state: State; model: ModelStep; send: Send }) {
             onClick={() => send({ type: "leave" })}
           >
             {/* Before a run there is nothing to go on behind the app's screens. */}
-            {run || state.works ? "管理画面を開く" : "後でセットアップ"}
+            {run || state.works ? BUTTONS.open : BUTTONS.later}
           </button>
         )}
         {agrees && (
@@ -492,7 +481,7 @@ export function Buttons(props: { state: State; model: ModelStep; send: Send }) {
               send({ type: "next", agreed: false, declined: true })
             }
           >
-            ダウンロードせずに続行
+            {BUTTONS.skip}
           </button>
         )}
       </div>

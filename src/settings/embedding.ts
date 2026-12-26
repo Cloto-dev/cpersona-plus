@@ -1,6 +1,9 @@
 // What the settings screen's "embedding model" section shows, worked out from what the
 // app's process found out about the model (the `embedding_status` command).
 import { fmt, hm, when, ymd } from "../format";
+import { W } from "../words";
+
+const SAYS = W.settings.model;
 
 /** How far a download is, or that the whole files are being read, which has no amount. */
 export interface EmbeddingProgress {
@@ -45,9 +48,10 @@ const MB = 1_000_000;
 export const modelName = (model: string) =>
   model.replace(/-(int\d+)$/, " ($1)");
 
-/** A size to the nearest 10 MB, as CPersona says it to the nearest MiB. */
-export const sizeText = (bytes: number) =>
-  `約${fmt(Math.round(bytes / (10 * MB)) * 10)}MB`;
+/** To the nearest 10 MB, as CPersona says a size to the nearest MiB. */
+const tens = (bytes: number) => Math.round(bytes / (10 * MB)) * 10;
+
+export const sizeText = (bytes: number) => SAYS.size(tens(bytes));
 
 /** What came in so far, of how much where that is known. */
 export function amountText(received: number, total: number | null): string {
@@ -78,27 +82,31 @@ export function checkText(
   const plain = (text: string) => ({ text, warn: false });
   const problem = (text: string) => ({ text, warn: true });
   if (s.running)
-    return plain(s.running.stage === "verify" ? "検証中" : "ダウンロード中");
+    return plain(
+      s.running.stage === "verify"
+        ? SAYS.check.verifying
+        : SAYS.check.downloading,
+    );
   switch (s.state) {
     case "ready": {
       // CPersona calls a model ready by its files' sizes. They matched when it was
       // installed, but a file can have been damaged since.
-      if (s.verified_at === null) return plain("サイズ一致・SHA-256未検証");
+      if (s.verified_at === null) return plain(SAYS.check.sizesMatch);
       const at = new Date(s.verified_at * 1000);
-      const day = ymd(at) === ymd(now) ? `今日${hm(at)}` : when(at);
-      return plain(`SHA-256一致(${day})`);
+      const day = ymd(at) === ymd(now) ? SAYS.check.today(hm(at)) : when(at);
+      return plain(SAYS.check.matches(day));
     }
     case "damaged":
-      return problem("SHA-256不一致(破損)");
+      return problem(SAYS.check.damaged);
     case "incomplete":
-      return problem("ファイルの欠落またはサイズ不一致");
+      return problem(SAYS.check.incomplete);
     case "outdated":
-      return problem("使用中のCPersonaに対応しないモデル");
+      return problem(SAYS.check.outdated);
     default:
       return plain(
         s.received > 0
-          ? `ダウンロード中断(${amountText(s.received, s.offer?.total ?? null)})`
-          : "未ダウンロード",
+          ? SAYS.check.cutOff(amountText(s.received, s.offer?.total ?? null))
+          : SAYS.check.absent,
       );
   }
 }
@@ -110,8 +118,8 @@ export const canVerify = (s: EmbeddingStatus) =>
 /** The button that asks to download; null when there is nothing to offer. */
 export function downloadLabel(s: EmbeddingStatus): string | null {
   if (!s.offer) return null;
-  if (s.state !== "absent") return "再ダウンロード";
-  return s.received > 0 ? "ダウンロードを再開" : "ダウンロード";
+  if (s.state !== "absent") return SAYS.downloadAgain;
+  return s.received > 0 ? SAYS.resume : SAYS.download;
 }
 
 /** What a press of one of the download's buttons does: whether the question whether to
@@ -131,26 +139,22 @@ export function pressed(
 export function consentText(
   offer: NonNullable<EmbeddingStatus["offer"]>,
 ): string {
-  const what =
-    offer.host !== null && offer.total !== null
-      ? `${offer.host}からダウンロードします。サイズは${sizeText(offer.total)}です。`
-      : `${offer.statement} `;
-  return `${what}中断した場合は続きから再開できます。`;
+  return offer.host !== null && offer.total !== null
+    ? SAYS.means(offer.host, tens(offer.total))
+    : SAYS.meansAsSaid(offer.statement);
 }
 
 /** Why a download stopped. */
 export function failureText(reason: string): string {
+  const failed = SAYS.failed;
   switch (reason) {
     case "network":
-      return "ネットワークの問題で中断しましたが、ダウンロード済みの分は保存済みです";
     case "hash_mismatch":
-      return "ダウンロードしたファイルが破損しています(SHA-256不一致)";
     case "disk_full":
-      return "ディスクの空き容量が不足し、ダウンロードに失敗しました";
     case "permission":
-      return "保存先に書き込めず、ダウンロードに失敗しました";
+      return failed[reason];
     default:
-      return "ダウンロードに失敗しました";
+      return failed.other;
   }
 }
 
@@ -173,9 +177,5 @@ export function readMissing(answer: unknown): Missing | null {
   return memories === null || episodes === null ? null : { memories, episodes };
 }
 
-export function missingText({ memories, episodes }: Missing): string {
-  const all = `${fmt(memories + episodes)}件`;
-  return memories + episodes
-    ? `${all}(記憶${fmt(memories)}件、エピソード${fmt(episodes)}件)`
-    : all;
-}
+export const missingText = ({ memories, episodes }: Missing) =>
+  SAYS.missing(memories, episodes);

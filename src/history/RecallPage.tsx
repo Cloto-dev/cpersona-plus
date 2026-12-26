@@ -2,6 +2,7 @@
 // the service kept its trace.
 import { dateTimeStored, fmt } from "../format";
 import { useRead } from "../useRead";
+import { W } from "../words";
 import type { RecallRow } from "./data";
 import {
   Agent,
@@ -15,7 +16,6 @@ import {
 } from "./parts";
 import { cutTitle, rowText, took } from "./rows";
 import { type Judged, type RecallDetail, readTrace, type Stage } from "./trace";
-import { WORDS } from "./words";
 
 export function RecallPage({
   row,
@@ -42,13 +42,13 @@ export function RecallPage({
           <Agent id={row.agent_id} />
           <KindMark row={row} />
           {row.tool !== "recall" && <span>{row.tool}</span>}
-          {row.deep && <span>{WORDS.deep}</span>}
+          {row.deep && <span>{W.history.deep}</span>}
           <span>{took(row.ms)}</span>
         </>
       }
     >
       {title !== text && (
-        <Card title={WORDS.question}>
+        <Card title={W.history.question}>
           <LongText text={text} />
         </Card>
       )}
@@ -69,7 +69,7 @@ function Told({
   onRef: (ref: string) => void;
 }) {
   const { stages, returned, left } = readTrace(detail);
-  const last = detail.tool === "reconstruct" ? WORDS.items : undefined;
+  const last = detail.tool === "reconstruct" ? W.history.items : undefined;
   const list = (items: Judged[]) => (
     <LongList
       items={items}
@@ -81,12 +81,12 @@ function Told({
   return (
     <>
       {stages.length > 1 && (
-        <Card title={WORDS.stagesTitle}>
+        <Card title={W.history.stagesTitle}>
           <Stages stages={stages} last={last} />
         </Card>
       )}
-      <Card title={last ?? WORDS.stages.returned}>{list(returned)}</Card>
-      {left.length > 0 && <Card title={WORDS.left}>{list(left)}</Card>}
+      <Card title={last ?? W.history.stages.returned}>{list(returned)}</Card>
+      {left.length > 0 && <Card title={W.history.left}>{list(left)}</Card>}
     </>
   );
 }
@@ -97,7 +97,7 @@ function Stages({ stages, last }: { stages: Stage[]; last?: string }) {
     <dl className="hi-stages">
       {stages.map(({ id, n, change }) => (
         <div key={id} className={id === "returned" ? "last" : undefined}>
-          <dt>{(id === "returned" && last) || WORDS.stages[id]}</dt>
+          <dt>{(id === "returned" && last) || W.history.stages[id]}</dt>
           <dd className="trk" aria-hidden="true">
             <i style={{ width: `${(n / most) * 100}%` }} />
           </dd>
@@ -124,10 +124,10 @@ function Item({
   const numbered = item.ref.includes(":");
   return (
     <div className="mi">
-      {!numbered && <div className="tx">{WORDS.profile}</div>}
+      {!numbered && <div className="tx">{W.history.profile}</div>}
       {record && (
         <div className={record.missing ? "tx hi-faint" : "tx"}>
-          {record.missing ? WORDS.unreadable : record.text}
+          {record.missing ? W.history.unreadable : record.text}
         </div>
       )}
       <div className="mt">

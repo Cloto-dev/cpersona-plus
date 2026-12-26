@@ -1,5 +1,8 @@
 // The settings screen's "general" rows, worked out from the settings as the app's
 // process finds them.
+import { W } from "../words";
+
+const SAYS = W.settings.general;
 
 /** What the `general` command answers. null: the app cannot offer the setting. */
 export interface GeneralSettings {
@@ -26,7 +29,7 @@ export interface SwitchRow {
 
 /** Where the app's icon is, as each system calls it. */
 export const iconPlace = (onMac: boolean) =>
-  onMac ? "メニューバー" : "タスクトレイ";
+  onMac ? SAYS.menuBar : SAYS.taskTray;
 
 /** `place` is where the icon is (`iconPlace`). */
 export function switchRows(now: GeneralSettings, place: string): SwitchRow[] {
@@ -35,7 +38,7 @@ export function switchRows(now: GeneralSettings, place: string): SwitchRow[] {
     rows.push({
       setting: "login",
       id: "sw-login",
-      title: "ログイン時に起動",
+      title: SAYS.login,
       line: null,
       warn: false,
       on: now.login,
@@ -44,11 +47,8 @@ export function switchRows(now: GeneralSettings, place: string): SwitchRow[] {
   rows.push({
     setting: "icon",
     id: "sw-tray",
-    title: `${place}に表示`,
-    line:
-      now.icon === null
-        ? "アイコンの表示に失敗したか、非対応の環境です"
-        : "オフの場合、ウィンドウを閉じるとCPersona+が終了します",
+    title: SAYS.showIn(place),
+    line: now.icon === null ? SAYS.noIcon : SAYS.iconMeans,
     warn: now.icon === null,
     on: now.icon === true,
     disabled: now.icon === null,

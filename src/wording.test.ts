@@ -76,11 +76,19 @@ it("says things as software does, and each with one word", () => {
   );
   // The texts are found at all, those of the graph too.
   expect(said.length).toBeGreaterThan(400);
-  expect(said.some(({ f }) => f.endsWith("graphView.js"))).toBe(true);
+  expect(said.some(({ f }) => f.endsWith("words/ja/graph.ts"))).toBe(true);
   const wrong = said.flatMap(({ f, t }) =>
     NOT.filter(([word]) => word.test(t)).map(
       ([, right]) => `${f}: ${t} → ${right}`,
     ),
   );
   expect(wrong).toEqual([]);
+});
+
+it("has all that it says where the other language has it too", () => {
+  const elsewhere = Object.entries(files)
+    .filter(([f]) => !f.startsWith("./words/ja/"))
+    .flatMap(([f, text]) => texts(f, text).map((t) => `${f}: ${t}`));
+  // The language's own name, for who looks for it among the others.
+  expect(elsewhere).toEqual(["./lang.ts: 日本語"]);
 });

@@ -2,6 +2,7 @@
 // there, or that it could not be read, and one button for what helps, where something does.
 // A blank place would leave the user to guess which of the two it is.
 import { usePassedFocus } from "./passFocus";
+import { W } from "./words";
 
 export interface Help {
   id: string;
@@ -9,18 +10,21 @@ export interface Help {
   onPress: () => void;
 }
 
-export const AGAIN = "再読み込み";
+// Under the names the other screens import them by.
+export const {
+  again: AGAIN,
+  asking: ASKING,
+  noService: NO_SERVICE,
+  /** Outside the desktop app there is no process to ask. */
+  appOnly: APP_ONLY,
+} = W.shell;
+
 /** The button that reads again what could not be read. */
 export const again = (id: string, onPress: () => void): Help => ({
   id,
   label: AGAIN,
   onPress,
 });
-
-export const ASKING = "確認中…";
-export const NO_SERVICE = "CPersonaサービスに接続できません";
-/** Outside the desktop app there is no process to ask. */
-export const APP_ONLY = "この画面はCPersona+アプリでのみ使用できます";
 
 /** While `busy` it stays where it is and does nothing. It is not `disabled`, as that would
  *  take the keyboard from it. */
@@ -74,7 +78,7 @@ export type CutAt = boolean | "again";
 /** The end of a list whose next page could not be read, which else would pass for all of it. */
 export const Cut = (props: { id: string; cut: CutAt; onAgain: () => void }) => (
   <Nothing
-    line="続きの読み込みに失敗しました"
+    line={W.shell.cut}
     failed
     busy={props.cut === "again"}
     help={again(props.id, props.onAgain)}

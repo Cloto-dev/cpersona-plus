@@ -29,6 +29,7 @@ export async function drawRow(useRow: () => ReactNode) {
   ];
   return {
     text: () => place.textContent,
+    at: (id: string) => place.find((p) => p.id === id),
     /** Whether what the button opens is said to be open. */
     expanded: (id: string) =>
       place.find((p) => p.id === id)?.attributes["aria-expanded"],

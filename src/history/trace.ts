@@ -1,8 +1,9 @@
 // One recall read from the trace the service kept of it: how many records were left after
 // each stage, and why a candidate was not returned. A trace is shown as it was recorded; a
 // part it does not have is left out.
+
+import { W } from "../words";
 import type { RecordText } from "./data";
-import { WORDS } from "./words";
 
 type Named = string | { ref: string };
 
@@ -49,7 +50,7 @@ export interface RecallDetail {
 }
 
 export interface Stage {
-  id: keyof typeof WORDS.stages;
+  id: keyof typeof W.history.stages;
   n: number;
   /** How many more (or fewer) than after the stage before; null for the first. */
   change: number | null;
@@ -82,7 +83,7 @@ function apart(a: number, b: number): [string, string] {
 }
 
 function gateReason(d: Decision, thresholds: Record<string, number>): string {
-  const R = WORDS.reasons;
+  const R = W.history.reasons;
   if (d.reason === "profile_small_pool") return R.smallProfile;
   if (d.reason === "unscored_volume") return R.unscored;
   const threshold =
@@ -128,20 +129,22 @@ export function readTrace(e: RecallDetail): Told {
   const why = (ref: string): string => {
     const d = decided.get(ref);
     if (d && !d.passed) return gateReason(d, thresholds);
-    if (dropped.has(ref)) return WORDS.reasons.drop;
-    if (cut.has(ref)) return WORDS.reasons.count;
-    if (bundled(ref)) return WORDS.reasons.bundled;
-    return assembled ? WORDS.reasons.count : "";
+    if (dropped.has(ref)) return W.history.reasons.drop;
+    if (cut.has(ref)) return W.history.reasons.count;
+    if (bundled(ref)) return W.history.reasons.bundled;
+    return assembled ? W.history.reasons.count : "";
   };
   const said = (ref: string): string => {
     const d = decided.get(ref);
     const score = typeof d?.score === "number" ? scoreText(d.score) : null;
-    return [
-      score && WORDS.score(score),
-      reserved.has(ref) ? WORDS.reserved : d && !d.passed && WORDS.belowGate,
-    ]
-      .filter(Boolean)
-      .join("、");
+    return W.history.noted(
+      [
+        score && W.history.score(score),
+        reserved.has(ref)
+          ? W.history.reserved
+          : d && !d.passed && W.history.belowGate,
+      ].filter((s) => typeof s === "string"),
+    );
   };
 
   return {

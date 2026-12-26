@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { W } from "../words";
 import {
   appendRows,
   type HistoryRow,
@@ -9,7 +10,8 @@ import {
   NO_FILTER,
   showsRecalls,
 } from "./data";
-import { WORDS } from "./words";
+
+const WORDS = W.history;
 
 const row = (kind: "recall" | "write", id: number, tool = "store") =>
   ({ kind, id, tool }) as HistoryRow;

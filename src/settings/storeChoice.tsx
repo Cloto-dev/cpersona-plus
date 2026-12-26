@@ -7,6 +7,7 @@ import { apiGet, asApiError } from "../api";
 import { ASKING, again, HelpButton, NO_SERVICE } from "../Nothing";
 import { inApp } from "../platform";
 import { useShown } from "../useShown";
+import { W } from "../words";
 import { Row } from "./Row";
 import { askStore } from "./store";
 
@@ -182,7 +183,7 @@ export function LostRow(props: {
 
 /** Takes the store's own choice back, in the menu of the row. */
 export const reset = (id: string, waits: boolean, onPress: () => void) => ({
-  label: "初期設定に戻す",
+  label: W.settings.reset,
   id,
   disabled: waits,
   onPress,

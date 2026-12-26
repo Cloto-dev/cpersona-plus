@@ -2,6 +2,7 @@
 // with one line under its name, and the panel that opens under a row.
 import { type ReactNode, useEffect } from "react";
 import { useLentFocus } from "../passFocus";
+import { W } from "../words";
 
 export function Group(props: { title: string; children: ReactNode }) {
   return (
@@ -36,7 +37,7 @@ export function Row({
         {/* A line of its own, not the other one changed: a screen reader then says it. */}
         {failed ? (
           <div className="d w" role="alert" key="failed">
-            {failed === true ? "設定の変更に失敗しました" : failed}
+            {failed === true ? W.settings.notChanged : failed}
           </div>
         ) : (
           line && <div className={warn ? "d w path" : "d path"}>{line}</div>
@@ -46,10 +47,6 @@ export function Row({
     </div>
   );
 }
-
-/** Why a row's switch cannot be used. */
-export const decidedBy = (variable: string) =>
-  `環境変数${variable}で指定済みのため変更できません`;
 
 /** The switch at the end of a row. */
 export function Switch(props: {
@@ -130,7 +127,7 @@ export function Confirm(props: {
           aria-disabled={busy || undefined}
           onClick={busy ? undefined : props.onCancel}
         >
-          キャンセル
+          {W.settings.cancel}
         </button>
         <button
           type="button"

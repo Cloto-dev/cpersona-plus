@@ -1,9 +1,10 @@
 // The profile screen's data: each agent with how many memories it has kept and the
 // date of its latest, from the overview's agents (as the design prototype counts
 // them from the memories), and the choices of its mark's picker.
-import { type AgentIcon, FIG_NAMES, FIGS } from "../agentIcons";
+import { type AgentIcon, FIGS } from "../agentIcons";
 import type { Overview } from "../api";
 import { ymdStored } from "../format";
+import { W } from "../words";
 
 export interface ProfileRow {
   agent: string;
@@ -40,19 +41,22 @@ export function iconChoices(cur: AgentIcon): IconChoice[] {
   return [
     {
       value: "auto",
-      label: "名前から自動設定",
+      label: W.profiles.autoMeans,
       pressed: cur.kind === "auto",
       shows: null,
     },
     ...FIGS.map((fig) => ({
       value: `fig:${fig}`,
-      label: FIG_NAMES[fig],
+      label: W.profiles.figs[fig],
       pressed: cur.kind === "fig" && cur.fig === fig,
       shows: { kind: "fig", fig } as AgentIcon,
     })),
     {
       value: "img",
-      label: cur.kind === "img" ? "画像を変更" : "画像を選択",
+      label:
+        cur.kind === "img"
+          ? W.profiles.changePicture
+          : W.profiles.choosePicture,
       pressed: cur.kind === "img",
       shows: cur.kind === "img" ? cur : null,
     },
@@ -74,9 +78,8 @@ export function withNote(notes: Notes, agent: string, msg: string): Notes {
 
 /** What the picker says when a picture cannot be put in. */
 export function pictureError(reason: string): string {
-  if (reason === "type")
-    return "この形式の画像は使用できません。PNG・JPEG・WebPの画像を選択してください。";
-  if (reason === "size")
-    return "画像が大きすぎます。10MB以下の画像を選択してください。";
-  return "画像を読み込めませんでした。";
+  const { refused } = W.profiles;
+  if (reason === "type") return refused.type;
+  if (reason === "size") return refused.size;
+  return refused.unreadable;
 }

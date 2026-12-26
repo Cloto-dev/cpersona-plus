@@ -7,7 +7,7 @@ import type { ApiError } from "../api";
 import { Unavailable } from "../memory/Unavailable";
 import { again, HelpButton, Nothing } from "../Nothing";
 import { inApp } from "../platform";
-import { VIEWING } from "../remotes/viewingWords";
+import { W } from "../words";
 import type {
   Health as Checked,
   Facts as FactsKnown,
@@ -26,7 +26,6 @@ import {
   thresholdText,
   verdictOf,
 } from "./data";
-import { AGENTS, count, GROUPS, SEVERITY, WORDS } from "./words";
 import "./health.css";
 
 export function Health({
@@ -49,8 +48,8 @@ export function Health({
     error.kind !== "unreachable"
       ? other
       : remote
-        ? VIEWING.noAnswer
-        : WORDS.unreachable;
+        ? W.viewing.noAnswer
+        : W.health.unreachable;
   // Of a server there is more to say than that both failed: what is to be done about it.
   if (remote && health.state === "failed" && facts.state === "failed")
     return <Unavailable error={facts.error} onRetry={board.open} />;
@@ -61,12 +60,12 @@ export function Health({
   const shown = facts.state === "ready" ? facts.now : state;
   return (
     <main>
-      <h1>{WORDS.title}</h1>
+      <h1>{W.health.title}</h1>
       {health.state !== "hidden" && (
         <div className="box hl-check">
           {health.state === "failed" ? (
             <Nothing
-              line={failure(health.error, WORDS.checkFailed)}
+              line={failure(health.error, W.health.checkFailed)}
               failed
               help={again("b-hl-check", nothing ? board.open : board.check)}
             />
@@ -81,12 +80,12 @@ export function Health({
             <Facts state={shown} onProcess={remote ? null : onProcess} />
           ) : facts.state === "failed" ? (
             <Nothing
-              line={failure(facts.error, WORDS.factsFailed)}
+              line={failure(facts.error, W.health.factsFailed)}
               failed
               help={again("b-hl-facts", board.read)}
             />
           ) : (
-            <Nothing line={WORDS.reading} />
+            <Nothing line={W.health.reading} />
           )}
         </div>
       )}
@@ -107,11 +106,11 @@ function Verdict({
   const findings = health.state === "ready" ? findingsOf(health.answer) : [];
   const said = (): { icon: Sign; text: string; line?: string } => {
     if (health.state === "checking")
-      return { icon: "info", text: WORDS.checking };
+      return { icon: "info", text: W.health.checking };
     if (health.state === "busy")
-      return { icon: "info", text: WORDS.busy, line: WORDS.busyLine };
+      return { icon: "info", text: W.health.busy, line: W.health.busyLine };
     const { warn, text } = verdictOf(findings);
-    const line = WORDS.lastChecked(health.at, new Date());
+    const line = W.health.lastChecked(health.at, new Date());
     return { icon: warn ? "warn" : "ok", text, line };
   };
   const { icon, text, line } = said();
@@ -124,7 +123,7 @@ function Verdict({
           {line && <div className="d">{line}</div>}
         </div>
         <HelpButton
-          help={{ id: "b-hl-check", label: WORDS.recheck, onPress: onCheck }}
+          help={{ id: "b-hl-check", label: W.health.recheck, onPress: onCheck }}
           busy={health.state === "checking"}
         />
       </div>
@@ -133,10 +132,10 @@ function Verdict({
           className={`row hl-finding ${f.severity}`}
           key={`${f.severity} ${f.label}`}
         >
-          <span className="hl-severity">{SEVERITY[f.severity]}</span>
+          <span className="hl-severity">{W.health.severity[f.severity]}</span>
           <span className="f1">{f.label}</span>
           {f.count !== null && (
-            <span className="hl-count">{count(f.count)}</span>
+            <span className="hl-count">{W.health.count(f.count)}</span>
           )}
         </div>
       ))}
@@ -205,7 +204,7 @@ function Facts({
         </Group>
       ))}
       {agents.length > 0 && (
-        <Group name={GROUPS.agents}>
+        <Group name={W.health.groups.agents}>
           <Agents agents={agents} />
         </Group>
       )}
@@ -240,7 +239,7 @@ function Rows({
             <HelpButton
               help={{
                 id: "b-hl-process",
-                label: WORDS.openProcess,
+                label: W.health.openProcess,
                 onPress: onProcess,
               }}
             />
@@ -261,15 +260,19 @@ function Agents({ agents }: { agents: AgentValues[] }) {
   const shown = all ? agents : agents.slice(0, FIRST_AGENTS);
   const rest = agents.length - shown.length;
   const cell = (n: number | null, text: (n: number) => string) =>
-    n === null ? <span className="d">{AGENTS.inherited}</span> : text(n);
+    n === null ? (
+      <span className="d">{W.health.agents.inherited}</span>
+    ) : (
+      text(n)
+    );
   return (
     <>
       <table className="hl-agents">
         <thead>
           <tr>
-            <th>{AGENTS.agent}</th>
-            <th>{AGENTS.threshold}</th>
-            <th>{AGENTS.gate}</th>
+            <th>{W.health.agents.agent}</th>
+            <th>{W.health.agents.threshold}</th>
+            <th>{W.health.agents.gate}</th>
           </tr>
         </thead>
         <tbody>
@@ -296,7 +299,7 @@ function Agents({ agents }: { agents: AgentValues[] }) {
         <HelpButton
           help={{
             id: "b-hl-agents",
-            label: WORDS.rest(rest),
+            label: W.health.rest(rest),
             onPress: () => setAll(true),
           }}
         />

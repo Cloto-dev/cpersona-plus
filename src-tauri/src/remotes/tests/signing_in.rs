@@ -264,19 +264,25 @@ fn a_new_sign_in_the_list_cannot_note_is_given_back() {
 /// The browser's page after the sign-in is the app's own, and says nothing of the server.
 #[test]
 fn the_browser_is_told_to_go_back_to_the_app() {
-    let w = World::new("page");
-    let (tell, told) = std::sync::mpsc::channel();
-    let browser = |page: &str| {
-        let (back, tell) = (w.idp.signs_in(page), tell.clone());
-        thread::spawn(move || tell.send(visit(&back)));
-        Ok(())
-    };
-    let oauth = in_browser(None);
-    w.app.add(&w.server.url(), "", &oauth, &browser).unwrap();
-    let page = told.recv().unwrap();
-    assert!(page.starts_with("HTTP/1.1 200 "), "{page}");
-    assert!(page.contains("CPersona+に戻ってください。"), "{page}");
-    holds_no_secret(&page);
+    for (lang, says) in [
+        (Lang::Ja, "CPersona+に戻ってください。"),
+        (Lang::En, "Go back to CPersona+."),
+    ] {
+        let mut w = World::new("page");
+        w.app.lang = Box::new(move || lang);
+        let (tell, told) = std::sync::mpsc::channel();
+        let browser = |page: &str| {
+            let (back, tell) = (w.idp.signs_in(page), tell.clone());
+            thread::spawn(move || tell.send(visit(&back)));
+            Ok(())
+        };
+        let oauth = in_browser(None);
+        w.app.add(&w.server.url(), "", &oauth, &browser).unwrap();
+        let page = told.recv().unwrap();
+        assert!(page.starts_with("HTTP/1.1 200 "), "{page}");
+        assert!(page.contains(says), "{page}");
+        holds_no_secret(&page);
+    }
 }
 
 /// Whatever the sign-in is at when the user cancels it.

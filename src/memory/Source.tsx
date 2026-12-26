@@ -73,7 +73,7 @@ export function SourceFrame({
     <div className="ctx">
       <div className="ctx-hd">
         <span className={read ? "mk" : "mk svc paused"} aria-hidden="true" />
-        <span>{id === null ? VIEWING.storeHere : VIEWING.servers}</span>
+        <span>{id === null ? VIEWING.storeHere : VIEWING.server}</span>
       </div>
       <select
         id="src"

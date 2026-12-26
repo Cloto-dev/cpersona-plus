@@ -31,6 +31,8 @@ serde = { version = "1.0.230", features = ["derive"] }
 # not CPersona's.
 serde_json = { version = "1.0.157", features = ["raw_value"] }
 sha2 = "0.11"
+# The language of the system, for the app's own.
+sys-locale = "0.3.2"
 # linux-ksni: the tray icon goes over D-Bus by itself. The default way loads a system
 # library when the icon is made, and the app would not start where it is missing.
 tauri = { version = "2.13", features = ["linux-ksni", "tray-icon"] }

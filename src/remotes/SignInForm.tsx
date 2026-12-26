@@ -2,6 +2,7 @@
 // browser, or with an access token. Before the user does, it says which server that is and
 // who the sign-in is with. A token is here only until it is sent.
 import { type FormEvent, type ReactNode, useId, useState } from "react";
+import { W } from "../words";
 import {
   asRemoteError,
   type Probed,
@@ -12,9 +13,8 @@ import {
 } from "./api";
 import { known } from "./known";
 import { Button, Fact, Failure, useAsks } from "./parts";
-import { WORDS } from "./words";
 
-const SAYS = WORDS.signIn;
+const SAYS = W.remotes.signIn;
 
 type Way = SignIn["kind"];
 const WAYS: [Way, string][] = [
@@ -213,7 +213,7 @@ export const OpenExisting = (props: {
 }) => (
   <div className="btns">
     <Button id="b-rs-open" onPress={() => props.onOpen(props.id)}>
-      {WORDS.add.openExisting}
+      {W.remotes.add.openExisting}
     </Button>
   </div>
 );

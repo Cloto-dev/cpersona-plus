@@ -1,6 +1,16 @@
 import { expect, it } from "vitest";
 import pyproject from "../../src-tauri/runtime/pyproject.toml?raw";
-import { AGENTS, FACTS, FINDINGS, GROUPS, SEVERITY, WORDS } from "./words";
+import { W } from "../words";
+import { en } from "../words/en";
+
+const WORDS = W.health;
+const {
+  agents: AGENTS,
+  facts: FACTS,
+  findings: FINDINGS,
+  groups: GROUPS,
+  severity: SEVERITY,
+} = WORDS;
 
 /** The version of CPersona the types below were read from: each `"type"` of a finding in its
  *  `checks.py` and the modules beside that. */
@@ -35,7 +45,8 @@ it("has a name for each type of finding, and for no other", () => {
   const named = Object.keys(FINDINGS);
   expect(named.sort()).toEqual([...TYPES].sort());
   // Two of the same name would be told as one row.
-  expect(new Set(Object.values(FINDINGS)).size).toBe(named.length);
+  for (const names of [FINDINGS, en.health.findings])
+    expect(new Set(Object.values(names)).size).toBe(named.length);
 });
 
 it("says each thing in one short line without a full stop", () => {

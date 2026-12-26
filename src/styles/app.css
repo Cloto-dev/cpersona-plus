@@ -148,3 +148,8 @@ main > .pg-line {
   font-size: 13px;
   font-weight: 600;
 }
+
+/* The rail is as wide as the Japanese names need. */
+:root:lang(en) .nv button > span:last-child {
+  font-size: 10px;
+}

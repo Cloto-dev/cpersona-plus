@@ -1,8 +1,9 @@
 // What the screen of a server and the one that adds one share.
 import { type ReactNode, useEffect, useRef } from "react";
 import { usePassedFocus } from "../passFocus";
+import { W } from "../words";
 import type { RemoteError } from "./api";
-import { errorDetails, errorText, WORDS } from "./words";
+import { errorDetails, errorText } from "./words";
 
 /** A button that can go with its own press, and then hands the keyboard on. While `busy` it
  * waits and keeps the keyboard. */
@@ -40,7 +41,7 @@ export function Failure({ error, id }: { error: RemoteError; id?: string }) {
       </p>
       {details && (
         <details>
-          <summary>{WORDS.details}</summary>
+          <summary>{W.remotes.details}</summary>
           <p className="mono" lang="en">
             {details}
           </p>

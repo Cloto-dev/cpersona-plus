@@ -67,6 +67,7 @@ import { useSetup } from "./setup/useSetup";
 import { setupName } from "./setup/view";
 import { sourceKey, useSource } from "./source";
 import { useShown } from "./useShown";
+import { W } from "./words";
 
 const LOADING: Loaded = { state: "loading" };
 
@@ -92,8 +93,9 @@ function sideCount(id: MemoryScreen, loaded: Loaded): React.ReactNode {
   return n === null ? null : <span className="c">{fmt(n)}</span>;
 }
 
-export default function App() {
-  const [view, setView] = useState<View>("mem");
+/** `first` is where the window begins. */
+export default function App({ first = "mem" }: { first?: View }) {
+  const [view, setView] = useState<View>(first);
   const [memoryScreen, setMemoryScreen] = useState<MemoryScreen>("overview");
   // Counts the choices in the memory side list, as the shown screen can be chosen again.
   const [chosen, setChosen] = useState(0);
@@ -239,7 +241,7 @@ export default function App() {
       return (
         <Loading
           title={labelOf(MEMORY_SCREENS, memoryScreen)}
-          what="記憶の概要を読み込み中…"
+          what={W.memory.overview.loading}
         />
       );
     const state = (
@@ -362,42 +364,39 @@ export default function App() {
           <Setup {...setup} onRemote={ways.register} />
         )}
         <div className="ap" hidden={setup.state.open}>
-          <nav className="nv" aria-label="表示">
+          <nav className="nv" aria-label={W.shell.rail}>
             <button
               type="button"
               id="nv-search"
               className="srch"
               title={
                 search.refused
-                  ? "実行中のCPersonaのバージョンが古いため、検索を使用できません。"
-                  : `検索(${onMac ? "⌘K" : "Ctrl+K"})`
+                  ? W.shell.searchRefused
+                  : W.shell.searchWith(onMac ? "⌘K" : "Ctrl+K")
               }
               aria-keyshortcuts="Meta+K Control+K"
               disabled={!search.open}
               onClick={search.open}
             >
               <SearchIcon />
-              <span>検索</span>
+              <span>{W.shell.search}</span>
             </button>
             <span className="srch-sep" aria-hidden="true" />
             <RailButton
               id="mem"
-              label="記憶"
               current={view}
               onSelect={setView}
               icon={<MemoryIcon />}
             />
             <RailButton
               id="conn"
-              label="接続"
-              title="AIアプリとの接続"
+              title={W.shell.connectionsMeans}
               current={view}
               onSelect={setView}
               icon={<ConnectionIcon />}
             />
             <RailButton
               id="proc"
-              label="プロセス"
               current={view}
               onSelect={setView}
               icon={<ProcessIcon />}
@@ -416,7 +415,6 @@ export default function App() {
             )}
             <RailButton
               id="set"
-              label="設定"
               current={view}
               onSelect={setView}
               icon={<SettingsIcon />}
@@ -488,24 +486,24 @@ export default function App() {
 
 function RailButton(props: {
   id: View;
-  label: string;
   title?: string;
   current: View;
   onSelect: (v: View) => void;
   icon: React.ReactNode;
 }) {
   const isCurrent = props.current === props.id;
+  const label = W.shell.views[props.id];
   return (
     <button
       type="button"
       id={`nv-${props.id}`}
-      title={props.title ?? props.label}
+      title={props.title ?? label}
       aria-current={isCurrent ? "page" : undefined}
       onClick={() => props.onSelect(props.id)}
     >
       {isCurrent && <span className="pill" />}
       {props.icon}
-      <span>{props.label}</span>
+      <span>{label}</span>
     </button>
   );
 }

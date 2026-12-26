@@ -5,13 +5,12 @@ import { createRoot } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import type { ApiError } from "./api";
 import { APPS } from "./connections/apps";
-import { WORDS as HEALTH } from "./health/words";
-import { WORDS as HISTORY } from "./history/words";
 import { AGAIN } from "./Nothing";
 import type { Remote } from "./remotes/api";
 import { option, VIEWING, whyNot } from "./remotes/viewingWords";
 import { MEMORY_SCREENS, SETTINGS_SECTIONS } from "./screens";
 import { blankPage, Part } from "./testPage";
+import { W } from "./words";
 
 vi.hoisted(() => vi.stubGlobal("matchMedia", () => ({ matches: false })));
 const platform = vi.hoisted(() => ({
@@ -784,7 +783,7 @@ it("leaves out the server's check where it is not for this sign-in", async () =>
   const a = await app(HOME);
   await a.click("msub-health");
   expect(a.has("b-hl-check")).toBe(false);
-  expect(a.main()?.textContent).not.toContain(HEALTH.checkFailed);
+  expect(a.main()?.textContent).not.toContain(W.health.checkFailed);
   expect(a.main()?.textContent).toContain("バージョン2");
 });
 
@@ -794,7 +793,7 @@ it("offers nothing that changes a store but on this computer", async () => {
     await a.click("nv-mem", "msub-health");
     const repairs = a.has("b-hl-process");
     await a.click("msub-history");
-    expect(a.main()?.textContent).toContain(HISTORY.recallsOff);
+    expect(a.main()?.textContent).toContain(W.history.recallsOff);
     return [repairs, a.has("b-hi-recording")];
   };
   expect(await offered()).toEqual([true, true]);

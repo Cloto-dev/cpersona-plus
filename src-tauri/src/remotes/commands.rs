@@ -5,8 +5,8 @@ use tauri::{AppHandle, Manager};
 use tauri_plugin_opener::OpenerExt;
 
 use super::{Failure, Probed, Remotes, Removed, Row, SignIn};
-use crate::general;
 use crate::service::ApiError;
+use crate::{general, language};
 
 /// Runs `work` away from the threads that answer the screens.
 async fn with<T: Send + 'static>(
@@ -33,7 +33,9 @@ pub fn start(app: &AppHandle) {
     let copy = general::this_copy(app).filter(|copy| copy.is_absolute());
     match home.zip(copy) {
         Some((home, copy)) => {
-            let remotes = Remotes::of_the_app(home, copy);
+            let asked = app.clone();
+            let lang = move || language::now(&asked);
+            let remotes = Remotes::of_the_app(home, copy, lang);
             remotes.start();
             app.manage(remotes);
         }

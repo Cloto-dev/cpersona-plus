@@ -14,6 +14,7 @@ import { choiceIcon, PICTURE_TYPES } from "../agentIcons";
 import { AgentMark } from "../agentMark";
 import type { Overview } from "../api";
 import { Nothing } from "../Nothing";
+import { W } from "../words";
 import {
   iconChoices,
   type Notes,
@@ -23,6 +24,8 @@ import {
   withNote,
 } from "./data";
 import "./profiles.css";
+
+const WORDS = W.profiles;
 
 /** How long the agent the graph sent us to stays marked. */
 const HIT_MS = 1600;
@@ -58,12 +61,12 @@ function IconPicker({
 }) {
   return (
     <>
-      <div className="ag-lb">アイコン</div>
+      <div className="ag-lb">{WORDS.icon}</div>
       {/* biome-ignore lint/a11y/useSemanticElements: a fieldset brings its own border, padding and minimum width; the prototype's group is a div */}
       <div
         className="ag-pick"
         role="group"
-        aria-label="アイコン"
+        aria-label={WORDS.icon}
         data-ag={agent}
       >
         {iconChoices(getIcon(agent)).map((c) => (
@@ -78,7 +81,7 @@ function IconPicker({
             onClick={(e) => onChoose(c.value, e.currentTarget)}
           >
             {c.value === "auto" ? (
-              "自動"
+              WORDS.auto
             ) : c.shows ? (
               <AgentMark
                 agent={agent}
@@ -175,16 +178,14 @@ export function Profiles({
   return (
     <main data-prof="" ref={main}>
       <div>
-        <h1>プロフィール</h1>
+        <h1>{W.shell.screens.profiles}</h1>
         <p className="sub pf-sub">
-          <span>{`エージェント${rows.length}件`}</span>
-          <span>
-            アイコンの画像(PNG・JPEG・WebP)はこのPCのみに保存されます。
-          </span>
+          <span>{WORDS.agents(rows.length)}</span>
+          <span>{WORDS.pictures}</span>
         </p>
       </div>
       <div className="box pf-list">
-        {!rows.length && <Nothing line="エージェントはありません" />}
+        {!rows.length && <Nothing line={WORDS.none} />}
         {rows.map((r) => (
           <section
             className={r.agent === hit ? "pf-row pf-hit" : "pf-row"}
@@ -195,8 +196,8 @@ export function Profiles({
             <div>
               <h2>{r.agent}</h2>
               <p className="mt">
-                <span>{`記憶${r.count}件`}</span>
-                {r.latest !== null && <span>{`最新: ${r.latest}`}</span>}
+                <span>{WORDS.memories(r.count)}</span>
+                {r.latest !== null && <span>{WORDS.latest(r.latest)}</span>}
               </p>
             </div>
             <div className="pf-icon">

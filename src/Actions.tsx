@@ -2,6 +2,7 @@
 // so that a row's text keeps its width however much can be done with it.
 import { useEffect, useId, useRef, useState } from "react";
 import { usePassedFocus } from "./passFocus";
+import { W } from "./words";
 
 export interface Press {
   id: string;
@@ -110,7 +111,7 @@ function Menu({
         className="btn dots"
         id={`${items[0].id}-more`}
         ref={opener}
-        aria-label={`${of}のその他の操作`}
+        aria-label={W.shell.moreOf(of)}
         aria-haspopup="menu"
         aria-expanded={open}
         aria-controls={open ? id : undefined}
@@ -127,7 +128,7 @@ function Menu({
           role="menu"
           id={id}
           ref={list}
-          aria-label={`${of}のその他の操作`}
+          aria-label={W.shell.moreOf(of)}
           onKeyDown={(e) => {
             if (e.key === "Escape") close();
             else if (e.key === "ArrowDown") step(list.current, 1);

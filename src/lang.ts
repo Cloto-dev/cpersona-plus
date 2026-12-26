@@ -43,3 +43,18 @@ export async function language(): Promise<Lang> {
     () => browser,
   );
 }
+
+const AGAIN = "cpp-again";
+
+/** Loads the window again, for the language that was chosen in the settings. */
+export function reload() {
+  sessionStorage.setItem(AGAIN, "1");
+  window.location.reload();
+}
+
+/** Whether the window was loaded by `reload`, and so begins in the settings. */
+export function reloaded(): boolean {
+  const it = sessionStorage.getItem(AGAIN) !== null;
+  sessionStorage.removeItem(AGAIN);
+  return it;
+}
