@@ -148,6 +148,46 @@ fn noted(number: u64) -> Note {
     note
 }
 
+/// A process can be ended at any time, and what is noted then has to be the old or the new. (On
+/// Windows nobody reads the file while another has the turn.)
+#[cfg(unix)]
+#[test]
+fn there_is_a_note_at_any_time() {
+    let w = World::new("noted-over");
+    let row = w.signed_in();
+    let lock = w
+        .app
+        .credentials
+        .folder
+        .join(format!("remote-{}.lock", row.id));
+    let turn = w.app.credentials.turn(&row.id, soon()).unwrap();
+    turn.leave(&noted(0));
+    thread::scope(|scope| {
+        let reads = scope.spawn(|| {
+            for nth in 0..1000 {
+                assert_ne!(fs::read_to_string(&lock).unwrap(), "", "{nth}");
+            }
+        });
+        let mut number = 0;
+        while !reads.is_finished() {
+            number += 1;
+            turn.leave(&noted(number));
+        }
+    });
+    // Each is as long as the others, so that one write is all there is to it.
+    let lengths = [0, 7, u64::MAX].map(|number| {
+        turn.leave(&noted(number));
+        fs::metadata(&lock).unwrap().len()
+    });
+    assert_eq!(lengths, [lengths[0]; 3]);
+    // Nothing is left of what was there before, however long that was.
+    for before in ["x".repeat(5000), String::new()] {
+        fs::write(&lock, &before).unwrap();
+        turn.leave(&noted(7));
+        assert_eq!(turn.note(), noted(7), "{}", before.len());
+    }
+}
+
 #[test]
 fn a_server_is_registered_once_however_often_it_is_added_at_one_time() {
     let w = World::new("at-once");

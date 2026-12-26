@@ -74,6 +74,8 @@ const LEAST: Duration = RENEWAL_LIMIT.saturating_add(TO_KEEP);
 /// For how many seconds after a renewal that got no answer the same refresh token is not
 /// sent again.
 const UNANSWERED: u64 = 30;
+/// Longer than any note is, which has spaces up to it.
+const NOTE_LENGTH: usize = 200;
 /// No answer of such a server is near this.
 pub const MOST: usize = 256 * 1024;
 
@@ -330,9 +332,12 @@ impl Turn {
     /// itself does not depend on it.
     pub fn leave(&self, note: &Note) {
         let text = serde_json::to_string(note).expect("numbers are JSON");
+        // In one write over what is there, which is of the same length: were that taken away
+        // first, a process that is ended in between would leave no note at all.
+        let text = format!("{text:<NOTE_LENGTH$}");
         let mut file = &self.locked;
-        let empty = file.set_len(0).and_then(|()| file.rewind());
-        let _ = empty.and_then(|()| file.write_all(text.as_bytes()));
+        let wrote = file.rewind().and_then(|()| file.write_all(text.as_bytes()));
+        let _ = wrote.and_then(|()| file.set_len(text.len() as u64));
     }
 }
 
