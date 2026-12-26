@@ -13,16 +13,19 @@ use tauri::Manager;
 
 use crate::connections::Places;
 use crate::instructions::{self, Instructions};
+use crate::remotes::on_this_computer;
 use crate::service::{self, ApiError, Record};
 
 /// Puts a question to the service in `records` that serves `store`, whichever way either
 /// spells it. A record a stopped service left behind does not answer, and the next one is
-/// asked.
+/// asked. All that changes a store from the app, or asks for a change, comes through here, so
+/// a server on another computer is refused here ([`on_this_computer`]).
 pub fn of_store<T>(
     records: &[Record],
     store: &str,
     ask: impl Fn(&Record) -> Result<T, ApiError>,
 ) -> Result<T, ApiError> {
+    on_this_computer(store)?;
     let mut answer = Err(ApiError::Unreachable {
         message: "the store's CPersona service is not running".into(),
     });
@@ -174,6 +177,21 @@ mod tests {
             choose(&records, "/c.db", route("tool-surface"), &json!(null)),
             Err(ApiError::Unreachable { .. })
         ));
+    }
+
+    #[test]
+    fn nothing_is_changed_on_a_server_on_another_computer() {
+        // Not for want of a service: one is asked for any store of this computer.
+        for store in ["r_7f3a9c2e", "https://memory.example"] {
+            for refused in [
+                choose(&[], store, route("recalls"), &json!(true)),
+                clear_recalls(&[], store),
+                of_store(&[], store, |_| Ok(json!({}))),
+            ] {
+                let refused = matches!(refused, Err(ApiError::LocalOnly { .. }));
+                assert!(refused, "{store}");
+            }
+        }
     }
 
     #[test]

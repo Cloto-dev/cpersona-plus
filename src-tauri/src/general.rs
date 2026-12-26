@@ -176,6 +176,18 @@ fn begin(system: &impl System, file: &Path) {
     }
 }
 
+/// This copy of the app, as another program would start it.
+pub fn this_copy(app: &AppHandle) -> Option<PathBuf> {
+    // As the login plugin finds it: a Linux AppImage runs from a folder that is gone when
+    // it ends, and is started by its own file.
+    #[cfg(target_os = "linux")]
+    if let Some(image) = app.env().appimage {
+        return Some(image.into());
+    }
+    let _ = app;
+    std::env::current_exe().ok()
+}
+
 impl System for AppHandle {
     fn login(&self) -> Result<bool, String> {
         self.autolaunch().is_enabled().map_err(|e| e.to_string())
@@ -187,13 +199,7 @@ impl System for AppHandle {
     }
 
     fn this_copy(&self) -> Option<PathBuf> {
-        // As the plugin finds it: a Linux AppImage runs from a folder that is gone when
-        // it ends, and is started by its own file.
-        #[cfg(target_os = "linux")]
-        if let Some(image) = self.env().appimage {
-            return Some(image.into());
-        }
-        std::env::current_exe().ok()
+        this_copy(self)
     }
 
     fn shows_icons(&self) -> bool {

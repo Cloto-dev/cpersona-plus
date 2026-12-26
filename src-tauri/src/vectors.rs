@@ -154,7 +154,6 @@ fn ask(records: &[Record], store: &str) -> Said {
         Ok(state) => read(&state),
         // The service reads a few such states at a time.
         Err(ApiError::Http { status: 429, .. }) => Said::Later,
-        Err(ApiError::Http { .. }) => Said::Unreadable,
         Err(ApiError::Unreachable { .. }) => {
             let mut services = records.iter().filter(|r| r.serves(store));
             if services.any(service::answers) {
@@ -163,6 +162,7 @@ fn ask(records: &[Record], store: &str) -> Said {
                 Said::Stopped
             }
         }
+        Err(_) => Said::Unreadable,
     }
 }
 

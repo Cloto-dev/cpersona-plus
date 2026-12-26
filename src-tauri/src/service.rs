@@ -35,7 +35,7 @@ const PROOF_LABEL: &[u8] = b"cpersona-service-proof-v1";
 const MAX_PROOF_HEAD: usize = 8192;
 const ANSWER_BYTES: usize = 64;
 /// No answer the screens ask for comes near this; more is not read.
-const MAX_RESPONSE: usize = 64 * 1024 * 1024;
+pub const MAX_RESPONSE: usize = 64 * 1024 * 1024;
 
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(1);
 const PROVE_TIMEOUT: Duration = Duration::from_secs(3);
@@ -47,7 +47,7 @@ const READ_TIMEOUT: Duration = Duration::from_secs(60);
 const HEALTH_TIMEOUT: Duration = Duration::from_secs(150);
 
 /// How long the answer to a read of `route` is waited for.
-fn patience(route: &str) -> Duration {
+pub fn patience(route: &str) -> Duration {
     match route {
         "health" => HEALTH_TIMEOUT,
         _ => READ_TIMEOUT,
@@ -183,12 +183,29 @@ impl fmt::Debug for Settings {
 
 /// Why a request got no answer to pass on.
 #[derive(Debug, Serialize, PartialEq)]
-#[serde(tag = "kind", rename_all = "lowercase")]
+#[serde(tag = "kind", rename_all = "snake_case")]
 pub enum ApiError {
-    /// No running service could be reached and proven.
+    /// No running service could be reached and proven, or a remote server not be reached.
     Unreachable { message: String },
     /// The service answered with an error.
     Http { status: u16, message: String },
+    // Of a remote server alone (`crate::remotes`):
+    /// The user has to sign in to it again.
+    AuthExpired { message: String },
+    /// It is a CPersona from before it had `/api/v1`, of this version where it says one. AI
+    /// apps use it all the same.
+    LegacyServer {
+        version: Option<String>,
+        message: String,
+    },
+    /// It keeps the records of each user of a client apart, which `/api/v1` does not do yet.
+    PerSubject { message: String },
+    /// What was asked for is done for a store on this computer alone.
+    LocalOnly { message: String },
+    /// No remote server is registered by that id.
+    UnknownRemote { message: String },
+    /// The system's store of secrets, which has the sign-in, cannot be used.
+    KeychainUnavailable { message: String },
 }
 
 /// The folder services record themselves in: CPersona's own setting, else its default.
@@ -260,7 +277,7 @@ pub fn proof_answer(token: &str, nonce: &[u8], port: u16) -> String {
 }
 
 /// Constant-time comparison, so the answer is not checked a byte at a time.
-fn same(a: &[u8], b: &[u8]) -> bool {
+pub fn same(a: &[u8], b: &[u8]) -> bool {
     a.len() == b.len() && a.iter().zip(b).fold(0u8, |acc, (x, y)| acc | (x ^ y)) == 0
 }
 
@@ -424,6 +441,18 @@ fn decode_chunked(mut body: &[u8]) -> Result<Vec<u8>, String> {
     }
 }
 
+/// `query` as it stands after a route: nothing when there is none.
+pub fn query_text(query: &[(String, String)]) -> String {
+    let pairs = query.iter();
+    let pairs: Vec<String> = pairs
+        .map(|(k, v)| format!("{}={}", encode(k), encode(v)))
+        .collect();
+    match pairs.is_empty() {
+        true => String::new(),
+        false => format!("?{}", pairs.join("&")),
+    }
+}
+
 /// Characters a query may carry as they are; everything else is percent-encoded.
 fn encode(text: &str) -> String {
     text.bytes()
@@ -570,16 +599,20 @@ pub fn tools(record: &Record, surface: &str) -> Result<Vec<String>, ApiError> {
     })
 }
 
-/// The tools' names in an answer to `tools/list`, sent as JSON or as an event that carries
-/// it. None when it is not the whole list: a name it lacks would be taken for a tool
-/// CPersona does not have.
-fn listed(body: &[u8]) -> Option<Vec<String>> {
-    let result = std::str::from_utf8(body)
+/// The result in an MCP answer, sent as JSON or as an event that carries it.
+pub fn mcp_result(body: &[u8]) -> Option<serde_json::Value> {
+    std::str::from_utf8(body)
         .ok()?
         .lines()
         .map(|line| line.strip_prefix("data:").unwrap_or(line))
         .filter_map(|line| serde_json::from_str::<serde_json::Value>(line).ok())
-        .find_map(|message| message.get("result").cloned())?;
+        .find_map(|message| message.get("result").cloned())
+}
+
+/// The tools' names in an answer to `tools/list`. None when it is not the whole list: a name
+/// it lacks would be taken for a tool CPersona does not have.
+fn listed(body: &[u8]) -> Option<Vec<String>> {
+    let result = mcp_result(body)?;
     if result.get("nextCursor").is_some_and(|next| !next.is_null()) {
         return None;
     }
@@ -605,17 +638,15 @@ fn request(
             message: format!("not a route: {route:?}"),
         });
     }
-    let mut target = format!("/api/v1/{route}");
-    if !query.is_empty() {
-        let pairs: Vec<String> = query
-            .iter()
-            .map(|(k, v)| format!("{}={}", encode(k), encode(v)))
-            .collect();
-        target = format!("{target}?{}", pairs.join("&"));
-    }
+    let target = format!("/api/v1/{route}{}", query_text(query));
     let headers = "Accept: application/json\r\n";
     let (status, body) = exchange(record, &target, headers, body, wait)?;
-    let value: serde_json::Value = serde_json::from_slice(&body).map_err(|_| ApiError::Http {
+    answered(status, &body)
+}
+
+/// What an answer of `/api/v1` says: its JSON, or why there is none.
+pub fn answered(status: u16, body: &[u8]) -> Result<serde_json::Value, ApiError> {
+    let value: serde_json::Value = serde_json::from_slice(body).map_err(|_| ApiError::Http {
         status,
         message: "the answer is not JSON".into(),
     })?;

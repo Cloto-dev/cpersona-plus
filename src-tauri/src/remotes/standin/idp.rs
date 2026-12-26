@@ -1,0 +1,222 @@
+//! A sign-in server that holds to the rules: a code and a refresh token are each good for one
+//! use, a code only for the proof, the client and the address it was asked with, and a second
+//! use of a refresh token ends the whole sign-in.
+
+use std::collections::{HashMap, HashSet};
+use std::sync::{Arc, Mutex};
+use std::thread;
+use std::time::Duration;
+
+use base64::Engine;
+use base64::prelude::BASE64_URL_SAFE_NO_PAD;
+use serde_json::{Value as Json, json};
+use sha2::{Digest, Sha256};
+use url::Url;
+
+use super::{Authority, Reply, Seen, Site};
+
+pub struct Idp {
+    pub site: Site,
+    pub state: Arc<Mutex<State>>,
+}
+
+/// What the server knows, and what a test has it do.
+pub struct State {
+    /// The part of the issuer after the host.
+    pub path: &'static str,
+    /// What its description says besides, or in place of, what it does; null takes one away.
+    pub says: Json,
+    /// Another issuer than its own, in its description.
+    pub issuer: Option<String>,
+    /// Which clients it knows, by the address they are sent back to.
+    pub clients: HashMap<String, String>,
+    /// The page the browser was opened at last, by its query.
+    pub asked: HashMap<String, String>,
+    codes: HashMap<String, HashMap<String, String>>,
+    /// The refresh tokens that were not used yet, and those that were.
+    fresh: HashSet<String>,
+    used: HashSet<String>,
+    /// The access tokens that work now.
+    pub good: HashSet<String>,
+    /// How many tokens were given.
+    given: usize,
+    /// How long a token lasts, in seconds; None: it does not say.
+    pub lasts: Option<u64>,
+    /// It gives a new refresh token with each renewal.
+    pub rotates: bool,
+    /// How long it takes for a token.
+    pub takes: Duration,
+    /// What it answers when a token is asked for, in place of one.
+    pub fails: Option<(u16, String)>,
+    /// How often a refresh token was used again.
+    pub reused: usize,
+    pub revoked: Vec<String>,
+}
+
+impl State {
+    fn tokens(&mut self) -> Json {
+        self.given += 1;
+        let access = format!("access-secret-{}", self.given);
+        self.good.insert(access.clone());
+        let mut said = json!({"access_token": access, "token_type": "Bearer"});
+        if let Some(lasts) = self.lasts {
+            said["expires_in"] = lasts.into();
+        }
+        if self.rotates || self.given == 1 {
+            let refresh = format!("refresh-secret-{}", self.given);
+            self.fresh.insert(refresh.clone());
+            said["refresh_token"] = refresh.into();
+        }
+        said
+    }
+
+    fn token(&mut self, form: &HashMap<String, String>) -> Reply {
+        let no = |error: &str| Reply::json(400, json!({"error": error}));
+        if let Some((status, body)) = &self.fails {
+            return Reply::text(*status, "application/json", body.clone());
+        }
+        match form["grant_type"].as_str() {
+            "authorization_code" => {
+                let Some(asked) = self.codes.remove(&form["code"]) else {
+                    return no("invalid_grant");
+                };
+                let proof = Sha256::digest(form["code_verifier"].as_bytes());
+                let proves = asked["code_challenge"] == BASE64_URL_SAFE_NO_PAD.encode(proof);
+                let same = ["client_id", "redirect_uri", "resource"];
+                let same = same.iter().all(|name| asked[*name] == form[*name]);
+                if !proves || !same {
+                    return no("invalid_grant");
+                }
+            }
+            "refresh_token" => {
+                let refresh = &form["refresh_token"];
+                if self.used.contains(refresh) {
+                    self.reused += 1;
+                    self.fresh.clear();
+                    self.good.clear();
+                    return no("invalid_grant");
+                }
+                if !self.fresh.contains(refresh) {
+                    return no("invalid_grant");
+                }
+                if self.rotates {
+                    self.fresh.remove(refresh);
+                    self.used.insert(refresh.clone());
+                }
+            }
+            _ => return no("unsupported_grant_type"),
+        }
+        Reply::json(200, self.tokens())
+    }
+
+    /// Ends what was given: no token of it works, nor can one be renewed.
+    pub fn end(&mut self) {
+        self.fresh.clear();
+        self.good.clear();
+    }
+}
+
+impl Idp {
+    pub fn new(by: &Authority) -> Idp {
+        let state = Arc::new(Mutex::new(State {
+            path: "",
+            says: json!({}),
+            issuer: None,
+            clients: HashMap::new(),
+            asked: HashMap::new(),
+            codes: HashMap::new(),
+            fresh: HashSet::new(),
+            used: HashSet::new(),
+            good: HashSet::new(),
+            given: 0,
+            lasts: Some(3600),
+            rotates: true,
+            takes: Duration::ZERO,
+            fails: None,
+            reused: 0,
+            revoked: Vec::new(),
+        }));
+        let site = {
+            let state = state.clone();
+            by.site(move |seen| answer(&state, seen))
+        };
+        Idp { site, state }
+    }
+
+    pub fn issuer(&self) -> String {
+        self.site.url() + self.state.lock().unwrap().path
+    }
+
+    /// How often the tokens were asked for.
+    pub fn renewals(&self) -> usize {
+        let seen = self.site.seen();
+        let renews = |seen: &&Seen| seen.body.contains("grant_type=refresh_token");
+        seen.iter().filter(renews).count()
+    }
+
+    /// What the user's browser is sent back to once they signed in on `page`.
+    pub fn signs_in(&self, page: &str) -> String {
+        let page = Url::parse(page).unwrap();
+        assert_eq!(page.port(), Some(self.site.port));
+        assert_eq!(page.path(), "/authorize");
+        let asked: HashMap<_, _> = page.query_pairs().into_owned().collect();
+        let mut state = self.state.lock().unwrap();
+        assert_eq!(asked["response_type"], "code");
+        assert_eq!(asked["code_challenge_method"], "S256");
+        state.asked = asked.clone();
+        let code = format!("code-secret-{}", state.codes.len());
+        let mut back = Url::parse(&asked["redirect_uri"]).unwrap();
+        back.query_pairs_mut()
+            .append_pair("code", &code)
+            .append_pair("state", &asked["state"]);
+        state.codes.insert(code, asked);
+        back.into()
+    }
+}
+
+fn answer(state: &Mutex<State>, seen: &Seen) -> Reply {
+    let here = format!("https://{}", seen.headers["host"]);
+    let path = state.lock().unwrap().path;
+    let described = format!("/.well-known/oauth-authorization-server{path}");
+    match seen.path() {
+        at if at == described => {
+            let state = state.lock().unwrap();
+            let own = format!("{here}{path}");
+            let mut said = json!({
+                "issuer": state.issuer.clone().unwrap_or(own),
+                "authorization_endpoint": format!("{here}/authorize"),
+                "token_endpoint": format!("{here}/token"),
+                "registration_endpoint": format!("{here}/register"),
+                "revocation_endpoint": format!("{here}/revoke"),
+                "code_challenge_methods_supported": ["S256"],
+                "scopes_supported": ["offline_access", "memory"],
+            });
+            for (name, value) in state.says.as_object().unwrap() {
+                match value {
+                    Json::Null => _ = said.as_object_mut().unwrap().remove(name),
+                    value => said[name] = value.clone(),
+                }
+            }
+            Reply::json(200, said)
+        }
+        "/register" => {
+            let asked = seen.json();
+            let back = asked["redirect_uris"][0].as_str().unwrap().to_owned();
+            let mut state = state.lock().unwrap();
+            let id = format!("client-{}", state.clients.len());
+            state.clients.insert(id.clone(), back);
+            Reply::json(201, json!({"client_id": id}))
+        }
+        "/token" => {
+            let takes = state.lock().unwrap().takes;
+            thread::sleep(takes);
+            state.lock().unwrap().token(&seen.form())
+        }
+        "/revoke" => {
+            let mut state = state.lock().unwrap();
+            state.revoked.push(seen.form()["token"].clone());
+            Reply::text(200, "text/plain", "")
+        }
+        _ => Reply::text(404, "text/html", "<html>none</html>"),
+    }
+}

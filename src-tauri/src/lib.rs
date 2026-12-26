@@ -7,6 +7,7 @@ mod instructions;
 mod memory;
 mod processes;
 mod provision;
+mod remotes;
 mod service;
 mod tool_surface;
 mod tray;
@@ -15,6 +16,7 @@ mod window;
 
 use std::sync::Mutex;
 
+use remotes::Target;
 use service::{ApiError, Record};
 use tauri::Manager;
 
@@ -56,16 +58,20 @@ fn running_services(app: &tauri::AppHandle) -> Vec<Record> {
     told.filter_map(|(r, runs)| runs.then_some(r)).collect()
 }
 
-/// GET `/api/v1/<route>` from the running service, the chosen store's where one was chosen.
-/// The service found last is asked first; when it cannot be reached, the services are looked
-/// for again once.
+/// GET `/api/v1/<route>` from the running service, the chosen store's where one was chosen,
+/// or from the remote server `target` names. The service found last is asked first; when it
+/// cannot be reached, the services are looked for again once.
 #[tauri::command]
 async fn api_get(
     app: tauri::AppHandle,
     route: String,
     query: Vec<(String, String)>,
+    target: Option<Target>,
 ) -> Result<serde_json::Value, ApiError> {
     tauri::async_runtime::spawn_blocking(move || {
+        if let Some(Target::Remote { id }) = target {
+            return remotes::commands::get(&app, &id, &route, &query);
+        }
         let state = app.state::<Current>();
         let known = state.0.lock().unwrap().clone();
         let store = chosen(&app);
@@ -104,6 +110,11 @@ async fn connections_status(app: tauri::AppHandle) -> Result<Vec<connections::wr
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
+    // First of all: a relay that asks for a token starts no app, and an app that runs is not
+    // told of it.
+    if let Some(code) = remotes::helper::run() {
+        std::process::exit(code);
+    }
     tauri::Builder::default()
         // First, so a second launch ends before it opens anything: the running app
         // opens its window instead.
@@ -129,6 +140,8 @@ pub fn run() {
         .manage(vectors::Vectors::default())
         .manage(connections::write::Changing::default())
         .setup(|app| {
+            // Before the window, whose screens ask for the servers.
+            remotes::commands::start(app.handle());
             window::open(app)?;
             general::start(app.handle());
             tray::start(app.handle());
@@ -161,6 +174,14 @@ pub fn run() {
             provision::terminal::terminal_command,
             provision::terminal::terminal_command_add,
             provision::terminal::terminal_command_remove,
+            remotes::commands::remotes,
+            remotes::commands::remote_probe,
+            remotes::commands::remote_add,
+            remotes::commands::remote_sign_in,
+            remotes::commands::remote_cancel,
+            remotes::commands::remote_check,
+            remotes::commands::remote_sign_out,
+            remotes::commands::remote_remove,
             tool_surface::store_choose,
             tool_surface::store_clear_recalls,
             tool_surface::tool_surface_instructions,

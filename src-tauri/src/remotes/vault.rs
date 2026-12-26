@@ -1,0 +1,266 @@
+//! Where the sign-ins to remote servers are kept: the system's own store of secrets, which
+//! is the keychain on macOS, the Credential Manager on Windows, and on Linux whatever
+//! answers for the Secret Service on the session bus.
+//!
+//! Where that store cannot be used, as on a Linux desktop without one, a sign-in is held in
+//! this process alone and is gone when the app ends. It is never written to a file instead,
+//! and the screens are told ([`Kept`]), as the helper the AI apps' relays run is another
+//! process and then has nothing to give.
+
+#[cfg(target_os = "linux")]
+#[path = "vault/linux.rs"]
+mod system;
+#[cfg(target_os = "macos")]
+#[path = "vault/macos.rs"]
+mod system;
+#[cfg(windows)]
+#[path = "vault/windows.rs"]
+mod system;
+
+#[cfg(any(windows, test))]
+mod parts;
+
+use std::collections::HashMap;
+use std::sync::Mutex;
+
+use serde::Serialize;
+
+use super::secret::Secret;
+
+/// The name the app has in the system's store: that of its bundle.
+const SERVICE: &str = "dev.cloto.cpersona-plus";
+
+/// The store of secrets cannot be used now: there is none, it is locked, or the user or the
+/// system refused. Says why, without the secret.
+#[derive(Debug, PartialEq)]
+pub struct Closed(pub String);
+
+/// A store of secrets, each under a name.
+pub trait Vault: Send + Sync {
+    fn read(&self, name: &str) -> Result<Option<Secret>, Closed>;
+    /// Whole or not at all: a write that fails leaves what was there.
+    fn write(&self, name: &str, secret: &Secret) -> Result<(), Closed>;
+    /// Also where there is none.
+    fn delete(&self, name: &str) -> Result<(), Closed>;
+}
+
+/// Where a sign-in is kept.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Kept {
+    /// In the system's store.
+    Keychain,
+    /// In this process, until the app ends.
+    Session,
+}
+
+/// The system's store, and what is held in this process where that cannot be used.
+pub struct Keeper {
+    system: Box<dyn Vault>,
+    /// None in the helper, which has nobody to hold anything for.
+    held: Option<Mutex<HashMap<String, Secret>>>,
+}
+
+impl Keeper {
+    /// The app's own.
+    pub fn of_the_app() -> Keeper {
+        Keeper::over(Box::new(system::System::new()), true)
+    }
+
+    /// The helper's: what the system's store does not take is not kept.
+    pub fn of_the_helper() -> Keeper {
+        Keeper::over(Box::new(system::System::new()), false)
+    }
+
+    pub(super) fn over(system: Box<dyn Vault>, holds: bool) -> Keeper {
+        Keeper {
+            system,
+            held: holds.then(Mutex::default),
+        }
+    }
+
+    /// What is held here comes first: it is there only since the system's store failed, and
+    /// what that still has is older.
+    pub fn read(&self, name: &str) -> Result<Option<(Secret, Kept)>, Closed> {
+        if let Some(held) = &self.held
+            && let Some(secret) = held.lock().unwrap().get(name)
+        {
+            return Ok(Some((secret.clone(), Kept::Session)));
+        }
+        let secret = self.system.read(name)?;
+        Ok(secret.map(|secret| (secret, Kept::Keychain)))
+    }
+
+    pub fn write(&self, name: &str, secret: &Secret) -> Result<Kept, Closed> {
+        match (self.system.write(name, secret), &self.held) {
+            (Ok(()), held) => {
+                if let Some(held) = held {
+                    held.lock().unwrap().remove(name);
+                }
+                Ok(Kept::Keychain)
+            }
+            (Err(_), Some(held)) => {
+                held.lock().unwrap().insert(name.to_owned(), secret.clone());
+                Ok(Kept::Session)
+            }
+            (Err(closed), None) => Err(closed),
+        }
+    }
+
+    /// `only_here` says that the system's store never had it, so that a store that cannot be
+    /// used is no reason to keep it.
+    pub fn delete(&self, name: &str, only_here: bool) -> Result<(), Closed> {
+        let done = self.system.delete(name);
+        if done.is_ok() || only_here {
+            if let Some(held) = &self.held {
+                held.lock().unwrap().remove(name);
+            }
+            return Ok(());
+        }
+        done
+    }
+}
+
+/// A store in memory, which can be told to fail, for the tests of what uses one.
+#[cfg(test)]
+pub mod fake {
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+
+    use super::*;
+
+    #[derive(Clone, Default)]
+    pub struct Fake(Arc<State>);
+
+    #[derive(Default)]
+    struct State {
+        kept: Mutex<HashMap<String, Secret>>,
+        closed: AtomicBool,
+        /// How many of the next writes fail.
+        refuses: AtomicUsize,
+    }
+
+    impl Fake {
+        /// Has it fail, or work again.
+        pub fn close(&self, closed: bool) {
+            self.0.closed.store(closed, Ordering::SeqCst);
+        }
+
+        pub fn refuse_writes(&self, next: usize) {
+            self.0.refuses.store(next, Ordering::SeqCst);
+        }
+
+        /// Has it hold `text`, as if it had been kept before.
+        pub fn put(&self, name: &str, text: &str) {
+            let mut kept = self.0.kept.lock().unwrap();
+            kept.insert(name.to_owned(), Secret::new(text));
+        }
+
+        /// What it holds under each name, in their order.
+        pub fn all(&self) -> Vec<(String, String)> {
+            let kept = self.0.kept.lock().unwrap();
+            let mut all: Vec<_> = kept
+                .iter()
+                .map(|(name, secret)| (name.clone(), secret.expose().to_owned()))
+                .collect();
+            all.sort();
+            all
+        }
+
+        fn open(&self) -> Result<(), Closed> {
+            match self.0.closed.load(Ordering::SeqCst) {
+                true => Err(Closed("it is locked".into())),
+                false => Ok(()),
+            }
+        }
+    }
+
+    impl Vault for Fake {
+        fn read(&self, name: &str) -> Result<Option<Secret>, Closed> {
+            self.open()?;
+            Ok(self.0.kept.lock().unwrap().get(name).cloned())
+        }
+
+        fn write(&self, name: &str, secret: &Secret) -> Result<(), Closed> {
+            self.open()?;
+            let one = |left: usize| left.checked_sub(1);
+            let refuses = &self.0.refuses;
+            if refuses
+                .fetch_update(Ordering::SeqCst, Ordering::SeqCst, one)
+                .is_ok()
+            {
+                return Err(Closed("it refused".into()));
+            }
+            let mut kept = self.0.kept.lock().unwrap();
+            kept.insert(name.to_owned(), secret.clone());
+            Ok(())
+        }
+
+        fn delete(&self, name: &str) -> Result<(), Closed> {
+            self.open()?;
+            self.0.kept.lock().unwrap().remove(name);
+            Ok(())
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::fake::Fake;
+    use super::*;
+
+    fn text(read: Result<Option<(Secret, Kept)>, Closed>) -> Option<(String, Kept)> {
+        let read = read.ok().flatten();
+        read.map(|(secret, kept)| (secret.expose().to_owned(), kept))
+    }
+
+    #[test]
+    fn a_secret_is_held_in_the_app_alone_only_while_the_systems_store_fails() {
+        let system = Fake::default();
+        let keeper = Keeper::over(Box::new(system.clone()), true);
+        let one = Secret::new("one");
+        assert_eq!(keeper.write("a", &one), Ok(Kept::Keychain));
+        assert_eq!(text(keeper.read("a")), Some(("one".into(), Kept::Keychain)));
+        system.close(true);
+        assert!(keeper.read("a").is_err(), "it is not said to be none");
+        let two = Secret::new("two");
+        assert_eq!(keeper.write("a", &two), Ok(Kept::Session));
+        assert_eq!(text(keeper.read("a")), Some(("two".into(), Kept::Session)));
+        // The older one the system's store still has does not come back.
+        system.close(false);
+        assert_eq!(text(keeper.read("a")), Some(("two".into(), Kept::Session)));
+        let three = Secret::new("three");
+        assert_eq!(keeper.write("a", &three), Ok(Kept::Keychain));
+        assert_eq!(
+            text(keeper.read("a")),
+            Some(("three".into(), Kept::Keychain))
+        );
+    }
+
+    #[test]
+    fn the_helper_holds_nothing_for_itself() {
+        let system = Fake::default();
+        let keeper = Keeper::over(Box::new(system.clone()), false);
+        system.close(true);
+        assert!(keeper.write("a", &Secret::new("one")).is_err());
+        system.close(false);
+        assert_eq!(text(keeper.read("a")), None);
+    }
+
+    #[test]
+    fn what_could_not_be_deleted_is_not_said_to_be_gone() {
+        let system = Fake::default();
+        let keeper = Keeper::over(Box::new(system.clone()), true);
+        keeper.write("a", &Secret::new("one")).unwrap();
+        system.close(true);
+        assert!(keeper.delete("a", false).is_err());
+        keeper.write("b", &Secret::new("two")).unwrap();
+        assert!(keeper.delete("b", false).is_err());
+        assert!(text(keeper.read("b")).is_some());
+        assert_eq!(keeper.delete("b", true), Ok(()));
+        system.close(false);
+        assert_eq!(text(keeper.read("b")), None);
+        assert_eq!(keeper.delete("a", false), Ok(()));
+        assert_eq!(system.all(), []);
+    }
+}

@@ -856,7 +856,11 @@ fn replace(file: &Path, before: Option<&[u8]>, after: &[u8]) -> Result<(), Reaso
 /// Renames `from` to `to` if `may` still says so just before. Windows refuses it while
 /// another program has the file, or one in the folder, open, as a virus scanner does for a
 /// moment with what was just written. So it is tried there for about a second.
-fn rename_when(from: &Path, to: &Path, may: impl Fn() -> Result<(), Reason>) -> Result<(), Reason> {
+pub(crate) fn rename_when(
+    from: &Path,
+    to: &Path,
+    may: impl Fn() -> Result<(), Reason>,
+) -> Result<(), Reason> {
     // ERROR_ACCESS_DENIED and ERROR_SHARING_VIOLATION.
     let held = |e: &io::Error| cfg!(windows) && matches!(e.raw_os_error(), Some(5 | 32));
     let mut tries = 0..20;
@@ -872,7 +876,7 @@ fn rename_when(from: &Path, to: &Path, may: impl Fn() -> Result<(), Reason>) -> 
 }
 
 /// Writes a file that is not there yet, to the disk before this returns.
-fn write_new(path: &Path, bytes: &[u8], mode: u32) -> io::Result<()> {
+pub(crate) fn write_new(path: &Path, bytes: &[u8], mode: u32) -> io::Result<()> {
     fill(new_file(path, mode)?, bytes)
 }
 
@@ -973,7 +977,7 @@ fn same_access(from: &Path, to: &fs::File) -> io::Result<()> {
 
 /// Makes a folder and those it is in. One that was not there is for the user alone, as the
 /// AI app it is made for can keep more in it later, a sign-in for one.
-fn make_folder(path: &Path) -> io::Result<()> {
+pub(crate) fn make_folder(path: &Path) -> io::Result<()> {
     let mut folder = fs::DirBuilder::new();
     #[cfg(unix)]
     {
