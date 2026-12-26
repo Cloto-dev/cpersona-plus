@@ -88,19 +88,13 @@ fn a_sign_in_that_ended_is_told_from_a_server_that_does_not_answer() {
     let error = |word: &str| format!(r#"{{"error": "{word}"}}"#);
     // None of these says that the sign-in is over.
     for fails in [
-        (500, page.clone()),
         (503, error("temporarily_unavailable")),
         (400, page.clone()),
         (400, error("invalid_request")),
-        (403, page.clone()),
+        (403, page),
+        (403, error("access_denied")),
         (429, error("slow_down")),
         (302, String::new()),
-        (200, page),
-        (200, "{}".to_owned()),
-        (
-            200,
-            r#"{"access_token": "x", "token_type": "mac"}"#.to_owned(),
-        ),
     ] {
         w.idp.state.lock().unwrap().fails = Some(fails.clone());
         let failed = get(&w.app, &row.id).unwrap_err();
@@ -111,16 +105,23 @@ fn a_sign_in_that_ended_is_told_from_a_server_that_does_not_answer() {
     // It answers again.
     w.idp.state.lock().unwrap().fails = None;
     assert!(get(&w.app, &row.id).is_ok());
-    for word in ["invalid_grant", "invalid_client", "unauthorized_client"] {
+    for (status, word) in [
+        (400, "invalid_grant"),
+        (400, "invalid_client"),
+        (400, "unauthorized_client"),
+        (401, "invalid_client"),
+        // Not by the rules, and what some answer all the same.
+        (403, "invalid_grant"),
+    ] {
         let w = World::new("ended");
         let row = w.signed_in();
         w.end_the_token();
-        w.idp.state.lock().unwrap().fails = Some((400, error(word)));
+        w.idp.state.lock().unwrap().fails = Some((status, error(word)));
         let failed = get(&w.app, &row.id).unwrap_err();
-        assert_eq!(kind(&failed), "auth_expired", "{word}");
-        assert_eq!(w.vault.all(), [], "{word}: it is not used again");
+        assert_eq!(kind(&failed), "auth_expired", "{status} {word}");
+        assert_eq!(w.vault.all(), [], "{status} {word}: it is not used again");
         assert!(get(&w.app, &row.id).is_err());
-        assert_eq!(w.idp.renewals(), 1, "{word}");
+        assert_eq!(w.idp.renewals(), 1, "{status} {word}");
     }
 }
 
@@ -286,26 +287,42 @@ fn a_renewal_that_got_no_answer_is_not_made_again_at_once() {
     assert_eq!(w.vault.all().len(), 1);
 }
 
-/// What stands before the sign-in server says that no answer came from it, or none in time.
-/// The server can have taken the refresh token by then.
+/// The sign-in server can have taken the refresh token before it failed, or before what stands
+/// before it gave up, and where it says that it worked it did.
 #[test]
-fn a_renewal_that_a_gateway_got_no_answer_to_is_not_made_again_at_once() {
-    for (status, again) in [(502, false), (504, false), (503, true)] {
-        let w = World::new("gateway");
+fn a_renewal_is_not_made_again_at_once_where_the_answer_does_not_tell_what_came_of_it() {
+    // It says nothing of the sign-in, whatever the words are.
+    let error = r#"{"error": "invalid_grant"}"#;
+    let page = "<html>proxy</html>";
+    let of_another_type = r#"{"access_token": "x", "token_type": "mac"}"#;
+    for (status, body, again) in [
+        (500, page, false),
+        (500, error, false),
+        (502, error, false),
+        (504, error, false),
+        (599, page, false),
+        (200, page, false),
+        (200, "{}", false),
+        (200, of_another_type, false),
+        // Nothing was done.
+        (503, error, true),
+        (429, error, true),
+    ] {
+        let w = World::new("what-came");
         let row = w.signed_in();
         w.end_the_token();
-        // It says nothing of the sign-in, whatever the words are.
-        let answer = json!({"error": "invalid_grant"}).to_string();
-        w.idp.state.lock().unwrap().fails = Some((status, answer));
-        let error = get(&w.app, &row.id).unwrap_err();
-        assert_eq!(kind(&error), "unreachable", "{status}");
+        let before = w.vault.all();
+        w.idp.state.lock().unwrap().fails = Some((status, body.to_owned()));
+        let failed = get(&w.app, &row.id).unwrap_err();
+        assert_eq!(kind(&failed), "unreachable", "{status} {body}");
+        assert_eq!(w.vault.all(), before, "{status} {body}");
+        assert_eq!(w.app.rows().unwrap()[0].signed_in, SignedIn::Yes);
         w.idp.state.lock().unwrap().fails = None;
         for remotes in [&w.app, &w.helper()] {
-            assert_eq!(get(remotes, &row.id).is_ok(), again, "{status}");
+            assert_eq!(get(remotes, &row.id).is_ok(), again, "{status} {body}");
         }
-        assert_eq!(w.idp.renewals(), 1 + usize::from(again), "{status}");
-        assert_eq!(w.vault.all().len(), 1, "{status}");
-        assert_eq!(w.app.rows().unwrap()[0].signed_in, SignedIn::Yes);
+        let renewals = 1 + usize::from(again);
+        assert_eq!(w.idp.renewals(), renewals, "{status} {body}");
     }
 }
 

@@ -148,6 +148,46 @@ fn noted(number: u64) -> Note {
     note
 }
 
+/// A process can be ended at any time, and what is noted then has to be the old or the new. (On
+/// Windows nobody reads the file while another has the turn.)
+#[cfg(unix)]
+#[test]
+fn there_is_a_note_at_any_time() {
+    let w = World::new("noted-over");
+    let row = w.signed_in();
+    let lock = w
+        .app
+        .credentials
+        .folder
+        .join(format!("remote-{}.lock", row.id));
+    let turn = w.app.credentials.turn(&row.id, soon()).unwrap();
+    turn.leave(&noted(0));
+    thread::scope(|scope| {
+        let reads = scope.spawn(|| {
+            for nth in 0..1000 {
+                assert_ne!(fs::read_to_string(&lock).unwrap(), "", "{nth}");
+            }
+        });
+        let mut number = 0;
+        while !reads.is_finished() {
+            number += 1;
+            turn.leave(&noted(number));
+        }
+    });
+    // Each is as long as the others, so that one write is all there is to it.
+    let lengths = [0, 7, u64::MAX].map(|number| {
+        turn.leave(&noted(number));
+        fs::metadata(&lock).unwrap().len()
+    });
+    assert_eq!(lengths, [lengths[0]; 3]);
+    // Nothing is left of what was there before, however long that was.
+    for before in ["x".repeat(5000), String::new()] {
+        fs::write(&lock, &before).unwrap();
+        turn.leave(&noted(7));
+        assert_eq!(turn.note(), noted(7), "{}", before.len());
+    }
+}
+
 #[test]
 fn a_server_is_registered_once_however_often_it_is_added_at_one_time() {
     let w = World::new("at-once");
@@ -325,6 +365,40 @@ fn a_store_that_goes_on_refusing_is_asked_less_and_less() {
     w.app.end();
 }
 
+/// Also where nothing is given in the end: the store does not say what it has, or what is held
+/// was used by a helper that lost what came of it.
+#[test]
+fn a_store_is_asked_less_and_less_for_what_cannot_be_given() {
+    for is_lost in [false, true] {
+        let (mut w, row) = renewed_by_a_helper("asked-less");
+        if is_lost {
+            w.end_the_token();
+            w.vault.refuse_writes(2);
+            assert!(get(&w.helper(), &row.id).is_err());
+        } else {
+            w.vault.refuse_reads(true);
+        }
+        let name = format!("remote:{}", row.id);
+        let credentials = Arc::get_mut(&mut w.app.credentials).unwrap();
+        let mut least = Duration::from_millis(20);
+        let held = credentials.keeper.held(&name).unwrap();
+        credentials.keeper.let_go(&name);
+        credentials.keeper.again = least;
+        w.vault.refuse_writes(1);
+        let mut before = Instant::now();
+        assert_eq!(credentials.keeper.write(&name, &held), Ok(Kept::Session));
+        for _ in 0..5 {
+            assert_eq!(credentials.keeper.due(), Some(vec![name.clone()]));
+            let waited = before.elapsed();
+            assert!(waited >= least, "{is_lost}: {waited:?} {least:?}");
+            least *= 2;
+            before = Instant::now();
+            credentials.give(&name, soon());
+        }
+        assert!(credentials.keeper.held(&name).is_some());
+    }
+}
+
 /// The store takes nothing new and gives nothing away: what it has is used up.
 #[test]
 fn a_used_refresh_token_the_store_still_has_is_not_used() {
@@ -387,6 +461,36 @@ fn one_sign_in_whose_turn_another_process_has_does_not_keep_the_app_from_giving_
     thread::scope(|scope| {
         let given = [0, 1, 2, 3, 4, 5].map(|nth| scope.spawn(move || given(nth)));
         assert_eq!(given.map(|one| one.join().unwrap()), [2; 6]);
+    });
+}
+
+/// Which can take all the time there is.
+#[test]
+fn a_renewal_that_is_waited_for_does_not_keep_the_app_from_giving_the_others() {
+    let w = World::new("slow-renewal");
+    let row = w.signed_in();
+    let idp = Idp::new(&w.by);
+    let server = Server::new(&w.by, Some(&idp));
+    let browser = |page: &str| {
+        let back = idp.signs_in(page);
+        thread::spawn(move || visit(&back));
+        Ok(())
+    };
+    w.vault.refuse_writes(1);
+    let added = w.app.add(&server.url(), "", &in_browser(None), &browser);
+    assert_eq!(added.unwrap().kept, Some(Kept::Session));
+    w.end_the_token();
+    let stopped = w.idp.site.stops_at("/token");
+    thread::scope(|scope| {
+        scope.spawn(|| get(&w.app, &row.id));
+        stopped.meanwhile(|| {
+            let before = Instant::now();
+            w.app.end();
+            // The app is gone by then.
+            assert_eq!(w.vault.all().len(), 2);
+            let took = before.elapsed().as_secs();
+            assert!((4..8).contains(&took), "{took}");
+        });
     });
 }
 
@@ -790,6 +894,7 @@ fn what_the_app_holds_is_not_given_for_the_newest_where_a_helper_lost_that() {
         get(&w.app, &row.id).is_ok(),
         "its access token is good still"
     );
+    assert_eq!(w.app.rows().unwrap()[0].signed_in, SignedIn::Yes);
     let renewals = w.idp.renewals();
     w.idp.state.lock().unwrap().good.remove("access-secret-2");
     let error = get(&w.app, &row.id).unwrap_err();
@@ -855,6 +960,105 @@ fn each_sign_in_has_a_higher_number_than_those_before() {
     is(6);
 }
 
+/// The store has the sign-in of before, which can be another user's and be good for long.
+#[test]
+fn a_sign_in_that_another_took_the_place_of_gives_no_token() {
+    for by_token in [false, true] {
+        let w = World::new("place-taken");
+        let row = if by_token {
+            w.with_token()
+        } else {
+            w.signed_in()
+        };
+        w.vault.close(true);
+        w.app.sign_in(&row.id, &AGAIN, &w.browser()).unwrap();
+        w.vault.close(false);
+        assert_eq!(w.vault.all().len(), 1);
+        let before = w.server.tokens().len();
+        let error = get(&w.helper(), &row.id).unwrap_err();
+        assert_eq!(kind(&error), "keychain_unavailable", "{by_token}");
+        assert_eq!(w.server.tokens().len(), before, "{by_token}");
+        // The app has the new one, until it ends without having given it to the store.
+        assert!(get(&w.app, &row.id).is_ok());
+        assert_eq!(w.app.rows().unwrap()[0].signed_in, SignedIn::Yes);
+        let app = restarted(&w);
+        assert_eq!(app.rows().unwrap()[0].signed_in, SignedIn::Expired);
+        let before = w.server.tokens().len();
+        let error = get(&app, &row.id).unwrap_err();
+        assert_eq!(kind(&error), "auth_expired", "{by_token}");
+        assert_eq!(w.server.tokens().len(), before, "{by_token}");
+        assert_eq!(w.vault.all(), []);
+        assert_eq!(w.idp.renewals(), 0);
+    }
+}
+
+/// The number of the newest is noted before the store has it.
+#[test]
+fn a_sign_in_is_not_shown_to_have_ended_while_the_store_is_given_the_next_one() {
+    let w = World::new("shown-meanwhile");
+    let row = w.signed_in();
+    w.end_the_token();
+    let (before, _) = w.app.credentials.read(&row.id).unwrap().unwrap();
+    let (tell, told) = std::sync::mpsc::channel();
+    let (goes_on, waits) = std::sync::mpsc::channel::<()>();
+    let waits = std::sync::Mutex::new(waits);
+    w.vault.watch(move || {
+        let _ = tell.send(());
+        let _ = waits.lock().unwrap().recv();
+    });
+    thread::scope(|scope| {
+        let gets = scope.spawn(|| get(&w.app, &row.id));
+        told.recv_timeout(Duration::from_secs(5)).unwrap();
+        assert_eq!(w.kept()[0]["refresh_token"], "refresh-secret-1");
+        assert_eq!(w.app.rows().unwrap()[0].signed_in, SignedIn::Yes);
+        drop(goes_on);
+        assert!(gets.join().unwrap().is_ok());
+    });
+    assert_eq!(w.app.rows().unwrap()[0].signed_in, SignedIn::Yes);
+    // Nor just after it was, by one who read the one of before.
+    assert!(!w.app.credentials.is_out_of_use(&row.id, &before));
+}
+
+/// On Windows it cannot be read for as long as a process has the turn, which can be noting that
+/// another sign-in took the place of the one there is.
+#[test]
+fn a_note_that_cannot_be_read_is_waited_for() {
+    let w = World::new("not-readable");
+    let row = w.signed_in();
+    let lock = w
+        .app
+        .credentials
+        .folder
+        .join(format!("remote-{}.lock", row.id));
+    fs::write(&lock, "{").unwrap();
+    assert!(get(&w.helper(), &row.id).is_ok());
+    let stored = Secret::new(&*w.vault.all().remove(0).1);
+    let turn = w.app.credentials.turn(&row.id, soon()).unwrap();
+    thread::scope(|scope| {
+        let gets = scope.spawn(|| get(&w.helper(), &row.id));
+        thread::sleep(Duration::from_millis(300));
+        assert!(!gets.is_finished());
+        // Not by the app for what it holds, which is what the user signed in with there.
+        w.vault.close(true);
+        let held = w
+            .app
+            .credentials
+            .keeper
+            .write(&format!("remote:{}", row.id), &stored);
+        assert_eq!(held, Ok(Kept::Session));
+        w.vault.close(false);
+        let before = Instant::now();
+        assert!(get(&w.app, &row.id).is_ok());
+        assert!(before.elapsed() < Duration::from_secs(5));
+        turn.leave(&noted(2));
+        drop(turn);
+        assert_eq!(
+            kind(&gets.join().unwrap().unwrap_err()),
+            "keychain_unavailable"
+        );
+    });
+}
+
 /// Nor one that was used when another one was tried.
 #[test]
 fn a_sign_in_that_was_taken_back_is_not_renewed() {
@@ -881,6 +1085,30 @@ fn a_sign_in_that_was_taken_back_is_not_renewed() {
     assert_eq!(kind(&failed.unwrap_err()), "list_unusable");
     assert_eq!(w.vault.all(), []);
     assert_eq!(app.rows().unwrap()[0].signed_in, SignedIn::Expired);
+}
+
+/// Else the refresh token would be sent again at once by whoever finds it in the store.
+#[test]
+fn a_renewal_that_got_no_answer_is_noted_still_once_the_store_is_given_the_sign_in() {
+    let w = World::new("asked-still");
+    w.idp.state.lock().unwrap().rotates = false;
+    let row = w.signed_in();
+    w.end_the_token();
+    w.vault.refuse_writes(1);
+    assert!(get(&w.app, &row.id).is_ok());
+    w.idp.state.lock().unwrap().good.clear();
+    w.idp.state.lock().unwrap().breaks_off = true;
+    assert_eq!(kind(&get(&w.app, &row.id).unwrap_err()), "unreachable");
+    w.idp.state.lock().unwrap().breaks_off = false;
+    w.idp.state.lock().unwrap().good.clear();
+    let renewals = w.idp.renewals();
+    w.gives(&row);
+    assert_eq!(w.app.rows().unwrap()[0].kept, Some(Kept::Keychain));
+    for remotes in [&w.helper(), &w.app] {
+        let error = get(remotes, &row.id).unwrap_err();
+        assert_eq!(kind(&error), "unreachable");
+    }
+    assert_eq!(w.idp.renewals(), renewals);
 }
 
 /// The older one can have the same refresh token, or one that was used without that being

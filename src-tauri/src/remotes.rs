@@ -447,10 +447,14 @@ impl Remotes {
 
     /// Before the app ends: a renewal that was sent is waited for a little, as the refresh
     /// token that works from then on is in its answer, and what is only held here is given to
-    /// the system's store.
+    /// the system's store: at once, as a renewal can take all the time there is, and once more
+    /// for what the renewals brought.
     pub fn end(&self) {
         let until = Instant::now() + LAST;
-        self.credentials.renewals.end(LAST);
+        thread::scope(|scope| {
+            scope.spawn(|| self.credentials.end(until));
+            self.credentials.renewals.end(LAST);
+        });
         self.credentials.end(until);
     }
 
@@ -483,7 +487,10 @@ impl Remotes {
         }
         let (signed_in, kept) = match &found {
             Ok(Some((credential, kept))) => {
-                let good = credential.bound == remote.base_url && credential.lasts();
+                let good = credential.bound == remote.base_url
+                    && credential.lasts()
+                    && (*kept == Kept::Session
+                        || !self.credentials.is_out_of_use(&remote.id, credential));
                 let good = if good {
                     SignedIn::Yes
                 } else {

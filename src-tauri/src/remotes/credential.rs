@@ -19,15 +19,16 @@
 //! | What happens | What is done |
 //! | --- | --- |
 //! | There is no time left for the answer and for keeping it | The renewal is not begun |
-//! | No answer comes, as the network fails, or what stands before the server says that it got none | Whoever has the lock next does not send the same token at once, which a server that took it would hold for a theft ([`Note::asked`]). It is sent once more later: where the server did take it, that ends the sign-in, and the user signs in again |
+//! | No answer comes, as the network fails, or one that does not tell what came of the token: the server failed, or there is no token in it that can be read | Whoever has the lock next does not send the same token at once, which a server that took it would hold for a theft ([`Note::asked`]). It is sent once more later: where the server did take it, that ends the sign-in, and the user signs in again |
 //! | The app ends, or the helper has to answer | The renewal is waited for ([`Renewals`]), by the app for a few seconds |
 //! | The process is killed, as the relay does to a helper that did not answer in 20 seconds | As if no answer came |
 //! | The system's store does not take what came | The app holds it until the store does, tries that again by itself ([`Credentials::gives_again`]), and once more as it ends. An older one that the store has stays where it has the same refresh token, as it can be renewed still, and any other is taken out. A helper has nobody to hold it for: the sign-in is lost |
+//! | The app ends before the store took a sign-in of another client | The list names that client, and the store has a sign-in of the one of before. When the user then signs in as that one again, the old sign-in is given back, and some sign-in servers end the new one with it, as it is of the same client. The user signs in once more |
 //!
 //! The app can hold one sign-in while the system's store has another, and either can be the
 //! newer one. So they are numbered ([`Credential::number`]), by the refresh token they have,
 //! and the last number that was given is noted ([`Note::number`]) before anything is kept
-//! under it. One with a lower number than that is not renewed ([`Note::has_a_newer`]).
+//! under it. One with a lower number than that is out of use ([`Note::has_a_newer`]).
 //!
 //! | What happens | The number |
 //! | --- | --- |
@@ -74,6 +75,8 @@ const LEAST: Duration = RENEWAL_LIMIT.saturating_add(TO_KEEP);
 /// For how many seconds after a renewal that got no answer the same refresh token is not
 /// sent again.
 const UNANSWERED: u64 = 30;
+/// Longer than any note is, which has spaces up to it.
+const NOTE_LENGTH: usize = 200;
 /// No answer of such a server is near this.
 pub const MOST: usize = 256 * 1024;
 
@@ -304,7 +307,8 @@ pub struct Note {
 
 impl Note {
     /// Whether another refresh token came after the one of `credential`, or another sign-in took
-    /// its place. It is not renewed then, and given to nobody.
+    /// its place. It is not renewed then, and where the system's store has it nobody is given
+    /// its access token either, which can be another user's.
     fn has_a_newer(&self, credential: &Credential) -> bool {
         credential.number < self.number
     }
@@ -330,9 +334,15 @@ impl Turn {
     /// itself does not depend on it.
     pub fn leave(&self, note: &Note) {
         let text = serde_json::to_string(note).expect("numbers are JSON");
+        // In one write over what is there, which is of the same length: were that taken away
+        // first, a process that is ended in between would leave no note at all.
+        let text = format!("{text:<NOTE_LENGTH$}");
         let mut file = &self.locked;
-        let empty = file.set_len(0).and_then(|()| file.rewind());
-        let _ = empty.and_then(|()| file.write_all(text.as_bytes()));
+        let wrote = file.rewind().and_then(|()| file.write_all(text.as_bytes()));
+        // Without a note the newest is looked for in all places. With an old one, one that is
+        // used up can be taken for the newest.
+        let length = wrote.map_or(0, |()| text.len());
+        let _ = file.set_len(length as u64);
     }
 }
 
@@ -408,6 +418,28 @@ impl Credentials {
         }
     }
 
+    /// What is noted, read without the turn. None where nothing is that can be read, as on
+    /// Windows for as long as another has the turn.
+    fn noted(&self, id: &str) -> Option<Note> {
+        let text = fs::read_to_string(self.lock_file(id)).ok()?;
+        serde_json::from_str(&text).ok()
+    }
+
+    /// Whether `stored`, the sign-in to `id` that the system's store has, is out of use, so that
+    /// the user has to sign in again. It is not while a process has the turn, as that can be
+    /// about to give the store the one that is noted.
+    pub fn is_out_of_use(&self, id: &str, stored: &Credential) -> bool {
+        if self.noted(id).is_none_or(|note| !note.has_a_newer(stored)) {
+            return false;
+        }
+        let Ok(turn) = self.turn(id, Instant::now()) else {
+            return false;
+        };
+        // It can have been given that one since.
+        let note = turn.note();
+        matches!(self.newest(id, note), Ok(Some((newest, _))) if note.has_a_newer(&newest))
+    }
+
     /// The sign-in to `id` as it is kept.
     pub fn read(&self, id: &str) -> Result<Option<(Credential, Kept)>, Closed> {
         let read = self.keeper.read(&name(id))?;
@@ -431,18 +463,24 @@ impl Credentials {
     /// is the turn, which is waited for until `until`: none is written over a newer one, or
     /// after it was taken away.
     pub fn give(&self, name: &str, until: Instant) {
-        if let Some(id) = name.strip_prefix(KEPT_AS)
-            && let Ok(turn) = self.turn(id, until)
-            && let note = turn.note()
-            && let Ok(Some((credential, Kept::Session))) = self.newest(id, note)
-            && !note.has_a_newer(&credential)
-        {
-            let _ = self.keep(id, &credential, &turn, note);
+        let Some(id) = name.strip_prefix(KEPT_AS) else {
+            return;
+        };
+        let Ok(turn) = self.turn(id, until) else {
+            return;
+        };
+        let note = turn.note();
+        match self.newest(id, note) {
+            Ok(Some((credential, Kept::Session))) if !note.has_a_newer(&credential) => {
+                let _ = self.keep(id, &credential, &turn, note);
+            }
+            // It can have had the user asked all the same, as where it is locked.
+            _ => self.keeper.waits_longer(name),
         }
     }
 
     /// Before the app ends: gives the system's store all that it did not take, once and up to
-    /// `until`. What it is given then is left to it.
+    /// `until`. What it is given then is left to it. Nothing is tried again by itself any more.
     pub fn end(self: &Arc<Self>, until: Instant) {
         let (tells, told) = mpsc::channel::<()>();
         for name in self.keeper.end() {
@@ -598,21 +636,23 @@ impl Credentials {
         want: Want,
         until: Instant,
     ) -> Result<Secret, Without> {
-        let found = made_at(address, self.read(id)?)?;
-        if let Some(token) = at_hand(&found, want)? {
+        let (found, kept) = made_at(address, self.read(id)?)?;
+        // What this process holds is what the user signed in with in it. Else another can have
+        // taken its place, and where the note cannot be read now it is waited for, with the turn.
+        let noted = |note: Note| !note.has_a_newer(&found);
+        let is_in_place = kept == Kept::Session || self.noted(id).is_some_and(noted);
+        if is_in_place && let Some(token) = at_hand(&found, want)? {
             return Ok(token);
         }
         let turn = self.turn(id, until)?;
         let note = turn.note();
         // Another process can have renewed it, and the user signed in again or out, while
         // the turn was waited for.
-        let found = made_at(address, self.newest(id, note)?)?;
-        if let Some(token) = at_hand(&found, want)? {
+        let (found, kept) = made_at(address, self.newest(id, note)?)?;
+        let is_in_place = kept == Kept::Session || !note.has_a_newer(&found);
+        if is_in_place && let Some(token) = at_hand(&found, want)? {
             return Ok(token);
         }
-        let Kind::Oauth(tokens) = &found.kind else {
-            return Err(Without::Expired);
-        };
         // It would be refused each time, and some servers take a second use of a refresh
         // token for a theft. One that cannot be deleted is only that.
         let over = |note: Note| {
@@ -629,6 +669,9 @@ impl Credentials {
                 )),
             };
         }
+        let Kind::Oauth(tokens) = &found.kind else {
+            return Err(Without::Expired);
+        };
         let Some(refresh) = &tokens.refresh else {
             // Only its time tells that it ended: a server can refuse a token that is good, as
             // when it cannot check it.
@@ -687,9 +730,12 @@ impl Credentials {
 }
 
 /// The sign-in that was found, if it was made at `address`.
-fn made_at(address: &Address, found: Option<(Credential, Kept)>) -> Result<Credential, Without> {
-    let (found, _) = found.ok_or(Without::Expired)?;
-    match found.bound == address.as_str() {
+fn made_at(
+    address: &Address,
+    found: Option<(Credential, Kept)>,
+) -> Result<(Credential, Kept), Without> {
+    let found = found.ok_or(Without::Expired)?;
+    match found.0.bound == address.as_str() {
         true => Ok(found),
         false => Err(Without::Moved),
     }
@@ -732,7 +778,7 @@ enum Unrenewed {
     Over { client_gone: bool },
     /// The sign-in server gave none for now, or was not reached.
     Not(Without),
-    /// Whether it took the refresh token is not known.
+    /// Whether it took the refresh token is not known, or what it gave for that.
     Unanswered(String),
 }
 
@@ -755,21 +801,21 @@ fn renewed(net: &Net, tokens: &Tokens, refresh: &Secret) -> Result<Tokens, Unren
         Lost::Untrusted(why) => Unrenewed::Not(Without::Untrusted(why)),
         Lost::Unanswered(why) => Unrenewed::Unanswered(why),
     })?;
-    let not = |why: String| Unrenewed::Not(Without::Offline(why));
     let said = answer.json();
     if answer.works() {
         let tokens =
             said.and_then(|said| Tokens::in_answer(&said, client.clone(), Some(refresh.clone())));
-        return tokens.ok_or_else(|| not("no token was in the answer".into()));
+        // It can have taken the refresh token, and what it gave for that cannot be read.
+        return tokens.ok_or_else(|| Unrenewed::Unanswered("no token was in the answer".into()));
     }
     let why = format!("the sign-in server answered with HTTP {}", answer.status);
     match refusal(&answer) {
         Some(error) if error == "invalid_grant" => Err(Unrenewed::Over { client_gone: false }),
         Some(error) if is_of_the_client(&error) => Err(Unrenewed::Over { client_gone: true }),
-        // Of a gateway that got no answer of the server behind it, or none in time: that one
-        // can have taken the refresh token.
-        _ if matches!(answer.status, 502 | 504) => Err(Unrenewed::Unanswered(why)),
-        _ => Err(not(why)),
+        // The server can have taken the refresh token before it failed, or before a gateway
+        // gave up on it. A 503 says that it did nothing.
+        _ if answer.status >= 500 && answer.status != 503 => Err(Unrenewed::Unanswered(why)),
+        _ => Err(Unrenewed::Not(Without::Offline(why))),
     }
 }
 
@@ -797,9 +843,9 @@ pub fn asked(
 }
 
 /// The error a sign-in server names as OAuth has it: only a word of that form, as the text
-/// is another computer's.
+/// is another computer's. By the rules it comes with a 400 or a 401, and some send a 403.
 pub fn refusal(answer: &Answer) -> Option<String> {
-    if !matches!(answer.status, 400 | 401) {
+    if !matches!(answer.status, 400 | 401 | 403) {
         return None;
     }
     let error = answer.json()?.get("error")?.as_str()?.to_owned();
