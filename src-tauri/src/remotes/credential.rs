@@ -390,6 +390,17 @@ impl Credentials {
         self.keep(id, credential, turn, Note::default())
     }
 
+    /// Has the sign-in to `id` be `before` again, with the note there was then, after one was
+    /// written that is not to stay. That one is revoked, so where this fails too the user is
+    /// told to sign in again.
+    pub fn put_back(&self, id: &str, before: Option<&Credential>, note: Note, turn: &Turn) {
+        turn.leave(&note);
+        let _ = match before {
+            Some(credential) => self.keep(id, credential, turn, note).map(drop),
+            None => self.delete(id, turn),
+        };
+    }
+
     /// Keeps a sign-in, and has `note` say how the system's store is then.
     fn keep(
         &self,

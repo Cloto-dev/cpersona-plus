@@ -2,6 +2,7 @@
 //! comes between.
 
 use super::*;
+use crate::remotes::credential::Note;
 
 const AGAIN: SignIn = SignIn::Oauth {
     client_id: None,
@@ -304,4 +305,85 @@ fn a_server_is_shown_with_every_ai_app_that_uses_it() {
     let asked = w.app.remove(&row.id, false).unwrap();
     assert_eq!((asked.removed, &asked.apps), (false, &rows[0].apps));
     assert_eq!(w.app.check(&row.id).unwrap().apps, rows[0].apps);
+}
+
+/// The relays of the AI apps that are open ask for a token again as soon as it is written.
+#[test]
+fn the_list_is_written_only_for_what_is_new() {
+    let w = World::new("unwritten");
+    let row = w.signed_in();
+    let file = w.home.list();
+    // At the end of the file, where the app writes nothing.
+    let mark = || fs::write(&file, fs::read_to_string(&file).unwrap() + "\n").unwrap();
+    let is_written = || !fs::read_to_string(&file).unwrap().ends_with('\n');
+    w.write_list(|list| list["remotes"][0]["checked_at"] = 5.into());
+    mark();
+    // The time alone is no news to them, and the user sees it all the same.
+    let checked = w.app.check(&row.id).unwrap().checked_at;
+    assert!(checked > 5);
+    assert_eq!(w.app.rows().unwrap()[0].checked_at, checked);
+    w.end_the_token();
+    assert!(get(&w.app, &row.id).is_ok(), "it is renewed");
+    assert!(!is_written());
+    // Another sign-in is, though the list says the same of it: it can be another user's.
+    w.app.sign_in(&row.id, &AGAIN, &w.browser()).unwrap();
+    assert!(is_written());
+    // The time goes with what else is written.
+    w.write_list(|list| list["remotes"][0]["server_version"] = "0.1".into());
+    mark();
+    w.app.check(&row.id).unwrap();
+    assert!(is_written());
+    let noted = w.app.list.find(&row.id).unwrap().unwrap();
+    assert!(noted.checked_at >= checked && noted.server_version != Some("0.1".into()));
+    w.app.sign_out(&row.id).unwrap();
+    mark();
+    w.app.sign_out(&row.id).unwrap();
+    assert!(!is_written(), "it was signed out of already");
+}
+
+/// Who sees that the list was written looks for the sign-in then, and not again later.
+#[test]
+fn the_list_is_written_after_the_store_of_secrets() {
+    let w = World::new("order");
+    let seen = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+    let (file, sees) = (w.home.list(), seen.clone());
+    w.vault.watch(move || {
+        let text = fs::read_to_string(&file).unwrap_or("{}".into());
+        let list: Json = serde_json::from_str(&text).unwrap();
+        let signed_out = list["remotes"][0]["signed_out"].clone();
+        sees.lock().unwrap().push(signed_out);
+    });
+    let listed = || std::mem::take(&mut *seen.lock().unwrap());
+    let row = w.signed_in();
+    assert_eq!(listed(), [Json::Null], "it is not in the list yet");
+    w.app.sign_out(&row.id).unwrap();
+    assert_eq!(listed(), [json!(false)]);
+    w.app.sign_in(&row.id, &token(TOKEN), &no_one).unwrap();
+    assert_eq!(listed(), [json!(true)]);
+    w.app.remove(&row.id, true).unwrap();
+    assert_eq!(listed(), [json!(false)], "it is in the list still");
+}
+
+/// What the next sign-in goes by is as it was too.
+#[test]
+fn a_sign_in_that_is_not_to_stay_leaves_what_there_was() {
+    for signed_out in [false, true] {
+        let w = World::new("as-before");
+        let row = w.signed_in();
+        if signed_out {
+            w.app.sign_out(&row.id).unwrap();
+        }
+        let mut gone = Note::default();
+        gone.client_gone = true;
+        let turn = || w.app.credentials.turn(&row.id, soon()).unwrap();
+        turn().leave(&gone);
+        let before = w.vault.all();
+        let in_the_way = w.home.list().with_file_name("remotes.json.tmp/in-the-way");
+        fs::create_dir_all(&in_the_way).unwrap();
+        let failed = w.app.sign_in(&row.id, &AGAIN, &w.browser());
+        assert_eq!(kind(&failed.unwrap_err()), "list_unusable");
+        assert_eq!(w.vault.all(), before, "{signed_out}");
+        assert_eq!(turn().note(), gone, "{signed_out}");
+        assert_eq!(revoked(&w).last().unwrap(), "refresh-secret-2");
+    }
 }

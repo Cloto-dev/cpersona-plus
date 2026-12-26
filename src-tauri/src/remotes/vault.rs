@@ -187,6 +187,8 @@ pub mod fake {
         /// How many of the next writes fail, and how many of the next deletions.
         refuses: AtomicUsize,
         stays: AtomicUsize,
+        /// Called before each write and each deletion.
+        watches: Mutex<Option<Box<dyn Fn() + Send>>>,
     }
 
     /// Whether this one is to fail, which is one less then.
@@ -208,6 +210,17 @@ pub mod fake {
 
         pub fn refuse_deletes(&self, next: usize) {
             self.0.stays.store(next, Ordering::SeqCst);
+        }
+
+        /// Has it call `sees` before each write and each deletion.
+        pub fn watch(&self, sees: impl Fn() + Send + 'static) {
+            *self.0.watches.lock().unwrap() = Some(Box::new(sees));
+        }
+
+        fn is_changed(&self) {
+            if let Some(sees) = &*self.0.watches.lock().unwrap() {
+                sees();
+            }
         }
 
         /// Has it hold `text`, as if it had been kept before.
@@ -242,6 +255,7 @@ pub mod fake {
         }
 
         fn write(&self, name: &str, secret: &Secret) -> Result<(), Closed> {
+            self.is_changed();
             self.open()?;
             if is_one_of(&self.0.refuses) {
                 return Err(Closed("it refused".into()));
@@ -252,6 +266,7 @@ pub mod fake {
         }
 
         fn delete(&self, name: &str) -> Result<(), Closed> {
+            self.is_changed();
             self.open()?;
             if is_one_of(&self.0.stays) {
                 return Err(Closed("it refused".into()));

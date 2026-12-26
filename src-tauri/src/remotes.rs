@@ -652,8 +652,18 @@ impl Remotes {
         let looked = self.looked(address, signed, with)?;
         let turn = self.turn(id)?;
         with.underway.settle()?;
-        // Before the sign-in is kept, as after that nothing is to fail: it would be given back.
-        let remote = self.list.change(|all| {
+        if self.list.find(id)?.is_none() {
+            // It was removed meanwhile: nothing would ever take the sign-in away.
+            self.credentials.forget(id, turn);
+            return Err(Failure::UnknownRemote);
+        }
+        let note = turn.note();
+        let before = self.credentials.read(id).ok().flatten();
+        let before = before.map(|(credential, _)| credential);
+        self.credentials.write(id, &signed.credential, &turn)?;
+        // Last, as AI apps that are open ask for the sign-in once they see this written. It is
+        // also when it says the same of the new one, which can be another user's.
+        let noted = self.list.change_anew(|all| {
             let remote = all.iter_mut().find(|remote| remote.id == id)?;
             remote.auth = auth_of(&signed.credential);
             // With a token the client of before is kept, for a later sign-in in the browser.
@@ -661,17 +671,18 @@ impl Remotes {
             remote.signed_out = false;
             found(remote, looked);
             Some(remote.clone())
-        })?;
-        let Some(remote) = remote else {
-            // It was removed meanwhile: nothing would ever take the sign-in away.
-            self.credentials.forget(id, turn);
-            return Err(Failure::UnknownRemote);
+        });
+        let why = match noted {
+            Ok(Some(remote)) => {
+                drop(turn);
+                self.revoked(before);
+                return Ok(self.row(remote));
+            }
+            Ok(None) => Failure::UnknownRemote,
+            Err(why) => why.into(),
         };
-        let before = self.credentials.read(id).ok().flatten();
-        self.credentials.write(id, &signed.credential, &turn)?;
-        drop(turn);
-        self.revoked(before.map(|(credential, _)| credential));
-        Ok(self.row(remote))
+        self.credentials.put_back(id, before.as_ref(), note, &turn);
+        Err(why)
     }
 
     /// The sign-in of the user at `address`; `known` is what the last one there was with.
