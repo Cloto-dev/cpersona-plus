@@ -233,6 +233,7 @@ pub mod fake {
     struct State {
         kept: Mutex<HashMap<String, Secret>>,
         closed: AtomicBool,
+        unread: AtomicBool,
         /// How many of the next writes fail, and how many of the next deletions.
         refuses: AtomicUsize,
         stays: AtomicUsize,
@@ -251,6 +252,11 @@ pub mod fake {
         /// Has it fail, or work again.
         pub fn close(&self, closed: bool) {
             self.0.closed.store(closed, Ordering::SeqCst);
+        }
+
+        /// Has only what reads it fail, or work again.
+        pub fn refuse_reads(&self, refuses: bool) {
+            self.0.unread.store(refuses, Ordering::SeqCst);
         }
 
         pub fn refuse_writes(&self, next: usize) {
@@ -302,6 +308,9 @@ pub mod fake {
     impl Vault for Fake {
         fn read(&self, name: &str) -> Result<Option<Secret>, Closed> {
             self.open()?;
+            if self.0.unread.load(Ordering::SeqCst) {
+                return Err(Closed("it does not say".into()));
+            }
             Ok(self.0.kept.lock().unwrap().get(name).cloned())
         }
 

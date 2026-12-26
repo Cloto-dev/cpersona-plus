@@ -441,13 +441,14 @@ impl Credentials {
 
     /// The sign-in to `id` for one who has the turn, which `note` was left for. What is held
     /// here is not the newest where the system's store has another that is not known to be
-    /// older: a helper renewed the one there.
+    /// older: a helper renewed the one there. So where the store does not say what it has, it
+    /// is not known which is the newest, and none is told.
     fn newest(&self, id: &str, note: Note) -> Result<Option<(Credential, Kept)>, Closed> {
         let found = self.read(id)?;
         if let Some((held, Kept::Session)) = &found
             && !note.newer_elsewhere
             && !self.only_here(id)
-            && let Ok(Some(stored)) = self.stored(id)
+            && let Some(stored) = self.stored(id)?
             && stored.follows(held)
         {
             self.keeper.let_go(&name(id));

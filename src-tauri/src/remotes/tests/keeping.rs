@@ -662,6 +662,37 @@ fn what_a_helper_renewed_is_not_written_over_by_what_the_app_holds() {
     }
 }
 
+/// What the store does not say can be that a helper renewed the one there.
+#[test]
+fn what_the_app_holds_is_neither_renewed_nor_given_while_the_store_may_have_a_newer_one() {
+    let w = World::new("not-told");
+    w.idp.state.lock().unwrap().rotates = false;
+    let row = w.signed_in();
+    w.end_the_token();
+    w.vault.refuse_writes(1);
+    assert!(get(&w.app, &row.id).is_ok());
+    w.idp.state.lock().unwrap().rotates = true;
+    assert!(get(&w.helper(), &row.id).is_ok());
+    assert_eq!(w.kept()[0]["refresh_token"], "refresh-secret-3");
+    let renewals = w.idp.renewals();
+    w.vault.refuse_reads(true);
+    w.gives(&row);
+    assert_eq!(w.kept()[0]["refresh_token"], "refresh-secret-3");
+    // The token at hand is as good as before.
+    assert!(get(&w.app, &row.id).is_ok());
+    w.idp.state.lock().unwrap().good.remove("access-secret-2");
+    let error = get(&w.app, &row.id).unwrap_err();
+    assert_eq!(kind(&error), "keychain_unavailable");
+    assert_eq!(w.idp.renewals(), renewals);
+    assert_eq!(w.kept()[0]["refresh_token"], "refresh-secret-3");
+    w.vault.refuse_reads(false);
+    assert!(get(&w.app, &row.id).is_ok());
+    w.end_the_token();
+    assert!(get(&w.app, &row.id).is_ok());
+    assert_eq!(w.kept()[0]["refresh_token"], "refresh-secret-4");
+    assert_eq!(w.idp.state.lock().unwrap().reused, 0);
+}
+
 /// The older one can have the same refresh token, or one that was used without that being
 /// noted, as when the folder cannot be written to.
 #[test]
