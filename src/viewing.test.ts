@@ -75,6 +75,7 @@ const server = (id: string, more: Partial<Remote> = {}): Remote => {
     server_version: "2.7.0",
     signed_in: "yes",
     kept: "keychain",
+    apps: [],
     added_at: 1,
     checked_at: 1,
     ...more,
@@ -644,11 +645,12 @@ const ERRORS: [ApiError, string[]][] = [
     ["b-na-check", "b-na-remote"],
   ],
   [
-    { kind: "legacy_server", version: "2.7.0", message: "m" },
+    { kind: "not_open", version: "2.7.0", message: "m" },
     ["b-na-check", "b-na-remote"],
   ],
   [{ kind: "per_subject", message: "m" }, ["b-retry", "b-na-remote"]],
   [{ kind: "unreachable", message: "m" }, ["b-retry"]],
+  [{ kind: "untrusted", message: "m" }, ["b-retry"]],
   [{ kind: "unknown_remote", message: "m" }, ["b-na-back", "b-retry"]],
   [{ kind: "keychain_unavailable", message: "m" }, ["b-retry"]],
   [{ kind: "http", status: 500, message: "why" }, ["b-retry"]],
@@ -699,15 +701,16 @@ it("has other words for each of them", () => {
 });
 
 it("does not call a server old that only has its reading turned off", () => {
-  const said = (version: string | null) =>
-    whyNot({ kind: "legacy_server", version, message: "" });
-  // A version is only told by those that can be read from.
-  const off = said("2.7.0");
+  const off = whyNot({ kind: "not_open", version: "2.7.0", message: "" });
   expect(off.text).toContain("2.7.0");
   expect(off.text).toContain("CPERSONA_DASHBOARD_REMOTE");
   expect(off.text + off.line).not.toContain("古");
-  expect(said(null).text).toContain("古");
-  expect(said(null).text).not.toContain("CPERSONA_DASHBOARD_REMOTE");
+  // Whether or not an older one says its version.
+  for (const version of [null, "2.6.19"]) {
+    const old = whyNot({ kind: "legacy_server", version, message: "" });
+    expect(old.text).toContain("古");
+    expect(old.text).not.toContain("CPERSONA_DASHBOARD_REMOTE");
+  }
 });
 
 it("looks at an older server again before it is read from again", async () => {

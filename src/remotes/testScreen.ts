@@ -20,6 +20,7 @@ export const HOME: Remote = {
   server_version: "2.7.0",
   signed_in: "yes",
   kept: "keychain",
+  apps: [],
   added_at: 1_798_000_000,
   checked_at: 1_798_000_000,
 };

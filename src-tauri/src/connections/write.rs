@@ -12,8 +12,9 @@
 //!   the entry may be added. The screen shows that same answer.
 //! - Nothing is changed before a copy of the file is kept in the app's data folder.
 //! - After a change, whatever came of it, the settings are read again, and they alone
-//!   decide whether it worked. Nothing is tried again or put back: the row then shows
-//!   what the settings hold, and the user decides.
+//!   decide whether it worked. Nothing is tried again: the row then shows what the
+//!   settings hold, and the user decides. Only an entry that the program's command took
+//!   out, and did not add the one in its place, is put back ([`replaced`]).
 //!
 //! An entry is ours when its command is CPersona+'s launcher, or the path of a link to it,
 //! whatever its name, and only such an entry is ever removed. One that the AI app cannot
@@ -22,6 +23,7 @@
 
 pub mod plugin;
 pub mod remote;
+mod replaced;
 pub mod switch;
 
 use std::ffi::{OsStr, OsString};
@@ -116,6 +118,10 @@ pub enum Reason {
     UnknownRemote,
     /// The CPersona that is set up is of a version that relays to no registered server.
     NoRelay,
+    /// The entry of CPersona+'s that was there is gone: the app's command took it out and did
+    /// not add the new one, and it could not be put back. The newest copy of the settings
+    /// file has it.
+    EntryLost,
 }
 
 /// Why a change did not happen, as the screens get it.
@@ -184,9 +190,10 @@ pub struct Row {
     /// CPersona's plugin there; None for an app that takes none, and when its settings do
     /// not tell.
     pub plugin: Option<plugin::Plugin>,
-    /// Whether connecting would give the app a new, empty store though the user has one: that
-    /// one was last used with settings an entry does not carry, so it is not the store an
-    /// entry names ([`store_to_name`]). False where connecting adds no entry.
+    /// Whether connecting the app to this computer would give it a new, empty store though the
+    /// user has one: that one was last used with settings an entry does not carry, so it is
+    /// not the store an entry names ([`store_to_name`]). False where that adds no entry, as
+    /// where the entry of before comes back with an app that uses a server ([`replaced`]).
     pub new_store: bool,
     /// The CPersona the app uses; None when its settings tell of none.
     pub uses: Option<Uses>,
@@ -195,8 +202,9 @@ pub struct Row {
     pub local_blocked: Option<Reason>,
     /// Why the app may not be connected to a registered server, whichever it is.
     pub remote_blocked: Option<Reason>,
-    /// Whether connecting to a server would leave out settings the entry that is there gives
-    /// CPersona, which stay in the copy of the file alone.
+    /// Whether an entry for a server would leave out something that the entry there now holds:
+    /// settings of CPersona's, or what the AI app has for a server, as that it is turned off.
+    /// It is in the copy of the file, and comes back with the app to this computer.
     pub drops_settings: bool,
 }
 
@@ -256,7 +264,7 @@ impl Connector<'_> {
         let mut lenders = self.lenders(app, all);
         let status = app.status(self.launcher());
         let blocked = self.blocked(app, all);
-        let adds = blocked.is_none() && !app.holds_ours(self.launcher());
+        let local_blocked = self.local_blocked(app, all);
         Row {
             app: status,
             local: self.local(app),
@@ -268,10 +276,9 @@ impl Connector<'_> {
                 .find(|lender| lender.holds_ours(self.launcher()))
                 .map(|lender| lender.id),
             plugin: self.plugin(app),
-            // One who chose the store knows that it is another.
-            new_store: adds && !self.chosen && self.passes_over_a_store(),
+            new_store: local_blocked.is_none() && self.gets_a_new_store(app, all),
             uses: self.uses(app),
-            local_blocked: self.local_blocked(app, all),
+            local_blocked,
             remote_blocked: self.remote_blocked(app, all),
             drops_settings: self.drops_settings(app),
         }
@@ -300,12 +307,21 @@ impl Connector<'_> {
         }
     }
 
-    /// Whether the store an entry names is not there yet, and one is that CPersona noted
-    /// with settings an entry does not carry.
-    fn passes_over_a_store(&self) -> bool {
+    /// Whether connecting the app to this computer adds an entry whose store is not there yet,
+    /// though the user has one: one that CPersona noted with settings an entry does not carry,
+    /// or the one of an entry that does not come back. One who chose the store knows that it is
+    /// another.
+    fn gets_a_new_store(&self, app: &App, all: &[App]) -> bool {
+        if self.chosen || is_there(self.store) {
+            return false;
+        }
         let configured = |n: &Noted| n.settings.as_ref().is_some_and(|s| !s.is_empty());
         let mut noted = self.noted.iter();
-        !is_there(self.store) && noted.any(|n| is_there(&n.path) && configured(n))
+        let passed_over = noted.any(|n| is_there(&n.path) && configured(n));
+        match app.holds_ours(self.launcher()) {
+            false => passed_over,
+            true => self.gets_another(app, all) && (passed_over || self.replaced(app).is_some()),
+        }
     }
 
     /// The apps whose servers `app` starts besides its own: Grok Build reads those of
@@ -568,15 +584,20 @@ impl Connector<'_> {
                 Err(_) if done > 0 => break,
                 copy => copy?,
             };
-            let call = Call {
-                program: command.program.clone(),
-                args: args.clone(),
-                env: command.env.clone(),
-                limit: Some(COMMAND_LIMIT),
-            };
-            let _ = self.sys.run(&call, &mut |_| {}, &mut || {});
+            self.start(command, args);
         }
         Ok(())
+    }
+
+    /// Runs the app's own command once.
+    fn start(&self, command: &Command, args: &[OsString]) {
+        let call = Call {
+            program: command.program.clone(),
+            args: args.to_vec(),
+            env: command.env.clone(),
+            limit: Some(COMMAND_LIMIT),
+        };
+        let _ = self.sys.run(&call, &mut |_| {}, &mut || {});
     }
 
     /// The environment a program is given: the user, the language, the system's folders and

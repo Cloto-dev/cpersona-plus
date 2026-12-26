@@ -223,7 +223,6 @@ export default function App() {
           <Remotes
             place={place}
             list={servers}
-            found={found}
             onPlace={setConnection}
             onMemory={() => showMemory("overview")}
           />

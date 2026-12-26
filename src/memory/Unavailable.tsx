@@ -269,7 +269,7 @@ function ServerUnavailable({
     );
   };
   const { kind } = error;
-  const old = kind === "legacy_server";
+  const old = kind === "legacy_server" || kind === "not_open";
   const gone = kind === "unknown_remote";
   const signedOut = kind === "auth_expired";
   const refused = kind === "http" && error.status === 403;

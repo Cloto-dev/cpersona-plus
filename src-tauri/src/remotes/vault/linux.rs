@@ -129,6 +129,18 @@ impl Open {
     }
 
     fn write(&self, name: &str, secret: &Secret) -> Result<(), Closed> {
+        let bytes = secret.expose().as_bytes();
+        let sent = (&self.session, &[] as &[u8], bytes, "text/plain");
+        let there = self.items(name)?;
+        for item in &there {
+            // Each, as any can be the one that is found first. The default collection can have
+            // been another when it was made.
+            let item = self.at(item.as_str(), "Item")?;
+            let () = item.call("SetSecret", &(&sent,))?;
+        }
+        if !there.is_empty() {
+            return Ok(());
+        }
         let default: OwnedObjectPath = self.service()?.call("ReadAlias", &("default",))?;
         if default.as_str() == "/" {
             return Err(Closed("the Secret Service has no keyring".into()));
@@ -144,9 +156,7 @@ impl Open {
                 Value::from(attributes(name)),
             ),
         ]);
-        let bytes = secret.expose().as_bytes();
-        let sent = (&self.session, &[] as &[u8], bytes, "text/plain");
-        // In the place of the one of the same attributes.
+        // In the place of the one of the same attributes, if there is one by now.
         let (_, prompt): (OwnedObjectPath, OwnedObjectPath) = self
             .at(default.as_str(), "Collection")?
             .call("CreateItem", &(properties, sent, true))?;

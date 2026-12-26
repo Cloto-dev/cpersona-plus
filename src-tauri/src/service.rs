@@ -192,6 +192,12 @@ pub enum ApiError {
     // Of a remote server alone (`crate::remotes`):
     /// The user has to sign in to it again.
     AuthExpired { message: String },
+    /// The system does not trust its certificate, or that of its sign-in server: something
+    /// answers there, and it is not known to be that.
+    Untrusted { message: String },
+    /// It is a CPersona of this version, which has `/api/v1` and does not serve it. AI apps
+    /// use it all the same.
+    NotOpen { version: String, message: String },
     /// It is a CPersona from before it had `/api/v1`, of this version where it says one. AI
     /// apps use it all the same.
     LegacyServer {

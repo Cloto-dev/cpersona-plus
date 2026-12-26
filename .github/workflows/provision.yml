@@ -73,11 +73,20 @@ jobs:
         run: cargo clippy --all-targets --locked -- -D warnings
       - working-directory: src-tauri
         run: cargo test --locked -- provision connections instructions processes remotes
-      # Each of the two below is chosen by its name, and cargo is content when no test has it.
+      # Each of those below is chosen by its name, and cargo is content when no test has it.
       - working-directory: src-tauri
         shell: bash
         run: |
           cargo test --locked provision::runner::tests::live -- --ignored --nocapture | tee live.log
+          grep "^test result: ok. 1 passed" live.log
+      # The Credential Manager of the runner's own user, which has nothing else in it and is
+      # gone with the runner. It has calls and limits that only Windows has; the other systems'
+      # stores can ask a user, who is not there.
+      - if: runner.os == 'Windows'
+        working-directory: src-tauri
+        shell: bash
+        run: |
+          cargo test --locked remotes::vault::tests::live -- --ignored --nocapture | tee live.log
           grep "^test result: ok. 1 passed" live.log
       # The AI apps' own commands, at pinned versions. None of them is signed in to.
       - run: node scripts/fetch-ai-apps.mjs ai-apps

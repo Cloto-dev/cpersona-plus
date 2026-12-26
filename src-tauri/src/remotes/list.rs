@@ -3,7 +3,12 @@
 //! Only the app writes the file. CPersona reads it, for an AI app whose entry names a server
 //! by its id: it takes the address from here, and the program to run for the token
 //! (`helper`). As the file names a program, only the user may open it. It holds no secret.
+//!
+//! Each AI app that is open with a server asks the helper for a token again when the file was
+//! written since it last did. So that ends their use of a sign-in that is over, and it is not
+//! written for nothing.
 
+use std::collections::HashMap;
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
@@ -33,7 +38,11 @@ pub enum Auth {
 #[serde(rename_all = "snake_case")]
 pub enum Api {
     V1,
-    /// It is a CPersona from before it had one. AI apps use it all the same.
+    /// It has the API and does not serve it, as who runs it has not turned that on. AI apps use
+    /// it all the same.
+    NotOpen,
+    /// It is a CPersona from before it had one, or one that does not say its version. AI apps
+    /// use it all the same.
     Legacy,
     /// It keeps the records of each user of a client apart, which the API does not do yet.
     /// AI apps use it all the same.
@@ -48,6 +57,10 @@ pub struct Oauth {
     /// The port the browser came back to. A client that was registered for it is kept to it
     /// by some servers.
     pub port: u16,
+    /// The app registered the client itself, and can do so again. A list of before this was
+    /// noted does not say so, and the client is then taken for the user's.
+    #[serde(default)]
+    pub registered: bool,
 }
 
 /// A registered server. Times are in seconds since 1970.
@@ -67,7 +80,8 @@ pub struct Remote {
     /// The user signed out here, so that there is no sign-in says nothing else.
     #[serde(default)]
     pub signed_out: bool,
-    /// The sign-in was last kept in the app alone, and not in the system's store.
+    /// The system's store is known to have no sign-in to it: one there is, is held by the app
+    /// alone.
     #[serde(default)]
     pub session_only: bool,
     pub added_at: u64,
@@ -98,6 +112,8 @@ pub struct List {
     helper: PathBuf,
     /// One change at a time.
     changing: Mutex<()>,
+    /// When the servers were looked at, by their ids, where the file has an older time.
+    looked: Mutex<HashMap<String, u64>>,
 }
 
 /// CPersona's folder of the user whose home is `home`.
@@ -138,6 +154,7 @@ impl List {
             file: folder(home).join("remotes.json"),
             helper,
             changing: Mutex::default(),
+            looked: Mutex::default(),
         }
     }
 
@@ -164,20 +181,63 @@ impl List {
     }
 
     pub fn all(&self) -> Result<Vec<Remote>, Unusable> {
-        Ok(self.read()?.map(|file| file.remotes).unwrap_or_default())
+        let mut remotes = self.read()?.map(|file| file.remotes).unwrap_or_default();
+        let looked = self.looked.lock().unwrap();
+        for remote in &mut remotes {
+            let later = looked.get(&remote.id).copied().unwrap_or_default();
+            remote.checked_at = remote.checked_at.max(later);
+        }
+        Ok(remotes)
     }
 
     pub fn find(&self, id: &str) -> Result<Option<Remote>, Unusable> {
         Ok(self.all()?.into_iter().find(|remote| remote.id == id))
     }
 
-    /// Changes the list. A file that cannot be read is left as it is.
+    /// Changes the list. A file that cannot be read is left as it is, and so is one that says
+    /// all of it already but when a server was looked at: that is written with the next change,
+    /// and lost if the app ends before.
     pub fn change<T>(&self, change: impl FnOnce(&mut Vec<Remote>) -> T) -> Result<T, Unusable> {
+        self.changed(false, change)
+    }
+
+    /// The same, and has the file written whatever it says already.
+    pub fn change_anew<T>(
+        &self,
+        change: impl FnOnce(&mut Vec<Remote>) -> T,
+    ) -> Result<T, Unusable> {
+        self.changed(true, change)
+    }
+
+    fn changed<T>(
+        &self,
+        anew: bool,
+        change: impl FnOnce(&mut Vec<Remote>) -> T,
+    ) -> Result<T, Unusable> {
         let _turn = self.changing.lock().unwrap();
         let mut remotes = self.all()?;
+        let mut before = remotes.clone();
         let done = change(&mut remotes);
-        self.write(remotes)?;
+        for (before, now) in before.iter_mut().zip(&remotes) {
+            before.checked_at = now.checked_at;
+        }
+        if anew || before != remotes {
+            self.write(remotes)?;
+        } else {
+            let times = remotes.into_iter().map(|one| (one.id, one.checked_at));
+            *self.looked.lock().unwrap() = times.collect();
+        }
         Ok(done)
+    }
+
+    /// Notes whether the system's store has no sign-in to the server `id`
+    /// ([`Remote::session_only`]).
+    pub fn mark(&self, id: &str, session_only: bool) -> Result<(), Unusable> {
+        self.change(|all| {
+            if let Some(remote) = all.iter_mut().find(|one| one.id == id) {
+                remote.session_only = session_only;
+            }
+        })
     }
 
     /// As the app starts: has the list name this copy of it, and puts right a file that

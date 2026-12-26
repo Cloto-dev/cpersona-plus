@@ -54,6 +54,9 @@ export type Reason =
   | "unknown_remote"
   /** The CPersona that is set up is of a version that cannot reach a registered server. */
   | "no_relay"
+  /** CPersona+'s entry that was there is gone: the app's own command took it out and did not
+   * add the new one, and it could not be put back. The newest copy of the settings has it. */
+  | "entry_lost"
   /** CPersona+'s own CPersona is set up and does not start. */
   | "damaged"
   /** The user is not signed in to the server. */
@@ -368,6 +371,8 @@ const REASONS: Partial<Record<Reason, string>> = {
     "記録先の前回の設定がCPersona+と異なるため接続できません",
   newer: "使用中のCPersonaのバージョンが新しいため接続できません",
   no_command: "AIアプリのコマンドが見つからないため設定を変更していません",
+  entry_lost:
+    "変更中にCPersonaの設定が失われたため、再度接続する必要があります",
   no_copy: "バックアップの作成に失敗したため設定を変更していません",
   plugin_settings: "settings.jsonを読み取れないため解除に失敗しました",
   remote: "ネットワーク上のCPersonaのため切り替え対象外です",
@@ -463,6 +468,8 @@ function lineOf(
   return rest(hasPlugin(note) && "プラグインのみインストール済みです");
 }
 
+const BEGINS_STORE =
+  "既存の記録先は追加の設定があるため使用できず、接続後は新しい空の記録先を使用します。既存の記憶は削除されません。";
 const REPLACES_PLUGIN =
   "別の配布元のCPersonaプラグインを削除し、CPersona+のプラグインをインストールします。";
 
@@ -479,10 +486,7 @@ function asks(c: Conn, note: Note, does: "on" | "undo" | "off"): string[] {
       "切り替え前のCPersonaが古いバージョンの場合、記録先の読み取りに失敗する場合があります。",
     ];
   const said: string[] = [];
-  if (!connected(c) && note.newStore)
-    said.push(
-      "既存の記録先は追加の設定があるため使用できず、接続後は新しい空の記録先を使用します。既存の記憶は削除されません。",
-    );
+  if (!connected(c) && note.newStore) said.push(BEGINS_STORE);
   if (note.plugin === "other") said.push(REPLACES_PLUGIN);
   if (note.undo === "ready")
     said.push("インストール後は「元に戻す」を使用できません。");
@@ -492,6 +496,7 @@ function asks(c: Conn, note: Note, does: "on" | "undo" | "off"): string[] {
 /** What the user agrees to before a connected app is given another CPersona. */
 function moveAsks(app: AiApp, note: Note, from: string, to: string): string[] {
   const said = [WORDS.apps.moves(from, to)];
+  if (note.newStore) said.push(BEGINS_STORE);
   if (note.dropsSettings) said.push(WORDS.apps.drops);
   if (note.plugin === "other") said.push(REPLACES_PLUGIN);
   if (note.undo === "ready") said.push(WORDS.apps.endsUndo);

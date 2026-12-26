@@ -118,6 +118,61 @@ fn no_answer_sends_a_request_on_to_another_address() {
     assert_eq!(other.touched(), 0);
 }
 
+/// A server that has the API and does not serve it is not an old one: who runs it can turn it
+/// on, and then its memories are read.
+#[test]
+fn a_server_that_keeps_the_api_to_itself_is_told_from_one_without_it() {
+    let w = World::new("shut");
+    w.server.change(|does| does.line = Line::Shut);
+    let row = w.with_token();
+    assert_eq!(json!(row.api), "not_open");
+    assert_eq!(row.server_version.as_deref(), Some("2.7.0"));
+    let says = |error: ApiError| {
+        let said = serde_json::to_value(error).unwrap();
+        let message = said["message"].as_str().unwrap().to_owned();
+        (said["kind"].clone(), said["version"].clone(), message)
+    };
+    let before = w.server.site.seen().len();
+    let (kind, version, message) = says(get(&w.app, &row.id).unwrap_err());
+    assert_eq!((kind, version), (json!("not_open"), json!("2.7.0")));
+    assert_eq!(w.server.site.seen().len(), before, "it is known already");
+    assert!(message.contains("CPERSONA_DASHBOARD_REMOTE"), "{message}");
+    // Its owner opens it, and shuts it again without a look at it here.
+    w.server.change(|does| does.line = Line::New);
+    assert_eq!(w.app.check(&row.id).map(|row| row.api), Ok(Api::V1));
+    assert!(get(&w.app, &row.id).is_ok());
+    w.server.change(|does| does.line = Line::Shut);
+    assert_eq!(says(get(&w.app, &row.id).unwrap_err()).0, "not_open");
+    // One from before the API has nothing to open, and one that does not say what it is may
+    // not have either.
+    let w = World::new("first");
+    w.server.change(|does| does.line = Line::First);
+    let row = w.with_token();
+    assert_eq!(
+        (row.api, &*row.server_version.unwrap()),
+        (Api::Legacy, "2.7.0a1")
+    );
+    assert_eq!(says(get(&w.app, &row.id).unwrap_err()).0, "legacy_server");
+}
+
+/// A server that is there and that the system does not trust has not stopped.
+#[test]
+fn a_certificate_that_is_not_trusted_is_told_from_no_answer() {
+    let mut w = World::new("not-trusted");
+    let row = w.signed_in();
+    w.app.net = Authority::new().net();
+    let failed = |w: &World| {
+        let error = get(&w.app, &row.id).unwrap_err();
+        assert!(!serde_json::to_value(&error).unwrap()["message"].is_null());
+        kind(&error)
+    };
+    assert_eq!(failed(&w), "untrusted");
+    // The same of its sign-in server, which a renewal goes to.
+    w.end_the_token();
+    assert_eq!(failed(&w), "untrusted");
+    assert_eq!((w.idp.renewals(), w.vault.all().len()), (0, 1));
+}
+
 #[test]
 fn a_server_without_the_api_is_registered_and_not_read() {
     for (line, api, kind_of) in [
@@ -277,22 +332,22 @@ fn a_server_is_removed_from_the_list_and_the_store_of_secrets() {
     let w = World::new("remove");
     let row = w.signed_in();
     let refresh = w.kept()[0]["refresh_token"].clone();
-    w.app.remove(&row.id).unwrap();
+    w.app.remove(&row.id, true).unwrap();
     assert_eq!(w.listed(), 0);
     assert_eq!(w.vault.all(), []);
     assert_eq!(w.idp.state.lock().unwrap().revoked, [refresh]);
     let files = fs::read_dir(w.home.0.join(".cpersona")).unwrap();
     let files: Vec<_> = files.flatten().map(|file| file.file_name()).collect();
     assert_eq!(files, ["remotes.json"]);
-    assert_eq!(w.app.remove(&row.id), Err(Failure::UnknownRemote));
+    assert_eq!(w.app.remove(&row.id, true), Err(Failure::UnknownRemote));
     // One whose sign-in cannot be taken away stays, so that it can be tried again.
     let row = w.with_token();
     w.vault.close(true);
-    let failed = w.app.remove(&row.id).unwrap_err();
+    let failed = w.app.remove(&row.id, true).unwrap_err();
     assert_eq!(kind(&failed), "keychain_unavailable");
     w.vault.close(false);
     assert_eq!(w.listed(), 1);
-    w.app.remove(&row.id).unwrap();
+    w.app.remove(&row.id, true).unwrap();
     assert_eq!((w.listed(), w.vault.all().len()), (0, 0));
 }
 
@@ -330,6 +385,6 @@ fn without_a_store_of_secrets_the_sign_in_is_held_in_the_app_alone() {
     let row = &w.helper().rows().unwrap()[0];
     assert_eq!(row.signed_in, SignedIn::KeychainUnavailable);
     // What the store never had does not keep the server from being removed.
-    w.app.remove(&row.id).unwrap();
+    w.app.remove(&row.id, true).unwrap();
     assert_eq!(w.listed(), 0);
 }

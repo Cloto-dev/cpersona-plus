@@ -8,11 +8,19 @@
 //! exit code 0, or `{"error", "message"}` with 1. `--refresh` says that the server refused
 //! the token given last.
 //!
-//! The relay waits 20 seconds. This ends before that, so that it can say why there is none.
+//! The relay waits 20 seconds, and then ends this program. This answers before that, so that it
+//! can say why there is none. Only a renewal that was sent keeps it longer, until what came is
+//! kept: the relay can then still end it in between, and the user has to sign in again.
+//!
+//! Any program of the user can ask as the relay does, and gets a token of each server the user
+//! is signed in to, also one that a user entered and that does not end by itself. So what the
+//! system's store of secrets asks of a program that wants to read from it is no hindrance to
+//! them: they get what is good for as long as an access token lasts, and not the refresh token.
+//! The relay is one of them, started by an AI app, and it has nothing to be told apart by.
 
 use std::io::{self, Write};
-use std::path::{Path, PathBuf};
-use std::sync::mpsc;
+use std::path::PathBuf;
+use std::sync::{Arc, mpsc};
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -23,9 +31,12 @@ use super::list::Unusable;
 use super::net::Net;
 use super::vault::Keeper;
 use super::{Remotes, is_id};
+use crate::connections::Places;
 
 const WORD: &str = "--credential-for";
 const REFRESH: &str = "--refresh";
+/// How long the relay waits.
+const RELAY_WAITS: Duration = Duration::from_secs(20);
 /// How long a token is waited for: another renewal, and this one's own.
 const LIMIT: Duration = Duration::from_secs(15);
 /// All that is waited for longer is the system's store of secrets, which can ask the user.
@@ -98,7 +109,9 @@ impl From<Without> for Answer {
                 Error::KeychainUnavailable,
                 "The system's store of secrets, which has the sign-in, cannot be used.",
             ),
-            Without::Offline(_) => not(Error::Offline, "The sign-in could not be renewed for now."),
+            Without::Offline(_) | Without::Untrusted(_) => {
+                not(Error::Offline, "The sign-in could not be renewed for now.")
+            }
         }
     }
 }
@@ -113,7 +126,7 @@ fn line(answer: &Answer) -> (String, i32) {
     (text + "\n", code)
 }
 
-fn answer(remotes: &Remotes, asked: &Asked, until: Instant) -> Answer {
+fn answer(remotes: &Remotes, asked: &Asked, begun: Instant) -> Answer {
     let Some(id) = &asked.id else {
         let usage = format!("Give the server's id after {WORD}, then {REFRESH} or nothing.");
         return not(Error::UnknownRemote, usage);
@@ -133,7 +146,7 @@ fn answer(remotes: &Remotes, asked: &Asked, until: Instant) -> Answer {
         false => Want::Good,
     };
     let (net, credentials) = (&remotes.net, &remotes.credentials);
-    match credentials.token(net, id, &address, want, until) {
+    match credentials.token(net, id, &address, want, begun + LIMIT) {
         Ok(token) => Answer::Given {
             url: address.mcp(),
             token: token.expose().to_owned(),
@@ -142,11 +155,20 @@ fn answer(remotes: &Remotes, asked: &Asked, until: Instant) -> Answer {
     }
 }
 
-/// Has `work` answer within `last`.
-fn in_time(last: Duration, work: impl FnOnce() -> Answer + Send + 'static) -> Answer {
+/// Has `work` answer for a program that was started at `begun`.
+fn in_time(
+    begun: Instant,
+    remotes: Remotes,
+    work: impl FnOnce(&Remotes) -> Answer + Send + 'static,
+) -> Answer {
     let (tell, told) = mpsc::channel();
-    thread::spawn(move || tell.send(work()));
-    told.recv_timeout(last).unwrap_or_else(|_| {
+    let remotes = Arc::new(remotes);
+    let own = remotes.clone();
+    thread::spawn(move || tell.send(work(&own)));
+    let left = (begun + LAST).saturating_duration_since(Instant::now());
+    told.recv_timeout(left).unwrap_or_else(|_| {
+        // The program ends after this, and with it what is not done.
+        remotes.credentials.renewals.end(RELAY_WAITS);
         not(
             Error::KeychainUnavailable,
             "The system's store of secrets did not answer in time.",
@@ -154,10 +176,11 @@ fn in_time(last: Duration, work: impl FnOnce() -> Answer + Send + 'static) -> An
     })
 }
 
-fn of_this_computer(home: &Path) -> Remotes {
+fn of_this_computer(home: PathBuf) -> Remotes {
     // The list is only read here, so no program is named in it.
     let net = Net::of_this_computer();
-    Remotes::with(home, PathBuf::new(), Keeper::of_the_helper(), net)
+    let places = Places::of_this_computer(home);
+    Remotes::with(places, PathBuf::new(), Keeper::of_the_helper(), net)
 }
 
 /// Answers the relay, if that started this process, and gives the exit code; None when the
@@ -166,10 +189,12 @@ pub fn run() -> Option<i32> {
     let begun = Instant::now();
     let args = std::env::args_os().skip(1);
     let asked = asked(args.map(|arg| arg.to_string_lossy().into_owned()))?;
-    let answer = in_time(LAST, move || match dirs::home_dir() {
-        Some(home) => answer(&of_this_computer(&home), &asked, begun + LIMIT),
+    let answer = match dirs::home_dir().map(of_this_computer) {
+        Some(remotes) => in_time(begun, remotes, move |remotes| {
+            answer(remotes, &asked, begun)
+        }),
         None => not(Error::UnknownRemote, "The home folder was not found."),
-    });
+    };
     let (text, code) = line(&answer);
     // On Windows the app has no console, and still the pipe it was started with.
     let mut out = io::stdout().lock();

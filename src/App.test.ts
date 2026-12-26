@@ -868,12 +868,14 @@ it("reads the list of servers as the connections open and the user comes back, a
   expect(reads()).toBe(0);
   await a.open("nv-conn");
   expect(reads()).toBe(1);
+  // What AI apps use the server can have been changed on the first screen.
   await a.open(`cf-${HOME.id}`);
-  await back();
   expect(reads()).toBe(2);
+  await back();
+  expect(reads()).toBe(3);
   // Not by a clock either.
   await act(async () => vi.advanceTimersByTimeAsync(600_000));
-  expect(reads()).toBe(2);
+  expect(reads()).toBe(3);
   expect(asked.filter((r) => r.startsWith("remote_"))).toEqual([]);
 });
 

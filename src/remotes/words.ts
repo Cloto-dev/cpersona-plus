@@ -16,6 +16,7 @@ export const WORDS = {
   standing: {
     good: "ログイン済み",
     session: "ログイン済み(終了まで)",
+    not_open: "記憶の表示が無効",
     legacy: "記憶の表示に非対応",
     per_subject: "記憶の表示に非対応",
     expired: "再ログインが必要",
@@ -82,6 +83,7 @@ export const WORDS = {
     reads: "記憶の表示",
     canRead: {
       v1: "対応",
+      not_open: "無効(サーバーの設定が必要)",
       legacy: "非対応(CPersona 2.7以降が必要)",
       per_subject: "非対応(ユーザーごとに記録を分離するサーバー)",
     },
@@ -91,8 +93,6 @@ export const WORDS = {
     copyFailed: "コピーに失敗しました",
     apps: "使用中のAIアプリ",
     noApps: "なし",
-    appsAsking: "確認中…",
-    appsLost: "AIアプリの設定の確認に失敗しました",
 
     /** What a standing means, and what helps. */
     notes: {
@@ -102,6 +102,8 @@ export const WORDS = {
         "ログアウト済みです。再ログインすると、記憶の表示とAIアプリからの接続を再開できます。",
       unknown:
         "OSの資格情報ストアを読み取れません。ロックを解除してから、接続を確認してください。",
+      not_open:
+        "サーバーで記憶の読み取りが無効のため、CPersona+では記憶を表示できません。表示するには、サーバーの設定「CPERSONA_DASHBOARD_REMOTE」を有効にする必要があります。",
       legacy:
         "サーバーのCPersonaのバージョンが古いため、CPersona+では記憶を表示できません。",
       per_subject:
@@ -121,6 +123,7 @@ export const WORDS = {
     },
     doing: {
       check: "サーバーを確認中…",
+      sign_in: "サーバーを確認中…",
       sign_out: "ログアウト中…",
       remove: "登録を削除中…",
     },

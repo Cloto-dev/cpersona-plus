@@ -2,29 +2,29 @@
 
 use super::*;
 
-const HOME: &str = "r_7f3a9c2e";
-const WORK: &str = "r_00000001";
+pub(super) const HOME: &str = "r_7f3a9c2e";
+pub(super) const WORK: &str = "r_00000001";
 /// The first version that has the relay.
 const RELAYS: &str = "2.7.0b3";
 
-fn to(id: &str) -> Target {
+pub(super) fn to(id: &str) -> Target {
     Target::Remote { id: id.to_owned() }
 }
 
-fn uses(id: &str) -> Option<Uses> {
+pub(super) fn uses(id: &str) -> Option<Uses> {
     Some(Uses::Remote { id: id.to_owned() })
 }
 
 impl Desk {
     /// As [`Desk::on`], with a CPersona that relays and two registered servers.
-    fn with_remotes(on: Platform, name: &str) -> Desk {
+    pub(super) fn with_remotes(on: Platform, name: &str) -> Desk {
         let mut d = Desk::on(on, name);
         d.version = RELAYS;
         d.remotes = vec![HOME.into(), WORK.into()];
         d
     }
 
-    fn connect_to(&self, id: &str, to: &Target) -> Result<Row, Reason> {
+    pub(super) fn connect_to(&self, id: &str, to: &Target) -> Result<Row, Reason> {
         let entry = |c: &Connector| c.connect_entry_to(id, &c.command(id), to);
         self.with(entry).map_err(|f| f.reason)
     }
@@ -340,7 +340,13 @@ fn a_change_that_leaves_settings_out_is_told_before_it_is_made() {
 #[test]
 fn the_apps_that_use_a_server_are_found_in_every_place_they_are_set() {
     let d = Desk::with_remotes(Platform::HERE, "who-uses");
-    assert_eq!(apps_on(&d.places, HOME), [""; 0]);
+    let on = |server: &str| -> Vec<_> {
+        let all = apps_on_servers(&d.places).into_iter();
+        all.filter(|(_, on)| on.iter().any(|on| on == server))
+            .map(|(app, _)| app)
+            .collect()
+    };
+    assert_eq!(on(HOME), [""; 0]);
     for id in ["cursor", "codex"] {
         d.settings(id, serde_json::json!({}));
         d.connect_to(id, &to(HOME)).unwrap();
@@ -352,8 +358,8 @@ fn the_apps_that_use_a_server_are_found_in_every_place_they_are_set() {
         serde_json::json!({"command": "uvx", "args": ["cpersona", "proxy", "--remote", HOME]});
     let projects = serde_json::json!({"projects": {"/work": {"mcpServers": {"m": relay}}}});
     d.write("home/.claude.json", &projects.to_string());
-    assert_eq!(apps_on(&d.places, HOME), ["code", "codex", "cursor"]);
-    assert_eq!(apps_on(&d.places, WORK), ["agy"]);
+    assert_eq!(on(HOME), ["code", "codex", "cursor"]);
+    assert_eq!(on(WORK), ["agy"]);
 }
 
 /// With the plugin, for an app that takes one: its hooks speak of the tools the agent has,

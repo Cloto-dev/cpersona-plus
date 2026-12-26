@@ -39,8 +39,9 @@ tauri-plugin-opener = "2.7.3"
 tauri-plugin-single-instance = "2.5"
 toml = "1.2"
 # platform-verifier: a server's certificate is judged as the system judges it.
+# socks-proxy: without it a proxy of that kind is passed over, and the server reached directly.
 # win-system-proxy: Windows keeps its proxy in the registry, and nothing sets the variables.
-ureq = { version = "3.6", default-features = false, features = ["platform-verifier", "rustls-no-provider", "win-system-proxy"] }
+ureq = { version = "3.6", default-features = false, features = ["platform-verifier", "rustls-no-provider", "socks-proxy", "win-system-proxy"] }
 url = "2.5"
 
 # Whether a Linux desktop shows tray icons is asked on the session bus, and the service that

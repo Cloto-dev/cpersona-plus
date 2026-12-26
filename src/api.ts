@@ -11,6 +11,12 @@ export type ApiError =
   // Of a server on another computer alone:
   /** The user has to sign in to it again. */
   | { kind: "auth_expired"; message: string }
+  /** The system does not trust its certificate, or that of its sign-in server: something
+   * answers there, and it is not known to be that. */
+  | { kind: "untrusted"; message: string }
+  /** It is a CPersona of this version, whose memories can be read once who runs it turns that
+   * on (`CPERSONA_DASHBOARD_REMOTE`). AI apps can use it. */
+  | { kind: "not_open"; version: string; message: string }
   /** It is a CPersona from before its memories could be read here, of this version where it
    * says one. AI apps can use it. */
   | { kind: "legacy_server"; version: string | null; message: string }

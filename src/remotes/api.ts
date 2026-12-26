@@ -24,16 +24,18 @@ export interface Remote {
    * the server names the two to let the app in. */
   issuer: string | null;
   client_id: string | null;
-  /** Whether its memories can be read here: a server from before it had the API ("legacy") or
-   * one that keeps the records of each user apart ("per_subject") can only be used by AI
-   * apps. */
-  api: "v1" | "legacy" | "per_subject";
+  /** Whether its memories can be read here: a server that has not turned that on
+   * ("not_open"), one from before it could ("legacy") and one that keeps the records of each
+   * user apart ("per_subject") can only be used by AI apps. `check` tells when it can. */
+  api: "v1" | "not_open" | "legacy" | "per_subject";
   /** Null where the server does not say it, as all before 2.7 do not. */
   server_version: string | null;
   signed_in: "yes" | "expired" | "signed_out" | "keychain_unavailable";
   /** Where the sign-in is kept: in the system's store of secrets, or in this app until it
    * ends, where that cannot be used. AI apps cannot reach the server with the second. */
   kept: "keychain" | "session" | null;
+  /** The AI apps whose settings name it, be it in one folder only: those `remove` tells of. */
+  apps: AppId[];
   /** Seconds since 1970: when it was registered, and last looked at. */
   added_at: number;
   checked_at: number;
@@ -53,9 +55,12 @@ export interface Probed {
 }
 
 /** How the user signs in: with an access token, or in the browser. A client id is entered
- * only where who runs the sign-in server gave one. */
+ * only where who runs the sign-in server gave one. `issuer` is the one of `Probed` that the
+ * user was shown: where the server names another by then, it fails with "bad_sign_in_server"
+ * and no browser is opened. */
 export type SignIn =
-  { kind: "token"; token: string } | { kind: "oauth"; client_id?: string };
+  | { kind: "token"; token: string }
+  | { kind: "oauth"; client_id?: string; issuer?: string };
 
 /** Why something about a server was not done. `message` is for a report, in English. */
 export type RemoteError =
@@ -98,7 +103,8 @@ export type RemoteError =
   | { kind: "sign_in_refused"; error: string }
   /** The user did not sign in within five minutes. */
   | { kind: "timed_out" }
-  /** `cancel` ended it, or another sign-in that was begun. */
+  /** `cancel` ended it, or another sign-in in the browser that was begun, or that the server
+   * was removed or signed out of. */
   | { kind: "cancelled" }
   | { kind: "no_browser"; message: string }
   /** The user has to sign in first. */
@@ -116,6 +122,8 @@ export interface Removed {
 export const remotes = {
   list: () => invoke<Remote[]>("remotes"),
   probe: (url: string) => invoke<Probed>("remote_probe", { url }),
+  /** The same of a registered server, before the user signs in to it again. */
+  probeAgain: (id: string) => invoke<Probed>("remote_probe", { id }),
   /** Registers a server once the user is signed in to it. In the browser that takes until
    * they are done there. An empty `label` has it called by its host. */
   add: (url: string, label: string, signIn: SignIn) =>
@@ -123,7 +131,8 @@ export const remotes = {
   /** Signs in again to a registered server. */
   signIn: (id: string, signIn: SignIn) =>
     invoke<Remote>("remote_sign_in", { id, signIn }),
-  /** Ends the sign-in in the browser that is waited for. */
+  /** Ends the sign-in that is underway, whatever it is at: no browser is opened after it, and
+   * nothing is registered. One that was already being kept is kept, and answers so. */
   cancel: () => invoke<void>("remote_cancel"),
   /** Looks at a server again, as after it was updated. */
   check: (id: string) => invoke<Remote>("remote_check", { id }),

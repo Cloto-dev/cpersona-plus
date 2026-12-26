@@ -2,12 +2,17 @@
 // it. The server itself is asked only when the user presses for it.
 import { type ReactNode, useEffect, useRef, useState } from "react";
 import { APPS, type AppId } from "../connections/apps";
-import type { Found } from "../connections/status";
 import { dateTime } from "../format";
 import { copyText } from "../memoryPage/copy";
 import { Confirm } from "../settings/Row";
 import { pickSource, sourceKey, sourceNow } from "../source";
-import { asRemoteError, type Remote, type RemoteError, remotes } from "./api";
+import {
+  asRemoteError,
+  type Probed,
+  type Remote,
+  type RemoteError,
+  remotes,
+} from "./api";
 import { known } from "./known";
 import { Button, Fact, Failure, useAsks } from "./parts";
 import { SignInForm } from "./SignInForm";
@@ -17,39 +22,26 @@ import { WORDS } from "./words";
 const SAYS = WORDS.server;
 
 /** What is asked of the app, and waited for. */
-type Doing = Exclude<Op, "open" | "sign_in">;
+type Doing = Exclude<Op, "open">;
 
 const names = (ids: AppId[]) =>
   APPS.filter(({ id }) => ids.includes(id))
     .map(({ name }) => name)
     .join("、");
 
-/** The AI apps whose settings name the server, as far as they were looked for. */
-function users(found: Found, id: string): string {
-  if (found.state === "loading") return SAYS.appsAsking;
-  if (found.state !== "ready") return SAYS.appsLost;
-  const on = APPS.filter((_, i) => {
-    const uses = found.notes[i].uses;
-    return uses?.kind === "remote" && uses.id === id;
-  });
-  return names(on.map((app) => app.id)) || SAYS.noApps;
-}
-
 export function Server({
   server,
   name,
-  found,
   onMemory,
 }: {
   server: Remote;
   name: string;
-  /** What is known of the AI apps. */
-  found: Found;
   /** Shows the memory screens. */
   onMemory: () => void;
 }) {
   const { id } = server;
-  const [signing, setSigning] = useState(false);
+  // What the server says of signing in to it, once the user is to.
+  const [signing, setSigning] = useState<Probed | null>(null);
   const [doing, setDoing] = useState<Doing | null>(null);
   // What came of the last press.
   const [said, setSaid] = useState<string | RemoteError | null>(null);
@@ -102,11 +94,8 @@ export function Server({
         () => remotes.check(id),
         () => setSaid(SAYS.checked),
       ),
-    sign_in: () => {
-      setSaid(null);
-      setInUse(null);
-      setSigning(true);
-    },
+    // It is asked first who the sign-in is with, which can be another than before.
+    sign_in: () => run("sign_in", () => remotes.probeAgain(id), setSigning),
     sign_out: () =>
       run(
         "sign_out",
@@ -121,14 +110,16 @@ export function Server({
       <main>
         <Heading title={WORDS.signIn.title} server={server} />
         <SignInForm
-          server={server}
-          first={server.auth}
+          server={signing}
+          first={signing.sign_in === "token" ? "token" : server.auth}
+          tokenOnly={signing.sign_in === "token"}
+          clientIdNeeded={signing.client_id_needed}
           go={(signIn) => remotes.signIn(id, signIn)}
           onDone={() => {
-            setSigning(false);
+            setSigning(null);
             setSaid(SAYS.signedIn);
           }}
-          onLeave={() => setSigning(false)}
+          onLeave={() => setSigning(null)}
         />
       </main>
     );
@@ -163,7 +154,7 @@ export function Server({
           {note.helped && button(first)}
         </div>
       ))}
-      <Facts server={server} apps={users(found, id)} />
+      <Facts server={server} />
       <div className="btns rs-btns">
         {!helped && button(first)}
         {others.map(button)}
@@ -207,7 +198,7 @@ const Heading = (props: { title: string; server: Remote }) => (
   </div>
 );
 
-function Facts({ server, apps }: { server: Remote; apps: string }) {
+function Facts({ server }: { server: Remote }) {
   const { api, kept } = server;
   // What it cannot do has a line of its own below.
   const signed = standing({ ...server, api: "v1" });
@@ -239,7 +230,7 @@ function Facts({ server, apps }: { server: Remote; apps: string }) {
       <Fact name={SAYS.mcp}>
         <Copied text={server.mcp_url} />
       </Fact>
-      <Fact name={SAYS.apps}>{apps}</Fact>
+      <Fact name={SAYS.apps}>{names(server.apps) || SAYS.noApps}</Fact>
     </div>
   );
 }

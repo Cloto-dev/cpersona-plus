@@ -55,7 +55,12 @@ export function SignInForm(props: {
     const signIn: SignIn =
       way === "token"
         ? { kind: way, token }
-        : { kind: way, ...(needsClient && { client_id: client }) };
+        : {
+            kind: way,
+            ...(needsClient && { client_id: client }),
+            // The one that is shown above, so that no other is opened in the browser.
+            ...(server.issuer && { issuer: server.issuer }),
+          };
     // It is entered anew where it was not taken.
     setToken("");
     setError(null);

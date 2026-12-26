@@ -14,7 +14,7 @@ fn args(text: &str) -> Option<Asked> {
 /// The answer to `text`, as the relay reads it, and the exit code.
 fn say(remotes: &Remotes, text: &str) -> (Json, i32) {
     let asked = args(text).unwrap();
-    let (line, code) = line(&answer(remotes, &asked, Instant::now() + LIMIT));
+    let (line, code) = line(&answer(remotes, &asked, Instant::now()));
     assert_eq!(line.matches('\n').count(), 1);
     assert!(line.ends_with('\n'), "{line}");
     (serde_json::from_str(&line).unwrap(), code)
@@ -131,15 +131,59 @@ fn without_a_list_there_is_no_server_and_nothing_is_made() {
 fn the_relay_is_answered_before_it_stops_waiting() {
     assert!(LAST < Duration::from_secs(20) && LIMIT < LAST);
     // The store of secrets waits for the user.
-    let begun = Instant::now();
-    let answer = in_time(Duration::from_millis(100), || {
+    let w = World::new("helper-late");
+    let before = Instant::now();
+    let begun = before - (Duration::from_secs(18) - Duration::from_millis(100));
+    let answer = in_time(begun, w.helper(), |_| {
         thread::sleep(Duration::from_secs(5));
         not(Error::Offline, "Late.")
     });
-    assert!(begun.elapsed() < Duration::from_secs(3));
+    assert!(before.elapsed() < Duration::from_secs(3));
     let (line, code) = line(&answer);
     assert_eq!(code, 1);
     assert!(line.contains("keychain_unavailable"), "{line}");
+}
+
+/// The new refresh token would be gone with the program.
+#[test]
+fn a_renewal_that_was_sent_is_kept_before_the_program_ends() {
+    let w = World::new("helper-underway");
+    let row = w.signed_in();
+    w.end_the_token();
+    w.idp.state.lock().unwrap().takes = Duration::from_millis(1000);
+    let ask = args(&format!("--credential-for {}", row.id)).unwrap();
+    let begun = Instant::now();
+    let late = begun - (LAST - Duration::from_millis(500));
+    let (_, code) = line(&in_time(late, w.helper(), move |remotes| {
+        answer(remotes, &ask, begun)
+    }));
+    assert_eq!((code, w.idp.renewals()), (1, 1));
+    assert_eq!(w.kept()[0]["refresh_token"], "refresh-secret-2");
+    // Nor is one begun that would not be waited for.
+    w.end_the_token();
+    let begun = Instant::now();
+    let remotes = Arc::new(w.helper());
+    remotes.credentials.renewals.end(Duration::from_secs(9));
+    let ask = args(&format!("--credential-for {}", row.id)).unwrap();
+    assert_eq!(line(&answer(&remotes, &ask, begun)).1, 1);
+    assert!(begun.elapsed() < Duration::from_secs(5));
+    assert_eq!(w.idp.renewals(), 1);
+}
+
+/// The relay stops waiting for one that is begun too late to be answered and kept.
+#[test]
+fn a_renewal_is_begun_only_with_time_for_its_answer() {
+    let w = World::new("helper-no-time");
+    let row = w.signed_in();
+    w.end_the_token();
+    let ask = args(&format!("--credential-for {}", row.id)).unwrap();
+    // Ten seconds for the answer and three to keep it, of fifteen.
+    let told = |gone: u64| {
+        let begun = Instant::now() - Duration::from_secs(gone);
+        line(&answer(&w.helper(), &ask, begun)).1
+    };
+    assert_eq!((told(3), w.idp.renewals()), (1, 0));
+    assert_eq!((told(1), w.idp.renewals()), (0, 1));
 }
 
 /// What starts the app cannot run in a test. After any other of these lines a relay that asks

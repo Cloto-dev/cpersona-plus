@@ -191,9 +191,10 @@ pub fn run() {
         .build(tauri::generate_context!())
         .expect("error while running tauri application")
         .run(|_app, _event| {
-            // A download of the embedding model ends with the app.
             if let tauri::RunEvent::Exit = _event {
+                // A download of the embedding model ends with the app.
                 embedding::stop(_app);
+                remotes::commands::end(_app);
             }
             // The Dock icon was clicked, or the app launched again from the Finder.
             #[cfg(target_os = "macos")]

@@ -84,20 +84,18 @@ export function whyNot(error: ApiError): {
         text: "ログインが無効になっているため、記憶を表示できません。",
         line: "再ログインが必要です",
       };
+    case "not_open":
+      return {
+        title: "このサーバーの記憶は表示できません",
+        text: `サーバーのCPersona(バージョン${error.version})で、記憶の読み取りが有効になっていません。サーバーの設定「CPERSONA_DASHBOARD_REMOTE」を有効にする必要があります。AIアプリからは使用できます。`,
+        line: "サーバーで記憶の読み取りが無効です",
+      };
     case "legacy_server":
-      // A CPersona says its version from 2.7 on, and those can be read from once a setting of
-      // the server allows it. One that says none is older.
-      return error.version
-        ? {
-            title: "このサーバーの記憶は表示できません",
-            text: `サーバーのCPersona(バージョン${error.version})で、記憶の読み取りが有効になっていません。サーバーの設定「CPERSONA_DASHBOARD_REMOTE」を有効にする必要があります。AIアプリからは使用できます。`,
-            line: "サーバーで記憶の読み取りが無効です",
-          }
-        : {
-            title: "このサーバーの記憶は表示できません",
-            text: "サーバーのCPersonaが古く、CPersona+での表示に対応していません。AIアプリからは使用できます。",
-            line: "CPersonaのバージョンが古いため表示できません",
-          };
+      return {
+        title: "このサーバーの記憶は表示できません",
+        text: "サーバーのCPersonaが古く、CPersona+での表示に対応していません。AIアプリからは使用できます。",
+        line: "CPersonaのバージョンが古いため表示できません",
+      };
     case "per_subject":
       return {
         title: "このサーバーの記憶は表示できません",
@@ -109,6 +107,12 @@ export function whyNot(error: ApiError): {
         title: "サーバーに接続できません",
         text: "サーバーが停止しているか、ネットワークに接続していない可能性があります。",
         line: "サーバーに接続できません",
+      };
+    case "untrusted":
+      return {
+        title: "サーバーの証明書を検証できません",
+        text: "安全な接続を確認できないため、サーバーに接続していません。サーバーの管理者に確認してください。",
+        line: "サーバーの証明書を検証できません",
       };
     case "unknown_remote":
       return {

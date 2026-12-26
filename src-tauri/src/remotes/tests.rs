@@ -2,6 +2,8 @@
 //! get, against servers on this computer ([`super::standin`]) and a store of secrets in
 //! memory. None of it reads or writes this computer's own files or secrets.
 
+mod clients;
+mod keeping;
 mod processes;
 mod reading;
 mod renewing;
@@ -21,6 +23,7 @@ use super::standin::idp::Idp;
 use super::standin::{Authority, Reply};
 use super::vault::fake::Fake;
 use super::*;
+use crate::provision::Platform;
 
 /// A home folder for a test, taken away after it.
 pub struct Home(pub PathBuf);
@@ -36,6 +39,11 @@ impl Home {
 
     pub fn list(&self) -> PathBuf {
         self.0.join(".cpersona/remotes.json")
+    }
+
+    /// The places of a user's AI apps with this folder as the user's.
+    pub fn places(&self) -> Places {
+        Places::under(Platform::HERE, &self.0, self.0.clone())
     }
 }
 
@@ -67,7 +75,8 @@ impl World {
         let home = Home::new(name);
         let vault = Fake::default();
         let keeper = Keeper::over(Box::new(vault.clone()), true);
-        let app = Remotes::with(&home.0, "/apps/cpersona-plus".into(), keeper, by.net());
+        let helper = "/apps/cpersona-plus".into();
+        let app = Remotes::with(home.places(), helper, keeper, by.net());
         World {
             home,
             by,
@@ -81,21 +90,24 @@ impl World {
     /// Another process of the same user: what an AI app's relay runs.
     pub fn helper(&self) -> Remotes {
         let keeper = Keeper::over(Box::new(self.vault.clone()), false);
-        Remotes::with(&self.home.0, PathBuf::new(), keeper, self.by.net())
+        Remotes::with(self.home.places(), PathBuf::new(), keeper, self.by.net())
     }
 
-    /// The user's browser, in which they sign in.
+    /// The user's browser, in which they sign in. Where the sign-in server shows an error
+    /// instead they go back to the app and give up.
     pub fn browser(&self) -> impl Fn(&str) -> Result<(), String> {
         |page| {
-            let back = self.idp.signs_in(page);
-            thread::spawn(move || visit(&back));
+            match self.idp.shows(page) {
+                Some(back) => _ = thread::spawn(move || visit(&back)),
+                None => self.app.cancel(),
+            }
             Ok(())
         }
     }
 
     /// Registers the server, signed in with the browser.
     pub fn signed_in(&self) -> Row {
-        let oauth = SignIn::Oauth { client_id: None };
+        let oauth = in_browser(None);
         let added = self
             .app
             .add(&self.server.url(), "Home", &oauth, &self.browser());
@@ -113,6 +125,13 @@ impl World {
         let all = self.vault.all().into_iter();
         all.map(|(_, text)| serde_json::from_str(&text).unwrap())
             .collect()
+    }
+
+    /// Has the sign-in the store of secrets has end now, if it has one.
+    pub fn end_what_is_kept(&self) {
+        if !self.vault.all().is_empty() {
+            self.end_the_token();
+        }
     }
 
     /// Has the one sign-in there is end now, as far as the app can tell.
@@ -136,6 +155,14 @@ impl World {
 
     pub fn listed(&self) -> usize {
         self.app.rows().unwrap().len()
+    }
+}
+
+/// In the browser, as the client `client_id` that the user entered.
+pub fn in_browser(client_id: Option<&str>) -> SignIn {
+    SignIn::Oauth {
+        client_id: client_id.map(str::to_owned),
+        issuer: None,
     }
 }
 

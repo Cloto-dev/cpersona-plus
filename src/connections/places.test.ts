@@ -181,6 +181,12 @@ describe("a connected row with another place chosen", () => {
     expect(said({})).not.toContain(SAYS.drops);
     expect(said({ dropsSettings: true })).toContain(SAYS.drops);
     expect(said({ plugin: "other" }).join()).toContain("別の配布元");
+    // A store is only begun on this computer.
+    const back = (newStore: boolean) =>
+      row(ON, { uses: at(HOME), newStore }, "here").view.main?.asks?.said ?? [];
+    expect(back(true).join()).toContain("新しい空の記録先");
+    expect(back(false).join()).not.toContain("新しい空の記録先");
+    expect(said({ newStore: true }).join()).not.toContain("新しい空の記録先");
   });
 
   it("says why it cannot go there, by the place", () => {

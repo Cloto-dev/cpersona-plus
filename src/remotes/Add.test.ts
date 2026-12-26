@@ -83,7 +83,11 @@ it("signs in in the browser at the address that was shown, and opens the server"
   await s.fill("rs-label", "Home");
   await s.press("b-rs-go");
   expect(asked("remote_add")).toEqual([
-    { url: FOUND.base_url, label: "Home", signIn: { kind: "oauth" } },
+    {
+      url: FOUND.base_url,
+      label: "Home",
+      signIn: { kind: "oauth", issuer: FOUND.issuer },
+    },
   ]);
   expect(s.text()).toContain(WORDS.signIn.waiting);
   expect(s.ids()).toEqual(["b-rs-cancel"]);
@@ -227,8 +231,8 @@ it("asks for a client id only where the sign-in server needs one, and sends it",
   await s.fill("rs-client", "client-9");
   await s.press("b-rs-go");
   expect(asked("remote_add").map(({ signIn }) => signIn)).toEqual([
-    { kind: "oauth" },
-    { kind: "oauth", client_id: "client-9" },
+    { kind: "oauth", issuer: FOUND.issuer },
+    { kind: "oauth", client_id: "client-9", issuer: FOUND.issuer },
   ]);
   await leave();
   answers.remote_probe = { ...FOUND, client_id_needed: true };

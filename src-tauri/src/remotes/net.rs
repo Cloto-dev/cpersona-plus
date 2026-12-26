@@ -6,17 +6,18 @@
 //!   to leave that out. Someone with a certificate authority of their own adds it to the
 //!   system's.
 //! - An answer that sends the request on to another address is not followed.
-//! - Through the proxy the system or the environment names, as CPersona's own relay goes.
-//!   It is asked for a tunnel, so it sees which server is reached and nothing else.
+//! - Through the proxy the environment or the system names, SOCKS ones among them. It is
+//!   asked for a tunnel, so it sees which server is reached and nothing else.
 //! - Within a time, and up to a length.
 
+use std::io::ErrorKind;
 use std::sync::Arc;
 use std::time::Duration;
 
 use rustls::crypto::ring;
 use serde_json::Value as Json;
 use ureq::tls::{RootCerts, TlsConfig};
-use ureq::{Agent, Proxy, http};
+use ureq::{Agent, Proxy, Timeout, http};
 
 use super::secret::Secret;
 
@@ -26,8 +27,10 @@ const CONNECT_LIMIT: Duration = Duration::from_secs(10);
 /// Why a request got no answer.
 #[derive(Debug, PartialEq)]
 pub enum Lost {
-    /// The server was not reached, or did not answer in time.
+    /// The server was not reached.
     Offline(String),
+    /// The request was sent, or may have been, and no answer came to it.
+    Unanswered(String),
     /// Something answered that the system does not take for the server.
     Untrusted(String),
 }
@@ -178,19 +181,29 @@ fn lost(error: ureq::Error) -> Lost {
     if let Some(Tls::InvalidCertificate(_)) = tls {
         return Lost::Untrusted(error.to_string());
     }
-    match error {
-        ureq::Error::Io(e) => Lost::Offline(format!("the server did not answer: {e}")),
-        ureq::Error::HostNotFound => Lost::Offline("the server's name was not found".into()),
-        ureq::Error::Timeout(_) => Lost::Offline("the server did not answer in time".into()),
-        ureq::Error::BodyExceedsLimit(_) => Lost::Offline("the answer is too long".into()),
+    // What comes before a request is sent, and else it may have been.
+    let lost: fn(String) -> Lost = match &error {
+        ureq::Error::HostNotFound
+        | ureq::Error::ConnectionFailed
+        | ureq::Error::Timeout(Timeout::Resolve | Timeout::Connect) => Lost::Offline,
+        ureq::Error::Io(e) if e.kind() == ErrorKind::ConnectionRefused => Lost::Offline,
+        _ => Lost::Unanswered,
+    };
+    lost(match error {
+        ureq::Error::Io(e) => format!("the server did not answer: {e}"),
+        ureq::Error::HostNotFound => "the server's name was not found".into(),
+        ureq::Error::Timeout(_) => "the server did not answer in time".into(),
+        ureq::Error::BodyExceedsLimit(_) => "the answer is too long".into(),
         // Not in its own words, as some repeat a part of the request.
-        _ => Lost::Offline("the server did not answer as one".into()),
-    }
+        _ => "the server did not answer as one".into(),
+    })
 }
 
 /// The proxy that the environment names, or that the user set in the system's settings. An
 /// app that was not started from a terminal has no such variable. On Linux there is no one
-/// place for that setting, and a proxy that a script chooses is not found on any system.
+/// place for that setting. A proxy that a script chooses is not found on any system, nor on
+/// Windows one that is set for some kinds of requests and not for all: the server is then
+/// reached without it.
 fn system_proxy() -> Option<Proxy> {
     let named = Proxy::try_from_env();
     #[cfg(target_os = "macos")]
@@ -214,7 +227,8 @@ mod macos {
 
     type Settings = CFDictionary<CFString, CFType>;
 
-    /// The proxy for https in the network settings, with the hosts that go without it.
+    /// The proxy for https in the network settings, else the one for all that has none of its
+    /// own (SOCKS), with the hosts that go without it.
     pub fn proxy() -> Option<Proxy> {
         // SAFETY: the function takes nothing, and gives a dictionary that is ours to
         // release, or null. Its keys are strings.
@@ -231,12 +245,18 @@ mod macos {
     pub(super) fn proxy_in(settings: &Settings) -> Option<Proxy> {
         let get = |name: &str| settings.find(CFString::new(name)).map(|v| v.clone());
         let number = |name: &str| get(name)?.downcast::<CFNumber>()?.to_i64();
-        if number("HTTPSEnable") != Some(1) {
-            return None;
-        }
-        let host = get("HTTPSProxy")?.downcast::<CFString>()?.to_string();
-        let mut proxy = Proxy::builder(ProxyProtocol::Http).host(&host);
-        if let Some(port) = number("HTTPSPort").and_then(|port| port.try_into().ok()) {
+        let is_on = |kind: &str| number(&format!("{kind}Enable")) == Some(1);
+        // A SOCKS one looks the name up itself, as it does for the system.
+        let kinds = [
+            ("HTTPS", ProxyProtocol::Http),
+            ("SOCKS", ProxyProtocol::Socks5h),
+        ];
+        let (kind, protocol) = kinds.into_iter().find(|(kind, _)| is_on(kind))?;
+        let host = get(&format!("{kind}Proxy"))?;
+        let host = host.downcast::<CFString>()?.to_string();
+        let mut proxy = Proxy::builder(protocol).host(&host);
+        let port = number(&format!("{kind}Port"));
+        if let Some(port) = port.and_then(|port| port.try_into().ok()) {
             proxy = proxy.port(port);
         }
         let without = get("ExceptionsList").and_then(|list| list.downcast::<CFArray>());
@@ -269,6 +289,33 @@ mod macos {
         }
 
         #[test]
+        fn a_socks_proxy_of_the_network_settings_is_used_where_there_is_none_for_https() {
+            let socks = |on: i32, https: i32| -> Settings {
+                CFDictionary::from_CFType_pairs(&[
+                    (CFString::new("SOCKSEnable"), CFNumber::from(on).as_CFType()),
+                    (
+                        CFString::new("SOCKSProxy"),
+                        CFString::new("socks.example").as_CFType(),
+                    ),
+                    (CFString::new("SOCKSPort"), CFNumber::from(1081).as_CFType()),
+                    (
+                        CFString::new("HTTPSEnable"),
+                        CFNumber::from(https).as_CFType(),
+                    ),
+                    (
+                        CFString::new("HTTPSProxy"),
+                        CFString::new("proxy.example").as_CFType(),
+                    ),
+                ])
+            };
+            assert!(proxy_in(&socks(0, 0)).is_none());
+            let proxy = proxy_in(&socks(1, 0)).unwrap();
+            assert_eq!((proxy.host(), proxy.port()), ("socks.example", 1081));
+            assert_eq!(proxy.protocol(), ProxyProtocol::Socks5h);
+            assert_eq!(proxy_in(&socks(1, 1)).unwrap().host(), "proxy.example");
+        }
+
+        #[test]
         fn the_proxy_of_the_network_settings_is_used_only_while_it_is_on() {
             assert!(proxy_in(&settings(0)).is_none());
             let proxy = proxy_in(&settings(1)).unwrap();
@@ -277,6 +324,77 @@ mod macos {
             assert!(without("https://cpersona.example/mcp"));
             assert!(without("https://nas.local/"));
             assert!(!without("https://memory.example/"));
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::io::Read;
+    use std::net::TcpListener;
+    use std::process::{Command, Stdio};
+    use std::sync::mpsc;
+    use std::thread;
+
+    use super::*;
+
+    /// Tells a process that it is the one that asks: for what.
+    const URL: &str = "CPP_TEST_NET_URL";
+
+    /// The process that asks; nothing when the tests are run.
+    #[test]
+    fn one_that_asks_as_this_computer_does() {
+        let Ok(url) = std::env::var(URL) else {
+            return;
+        };
+        let answer = Net::of_this_computer().ask(&Ask {
+            url: &url,
+            token: None,
+            accept: "application/json",
+            body: Body::None,
+            most: 1024,
+            within: Duration::from_secs(5),
+        });
+        assert!(answer.is_err());
+    }
+
+    /// Each names a proxy so in the environment. Without it a server is reached from the
+    /// user's own address, which they may have wanted to hide.
+    #[test]
+    fn a_request_goes_through_the_proxy_of_the_environment() {
+        let this = std::env::current_exe().unwrap();
+        let test = concat!(module_path!(), "::one_that_asks_as_this_computer_does");
+        let test = test.split_once("::").unwrap().1;
+        for (name, kind, begins) in [
+            ("HTTPS_PROXY", "http", &b"CONNECT 127.0.0.1:1 "[..]),
+            ("https_proxy", "http", b"CONNECT 127.0.0.1:1 "),
+            // The version, and the ways to sign in there that are offered.
+            ("ALL_PROXY", "socks5", &[5, 1, 0]),
+            ("ALL_PROXY", "socks5h", &[5, 1, 0]),
+            ("HTTPS_PROXY", "socks4a", &[4, 1, 0, 1, 127, 0, 0, 1]),
+        ] {
+            let proxy = TcpListener::bind(("127.0.0.1", 0)).unwrap();
+            let at = proxy.local_addr().unwrap();
+            let (tell, told) = mpsc::channel();
+            thread::spawn(move || {
+                let (mut stream, _) = proxy.accept().unwrap();
+                let mut first = vec![0; begins.len()];
+                tell.send(stream.read_exact(&mut first).map(|()| first))
+            });
+            let mut asks = Command::new(&this);
+            // Nothing listens at that port.
+            asks.args(["--exact", test])
+                .env(URL, "https://127.0.0.1:1/");
+            for other in ["ALL_PROXY", "HTTPS_PROXY", "HTTP_PROXY", "NO_PROXY"] {
+                asks.env_remove(other).env_remove(other.to_lowercase());
+            }
+            let asks = asks
+                .env(name, format!("{kind}://{at}"))
+                .stdout(Stdio::null());
+            assert!(asks.status().unwrap().success(), "{name} {kind}");
+            let first = told.recv_timeout(Duration::from_secs(5));
+            let first = first.unwrap_or_else(|_| panic!("{name} {kind}: it was not asked"));
+            assert_eq!(first.unwrap(), begins, "{name} {kind}");
         }
     }
 }

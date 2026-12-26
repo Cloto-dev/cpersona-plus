@@ -368,7 +368,7 @@ fn hides_a_store(app: &App) -> bool {
 }
 
 /// The entries of a settings file with this text; None when it cannot be read as one.
-fn entries_in(file: &Path, text: &str) -> Option<Vec<Entry>> {
+pub(super) fn entries_in(file: &Path, text: &str) -> Option<Vec<Entry>> {
     if is_toml(file) {
         return entries_of_toml(text);
     }
@@ -376,7 +376,7 @@ fn entries_in(file: &Path, text: &str) -> Option<Vec<Entry>> {
     Some(entries_of_json(all.get("mcpServers")))
 }
 
-fn is_toml(file: &Path) -> bool {
+pub(super) fn is_toml(file: &Path) -> bool {
     file.extension().is_some_and(|x| x == "toml")
 }
 
@@ -746,15 +746,7 @@ impl Connector<'_> {
         let own = app.own_entries()?.iter();
         let own = own.filter(|e| is(e, Kind::Ours));
         let switch = |ours: &Entry| {
-            let copies = self.copies_of(app.id).ok()?;
-            let texts = copies.iter().rev().filter_map(|(_, copy)| {
-                let text = fs::read_to_string(copy).ok()?;
-                let mut there = entries_in(&app.file, &text)?.into_iter();
-                Some((there.find(|e| e.name == ours.name), text))
-            });
-            let mut before =
-                texts.skip_while(|(then, _)| then.as_ref().is_some_and(|e| is(e, Kind::Ours)));
-            let (then, text) = before.next()?;
+            let (then, text) = self.before(app, &ours.name, |e| is(e, Kind::Ours))?;
             if !is(&then?, Kind::Other) {
                 return None;
             }

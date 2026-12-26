@@ -22,6 +22,7 @@ export type Standing =
   | "expired"
   /** The system's store of secrets did not say. */
   | "unknown"
+  | "not_open"
   | "legacy"
   | "per_subject"
   /** Good until the app ends, and for the app alone. */
@@ -54,7 +55,8 @@ export function opsOf(s: Standing): [Op, ...Op[]] {
     case "good":
     case "session":
       return ["open", "check", "sign_out", "remove"];
-    // It can have been updated since.
+    // It can have been set up for it since, or updated.
+    case "not_open":
     case "legacy":
     case "per_subject":
       return ["check", "sign_out", "remove"];
@@ -83,7 +85,7 @@ export function notesOf(server: Remote): Note[] {
   const now = standing(server);
   if (now === "good") return [];
   if (now === "session") return [{ of: now }];
-  if (now !== "legacy" && now !== "per_subject")
+  if (now !== "not_open" && now !== "legacy" && now !== "per_subject")
     return [{ of: now, helped: true }];
   return server.kept === "session"
     ? [{ of: now, helped: true }, { of: "session" }]

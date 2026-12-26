@@ -3,26 +3,18 @@ use serde_json::json;
 use super::super::Target;
 use super::super::tests::World;
 use super::*;
-use crate::connections::Places;
-
-/// The places of a user's AI apps, in a folder for the test.
-fn places(w: &World) -> Places {
-    let root = &w.home.0;
-    Places::under(crate::provision::Platform::HERE, root, root.join("home"))
-}
 
 #[test]
 fn a_server_ai_apps_use_is_removed_only_when_the_user_says_so() {
     let w = World::new("used");
     let row = w.with_token();
-    let places = places(&w);
-    let settings = places.home.join(".cursor/mcp.json");
+    let settings = w.home.0.join(".cursor/mcp.json");
     std::fs::create_dir_all(settings.parent().unwrap()).unwrap();
     let entry = serde_json::json!({"mcpServers": {"cpersona": {
         "command": "/apps/cpersona", "args": ["proxy", "--remote", row.id], "env": {},
     }}});
     std::fs::write(&settings, entry.to_string()).unwrap();
-    let remove = |anyway| remove(&w.app, &places, &row.id, anyway);
+    let remove = |anyway| w.app.remove(&row.id, anyway);
     let answer = |removed| Removed {
         removed,
         apps: vec!["cursor"],
@@ -43,7 +35,7 @@ fn a_server_ai_apps_use_is_removed_only_when_the_user_says_so() {
 fn a_server_no_ai_app_uses_is_removed_at_once() {
     let w = World::new("unused");
     let row = w.with_token();
-    let removed = remove(&w.app, &places(&w), &row.id, false);
+    let removed = w.app.remove(&row.id, false);
     assert_eq!(removed.map(|r| (r.removed, r.apps)), Ok((true, vec![])));
     assert_eq!((w.listed(), w.vault.all().len()), (0, 0));
 }
@@ -62,11 +54,11 @@ fn what_the_screens_send_and_get_has_the_form_they_know() {
             "id": row.id, "label": "Home", "base_url": base, "mcp_url": format!("{base}/mcp"),
             "host": host, "host_in_script": null, "auth": "oauth",
             "issuer": w.idp.issuer(), "client_id": "client-0", "api": "v1",
-            "server_version": "2.7.0", "signed_in": "yes", "kept": "keychain",
+            "server_version": "2.7.0", "signed_in": "yes", "kept": "keychain", "apps": [],
             "added_at": row.added_at, "checked_at": row.checked_at,
         })
     );
-    w.app.remove(&row.id).unwrap();
+    w.app.remove(&row.id, true).unwrap();
     assert_eq!(
         serde_json::to_value(w.app.probe(&base).unwrap()).unwrap(),
         json!({
@@ -81,7 +73,7 @@ fn what_the_screens_send_and_get_has_the_form_they_know() {
         serde_json::to_value(why).unwrap(),
         json!({"kind": "bad_address", "why": "not_https"})
     );
-    let legacy = super::super::look::legacy(Some("2.6.19".into()));
+    let legacy = super::super::look::without_the_api(Some("2.6.19".into()));
     let legacy = serde_json::to_value(legacy).unwrap();
     assert_eq!(
         (&legacy["kind"], &legacy["version"]),
@@ -96,15 +88,57 @@ fn what_the_screens_send_and_get_has_the_form_they_know() {
     ));
     assert!(matches!(
         read(json!({"kind": "oauth"})),
-        SignIn::Oauth { client_id: None }
+        SignIn::Oauth {
+            client_id: None,
+            issuer: None
+        }
     ));
     assert!(matches!(
-        read(json!({"kind": "oauth", "client_id": "c"})),
-        SignIn::Oauth { client_id: Some(id) } if id == "c"
+        read(json!({"kind": "oauth", "client_id": "c", "issuer": "i"})),
+        SignIn::Oauth { client_id: Some(id), issuer: Some(by) } if (&*id, &*by) == ("c", "i")
     ));
     let target = |sent: Json| serde_json::from_value::<Target>(sent).unwrap();
     assert_eq!(target(json!({"kind": "local"})), Target::Local);
     let id = row.id.clone();
     let sent = target(json!({"kind": "remote", "id": id}));
     assert_eq!(sent, Target::Remote { id });
+}
+
+/// What a command does cannot be run in a test. Each of these is asked for whatever the
+/// screens show, and what it does first is to look whose store that is.
+#[test]
+fn what_is_asked_of_a_store_looks_first_whose_it_is() {
+    let code = |source: &str| -> String {
+        let lines = source.lines();
+        let lines = lines.filter(|line| !line.trim_start().starts_with("//"));
+        lines.flat_map(str::split_whitespace).collect()
+    };
+    for (source, does) in [
+        (
+            include_str!("../../lib.rs"),
+            "asyncfnapi_get(app:tauri::AppHandle,route:String,query:Vec<(String,String)>,\
+             target:Option<Target>,)->Result<serde_json::Value,ApiError>{\
+             tauri::async_runtime::spawn_blocking(move||{\
+             ifletSome(Target::Remote{id})=target{\
+             returnremotes::commands::get(&app,&id,&route,&query);}",
+        ),
+        (
+            include_str!("../../controls.rs"),
+            "asyncfnservice_act(app:AppHandle,verb:Verb,store:String)->Result<(),String>{\
+             if!is_run_here(&store){returnErr(",
+        ),
+        (
+            include_str!("../../vectors.rs"),
+            "asyncfnvectors_add(app:AppHandle,store:String)->Result<(),ApiError>{\
+             on_this_computer(&store)?;",
+        ),
+        // And the app does not end while a renewal is underway.
+        (
+            include_str!("../../lib.rs"),
+            "iflettauri::RunEvent::Exit=_event{embedding::stop(_app);\
+             remotes::commands::end(_app);}",
+        ),
+    ] {
+        assert_eq!(code(source).matches(does).count(), 1, "{does}");
+    }
 }

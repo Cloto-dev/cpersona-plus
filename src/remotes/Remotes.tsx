@@ -2,7 +2,6 @@
 // the one that adds one.
 import { useEffect } from "react";
 import type { Filter } from "../connections/apps";
-import type { Found } from "../connections/status";
 import { Loading } from "../Loading";
 import { again, Nothing } from "../Nothing";
 import { inApp } from "../platform";
@@ -45,16 +44,17 @@ export function shownPlace(
 export function Remotes({
   place,
   list,
-  found,
   onPlace,
   onMemory,
 }: {
   place: Exclude<ConnectionPlace, Filter>;
   list: Known;
-  found: Found;
   onPlace: (place: ConnectionPlace) => void;
   onMemory: () => void;
 }) {
+  // What AI apps use a server can have been changed on the screen before.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: for each place anew
+  useEffect(() => void known.renew(), [place]);
   if (list.state === "loading")
     return <Loading title={WORDS.side.servers} what={WORDS.server.loading} />;
   if (list.state === "failed")
@@ -86,7 +86,6 @@ export function Remotes({
         key={place}
         server={server}
         name={nameOf(server, list.list)}
-        found={found}
         onMemory={onMemory}
       />
     )
