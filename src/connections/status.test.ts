@@ -28,6 +28,18 @@ it("tells connecting the plugin that the row showed", () => {
   ]);
 });
 
+it("tells connecting the place the user chose, and only where they did", () => {
+  const to = { kind: "remote", id: "r_7f3a9c2e" } as const;
+  change("code", "on", { plugin: "installed", to });
+  change("cursor", "on", { to: { kind: "local" } });
+  change("code", "off", { to });
+  expect(vi.mocked(invoke).mock.calls).toEqual([
+    ["connect_app", { id: "code", plugin: "installed", to }],
+    ["connect_app", { id: "cursor", to: { kind: "local" } }],
+    ["disconnect_app", { id: "code" }],
+  ]);
+});
+
 it("sends the plan the user agreed to with a switch alone", () => {
   const plan = { entry: "memory", from: "2.6.7" } as Plan;
   change("cursor", "switch", { plan });

@@ -45,7 +45,8 @@ async function ask<T>({
   } catch (e) {
     const error = asApiError(e);
     if (error.kind === "unreachable") return "unreachable";
-    return error.status === 404 ? "none" : "failed";
+    const none = error.kind === "http" && error.status === 404;
+    return none ? "none" : "failed";
   }
 }
 

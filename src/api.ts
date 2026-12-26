@@ -1,20 +1,52 @@
 // The screens' one way to the store: GET /api/v1/<route>. In the app the request
 // goes through the app's own process, which finds the store's service and proves
-// it before sending the token; in a browser it is an ordinary fetch.
+// it before sending the token, or reaches the server on another computer that is
+// asked for; in a browser it is an ordinary fetch.
 import { invoke } from "@tauri-apps/api/core";
 import { inApp } from "./platform";
 
 export type ApiError =
   | { kind: "unreachable"; message: string }
-  | { kind: "http"; status: number; message: string };
+  | { kind: "http"; status: number; message: string }
+  // Of a server on another computer alone:
+  /** The user has to sign in to it again. */
+  | { kind: "auth_expired"; message: string }
+  /** It is a CPersona from before its memories could be read here, of this version where it
+   * says one. AI apps can use it. */
+  | { kind: "legacy_server"; version: string | null; message: string }
+  /** It keeps the records of each user apart, and they cannot be read here yet. AI apps can
+   * use it. */
+  | { kind: "per_subject"; message: string }
+  /** What was asked for is done for a store on this computer alone. */
+  | { kind: "local_only"; message: string }
+  /** No server is registered by that id. */
+  | { kind: "unknown_remote"; message: string }
+  /** The system's store of secrets, which has the sign-in, cannot be used. */
+  | { kind: "keychain_unavailable"; message: string };
 
+/** Which CPersona is meant: this computer's, or the registered server of this id
+ * (`remotes/api.ts`). */
+export type Target = { kind: "local" } | { kind: "remote"; id: string };
+
+/** Reads a route, of this computer's CPersona unless `target` names another. A server on
+ * another computer is only read: what changes a store fails for one with "local_only". */
 export async function apiGet<T>(
   route: string,
   query: Record<string, string> = {},
+  target?: Target,
 ): Promise<T> {
   if (inApp) {
-    return invoke<T>("api_get", { route, query: Object.entries(query) });
+    return invoke<T>("api_get", {
+      route,
+      query: Object.entries(query),
+      ...(target && { target }),
+    });
   }
+  if (target?.kind === "remote")
+    throw {
+      kind: "unknown_remote",
+      message: "a browser's page reads the one store it is of",
+    } satisfies ApiError;
   const qs = new URLSearchParams(query).toString();
   let response: Response;
   try {
