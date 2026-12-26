@@ -959,6 +959,76 @@ fn each_sign_in_has_a_higher_number_than_those_before() {
     is(6);
 }
 
+/// The store has the sign-in of before, which can be another user's and be good for long.
+#[test]
+fn a_sign_in_that_another_took_the_place_of_gives_no_token() {
+    for by_token in [false, true] {
+        let w = World::new("place-taken");
+        let row = if by_token {
+            w.with_token()
+        } else {
+            w.signed_in()
+        };
+        w.vault.close(true);
+        w.app.sign_in(&row.id, &AGAIN, &w.browser()).unwrap();
+        w.vault.close(false);
+        assert_eq!(w.vault.all().len(), 1);
+        let before = w.server.tokens().len();
+        let error = get(&w.helper(), &row.id).unwrap_err();
+        assert_eq!(kind(&error), "keychain_unavailable", "{by_token}");
+        assert_eq!(w.server.tokens().len(), before, "{by_token}");
+        // The app has the new one, until it ends without having given it to the store.
+        assert!(get(&w.app, &row.id).is_ok());
+        let app = restarted(&w);
+        let before = w.server.tokens().len();
+        let error = get(&app, &row.id).unwrap_err();
+        assert_eq!(kind(&error), "auth_expired", "{by_token}");
+        assert_eq!(w.server.tokens().len(), before, "{by_token}");
+        assert_eq!(w.vault.all(), []);
+        assert_eq!(w.idp.renewals(), 0);
+    }
+}
+
+/// On Windows it cannot be read for as long as a process has the turn, which can be noting that
+/// another sign-in took the place of the one there is.
+#[test]
+fn a_note_that_cannot_be_read_is_waited_for() {
+    let w = World::new("not-readable");
+    let row = w.signed_in();
+    let lock = w
+        .app
+        .credentials
+        .folder
+        .join(format!("remote-{}.lock", row.id));
+    fs::write(&lock, "{").unwrap();
+    assert!(get(&w.helper(), &row.id).is_ok());
+    let stored = Secret::new(&*w.vault.all().remove(0).1);
+    let turn = w.app.credentials.turn(&row.id, soon()).unwrap();
+    thread::scope(|scope| {
+        let gets = scope.spawn(|| get(&w.helper(), &row.id));
+        thread::sleep(Duration::from_millis(300));
+        assert!(!gets.is_finished());
+        // Not by the app for what it holds, which is what the user signed in with there.
+        w.vault.close(true);
+        let held = w
+            .app
+            .credentials
+            .keeper
+            .write(&format!("remote:{}", row.id), &stored);
+        assert_eq!(held, Ok(Kept::Session));
+        w.vault.close(false);
+        let before = Instant::now();
+        assert!(get(&w.app, &row.id).is_ok());
+        assert!(before.elapsed() < Duration::from_secs(5));
+        turn.leave(&noted(2));
+        drop(turn);
+        assert_eq!(
+            kind(&gets.join().unwrap().unwrap_err()),
+            "keychain_unavailable"
+        );
+    });
+}
+
 /// Nor one that was used when another one was tried.
 #[test]
 fn a_sign_in_that_was_taken_back_is_not_renewed() {

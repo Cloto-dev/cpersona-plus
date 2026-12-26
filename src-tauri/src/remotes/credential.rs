@@ -27,7 +27,7 @@
 //! The app can hold one sign-in while the system's store has another, and either can be the
 //! newer one. So they are numbered ([`Credential::number`]), by the refresh token they have,
 //! and the last number that was given is noted ([`Note::number`]) before anything is kept
-//! under it. One with a lower number than that is not renewed ([`Note::has_a_newer`]).
+//! under it. One with a lower number than that is out of use ([`Note::has_a_newer`]).
 //!
 //! | What happens | The number |
 //! | --- | --- |
@@ -306,7 +306,8 @@ pub struct Note {
 
 impl Note {
     /// Whether another refresh token came after the one of `credential`, or another sign-in took
-    /// its place. It is not renewed then, and given to nobody.
+    /// its place. It is not renewed then, and where the system's store has it nobody is given
+    /// its access token either, which can be another user's.
     fn has_a_newer(&self, credential: &Credential) -> bool {
         credential.number < self.number
     }
@@ -411,6 +412,13 @@ impl Credentials {
                 Err(TryLockError::WouldBlock) => thread::sleep(LOOK_EVERY),
             }
         }
+    }
+
+    /// What is noted, read without the turn. None where nothing is that can be read, as on
+    /// Windows for as long as another has the turn.
+    fn noted(&self, id: &str) -> Option<Note> {
+        let text = fs::read_to_string(self.lock_file(id)).ok()?;
+        serde_json::from_str(&text).ok()
     }
 
     /// The sign-in to `id` as it is kept.
@@ -609,21 +617,23 @@ impl Credentials {
         want: Want,
         until: Instant,
     ) -> Result<Secret, Without> {
-        let found = made_at(address, self.read(id)?)?;
-        if let Some(token) = at_hand(&found, want)? {
+        let (found, kept) = made_at(address, self.read(id)?)?;
+        // What this process holds is what the user signed in with in it. Else another can have
+        // taken its place, and where the note cannot be read now it is waited for, with the turn.
+        let noted = |note: Note| !note.has_a_newer(&found);
+        let is_in_place = kept == Kept::Session || self.noted(id).is_some_and(noted);
+        if is_in_place && let Some(token) = at_hand(&found, want)? {
             return Ok(token);
         }
         let turn = self.turn(id, until)?;
         let note = turn.note();
         // Another process can have renewed it, and the user signed in again or out, while
         // the turn was waited for.
-        let found = made_at(address, self.newest(id, note)?)?;
-        if let Some(token) = at_hand(&found, want)? {
+        let (found, kept) = made_at(address, self.newest(id, note)?)?;
+        let is_in_place = kept == Kept::Session || !note.has_a_newer(&found);
+        if is_in_place && let Some(token) = at_hand(&found, want)? {
             return Ok(token);
         }
-        let Kind::Oauth(tokens) = &found.kind else {
-            return Err(Without::Expired);
-        };
         // It would be refused each time, and some servers take a second use of a refresh
         // token for a theft. One that cannot be deleted is only that.
         let over = |note: Note| {
@@ -640,6 +650,9 @@ impl Credentials {
                 )),
             };
         }
+        let Kind::Oauth(tokens) = &found.kind else {
+            return Err(Without::Expired);
+        };
         let Some(refresh) = &tokens.refresh else {
             // Only its time tells that it ended: a server can refuse a token that is good, as
             // when it cannot check it.
@@ -698,9 +711,12 @@ impl Credentials {
 }
 
 /// The sign-in that was found, if it was made at `address`.
-fn made_at(address: &Address, found: Option<(Credential, Kept)>) -> Result<Credential, Without> {
-    let (found, _) = found.ok_or(Without::Expired)?;
-    match found.bound == address.as_str() {
+fn made_at(
+    address: &Address,
+    found: Option<(Credential, Kept)>,
+) -> Result<(Credential, Kept), Without> {
+    let found = found.ok_or(Without::Expired)?;
+    match found.0.bound == address.as_str() {
         true => Ok(found),
         false => Err(Without::Moved),
     }
