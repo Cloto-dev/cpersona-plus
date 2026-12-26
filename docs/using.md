@@ -25,6 +25,26 @@ left, or the Escape key, goes back to where you were.
 
 The page is for reading. The app cannot change or delete a memory.
 
+## Memories on another computer
+
+You can also look at the memories of a CPersona server on another computer, once it is registered under
+「接続」 (Connections). A frame at the top of the side list of 「記憶」 then says whose memories are shown,
+and lets you choose between 「このPC」 (This PC) and the servers. The search goes with that choice. All
+other screens stay with this computer, but 「プロセス」 (Processes) has a row for the server while you
+look at it: whether it answers, and whether its records have their embeddings.
+
+- **The app only reads from a server.** It cannot repair, stop or start anything there. A line over the
+  screen says that you are looking at another computer, with a button that goes back to this one.
+- **The server needs CPersona 2.7 or later.** The memories of an older one cannot be shown here, nor those
+  of a server that keeps the records of each user apart. AI apps can use both. After an older server was
+  updated, press 「再確認」 (Check again) on the screen that says so.
+- **When the sign-in has ended**, the screen says that too, and leads to where you sign in again.
+- **A server is asked when you open a screen, search or press a button**, and for the overview also when
+  the window gets the focus. It is not asked again and again while a screen is open.
+- When a server is no longer registered, the screens go back to this computer.
+
+[Privacy and files](privacy.md) says what is sent to a server, and where the sign-in is kept.
+
 ## Stopping and starting
 
 「プロセス」 (Processes) in the side bar shows each store with the state of its service.
