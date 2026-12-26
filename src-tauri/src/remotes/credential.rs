@@ -23,6 +23,7 @@
 //! | The app ends, or the helper has to answer | The renewal is waited for ([`Renewals`]), by the app for a few seconds |
 //! | The process is killed, as the relay does to a helper that did not answer in 20 seconds | As if no answer came |
 //! | The system's store does not take what came | The app holds it until the store does, tries that again by itself ([`Credentials::gives_again`]), and once more as it ends. An older one that the store has stays where it has the same refresh token, as it can be renewed still, and any other is taken out. A helper has nobody to hold it for: the sign-in is lost |
+//! | The app ends before the store took a sign-in of another client | The list names that client, and the store has a sign-in of the one of before. When the user then signs in as that one again, the old sign-in is given back, and some sign-in servers end the new one with it, as it is of the same client. The user signs in once more |
 //!
 //! The app can hold one sign-in while the system's store has another, and either can be the
 //! newer one. So they are numbered ([`Credential::number`]), by the refresh token they have,

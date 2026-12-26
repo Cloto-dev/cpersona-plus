@@ -894,6 +894,7 @@ fn what_the_app_holds_is_not_given_for_the_newest_where_a_helper_lost_that() {
         get(&w.app, &row.id).is_ok(),
         "its access token is good still"
     );
+    assert_eq!(w.app.rows().unwrap()[0].signed_in, SignedIn::Yes);
     let renewals = w.idp.renewals();
     w.idp.state.lock().unwrap().good.remove("access-secret-2");
     let error = get(&w.app, &row.id).unwrap_err();
@@ -1084,6 +1085,30 @@ fn a_sign_in_that_was_taken_back_is_not_renewed() {
     assert_eq!(kind(&failed.unwrap_err()), "list_unusable");
     assert_eq!(w.vault.all(), []);
     assert_eq!(app.rows().unwrap()[0].signed_in, SignedIn::Expired);
+}
+
+/// Else the refresh token would be sent again at once by whoever finds it in the store.
+#[test]
+fn a_renewal_that_got_no_answer_is_noted_still_once_the_store_is_given_the_sign_in() {
+    let w = World::new("asked-still");
+    w.idp.state.lock().unwrap().rotates = false;
+    let row = w.signed_in();
+    w.end_the_token();
+    w.vault.refuse_writes(1);
+    assert!(get(&w.app, &row.id).is_ok());
+    w.idp.state.lock().unwrap().good.clear();
+    w.idp.state.lock().unwrap().breaks_off = true;
+    assert_eq!(kind(&get(&w.app, &row.id).unwrap_err()), "unreachable");
+    w.idp.state.lock().unwrap().breaks_off = false;
+    w.idp.state.lock().unwrap().good.clear();
+    let renewals = w.idp.renewals();
+    w.gives(&row);
+    assert_eq!(w.app.rows().unwrap()[0].kept, Some(Kept::Keychain));
+    for remotes in [&w.helper(), &w.app] {
+        let error = get(remotes, &row.id).unwrap_err();
+        assert_eq!(kind(&error), "unreachable");
+    }
+    assert_eq!(w.idp.renewals(), renewals);
 }
 
 /// The older one can have the same refresh token, or one that was used without that being
