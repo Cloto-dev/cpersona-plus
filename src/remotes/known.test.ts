@@ -1,0 +1,44 @@
+import { expect, it, vi } from "vitest";
+import type { Remote } from "./api";
+import { knownRemotes } from "./known";
+
+vi.mock("../platform", () => ({ inApp: false }));
+
+const server = (id: string) => ({ id }) as Remote;
+
+it("tells every screen of the list, and keeps it while it is asked for again", async () => {
+  const ask = vi.fn<() => Promise<Remote[]>>();
+  ask.mockResolvedValueOnce([server("r_00000001")]);
+  const known = knownRemotes(ask);
+  const heard = vi.fn();
+  const leave = known.follow(heard);
+  expect(known.now()).toEqual({ state: "loading" });
+  await known.renew();
+  const first = { state: "ready", list: [server("r_00000001")] };
+  expect(known.now()).toEqual(first);
+  expect(heard).toHaveBeenCalledTimes(1);
+
+  ask.mockRejectedValueOnce({ kind: "list_unusable", message: "no" });
+  leave();
+  const again = known.renew();
+  expect(known.now()).toEqual(first);
+  await again;
+  expect(known.now()).toEqual({
+    state: "failed",
+    error: { kind: "list_unusable", message: "no" },
+  });
+  expect(heard).toHaveBeenCalledTimes(1);
+});
+
+it("has the later of two answers, whichever comes last", async () => {
+  const answers: ((list: Remote[]) => void)[] = [];
+  const known = knownRemotes(() => new Promise((tell) => answers.push(tell)));
+  const asked = [known.renew(), known.renew()];
+  answers[1]([server("r_00000002")]);
+  answers[0]([server("r_00000001")]);
+  await Promise.all(asked);
+  expect(known.now()).toEqual({
+    state: "ready",
+    list: [server("r_00000002")],
+  });
+});
