@@ -280,3 +280,35 @@ fn what_the_user_wrote_after_the_entry_stays_when_that_comes_back() {
         assert_eq!(d.servers(id)["memory"], entry, "{id}");
     }
 }
+
+/// Which the app would start nothing by: a new one says what CPersona does.
+#[test]
+fn an_entry_that_the_app_cuts_does_not_come_back() {
+    let (mut d, _) = with_own(Platform::HERE, "cursor", "cut");
+    let mut cut = d.without_arguments();
+    cut["env"] = serde_json::json!({DB_PATH: d.store});
+    d.settings("cursor", serde_json::json!({"memory": cut}));
+    d.go("cursor", &to(HOME)).unwrap();
+    let row = d.row_now("cursor");
+    assert_eq!((row.new_store, row.local_blocked), (true, None));
+    assert_eq!(
+        d.go("cursor", &Target::Local).unwrap().uses,
+        Some(Uses::Local)
+    );
+    let args = &d.servers("cursor")["memory"]["args"];
+    assert_eq!(args, &serde_json::json!(["stdio"]));
+}
+
+/// The settings then hold two of ours, of which one is what the app's command wrote.
+#[test]
+fn only_an_entry_that_is_gone_is_put_back() {
+    for id in WITH_COMMAND {
+        let (mut d, entry) = with_own(Platform::HERE, id, "one-of-two");
+        d.settings(id, serde_json::json!({"other": entry}));
+        d.fake.behaves.set(Behaves::KeepsOther);
+        assert_eq!(d.go(id, &to(HOME)), Err(Reason::Failed), "{id}");
+        let servers = d.servers(id);
+        assert_eq!(servers["memory"]["args"][0], "proxy", "{id}");
+        assert_eq!(servers["other"], entry, "{id}");
+    }
+}

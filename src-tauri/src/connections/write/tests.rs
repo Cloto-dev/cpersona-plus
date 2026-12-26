@@ -41,6 +41,8 @@ enum Behaves {
     Mangles,
     /// It does its work, and no copy can be made after it.
     LeavesNoRoom,
+    /// It does its work, but for removing the entry `other`.
+    KeepsOther,
     /// It removes an entry and adds none.
     AddsNothing,
     /// The same, and nothing can be written to the folder of the settings after it.
@@ -267,6 +269,7 @@ impl System for Fake {
                 }
                 servers.insert(name.to_owned(), entry);
             }
+            None if name == "other" && self.behaves.get() == Behaves::KeepsOther => {}
             None => {
                 servers.remove(name);
             }
