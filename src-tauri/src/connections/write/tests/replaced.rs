@@ -321,9 +321,10 @@ fn what_the_user_wrote_after_the_entry_stays_when_that_comes_back() {
 /// Which the app would start nothing by: a new one says what CPersona does.
 #[test]
 fn an_entry_that_the_app_cuts_does_not_come_back() {
-    let (mut d, _) = with_own(Platform::HERE, "cursor", "cut");
-    let mut cut = d.without_arguments();
-    cut["env"] = serde_json::json!({DB_PATH: d.store});
+    let (mut d, entry) = with_own(Platform::HERE, "cursor", "cut");
+    // It would come back but for that.
+    let mut cut = entry;
+    cut.as_object_mut().unwrap().remove("args");
     d.settings("cursor", serde_json::json!({"memory": cut}));
     d.go("cursor", &to(HOME)).unwrap();
     let row = d.row_now("cursor");

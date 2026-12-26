@@ -434,6 +434,11 @@ mod tests {
         let lost = lost_at(&net, &site.url());
         assert!(matches!(lost, Lost::Unanswered(_)), "{lost:?}");
         assert_eq!(site.seen().len(), 1);
+        // What is known of one request is not taken for the next, which can have a connection
+        // that is still open and ask for none.
+        let _ = before_it_is_sent(|| Err::<(), _>(ureq::Error::ConnectionFailed));
+        let told = [(); 2].map(|()| super::lost(ureq::Error::ConnectionFailed));
+        assert!(matches!(told, [Lost::Offline(_), Lost::Unanswered(_)]));
     }
 
     /// Tells a process that it is the one that asks: for what.
