@@ -78,13 +78,34 @@ fn a_store_without_embeddings_is_told_from_one_that_has_them_all() {
     // With nothing to embed with, CPersona counts no record as one that lacks its embedding.
     assert_eq!(read(&state(told("none", "off", "disabled"))), Said::Off);
     assert_eq!(read(&state(told("http", "off", "disabled"))), Said::Off);
-    let not_set_up = told("none", "not_set_up", "disabled");
-    assert_eq!(read(&state(not_set_up)), Said::NotSetUp);
+    for mode in ["none", "local"] {
+        let not_set_up = told(mode, "not_set_up", "disabled");
+        assert_eq!(read(&state(not_set_up)), Said::NotSetUp, "{mode}");
+    }
     // Nor for the moment until it takes up a model that was just installed.
     let taking_up = told("none", "starting", "disabled");
     assert_eq!(read(&state(taking_up)), Said::Later);
     let starting = told("local", "starting", "queued");
     assert_eq!(read(&state(starting)), counts(Fill::Queued, 20));
+}
+
+#[test]
+fn a_service_without_an_embedding_server_is_told_from_a_model_that_is_missing() {
+    let not_set_up = || read(&state(told("none", "not_set_up", "disabled")));
+    assert_eq!(told_apart(not_set_up(), || false), Said::NotSetUp);
+    let without = told_apart(not_set_up(), || true);
+    assert_eq!(without, Said::NoServer);
+    assert_eq!(
+        serde_json::to_value(Vectors::default().hear(STORE, without)).unwrap(),
+        json!({
+            "said": {"kind": "no_server"},
+            "known": true, "model": null, "remote": null, "press": null,
+        })
+    );
+    // Looking for the model starts a program, so nothing else has it looked for.
+    for said in [Said::Off, Said::Stopped, counts(Fill::Idle, 0)] {
+        told_apart(said, || panic!("the model was looked for"));
+    }
 }
 
 #[test]
@@ -120,7 +141,13 @@ fn whether_another_computer_makes_them_is_passed_on_as_it_was_said() {
     assert_eq!(heard(named()), Some(true));
     assert_eq!(heard(Said::Stopped), Some(true));
     let held = || read(&state(told("local", "held", "idle")));
-    for without in [Said::Off, Said::NotSetUp, Said::Silent, held()] {
+    for without in [
+        Said::Off,
+        Said::NotSetUp,
+        Said::NoServer,
+        Said::Silent,
+        held(),
+    ] {
         assert_eq!(heard(named()), Some(true));
         assert_eq!(heard(without), None);
     }
@@ -141,6 +168,14 @@ fn a_server_that_cannot_be_used_is_told_from_one_that_is_starting_or_waits() {
             panic!("{said:?}");
         };
         assert_eq!(server_ok, ok, "{state_of_it}");
+    }
+    // Nothing was wrong yet with one that was not asked, where no fill waits for it.
+    for (state_of_it, ok) in [("unknown", true), ("failed", false)] {
+        let said = read(&state(told("http", state_of_it, "idle")));
+        assert!(
+            matches!(said, Said::Counts { server_ok, .. } if server_ok == ok),
+            "{state_of_it}"
+        );
     }
 }
 

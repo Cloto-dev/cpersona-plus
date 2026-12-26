@@ -28,7 +28,8 @@ function detailOf(e: unknown): string {
   return typeof detail === "string" ? detail : String(e);
 }
 
-export function useEmbedding(shown: boolean) {
+/** `stage`: another one when the setup, which can go on behind the section, came further. */
+export function useEmbedding(shown: boolean, stage: string) {
   const [asked, setAsked] = useState<Asked>(
     inApp ? { state: "loading" } : { state: "outside" },
   );
@@ -49,9 +50,10 @@ export function useEmbedding(shown: boolean) {
     [],
   );
 
+  // biome-ignore lint/correctness/useExhaustiveDependencies: `stage` only has it ask again, as the setup changes what there is
   useEffect(() => {
     if (inApp && shown) ask();
-  }, [shown, ask]);
+  }, [shown, stage, ask]);
 
   const running = asked.state === "ready" && asked.status.running !== null;
   useEffect(() => {

@@ -1,14 +1,19 @@
 import { expect, it } from "vitest";
+import pyproject from "../../src-tauri/runtime/pyproject.toml?raw";
 import { AGENTS, FACTS, FINDINGS, GROUPS, SEVERITY, WORDS } from "./words";
 
+/** The version of CPersona the types below were read from: each `"type"` of a finding in its
+ *  `checks.py` and the modules beside that. */
+const READ_FROM = "2.7.0b2";
 /** Every type CPersona's checks give, and the two its look for updates gives. */
 const TYPES = `
 anonymous_source block_index_absent block_index_behind block_index_unusable
 block_log_without_index check_crashed coarse_index_absent coarse_index_dimension_drift
 coarse_index_log_refused coarse_index_tail_grown coarse_index_unusable
 dedup_msg_id_index_missing directory_reachable_by_other_accounts discord_mention
-duplicate_content embedding_backend_misconfigured embedding_backend_not_probed
-embedding_backend_unreachable embedding_dimension_mismatch embedding_model_mismatch
+duplicate_content embedding_backend_held embedding_backend_misconfigured
+embedding_backend_not_probed embedding_backend_unencrypted embedding_backend_unreachable
+embedding_dimension_mismatch embedding_model_mismatch
 empty_content episode_timestamp_format_drift file_reachable_by_other_accounts folder_cycle
 folder_empty folder_member_dangling folder_member_scope folder_orphan folder_too_deep
 folder_unfiled fts_integrity_failure future_episode_timestamp future_timestamp invalid_json
@@ -24,10 +29,13 @@ vector_index_unusable version_yanked`
   .split(/\s+/);
 
 it("has a name for each type of finding, and for no other", () => {
-  expect(TYPES).toHaveLength(62);
-  expect(Object.keys(FINDINGS).sort()).toEqual([...TYPES].sort());
+  // When this fails, compare the types with those of the version the app installs now.
+  expect(pyproject).toContain(`"cpersona[embedding]==${READ_FROM}"`);
+  expect(TYPES).toHaveLength(64);
+  const named = Object.keys(FINDINGS);
+  expect(named.sort()).toEqual([...TYPES].sort());
   // Two of the same name would be told as one row.
-  expect(new Set(Object.values(FINDINGS)).size).toBe(TYPES.length);
+  expect(new Set(Object.values(FINDINGS)).size).toBe(named.length);
 });
 
 it("says each thing in one short line without a full stop", () => {

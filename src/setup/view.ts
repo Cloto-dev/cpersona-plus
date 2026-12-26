@@ -313,8 +313,8 @@ export type ModelStep =
   | { state: "ready"; rows: [string, string][]; dir: string }
   /** What a download fetches. */
   | { state: "offer"; rows: [string, string][]; dir: string; said: string }
-  /** There is no CPersona to ask yet, so whether it can fetch the model is not known: it
-   *  is asked, and the user before a download, once it is installed. */
+  /** There is no CPersona to ask yet, or one from before the command for the model: the one
+   *  the run installs is asked, and the user before a download. */
   | { state: "later" };
 
 /** The store the setup goes on with, as far as it is known: nothing is of another one while
@@ -340,9 +340,8 @@ export function modelStep(state: Setup): ModelStep {
     return { state: "absent" };
   if (model === "asking") return { state: "asking" };
   if (model === "missing") return { state: "absent" };
-  if (model === "failed" || model.state === "not_set_up")
-    return { state: "later" };
-  if (!answersForModel(model)) return { state: "absent" };
+  // An installed CPersona without the command is an older one, which the run replaces.
+  if (model === "failed" || !answersForModel(model)) return { state: "later" };
   const home = homeOf(store);
   const dir = model.dir ? shortPath(model.dir, home) : "";
   const name: [string, string] = ["モデル", modelName(model.model)];

@@ -85,8 +85,7 @@ it("reads again only what could not be read of the model and the records", async
   expect(asked).toEqual(["embedding_status"]);
 });
 
-it("opens the setup from the model's section where that is not done", async () => {
-  model = async () => ({ ...MODEL, state: "not_set_up", model: null });
+it("opens the setup from the model's section where that is not done or has an update", async () => {
   const setup = vi.fn();
   const ways = {
     needed: true,
@@ -95,11 +94,49 @@ it("opens the setup from the model's section where that is not done", async () =
     setup,
     connections() {},
   };
-  const row = await drawRow(() =>
-    createElement(Ways, { value: ways }, createElement(EmbeddingModel)),
-  );
-  await row.press("b-model-setup");
-  expect(setup).toHaveBeenCalledTimes(1);
+  for (const [state, button] of [
+    ["not_set_up", "b-model-setup"],
+    // An older CPersona, which the setup replaces.
+    ["unavailable", "b-model-update"],
+  ]) {
+    model = async () => ({ ...MODEL, state, model: null });
+    const row = await drawRow(() =>
+      createElement(Ways, { value: ways }, createElement(EmbeddingModel)),
+    );
+    expect(row.ids()).toEqual([button]);
+    setup.mockClear();
+    await row.press(button);
+    expect(setup).toHaveBeenCalledTimes(1);
+    await row.leave();
+  }
+});
+
+it("offers the model once an update that went on behind the section is done", async () => {
+  const offer = { host: "huggingface.co", total: 590e6, statement: "" };
+  model = async () => ({ ...MODEL, state: "unavailable", model: null });
+  let stage = "done";
+  const row = await drawRow(() => {
+    const ways = { needed: false, damaged: false, stage, setup() {} };
+    return createElement(
+      Ways,
+      { value: { ...ways, connections() {} } },
+      createElement(EmbeddingModel),
+    );
+  });
+  stage = "runs";
+  await row.draw();
+  expect(row.ids()).toEqual(["b-model-update"]);
+  model = async () => ({ ...MODEL, state: "absent", received: 0, offer });
+  count = async () => ({ ...COUNT, episodes: { without_embedding: 0 } });
+  asked = [];
+  stage = "done";
+  await row.draw();
+  expect(row.ids()).toEqual(["b-download"]);
+  expect(row.text()).toContain("2件(記憶2件、エピソード0件)");
+  // Asked once, and not at each look of the page.
+  await row.draw();
+  expect(asked.filter((a) => a === "embedding_status")).toHaveLength(1);
+  await row.leave();
 });
 
 it("says that nothing could be found for the summary, once nothing was", async () => {

@@ -933,10 +933,8 @@ fn another_app_that_configures_the_same_store_blocks_connecting() {
         ),
         Some(Reason::StoreSettings)
     );
-    // The version the app installs counts this one, though its name is a client's, and
-    // these two when they are empty.
+    // These two count when they are empty as well.
     for with in [
-        serde_json::json!({"CPERSONA_AGENT_ID": "a"}),
         serde_json::json!({"EMBEDDING_API_URL": ""}),
         serde_json::json!({"EMBEDDING_MODEL": ""}),
     ] {
@@ -951,6 +949,7 @@ fn another_app_that_configures_the_same_store_blocks_connecting() {
         serde_json::json!({}),
         serde_json::json!({"CPERSONA_TOOL_SURFACE": "full"}),
         serde_json::json!({"CPERSONA_LOCAL_SERVICE": "0", "CPERSONA_AUTH_TOKEN": "t"}),
+        serde_json::json!({"CPERSONA_AGENT_ID": "a"}),
         serde_json::json!({"EMBEDDING_MODE": ""}),
         serde_json::json!({"PATH": "/usr/bin"}),
     ] {

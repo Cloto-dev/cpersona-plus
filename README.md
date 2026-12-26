@@ -37,8 +37,7 @@ part for you.
   CPersona, and names what changes before it does.
 - **Your memories are a file on your computer.** The app sends no usage data and no crash reports, and
   [Privacy and files](docs/privacy.md) lists what does communicate with the outside.
-- **Memory works without the app.** Closing or quitting it does not stop CPersona, and your AI apps go on
-  using it.
+- **Memory works without the app.** Your AI apps go on using CPersona when you close or quit the app.
 
 ## Quick start
 
@@ -60,15 +59,14 @@ itself, run `npm run tauri dev` instead. That build cannot install CPersona, as
 On a computer with no CPersona, the app opens on its setup:
 
 1. **Store.** See where your memories will be kept, or choose between a store you have and a new one.
-2. **Embedding model.** Decide whether to download the model for searching by meaning. The CPersona the
-   app installs today, 2.7.0b1, cannot use it yet, so this step only says that it is left out.
+2. **Embedding model.** See what the model for searching by meaning is. It is a separate download, and
+   the last step asks before it starts that.
 3. **AI apps.** Choose the ones to connect.
 4. **Installation.** The app installs CPersona and connects the AI apps. Restart them afterwards.
 
 ## A look inside
 
-The pictures show sample data and a CPersona newer than 2.7.0b1. With 2.7.0b1 the search, the history
-and some buttons [are not available yet](docs/troubleshooting.md#when-a-part-of-the-app-is-missing-or-disabled).
+The pictures show sample data.
 
 ![The memory list after a search: eight memories, best match first and framed in blue, each with its agent, time and number of recalls](docs/images/memories.png)
 
@@ -99,8 +97,8 @@ flowchart LR
 - **CPersona+ never opens the store itself.** It asks the service through its versioned HTTP API
   (`/api/v1`) and runs `cpersona` commands. It shows memories but keeps no copy of them.
 - **[CEmbedding](https://github.com/Cloto-dev/CEmbedding) makes the embeddings**, the vectors a search by
-  meaning needs. Without it, memories are searched by keyword, as they are with 2.7.0b1 as the app sets
-  it up.
+  meaning needs. The app installs it with CPersona, and it runs once you agreed to download its model.
+  Without the model, memories are searched by keyword.
 - **The two have versions of their own.** Each version of the app installs one exact version of
   CPersona, the one it was tested with, and each release will name that version.
 
@@ -124,8 +122,8 @@ The app is made for these systems:
 
 | System | Automatic checks |
 | --- | --- |
-| macOS, Apple silicon | None |
-| macOS, Intel | A real setup and real connections, when either changes |
+| macOS 14 or later, Apple silicon | None |
+| macOS 14 or later, Intel | A real setup and real connections, when either changes |
 | Windows, x64 | A real setup and real connections, when either changes |
 | Linux, x64 | Every change; a real setup and real connections, when either changes |
 

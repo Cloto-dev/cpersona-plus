@@ -28,9 +28,8 @@ from the service of the store chosen in the setup. Where none was chosen, it tak
 started last, and stays with it while it runs.
 
 The search shows results in the order CPersona's recall gives them to an AI, which the service answers
-at `/api/v1/search?sort=relevance`. CPersona 2.7.0b1, the version the app installs, does not have that
-order yet. With a service that lacks it the search button is disabled, and it works once the running
-service has it.
+at `/api/v1/search?sort=relevance`. With an older service, which lacks that order, the search button is
+disabled.
 
 The button that adds missing embeddings, 「今すぐ追加」 (Add now) on the process screen, asks the service
 at `POST /api/v1/repair`.
@@ -68,7 +67,7 @@ and `tauri dev` need no uv.
 ### Trying a real setup
 
 This runs one real setup in a temporary folder that is removed afterwards. It downloads Python and
-every package.
+every package, and not the embedding model.
 
 ```sh
 node scripts/fetch-uv.mjs
@@ -80,6 +79,8 @@ cd src-tauri && cargo test --locked provision::runner::tests::live -- --ignored 
 ### CPersona or Python
 
 1. Change the version in [`src-tauri/runtime/pyproject.toml`](../src-tauri/runtime/pyproject.toml).
+   CPersona is named with its `embedding` extra, without which it is installed with nothing to run the
+   embedding model.
 2. Lock again with the bundled uv, which `node scripts/fetch-uv.mjs` fetches. `UV_NO_CONFIG` keeps your
    own uv settings out, another package index for one. `<target>` is your computer's Rust target.
 
@@ -88,8 +89,11 @@ cd src-tauri && cargo test --locked provision::runner::tests::live -- --ignored 
    ```
 
 3. Run the tests. They check that every package the lock installs has a wheel, a ready-built package,
-   for each computer the app is built for. After a change of CPersona's version one test fails until the
-   lists of CPersona's settings in `src-tauri/src/connections.rs` are compared with the new version.
+   for each computer the app is built for, and that the oldest macOS named in
+   [`src-tauri/tauri.conf.json`](../src-tauri/tauri.conf.json) is one they all install on. After a change
+   of CPersona's version two tests fail until what they name is compared with the new version: the lists
+   of CPersona's settings in `src-tauri/src/connections.rs`, and the types of the findings of its checks
+   in `src/health/words.ts`.
 
 ### uv
 
@@ -108,10 +112,20 @@ Python environment, with the app's name in it. A CPersona that knows the file do
 updates and offers no `pip` command. If you change the version by hand, the app reports the setup as
 damaged, and running the setup replaces it.
 
-CPersona 2.7.0b1, which the app installs now, does not know the file yet and still does both. The
-entries the app adds to AI apps' settings do not turn the update check off instead. That is a setting
-of the store, which every client of one store has to give alike, so an AI app connected to CPersona in
-another way would be refused.
+The entries the app adds to AI apps' settings do not turn the update check off instead. That is a
+setting of the store, which every client of one store has to give alike, so an AI app connected to
+CPersona in another way would be refused.
+
+### Macs need macOS 14, and Intel Macs get an older ONNX Runtime
+
+ONNX Runtime 1.23.2 is the last version with a wheel for Intel Macs, so they get that one, and all other
+computers a current one. The project publishes no advisories, and none is known for 1.23.2, but the
+release notes of later versions list security fixes. What it reads on an Intel Mac is limited: one model
+that is checked by its SHA-256 as it is downloaded, and texts from programs on the same computer.
+
+The current version has wheels for macOS 14 and later, and 1.23.2 for macOS 13 and later. The app names
+macOS 14 as the oldest it opens on, one number for both kinds of Mac, so that nobody gets as far as a
+setup that cannot install CPersona.
 
 ### Intel Macs get no cryptography package
 

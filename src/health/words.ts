@@ -108,8 +108,11 @@ export const FINDINGS: Record<string, string> = {
     "別のアカウントからアクセスできるフォルダー",
   discord_mention: "Discordのメンション記号を含む記憶",
   duplicate_content: "本文が同じ記憶",
+  embedding_backend_held: "CEmbeddingの手動停止",
   embedding_backend_misconfigured: "埋め込みサーバーの設定の誤り",
   embedding_backend_not_probed: "埋め込みサーバーの応答未確認",
+  embedding_backend_unencrypted:
+    "別のコンピューターの埋め込みサーバーへの暗号化なしの通信",
   embedding_backend_unreachable: "埋め込みサーバーへの接続不可",
   embedding_dimension_mismatch: "次元数が異なる埋め込み",
   embedding_model_mismatch: "現在とは別のモデルで作成した埋め込み",

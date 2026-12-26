@@ -18,14 +18,17 @@ export type Said =
   | { kind: "off" }
   /** The store is searched without them, as there is no model yet. */
   | { kind: "not_set_up" }
+  /** The same although the model is there: the CPersona that runs the service, which an AI
+   *  app started, has no embedding server beside it. */
+  | { kind: "no_server" }
   /** The same while the user keeps the embedding server stopped. */
   | { kind: "held" }
   | {
       kind: "counts";
       repairing: boolean;
       fill: "disabled" | "running" | "queued" | "paused_backend" | "idle";
-      /** Whether nothing is wrong with the embedding server: it is in use, is starting, or
-       *  is started by its next use. */
+      /** Whether nothing is known to be wrong with the embedding server: it is in use, is
+       *  starting, or is started by its next use, or it was not asked yet. */
       server_ok: boolean;
       done: number;
       total: number;
@@ -209,8 +212,9 @@ export interface VectorsRow extends Line {
   tag?: Tag;
   /** The mark of a service's state that stands for this one. */
   mark: ProcessState;
-  /** What its button does: make the missing embeddings, or open the model's settings. */
-  main: "add" | "model" | null;
+  /** What its button does: make the missing embeddings, or open the model's settings, or
+   *  the connections, where an AI app can be switched to the app's CPersona. */
+  main: "add" | "model" | "connections" | null;
 }
 
 /** The filled mark is for what is in order or at work, the bars for what goes on by itself
@@ -236,6 +240,12 @@ function state(answer: Answer): Pick<VectorsRow, "mark" | "line" | "warn"> {
         line: "埋め込みモデルが未ダウンロードで、検索はキーワード検索のみです",
         warn: true,
       };
+    case "no_server":
+      return {
+        mark: "paused",
+        line: "別の方法でインストールしたCPersonaがCEmbeddingに非対応のため、検索はキーワード検索のみです",
+        warn: true,
+      };
     case "held":
       return {
         mark: "paused",
@@ -259,9 +269,16 @@ function state(answer: Answer): Pick<VectorsRow, "mark" | "line" | "warn"> {
       warn: false,
     };
   // Before what the fill does: one that waits for the embedding server says so until it
-  // looks again, also when a repair made the last ones meanwhile.
+  // looks again, also when a repair made the last ones meanwhile. That server then worked;
+  // with one that does not, a search is by keyword although no record lacks its embedding.
   if (said.remaining === 0)
-    return { mark: "running", line: "埋め込み追加済み", warn: false };
+    return said.server_ok
+      ? { mark: "running", line: "埋め込み追加済み", warn: false }
+      : {
+          mark: "stopped",
+          line: "埋め込みモデルが使用不可のため、検索はキーワード検索のみです",
+          warn: true,
+        };
   switch (resuming(answer) ? "queued" : said.fill) {
     case "running":
       return {
@@ -297,6 +314,12 @@ function state(answer: Answer): Pick<VectorsRow, "mark" | "line" | "warn"> {
   }
 }
 
+/** Where the user is sent by a row that says what is missing. */
+const LEADS: Partial<Record<Said["kind"], "model" | "connections">> = {
+  not_set_up: "model",
+  no_server: "connections",
+};
+
 /** What came of the last press, where that is a problem. It takes the state's place in the
  *  line for as long as nothing makes the missing ones, as it stays until the next press. */
 const PROBLEM: Partial<Record<Act["stage"], string>> = {
@@ -317,6 +340,6 @@ export function vectorsRow(answer: Answer | null): VectorsRow | null {
     ...(answer.remote && { tag: REMOTE }),
     ...state(answer),
     ...(canAdd && problem && { line: problem, warn: true }),
-    main: canAdd ? "add" : said.kind === "not_set_up" ? "model" : null,
+    main: canAdd ? "add" : (LEADS[said.kind] ?? null),
   };
 }

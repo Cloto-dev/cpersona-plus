@@ -48,9 +48,6 @@ in the 「…」 menu beside it.
 | 「停止」 (Stop) | Stops it until you start it. |
 | 「起動」 (Start) | Starts it, and ends a stop. |
 
-**With CPersona 2.7.0b1 only 「一時停止」 is there.** The other two are commands of CPersona,
-`cpersona service hold` and `cpersona service start`, which that version does not have.
-
 A service also stops by itself when nothing has used it for a while, 30 minutes unless CPersona is
 set otherwise. Looking at its state in the app does not count as use.
 
@@ -90,16 +87,17 @@ One embedding server on this computer serves all of your stores. It has a row of
 - **「停止」** leaves every store searched by keyword alone, and new memories without their embedding,
   until you start the server. The app asks before it does that.
 
-**CPersona 2.7.0b1 does not use this server.** It neither starts it nor has the commands behind
-「停止」 and 「起動」, `cpersona embedding hold` and `cpersona embedding start`.
-
 ### Whether the records have their embeddings
 
 Under a store's service a row named after the embedding model says how many records lack an embedding,
 and whether CPersona is making them. 「今すぐ追加」 (Add now) has the missing ones made at once. The
 service finishes that also when you quit the app.
 
-- The row is there once the store's CPersona has told of its embeddings. 2.7.0b1 does not.
+- The row is there once the store's CPersona has told of its embeddings.
+- Before the model is downloaded the row says so, and its button opens the settings that offer it.
+- When the embedding server does not work, or the service's CPersona has none, the row says so too, also
+  where no record lacks its embedding. [Troubleshooting](troubleshooting.md#messages-on-the-process-screen)
+  says what helps.
 - The tag 「リモート」 (Remote) beside the model's name says that another computer makes the
   embeddings, as the store's settings have it. The app neither stops nor starts a server there.
 
@@ -141,9 +139,7 @@ with depends on its age:
   of the tools.
 
 「ツールの一覧を短縮」 (Shorten the list of tools), under 「設定」 (Settings) → 「CPersona」, shows which list
-the store has and changes it. A change takes effect with an AI app's next session. With CPersona
-2.7.0b1 the row is not there: a store has its list by the rule above, and the app cannot show or change
-it.
+the store has and changes it. A change takes effect with an AI app's next session.
 
 An AI app whose own settings name a list (`CPERSONA_TOOL_SURFACE`) gets that one instead.
 
@@ -172,9 +168,6 @@ The row says that the questions are kept, and how many of the newest.
 - Turning it off adds no more recalls, and leaves those that are there.
 - Where `CPERSONA_RECALL_LOG` is set for CPersona, that decides. The row then shows whether recalls
   are recorded and that you cannot change it here, and not how many are kept.
-
-**CPersona 2.7.0b1 has neither the choice nor the record of what was written.** The row is then not
-there, and the history says that the running CPersona is too old to show it.
 
 ### Deleting the recorded recalls
 
@@ -209,8 +202,7 @@ where the desktop hands the click to the app. The menu has
 
 - the state of the service in words;
 - 「管理画面を開く」 (Open the app's screens), which opens the window;
-- 「停止」 or 「起動」 for the service, where the CPersona the app set up can do it, which 2.7.0b1
-  cannot; and
+- 「停止」 or 「起動」 for the service, where the CPersona the app set up can do it; and
 - 「CPersona+を終了」 (Quit CPersona+).
 
 Starting the app again while it runs opens its window.
@@ -218,6 +210,16 @@ Starting the app again while it runs opens its window.
 **Closing the window or quitting the app does not stop CPersona's service.** AI apps keep using memory
 without the app. The icon asks the service only whether it runs, which does not count as use, so a
 service that no one uses still stops by itself.
+
+**On a Mac some services end a few seconds after you quit the app that started them**, this one or an AI
+app. The next use of memory starts them again. It concerns a store
+
+- in Desktop, Documents, Downloads or iCloud Drive, or on another volume; or
+- whose settings name an embedding server on another computer, unless that is `api.openai.com` or a
+  public IP address.
+
+CPersona cannot have macOS keep such a service running apart from the app, because it would then lack the
+app's permission for the folder or the local network.
 
 ### Starting at login and hiding the icon
 

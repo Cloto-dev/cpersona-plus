@@ -379,7 +379,7 @@ describe("the step for the model", () => {
     const state = (m: Setup["model"]) => modelStep(knows({ model: m })).state;
     expect(state("asking")).toBe("asking");
     expect(state("missing")).toBe("absent");
-    expect(state({ state: "unavailable" })).toBe("absent");
+    expect(state({ state: "unavailable" })).toBe("later");
     expect(state("failed")).toBe("later");
     expect(state({ state: "not_set_up" })).toBe("later");
     expect(state({ ...model, state: "ready", offer: null })).toBe("ready");

@@ -10,9 +10,11 @@
 //! connects give a store [`settings`] and nothing else, and two rules follow from that:
 //!
 //! - What the setup says of a store is read from [`settings`] and from the packages it
-//!   installs ([`embeds`]), unless an entry the app did not add, or the service that runs for
-//!   it, already gives it more. Such an entry is another install's, or one that was switched
-//!   from it and kept its settings.
+//!   installs ([`embeds`]), unless an entry of an AI app, or the service that runs for it,
+//!   is known to give a setting of the search ([`of_the_search`]). Such an entry is another
+//!   install's, or one that was switched from it and kept its settings. One that gives the
+//!   store's path alone, or does not tell what it gives, leaves the model of use: the
+//!   app's CPersona searches the store with it as well.
 //! - A service is started here only when it is sure to run with [`settings`]. CPersona's
 //!   own `service start` prefers the settings the store's last service ran with, so it is
 //!   not used for a store that ran with more either. The start is then left to the first
@@ -37,11 +39,13 @@ use crate::service::{self, Record};
 #[serde(rename_all = "snake_case")]
 pub enum Search {
     /// By meaning too, once the user agreed to the embedding model: the app's settings and
-    /// the packages it installs have them given vectors.
+    /// the packages it installs have them given vectors, and nothing is known to set it
+    /// otherwise.
     Vectors,
     /// By their words alone: they have them given none.
     Words,
-    /// As the settings have it that the store gets from elsewhere.
+    /// As the settings have it that the store gets from elsewhere; or, with a CPersona of
+    /// the app's that gives no vectors, as another install may have it.
     Others,
 }
 
@@ -101,6 +105,12 @@ const SERVERS: [&str; 4] = [
     "EMBEDDING_API_URL",
 ];
 
+/// The settings that decide how a store is searched: those, and the one by which a server
+/// searches for CPersona, which then runs none itself either.
+fn of_the_search() -> Vec<&'static str> {
+    [&MODES[..], &SERVERS, &["CPERSONA_VECTOR_SEARCH_MODE"]].concat()
+}
+
 /// Whether a CPersona installed from `lock` gives the records of a store with `settings`
 /// vectors. A mode the settings name decides it. With none, CPersona runs a server itself if
 /// the cembedding package is installed beside it, once the user agreed to the model; one
@@ -155,6 +165,8 @@ struct Here {
     /// Neither an AI app's settings nor the service that runs give the store other settings
     /// than the app does, or may.
     ours: bool,
+    /// One of them is known to give it a setting of the search.
+    search_is_set: bool,
     /// CPersona noted the settings the store's last service ran with.
     noted: bool,
     /// The store's last service ran with more settings than the app gives.
@@ -210,6 +222,7 @@ impl Here {
             held: held.iter().any(|h| is_it(h)),
             used: configured.iter().any(|c| !c.old && is_it(&c.path)),
             ours: connections::write::opened_with_its_path_alone(places, running, &store),
+            search_is_set: connections::write::given_any(places, running, &store, &of_the_search()),
             noted: settings.is_some(),
             ran_with_more: settings.is_some_and(|settings| !settings.is_empty()),
             store,
@@ -241,12 +254,11 @@ impl Here {
     /// `lock` pins what the setup installs.
     fn in_use(&self, lock: &str) -> StoreInUse {
         let embeds = embeds(&settings(&self.store), lock);
-        let search = if !self.ours {
-            Search::Others
-        } else if embeds {
-            Search::Vectors
-        } else {
-            Search::Words
+        let search = match (embeds, self.ours) {
+            _ if self.search_is_set => Search::Others,
+            (true, _) => Search::Vectors,
+            (false, true) => Search::Words,
+            (false, false) => Search::Others,
         };
         StoreInUse {
             home: self.home.to_string_lossy().into_owned(),
@@ -1029,19 +1041,44 @@ version = 1\n\
             let found = home.here(running, &[]).in_use(lock);
             (found.search, found.embeds)
         };
-        // The CPersona this build installs, 2.7.0b1, comes without the package. When that
-        // changes, so do the words on the model in docs/setup.md and the README.
-        assert_eq!(told(&[], LOCK), (Search::Words, false));
-        assert_eq!(told(&[], EMBEDDING), (Search::Vectors, true));
-        // A store whose clients give more than its path is not the setup's to say.
+        // The CPersona this build installs comes with the package.
+        assert_eq!(told(&[], LOCK), (Search::Vectors, true));
+        assert_eq!(told(&[], PLAIN), (Search::Words, false));
+        // One another install opens with its path alone is searched with the model too, by
+        // the app's CPersona, and nothing says that its search is set. How it is searched
+        // without the model is not known.
         let store = home.store("s.db");
-        home.entry(LAUNCHER, &store);
-        assert_eq!(told(&[], EMBEDDING), (Search::Vectors, true));
-        let more = service(&store, &[DB_PATH, "EMBEDDING_MODE"]);
-        assert_eq!(told(&[more], EMBEDDING), (Search::Others, true));
-        home.entry("uvx", &store);
-        assert_eq!(told(&[], EMBEDDING), (Search::Others, true));
+        for command in [LAUNCHER, "uvx"] {
+            home.entry(command, &store);
+            assert_eq!(told(&[], EMBEDDING), (Search::Vectors, true), "{command}");
+        }
         assert_eq!(told(&[], PLAIN), (Search::Others, false));
+        // Nor does another setting, or an entry that does not tell its store.
+        let more = |name: &str| [service(&store, &[DB_PATH, name])];
+        let other = told(&more("CPERSONA_RECALL_LOG"), EMBEDDING);
+        assert_eq!(other, (Search::Vectors, true));
+        std::fs::create_dir_all(home.0.join(".codex")).unwrap();
+        let codex = home.0.join(".codex/config.toml");
+        std::fs::write(&codex, "[mcp_servers.cpersona]\ncommand = \"uvx\"\n").unwrap();
+        assert_eq!(told(&[], EMBEDDING), (Search::Vectors, true));
+        std::fs::remove_file(codex).unwrap();
+        // A setting of the search that is known is not the setup's to change.
+        for name in of_the_search() {
+            let set = (Search::Others, true);
+            assert_eq!(told(&more(name), EMBEDDING), set, "{name}");
+            for value in [serde_json::json!("http"), serde_json::json!(1)] {
+                home.entry_with("uvx", &store, serde_json::json!({ name: value }));
+                assert_eq!(told(&[], EMBEDDING), set, "{name}");
+            }
+            home.entry_with("uvx", &store, serde_json::json!({ name: "" }));
+            assert_eq!(told(&[], EMBEDDING), (Search::Vectors, true), "{name}");
+            home.entry("uvx", &store);
+        }
+        // Of another store it says nothing.
+        let elsewhere = home.store("t.db");
+        home.entry(LAUNCHER, &store);
+        let theirs = service(&elsewhere, &[DB_PATH, "EMBEDDING_MODE"]);
+        assert_eq!(told(&[theirs], EMBEDDING), (Search::Vectors, true));
     }
 
     #[test]
