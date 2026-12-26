@@ -227,32 +227,99 @@ fn what_the_store_has_is_noted_when_the_list_could_not_be_written() {
     assert_eq!(w.listed(), 1);
 }
 
+/// Waits until the store of secrets has `count` sign-ins.
+fn until_it_has(w: &World, count: usize) {
+    let until = soon();
+    while w.vault.all().len() != count {
+        assert!(Instant::now() < until, "it was not tried again");
+        thread::sleep(Duration::from_millis(5));
+    }
+}
+
 #[test]
-fn the_store_is_given_what_it_did_not_take_when_that_is_read() {
+fn the_store_is_given_what_it_did_not_take_without_being_asked_for_it() {
+    let kept = |w: &World| w.app.rows().unwrap()[0].kept;
     let mut w = World::new("again");
+    w.gives_again_after(Duration::from_millis(30));
     w.vault.close(true);
     let row = w.signed_in();
-    let kept = |w: &World| w.app.rows().unwrap()[0].kept;
-    assert_eq!(kept(&w), Some(Kept::Session));
     w.vault.close(false);
-    // It can ask the user each time, so not with each read.
-    assert_eq!(kept(&w), Some(Kept::Session));
-    assert_eq!(w.vault.all(), []);
-    w.gives_again_after(Duration::ZERO);
+    until_it_has(&w, 1);
     assert_eq!(kept(&w), Some(Kept::Keychain));
-    assert_eq!(w.kept()[0]["refresh_token"], "refresh-secret-1");
+    assert!(!w.app.list.find(&row.id).unwrap().unwrap().session_only);
     assert!(get(&w.helper(), &row.id).is_ok());
-    // Not while another process has the turn: that one writes too. It is tried as it is kept
-    // and then for the row.
-    w.vault.refuse_writes(2);
+    // Not while another process has the turn: that one writes too.
+    w.vault.refuse_writes(1);
     w.app.sign_in(&row.id, &AGAIN, &w.browser()).unwrap();
-    let turn = w.helper().credentials.turn(&row.id, soon());
+    let turn = w.helper().credentials.turn(&row.id, soon()).unwrap();
     assert_eq!(kept(&w), Some(Kept::Session));
+    let there = w.vault.all().len();
+    thread::sleep(Duration::from_millis(200));
+    assert_eq!((w.vault.all().len(), there), (0, 0));
     drop(turn);
-    let until = soon();
-    while kept(&w) != Some(Kept::Keychain) {
-        assert!(Instant::now() < until, "it was not tried again");
+    until_it_has(&w, 1);
+    assert_eq!(w.kept()[0]["refresh_token"], "refresh-secret-2");
+    w.app.end();
+    // It can ask the user each time, so not with each read.
+    let w = World::new("not-each-read");
+    w.vault.close(true);
+    w.signed_in();
+    w.vault.close(false);
+    assert_eq!(
+        (kept(&w), kept(&w)),
+        (Some(Kept::Session), Some(Kept::Session))
+    );
+    assert_eq!(w.vault.all(), []);
+}
+
+/// A store that asks the user can take minutes for its answer.
+#[test]
+fn what_is_held_is_read_at_once_while_the_store_is_given_it() {
+    let mut w = World::new("slow-store");
+    w.gives_again_after(Duration::from_millis(30));
+    w.vault.close(true);
+    let row = w.signed_in();
+    w.vault.close(false);
+    let (tell, asked) = std::sync::mpsc::channel();
+    w.vault.watch(move || {
+        let _ = tell.send(());
+        thread::sleep(Duration::from_secs(3));
+    });
+    let is_asked = asked.recv_timeout(Duration::from_secs(1));
+    let before = Instant::now();
+    assert!(get(&w.app, &row.id).is_ok());
+    assert_eq!(w.app.rows().unwrap()[0].signed_in, SignedIn::Yes);
+    let took = before.elapsed();
+    assert!(took < Duration::from_secs(2), "{took:?}");
+    assert_eq!(is_asked, Ok(()));
+    // It is in the store or not, and nothing is written after the user signed out.
+    w.app.sign_out(&row.id).unwrap();
+    assert_eq!(w.vault.all(), []);
+    thread::sleep(Duration::from_millis(100));
+    assert_eq!(w.vault.all(), []);
+    w.app.end();
+}
+
+/// Each time can be a question to the user.
+#[test]
+fn a_store_that_goes_on_refusing_is_asked_less_and_less() {
+    let mut w = World::new("less-and-less");
+    let first = Duration::from_millis(20);
+    w.gives_again_after(first);
+    w.vault.close(true);
+    let (tell, asked) = std::sync::mpsc::channel();
+    w.vault.watch(move || _ = tell.send(Instant::now()));
+    w.signed_in();
+    let asked: Vec<_> = (0..6)
+        .map(|_| asked.recv_timeout(Duration::from_secs(5)).unwrap())
+        .collect();
+    let mut least = first;
+    for two in asked.windows(2) {
+        let waited = two[1] - two[0];
+        assert!(waited >= least, "{waited:?} {least:?}");
+        least *= 2;
     }
+    w.app.end();
 }
 
 /// The store takes nothing new and gives nothing away: what it has is used up.
@@ -535,8 +602,8 @@ fn a_refresh_token_that_still_works_is_not_taken_out_of_the_store() {
 /// A helper can renew the one in the store meanwhile, and be given a new refresh token.
 #[test]
 fn what_a_helper_renewed_is_not_written_over_by_what_the_app_holds() {
-    for is_read in [false, true] {
-        let mut w = World::new("renewed-there");
+    for is_given in [false, true] {
+        let w = World::new("renewed-there");
         w.idp.state.lock().unwrap().rotates = false;
         let row = w.signed_in();
         w.end_the_token();
@@ -545,8 +612,10 @@ fn what_a_helper_renewed_is_not_written_over_by_what_the_app_holds() {
         w.idp.state.lock().unwrap().rotates = true;
         assert!(get(&w.helper(), &row.id).is_ok());
         assert_eq!(w.kept()[0]["refresh_token"], "refresh-secret-3");
-        if is_read {
-            w.gives_again_after(Duration::ZERO);
+        if is_given {
+            w.app
+                .credentials
+                .give(&format!("remote:{}", row.id), soon());
             assert_eq!(w.app.rows().unwrap()[0].kept, Some(Kept::Keychain));
         } else {
             w.idp.state.lock().unwrap().good.remove("access-secret-2");

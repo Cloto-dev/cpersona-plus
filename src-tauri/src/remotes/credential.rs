@@ -22,7 +22,7 @@
 //! | No answer comes, as the network fails | Whoever has the lock next does not send the same token at once, which a server that took it would hold for a theft ([`Note::asked`]). It is sent once more later: where the server did take it, that ends the sign-in, and the user signs in again |
 //! | The app ends, or the helper has to answer | The renewal is waited for ([`Renewals`]), by the app for a few seconds |
 //! | The process is killed, as the relay does to a helper that did not answer in 20 seconds | As if no answer came |
-//! | The system's store does not take what came | The app holds it until the store does, and tries that once more as it ends. An older one that the store has stays where it has the same refresh token, as it can be renewed still. Any other is taken out, and where it cannot be that is noted ([`Note::newer_elsewhere`]). A helper has nobody to hold it for: the sign-in is lost |
+//! | The system's store does not take what came | The app holds it until the store does, tries that again by itself ([`Credentials::gives_again`]), and once more as it ends. An older one that the store has stays where it has the same refresh token, as it can be renewed still. Any other is taken out, and where it cannot be that is noted ([`Note::newer_elsewhere`]). A helper has nobody to hold it for: the sign-in is lost |
 //!
 //! [`bound`]: Credential::bound
 
@@ -359,10 +359,6 @@ fn name(id: &str) -> String {
     format!("{KEPT_AS}{id}")
 }
 
-fn id_of(name: &str) -> Option<&str> {
-    name.strip_prefix(KEPT_AS)
-}
-
 const KEPT_AS: &str = "remote:";
 
 impl Credentials {
@@ -387,50 +383,49 @@ impl Credentials {
         }
     }
 
-    fn found(&self, id: &str) -> Result<Option<(Credential, Kept)>, Closed> {
+    /// The sign-in to `id` as it is kept.
+    pub fn read(&self, id: &str) -> Result<Option<(Credential, Kept)>, Closed> {
         let read = self.keeper.read(&name(id))?;
         Ok(read.and_then(|(stored, kept)| Some((Credential::of(&stored)?, kept))))
     }
 
-    /// The sign-in to `id` as it is kept. One the system's store did not take is given to it
-    /// once more now and then.
-    pub fn read(&self, id: &str) -> Result<Option<(Credential, Kept)>, Closed> {
-        let found = self.found(id)?;
-        // Who has the turn writes it anyway.
-        if self.keeper.tries_again(&name(id))
-            && let Ok(turn) = self.turn(id, Instant::now())
-        {
-            return self.given(id, &turn);
+    /// Gives the system's store what it did not take, now and then until it does, for as long
+    /// as the app runs. In a thread of its own, as the store can ask the user and take minutes
+    /// for its answer: what is held here is read at once meanwhile, and only a change of that
+    /// sign-in waits.
+    pub fn gives_again(&self) {
+        while let Some(due) = self.keeper.due() {
+            for name in due {
+                // Who has the turn writes it anyway.
+                self.give(&name, Instant::now());
+            }
         }
-        Ok(found)
     }
 
-    /// Gives the system's store the sign-in to `id` if that is held here, and says what there
-    /// is then. Under the turn, so that none is written over a newer one, or after it was
-    /// taken away.
-    fn given(&self, id: &str, turn: &Turn) -> Result<Option<(Credential, Kept)>, Closed> {
-        let note = turn.note();
-        let found = self.newest(id, note)?;
-        let Some((credential, Kept::Session)) = found else {
-            return Ok(found);
-        };
-        let kept = self.keep(id, &credential, Some(&credential), turn, note)?;
-        Ok(Some((credential, kept)))
+    /// Gives the system's store what is held here under `name`, if that is still so once there
+    /// is the turn, which is waited for until `until`: none is written over a newer one, or
+    /// after it was taken away.
+    pub fn give(&self, name: &str, until: Instant) {
+        if let Some(id) = name.strip_prefix(KEPT_AS)
+            && let Ok(turn) = self.turn(id, until)
+            && let note = turn.note()
+            && let Ok(Some((credential, Kept::Session))) = self.newest(id, note)
+        {
+            let _ = self.keep(id, &credential, Some(&credential), &turn, note);
+        }
     }
 
     /// Before the app ends: gives the system's store all that it did not take, once and up to
     /// `until`. What it is given then is left to it.
     pub fn end(self: &Arc<Self>, until: Instant) {
-        let held = self.keeper.held();
+        let held = self.keeper.end();
         if held.is_empty() {
             return;
         }
         let (own, (tell, told)) = (self.clone(), mpsc::channel());
         thread::spawn(move || {
-            for id in held.iter().filter_map(|name| id_of(name)) {
-                if let Ok(turn) = own.turn(id, until) {
-                    let _ = own.given(id, &turn);
-                }
+            for name in held {
+                own.give(&name, until);
             }
             tell.send(())
         });
@@ -447,7 +442,7 @@ impl Credentials {
     /// here is not the newest where the system's store has another that is not known to be
     /// older: a helper renewed the one there.
     fn newest(&self, id: &str, note: Note) -> Result<Option<(Credential, Kept)>, Closed> {
-        let found = self.found(id)?;
+        let found = self.read(id)?;
         if let Some((held, Kept::Session)) = &found
             && !note.newer_elsewhere
             && !self.only_here(id)

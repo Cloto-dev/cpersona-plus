@@ -32,6 +32,7 @@ mod vault;
 
 use std::path::PathBuf;
 use std::sync::Arc;
+use std::thread;
 use std::time::{Duration, Instant};
 
 use serde::{Deserialize, Serialize};
@@ -401,11 +402,14 @@ impl Remotes {
         }
     }
 
-    /// As the app starts: has the list name this copy of the app.
+    /// As the app starts: has the list name this copy of the app, and the system's store of
+    /// secrets be given what it does not take from now on.
     pub fn start(&self) {
         if let Err(Unusable(why)) = self.list.name_the_helper() {
             eprintln!("the list of remote servers was not renewed: {why}");
         }
+        let credentials = self.credentials.clone();
+        thread::spawn(move || credentials.gives_again());
     }
 
     /// Before the app ends: a renewal that was sent is waited for a little, as the refresh

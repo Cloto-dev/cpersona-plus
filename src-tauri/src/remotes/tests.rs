@@ -13,7 +13,6 @@ use std::fs;
 use std::io::{Read, Write};
 use std::net::TcpStream;
 use std::path::PathBuf;
-use std::thread;
 
 use serde_json::{Value as Json, json};
 
@@ -120,10 +119,12 @@ impl World {
         added.unwrap()
     }
 
-    /// How long the store of secrets is left alone after it did not take a sign-in.
+    /// Has the app run as it does, but give the store of secrets what that did not take
+    /// after this time.
     pub fn gives_again_after(&mut self, again: Duration) {
         let credentials = Arc::get_mut(&mut self.app.credentials);
         credentials.expect("nothing else has it yet").keeper.again = again;
+        self.app.start();
     }
 
     /// What the store of secrets has, as JSON.

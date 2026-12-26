@@ -3,7 +3,8 @@
 //! answers for the Secret Service on the session bus.
 //!
 //! Where that store cannot be used, as on a Linux desktop without one, a sign-in is held in
-//! this process alone and is gone when the app ends. It is never written to a file instead,
+//! this process alone until the store takes it ([`Keeper::due`]), and is gone when the app
+//! ends before that. It is never written to a file instead,
 //! and the screens are told ([`Kept`]), as the helper the AI apps' relays run is another
 //! process and then has nothing to give.
 
@@ -21,7 +22,7 @@ mod system;
 mod parts;
 
 use std::collections::HashMap;
-use std::sync::Mutex;
+use std::sync::{Condvar, Mutex};
 use std::time::{Duration, Instant};
 
 use serde::Serialize;
@@ -56,20 +57,32 @@ pub enum Kept {
 }
 
 /// How long the system's store is left alone after it did not take a secret, as it can ask
-/// the user each time.
+/// the user each time. It is twice as long with each time it does not, up to the second.
 const AGAIN: Duration = Duration::from_secs(60);
+const AGAIN_AT_MOST: Duration = Duration::from_secs(60 * 60);
 
 /// A secret the system's store did not take.
 struct Held {
     secret: Secret,
-    tried: Instant,
+    wait: Duration,
+    next: Instant,
+}
+
+/// All that is held, by its name.
+#[derive(Default)]
+struct Holding {
+    all: HashMap<String, Held>,
+    /// The process ends, and nothing is tried again but by [`Keeper::end`]'s caller.
+    over: bool,
 }
 
 /// The system's store, and what is held in this process where that cannot be used.
 pub struct Keeper {
     system: Box<dyn Vault>,
     /// None in the helper, which has nobody to hold anything for.
-    held: Option<Mutex<HashMap<String, Held>>>,
+    held: Option<Mutex<Holding>>,
+    /// Told of each secret that is held from then on, and of the end.
+    changed: Condvar,
     /// [`AGAIN`], but in tests.
     pub(super) again: Duration,
 }
@@ -89,6 +102,7 @@ impl Keeper {
         Keeper {
             system,
             held: holds.then(Mutex::default),
+            changed: Condvar::new(),
             again: AGAIN,
         }
     }
@@ -98,26 +112,48 @@ impl Keeper {
         self.held.is_some()
     }
 
-    /// Whether `name` is held here and it is time to give it to the system's store again. It
-    /// is not for a while after this said so.
-    pub fn tries_again(&self, name: &str) -> bool {
-        let Some(held) = &self.held else {
-            return false;
-        };
-        match held.lock().unwrap().get_mut(name) {
-            Some(held) if held.tried.elapsed() >= self.again => {
-                held.tried = Instant::now();
-                true
+    /// Waits until it is time to give the system's store something again that is held here, and
+    /// names that. It is not named again for a while then. None once the process ends.
+    pub fn due(&self) -> Option<Vec<String>> {
+        let mut held = self.held.as_ref()?.lock().unwrap();
+        while !held.over {
+            let now = Instant::now();
+            let mut due = Vec::new();
+            for (name, one) in &mut held.all {
+                if one.next <= now {
+                    one.next = now + one.wait;
+                    due.push(name.clone());
+                }
             }
-            _ => false,
+            if !due.is_empty() {
+                return Some(due);
+            }
+            let next = held.all.values().map(|one| one.next).min();
+            held = match next {
+                Some(next) => self.changed.wait_timeout(held, next - now).unwrap().0,
+                None => self.changed.wait(held).unwrap(),
+            };
         }
+        None
+    }
+
+    /// Before the process ends: has nothing be [`due`](Keeper::due) any more, and names all
+    /// that is held here.
+    pub fn end(&self) -> Vec<String> {
+        let Some(held) = &self.held else {
+            return Vec::new();
+        };
+        let mut held = held.lock().unwrap();
+        held.over = true;
+        self.changed.notify_all();
+        held.all.keys().cloned().collect()
     }
 
     /// What is held here comes first: it is there only since the system's store failed, and
     /// what that still has is older.
     pub fn read(&self, name: &str) -> Result<Option<(Secret, Kept)>, Closed> {
         if let Some(held) = &self.held
-            && let Some(held) = held.lock().unwrap().get(name)
+            && let Some(held) = held.lock().unwrap().all.get(name)
         {
             return Ok(Some((held.secret.clone(), Kept::Session)));
         }
@@ -137,28 +173,26 @@ impl Keeper {
                 Ok(Kept::Keychain)
             }
             (Err(_), Some(held)) => {
+                let mut held = held.lock().unwrap();
+                let before = held.all.get(name).map(|before| before.wait);
+                let wait = before.map_or(self.again, |wait| (wait * 2).min(AGAIN_AT_MOST));
                 let one = Held {
                     secret: secret.clone(),
-                    tried: Instant::now(),
+                    wait,
+                    next: Instant::now() + wait,
                 };
-                held.lock().unwrap().insert(name.to_owned(), one);
+                held.all.insert(name.to_owned(), one);
+                self.changed.notify_all();
                 Ok(Kept::Session)
             }
             (Err(closed), None) => Err(closed),
         }
     }
 
-    /// The names of all that is held here.
-    pub fn held(&self) -> Vec<String> {
-        let held = self.held.iter();
-        held.flat_map(|held| held.lock().unwrap().keys().cloned().collect::<Vec<_>>())
-            .collect()
-    }
-
     /// Holds nothing under `name` here any more; what the system's store has stays.
     pub fn let_go(&self, name: &str) {
         if let Some(held) = &self.held {
-            held.lock().unwrap().remove(name);
+            held.lock().unwrap().all.remove(name);
         }
     }
 
@@ -203,7 +237,7 @@ pub mod fake {
         refuses: AtomicUsize,
         stays: AtomicUsize,
         /// Called before each write and each deletion.
-        watches: Mutex<Option<Box<dyn Fn() + Send>>>,
+        watches: Mutex<Option<Arc<dyn Fn() + Send + Sync>>>,
     }
 
     /// Whether this one is to fail, which is one less then.
@@ -228,12 +262,14 @@ pub mod fake {
         }
 
         /// Has it call `sees` before each write and each deletion.
-        pub fn watch(&self, sees: impl Fn() + Send + 'static) {
-            *self.0.watches.lock().unwrap() = Some(Box::new(sees));
+        pub fn watch(&self, sees: impl Fn() + Send + Sync + 'static) {
+            *self.0.watches.lock().unwrap() = Some(Arc::new(sees));
         }
 
         fn is_changed(&self) {
-            if let Some(sees) = &*self.0.watches.lock().unwrap() {
+            // Each on its own, as with a store that has one ask the user meanwhile.
+            let sees = self.0.watches.lock().unwrap().clone();
+            if let Some(sees) = sees {
                 sees();
             }
         }
@@ -326,6 +362,29 @@ mod tests {
         vault.delete(name).unwrap();
         assert_eq!(read(), None);
         assert_eq!(vault.delete(name), Ok(()), "there is none");
+    }
+
+    #[test]
+    fn the_systems_store_is_left_alone_for_longer_each_time_and_for_an_hour_at_most() {
+        let system = Fake::default();
+        let keeper = Keeper::over(Box::new(system.clone()), true);
+        let refused = |times: usize| -> Vec<_> {
+            system.close(true);
+            let waits = (0..times).map(|_| {
+                assert_eq!(keeper.write("a", &Secret::new("one")), Ok(Kept::Session));
+                let held = keeper.held.as_ref().unwrap().lock().unwrap();
+                held.all["a"].wait.as_secs()
+            });
+            waits.collect()
+        };
+        assert_eq!(refused(8), [60, 120, 240, 480, 960, 1920, 3600, 3600]);
+        // One that it took in between begins anew.
+        system.close(false);
+        let one = Secret::new("one");
+        assert_eq!(keeper.write("a", &one), Ok(Kept::Keychain));
+        assert_eq!(refused(1), [60]);
+        assert_eq!(keeper.end(), ["a"]);
+        assert_eq!(keeper.due(), None);
     }
 
     fn text(read: Result<Option<(Secret, Kept)>, Closed>) -> Option<(String, Kept)> {
