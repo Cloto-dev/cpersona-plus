@@ -92,6 +92,7 @@ fn a_sign_in_that_ended_is_told_from_a_server_that_does_not_answer() {
         (400, page.clone()),
         (400, error("invalid_request")),
         (403, page),
+        (403, error("access_denied")),
         (429, error("slow_down")),
         (302, String::new()),
     ] {
@@ -104,16 +105,23 @@ fn a_sign_in_that_ended_is_told_from_a_server_that_does_not_answer() {
     // It answers again.
     w.idp.state.lock().unwrap().fails = None;
     assert!(get(&w.app, &row.id).is_ok());
-    for word in ["invalid_grant", "invalid_client", "unauthorized_client"] {
+    for (status, word) in [
+        (400, "invalid_grant"),
+        (400, "invalid_client"),
+        (400, "unauthorized_client"),
+        (401, "invalid_client"),
+        // Not by the rules, and what some answer all the same.
+        (403, "invalid_grant"),
+    ] {
         let w = World::new("ended");
         let row = w.signed_in();
         w.end_the_token();
-        w.idp.state.lock().unwrap().fails = Some((400, error(word)));
+        w.idp.state.lock().unwrap().fails = Some((status, error(word)));
         let failed = get(&w.app, &row.id).unwrap_err();
-        assert_eq!(kind(&failed), "auth_expired", "{word}");
-        assert_eq!(w.vault.all(), [], "{word}: it is not used again");
+        assert_eq!(kind(&failed), "auth_expired", "{status} {word}");
+        assert_eq!(w.vault.all(), [], "{status} {word}: it is not used again");
         assert!(get(&w.app, &row.id).is_err());
-        assert_eq!(w.idp.renewals(), 1, "{word}");
+        assert_eq!(w.idp.renewals(), 1, "{status} {word}");
     }
 }
 

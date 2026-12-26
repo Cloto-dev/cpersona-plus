@@ -797,9 +797,9 @@ pub fn asked(
 }
 
 /// The error a sign-in server names as OAuth has it: only a word of that form, as the text
-/// is another computer's.
+/// is another computer's. By the rules it comes with a 400 or a 401, and some send a 403.
 pub fn refusal(answer: &Answer) -> Option<String> {
-    if !matches!(answer.status, 400 | 401) {
+    if !matches!(answer.status, 400 | 401 | 403) {
         return None;
     }
     let error = answer.json()?.get("error")?.as_str()?.to_owned();
