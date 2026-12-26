@@ -39,6 +39,14 @@ export class Part extends EventTarget {
   set nodeValue(text: string) {
     this.own = text;
   }
+  /** What React asks of a list of choices, the ones in its groups among them. */
+  get options(): Part[] {
+    return this.children.flatMap((c) =>
+      c.nodeName === "OPTGROUP"
+        ? c.options
+        : [Object.assign(c, { value: c.attributes.value })],
+    );
+  }
   attributes: Record<string, string> = {};
   setAttribute(name: string, value: string) {
     if (name === "id") this.id = value;

@@ -1,6 +1,8 @@
-// One read of the service for a page: asked for when the page opens, and again on request.
+// One read of the store that is shown, for a page: asked for when the page opens, and again
+// on request.
 import { useCallback, useEffect, useRef, useState } from "react";
-import { type ApiError, apiGet, asApiError } from "./api";
+import { type ApiError, asApiError } from "./api";
+import { readShown } from "./source";
 
 export type Read<T> =
   | { state: "loading" }
@@ -40,7 +42,7 @@ export function useRead<T>(route: string, query: Record<string, string>) {
   return useAnswer(
     useCallback(() => {
       const [to, what] = JSON.parse(asked);
-      return apiGet<T>(to, what);
+      return readShown<T>(to, what);
     }, [asked]),
   );
 }

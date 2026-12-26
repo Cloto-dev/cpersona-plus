@@ -74,6 +74,7 @@ async function shown(
     damaged,
     setup: () => did.push("setup"),
     connections: () => did.push("connections"),
+    remote: (id: string | null) => did.push(`remote ${id}`),
   };
   const screen = createElement(Unavailable, {
     error,

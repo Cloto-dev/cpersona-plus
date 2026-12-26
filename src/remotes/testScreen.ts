@@ -90,13 +90,6 @@ export async function drawScreen(screen: () => ReactNode) {
   const { page, window } = blankPage();
   vi.stubGlobal("window", window);
   vi.stubGlobal("document", page);
-  // What React asks of a list of choices.
-  Object.defineProperty(Part.prototype, "options", {
-    configurable: true,
-    get(this: Part) {
-      return this.children;
-    },
-  });
   const place = new Part("DIV", page);
   const root = createRoot(place as never);
   const draw = () => act(async () => root.render(screen()));

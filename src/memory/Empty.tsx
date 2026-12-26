@@ -4,7 +4,13 @@ import { useEffect, useRef } from "react";
 import { useDark } from "../agentMark";
 import { mountFlutedGallery } from "../background/flutedGallery";
 
-export function Empty({ onConnect }: { onConnect: () => void }) {
+export function Empty({
+  text = "AIアプリで会話すると、決定事項や理由がここに保存されます。未接続の場合は、先にAIアプリを接続してください。",
+  onConnect,
+}: {
+  text?: string;
+  onConnect: () => void;
+}) {
   const ref = useRef<HTMLElement>(null);
   const dark = useDark();
   useEffect(() => {
@@ -22,9 +28,7 @@ export function Empty({ onConnect }: { onConnect: () => void }) {
     <main className="em" ref={ref}>
       <h1 className="vt">記憶なし</h1>
       <div className="emc">
-        <p>
-          AIアプリで会話すると、決定事項や理由がここに保存されます。未接続の場合は、先にAIアプリを接続してください。
-        </p>
+        <p>{text}</p>
         <button
           type="button"
           className="btn p lg"

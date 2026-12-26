@@ -8,6 +8,11 @@ export type Loaded =
   | { state: "ready"; data: Overview }
   | { state: "failed"; error: ApiError };
 
+/** Whether the memories are no longer the user's to see here, as after signing out of their
+ * server: what was read is then not left on the screen. */
+const barred = ({ kind }: ApiError) =>
+  kind !== "unreachable" && kind !== "http";
+
 /** Asks for the overview, and tells what is known of it. Only the last request counts:
  * a busy service can take a minute to answer, and by then the window may be closed, or
  * closed and opened again. */
@@ -41,7 +46,10 @@ export function overviewLoader(
     again: () => {
       if (asking) return;
       request((answer) => {
-        const lost = known.state === "ready" && answer.state === "failed";
+        const lost =
+          known.state === "ready" &&
+          answer.state === "failed" &&
+          !barred(answer.error);
         const same = JSON.stringify(answer) === JSON.stringify(known);
         if (!lost && !same) learn(answer);
       });

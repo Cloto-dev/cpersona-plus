@@ -1,6 +1,11 @@
-import { invoke } from "@tauri-apps/api/core";
-import { useCallback, useEffect, useRef, useState } from "react";
-import { apiGet, asApiError, type Overview as OverviewData } from "./api";
+import {
+  Fragment,
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import { mountFlutedGallery } from "./background/flutedGallery";
 import { Connections, filterCounts } from "./connections/Connections";
 import { useConnections } from "./connections/status";
@@ -22,9 +27,11 @@ import { Loading, Seen } from "./Loading";
 import { Empty } from "./memory/Empty";
 import { Episodes } from "./memory/Episodes";
 import { List } from "./memory/List";
-import { type Loaded, overviewLoader } from "./memory/loading";
+import type { Loaded } from "./memory/loading";
 import { Overview } from "./memory/Overview";
-import { renewal } from "./memory/renew";
+import { useOfSource } from "./memory/ofSource";
+import { overviewOf } from "./memory/overviewOf";
+import { FromServer, SourceFrame, useRegistered } from "./memory/Source";
 import { Unavailable, Ways } from "./memory/Unavailable";
 import { MemoryPages } from "./memoryPage/MemoryPages";
 import { useMemoryPages } from "./memoryPage/useMemoryPages";
@@ -40,6 +47,7 @@ import {
   serverAt,
   serverPlace,
 } from "./remotes/side";
+import { VIEWING } from "./remotes/viewingWords";
 import { SideList } from "./SideList";
 import {
   type ConnectionPlace,
@@ -50,20 +58,17 @@ import {
   type SettingsSection,
   type View,
 } from "./screens";
-import { ranker } from "./search/ranker";
+import { rankerOf } from "./search/ranker";
 import { useSearch } from "./search/useSearch";
 import { Settings } from "./settings/Settings";
 import { damaged, offered, stage, unfinished } from "./setup/machine";
 import { Setup } from "./setup/Setup";
 import { useSetup } from "./setup/useSetup";
 import { setupName } from "./setup/view";
+import { sourceKey, useSource } from "./source";
 import { useShown } from "./useShown";
 
-const readOverview = () =>
-  apiGet<OverviewData>("overview").then(
-    (data): Loaded => ({ state: "ready", data }),
-    (e): Loaded => ({ state: "failed", error: asApiError(e) }),
-  );
+const LOADING: Loaded = { state: "loading" };
 
 /** The side list's counts, by screen, from the overview. */
 function sideCount(id: MemoryScreen, loaded: Loaded): React.ReactNode {
@@ -94,7 +99,6 @@ export default function App() {
   const [chosen, setChosen] = useState(0);
   const [section, setSection] = useState<SettingsSection>("general");
   const [connection, setConnection] = useState<ConnectionPlace>("all");
-  const [loaded, setLoaded] = useState<Loaded>({ state: "loading" });
   // While the window is closed nothing runs behind it, and when it opens again the
   // screens read again, as at launch: it may have been closed for days.
   const opened = useShown();
@@ -106,23 +110,24 @@ export default function App() {
   const connectionCounts = filterCounts(found);
   const servers = useServers(shown && view === "conn");
   const place = shownPlace(connection, servers);
+  // Whose memories the memory screens and the search show. The other screens are of this
+  // computer.
+  const source = useSource();
+  useRegistered(source, servers);
+  const remote = source.kind === "remote";
   // The agent the graph view's card sends to the profile screen.
   const [profileFocus, setProfileFocus] = useState<string | null>(null);
   const takeProfileFocus = useCallback(() => setProfileFocus(null), []);
 
-  const [overview] = useState(() => {
-    const ready = renewal(
-      () => (inApp ? invoke("service_renew") : Promise.resolve(false)),
-      () => overview.load(),
-    );
-    const overview = overviewLoader(
-      () => ready().then(readOverview),
-      setLoaded,
-    );
-    return overview;
-  });
-  const { known: health, board: healthBoard } = useHealth();
-  // biome-ignore lint/correctness/useExhaustiveDependencies: `setupStage` only has it read again, as the setup starts the service
+  const { made: overview, known: loaded } = useOfSource(
+    source,
+    LOADING,
+    overviewOf,
+  );
+  const { known: health, board: healthBoard } = useHealth(source);
+  // The setup starts this computer's service, whose memories are then read again.
+  const started = remote ? null : setupStage;
+  // biome-ignore lint/correctness/useExhaustiveDependencies: `started` only has it read again
   useEffect(() => {
     if (!shown) return;
     overview.load();
@@ -130,7 +135,7 @@ export default function App() {
       overview.drop();
       healthBoard.drop();
     };
-  }, [shown, setupStage, overview, healthBoard]);
+  }, [shown, started, overview, healthBoard]);
 
   // Coming back to the memory screens, from another one or from an AI app, is a use of the
   // store; that they are open is none, so nothing is read by a clock.
@@ -146,12 +151,19 @@ export default function App() {
     setView("mem");
     setMemoryScreen(screen);
   }, []);
+  /** Opens the connections screen, for the registered server `id` where one is given. */
+  const openRemote = (id: string | null) => {
+    setView("conn");
+    if (id !== null) setConnection(serverPlace(id));
+  };
   const showSettings = (to: SettingsSection) => {
     setView("set");
     setSection(to);
   };
-  const placeOf = (screen: MemoryScreen) => `${screen} ${chosen}`;
+  const placeOf = (screen: MemoryScreen) =>
+    `${sourceKey(source)} ${screen} ${chosen}`;
   const pages = useMemoryPages(view === "mem" ? placeOf(memoryScreen) : view);
+  const ranker = useMemo(() => rankerOf(source), [source]);
   const search = useSearch(
     shown ? ranker : null,
     loaded.state === "ready" ? loaded.data : null,
@@ -168,6 +180,7 @@ export default function App() {
     stage: setupStage,
     setup: () => setup.send({ type: "enter" }),
     connections: () => setView("conn"),
+    remote: openRemote,
   };
   const connectionCount = (of: ConnectionPlace) => {
     if (isFilter(of))
@@ -212,7 +225,8 @@ export default function App() {
           />
         );
       case "mem":
-        return memory();
+        // Made anew for each source.
+        return <Fragment key={sourceKey(source)}>{memory()}</Fragment>;
       default:
         return never(view);
     }
@@ -229,20 +243,25 @@ export default function App() {
       <Health
         known={health}
         board={healthBoard}
+        remote={remote}
         onProcess={() => setView("proc")}
       />
     );
     // A service that answers and cannot read the store's memories is what the store's state
     // is to be looked at for, so that screen goes without them.
     if (loaded.state === "failed")
-      return memoryScreen === "health" &&
-        loaded.error.kind !== "unreachable" ? (
+      return memoryScreen === "health" && loaded.error.kind === "http" ? (
         state
       ) : (
         <Unavailable error={loaded.error} onRetry={overview.load} />
       );
     const { data } = loaded;
-    const empty = <Empty onConnect={() => setView("conn")} />;
+    const empty = (
+      <Empty
+        text={remote ? VIEWING.empty : undefined}
+        onConnect={() => setView("conn")}
+      />
+    );
     const any = data.counts.memories > 0;
     switch (memoryScreen) {
       case "overview":
@@ -271,7 +290,8 @@ export default function App() {
       case "network":
         return any ? (
           <Graph
-            store={data.db}
+            // Two computers can have their stores at the same path.
+            store={remote ? `${source.id}:${data.db}` : data.db}
             onProfile={(agent) => {
               setProfileFocus(agent);
               setMemoryScreen("profiles");
@@ -291,14 +311,34 @@ export default function App() {
           <History
             agents={data.agents.map((a) => a.id)}
             chosen={chosen}
-            // A browser's settings have nothing to change there.
-            onRecording={inApp ? () => showSettings("cpersona") : undefined}
+            // A browser's settings have nothing to change there, and the app's are of
+            // this computer's store.
+            onRecording={
+              inApp && !remote ? () => showSettings("cpersona") : undefined
+            }
           />
         );
       default:
         return never(memoryScreen);
     }
   };
+
+  /** The main pane, with the pages opened from it. */
+  const pane = () => (
+    <MemoryPages
+      of={pages}
+      ready={loaded.state === "ready"}
+      screen={memoryScreen}
+      searched={(search.list ?? search.episodes) !== null}
+      escapes={search.opened}
+      onGraph={(id) => {
+        pages.toGraph(placeOf("network"), id);
+        setMemoryScreen("network");
+      }}
+    >
+      {main()}
+    </MemoryPages>
+  );
 
   return (
     <section
@@ -387,6 +427,15 @@ export default function App() {
                 setChosen((n) => n + 1);
               }}
               count={(screen) => sideCount(screen, loaded)}
+              top={
+                <SourceFrame
+                  source={source}
+                  servers={servers}
+                  store={loaded.state === "ready" ? loaded.data.db : null}
+                  read={loaded.state === "ready"}
+                  onManage={openRemote}
+                />
+              }
             />
           )}
           {view === "conn" && (
@@ -404,6 +453,7 @@ export default function App() {
               onSetup={ways.setup}
               onConnections={ways.connections}
               onModel={() => showSettings("model")}
+              onRemote={openRemote}
             />
           )}
           {view === "set" && (
@@ -417,20 +467,10 @@ export default function App() {
           <Seen value={shown}>
             <Ways value={ways}>
               {/* The process screen is the one that brings its own main pane. */}
-              {view !== "proc" && (
-                <MemoryPages
-                  of={pages}
-                  ready={loaded.state === "ready"}
-                  screen={memoryScreen}
-                  searched={(search.list ?? search.episodes) !== null}
-                  escapes={search.opened}
-                  onGraph={(id) => {
-                    pages.toGraph(placeOf("network"), id);
-                    setMemoryScreen("network");
-                  }}
-                >
-                  {main()}
-                </MemoryPages>
+              {view === "mem" && remote ? (
+                <FromServer>{pane()}</FromServer>
+              ) : (
+                view !== "proc" && pane()
               )}
             </Ways>
           </Seen>

@@ -2,10 +2,11 @@
 // is and its time, the whole text, the other facts, and the memories most like a memory.
 import { useCallback, useEffect, useId, useRef, useState } from "react";
 import { AgentMark } from "../agentMark";
-import { apiGet } from "../api";
 import { OpenRow } from "../memory/OpenRow";
+import { readerOf } from "../memory/ofSource";
 import { AGAIN } from "../Nothing";
 import { Back, Reading, useTakenFocus } from "../pageParts";
+import { sourceNow } from "../source";
 import { useAnswer } from "../useRead";
 import { copyText } from "./copy";
 import { isGone, type Kind, readShown, readSimilar, type Shown } from "./data";
@@ -39,8 +40,12 @@ export function MemoryPage(props: {
 }) {
   const { kind, id, depth, screen, onLeave } = props;
   const own = (name: string) => (depth ? `${name}-${depth}` : name);
+  const [source] = useState(sourceNow);
   const { read, retry } = useAnswer(
-    useCallback(() => readShown(apiGet, kind, id), [kind, id]),
+    useCallback(
+      () => readShown(readerOf(source), kind, id),
+      [source, kind, id],
+    ),
   );
   // The keyboard goes to what scrolls, so that the text can be read on with it at once.
   const text = useTakenFocus<HTMLElement>();
@@ -171,8 +176,9 @@ function Similar(props: {
   again: (ask: () => void) => () => void;
 }) {
   const { id } = props;
+  const [source] = useState(sourceNow);
   const { read, retry } = useAnswer(
-    useCallback(() => readSimilar(apiGet, id), [id]),
+    useCallback(() => readSimilar(readerOf(source), id), [source, id]),
   );
   const failed = read.state === "failed" ? props.again(retry) : null;
   const reading = <Reading failed={failed} id={props.button} says={READING} />;
