@@ -371,8 +371,7 @@ const REASONS: Partial<Record<Reason, string>> = {
     "記録先の前回の設定がCPersona+と異なるため接続できません",
   newer: "使用中のCPersonaのバージョンが新しいため接続できません",
   no_command: "AIアプリのコマンドが見つからないため設定を変更していません",
-  entry_lost:
-    "変更中にCPersonaの設定が失われたため、再度接続する必要があります",
+  entry_lost: "変更中にCPersonaの設定が失われたため、再度接続が必要です",
   no_copy: "バックアップの作成に失敗したため設定を変更していません",
   plugin_settings: "settings.jsonを読み取れないため解除に失敗しました",
   remote: "ネットワーク上のCPersonaのため切り替え対象外です",

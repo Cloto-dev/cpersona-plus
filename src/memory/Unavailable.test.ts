@@ -178,7 +178,7 @@ it("offers the setup and the switch for another install without a service", asyn
 it("leads to where the server that the AI apps use can be registered", async () => {
   const apps = [{ other: true, remote: "set" as const }];
   const s = await shown({ apps }, true);
-  expect(s.text).toContain("ネットワーク上のCPersonaに接続しています。");
+  expect(s.text).toContain("AIアプリの接続先は未登録のリモートサーバーです。");
   expect(s.text).toContain("サーバーを追加してください。");
   expect(s.offers()).toEqual(["b-na-register"]);
   await s.click("b-na-register");

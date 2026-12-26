@@ -137,7 +137,7 @@ export function reachText(why: Why, needed: boolean): string {
         needed ? "CPersona+のセットアップ後、" : ""
       }「接続」画面でCPersona+に付属するCPersonaに切り替えると、次の記憶の使用後に表示されます。`;
     case "remote":
-      return "AIアプリはネットワーク上のCPersonaに接続しています。CPersona+で記憶を表示するには、サーバーを追加してください。";
+      return "AIアプリの接続先は未登録のリモートサーバーです。記憶を表示するにはサーバーを追加してください。";
     case "unset":
       return `CPersona+のセットアップが完了していないため、記憶を表示できません。セットアップ後、AIアプリで記憶を使用してください。${
         why.connector

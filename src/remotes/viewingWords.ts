@@ -15,17 +15,17 @@ export const VIEWING = {
   manage: "管理",
 
   /** The band over the main pane while a server's memories are shown. */
-  band: "リモートの記憶を表示中(読み取り専用)",
-  back: "このPCに戻す",
+  band: "リモートサーバーの記憶を表示中(読み取り専用)",
+  back: "このPCに戻る",
 
   /** The empty overview of a server without memories. */
   empty:
-    "このサーバーに接続したAIアプリで会話すると、決定事項や理由がサーバーに保存されます。",
+    "このサーバーの記憶は0件です。接続したAIアプリの会話で決定事項や理由が保存されます。",
 
   toServer: "「接続」を開く",
-  recheck: "再確認",
+  recheck: "再読み込み",
   rechecking: "サーバーを確認中…",
-  recheckFailed: "サーバーの確認に失敗しました。",
+  recheckFailed: "再読み込みに失敗しました。",
 
   /** The store's state, where one of its two reads failed. */
   noAnswer: "サーバーから応答がありません",
@@ -33,17 +33,17 @@ export const VIEWING = {
   /** The process screen. */
   shownServer: "表示中のリモートサーバー",
   tag: "リモート",
-  tagMeans: "別のコンピューター上のCPersonaです",
+  tagMeans: "別のコンピューター上で動くCPersonaです",
   asking: "確認中…",
   connected: "接続済み",
   /** Its embeddings, where what is said of a store here would not hold. */
-  noEmbeddings: "埋め込みモデルが使用不可のため、検索はキーワード検索のみです",
-  startingEmbeddings: "埋め込みモデルは準備中です",
+  noEmbeddings: "埋め込みモデルを使用できず、キーワード検索のみ使用できます",
+  startingEmbeddings: "埋め込みモデルの準備中です",
 
   /** The settings' list of what the app communicates with. */
   network: "リモートサーバー",
   networkMeans:
-    "「接続」画面で登録した場合だけ、そのサーバーとログイン先のサーバーと通信します",
+    "「接続」画面で登録した場合のみ、そのサーバーとログイン先と通信します",
 } as const;
 
 /** How a server stands in the list to choose from, which has little room. */
@@ -80,51 +80,51 @@ export function whyNot(error: ApiError): {
   switch (error.kind) {
     case "auth_expired":
       return {
-        title: "サーバーへの再ログインが必要です",
-        text: "ログインが無効になっているため、記憶を表示できません。",
+        title: "再ログインが必要です",
+        text: "ログインの期限が切れたため記憶を表示できません。",
         line: "再ログインが必要です",
       };
     case "not_open":
       return {
-        title: "このサーバーの記憶は表示できません",
-        text: `サーバーのCPersona(バージョン${error.version})で、記憶の読み取りが有効になっていません。サーバーの設定「CPERSONA_DASHBOARD_REMOTE」を有効にする必要があります。AIアプリからは使用できます。`,
-        line: "サーバーで記憶の読み取りが無効です",
+        title: "このサーバーの記憶を表示できません",
+        text: `サーバーのCPersona(バージョン${error.version})で記憶の読み取りが無効ですが、AIアプリからは使用できます。設定「CPERSONA_DASHBOARD_REMOTE」を有効にしてください。`,
+        line: "サーバーで記憶の読み取りが無効になっています",
       };
     case "legacy_server":
       return {
-        title: "このサーバーの記憶は表示できません",
-        text: "サーバーのCPersonaが古く、CPersona+での表示に対応していません。AIアプリからは使用できます。",
+        title: "このサーバーの記憶を表示できません",
+        text: "サーバーのCPersonaが古く、CPersona+での表示に非対応です。AIアプリからは使用できます。",
         line: "CPersonaのバージョンが古いため表示できません",
       };
     case "per_subject":
       return {
-        title: "このサーバーの記憶は表示できません",
-        text: "記録をユーザーごとに分けて保存するサーバーは、CPersona+での表示に対応していません。AIアプリからは使用できます。",
+        title: "このサーバーの記憶を表示できません",
+        text: "記録をユーザーごとに分けて保存するサーバーはCPersona+で表示できません。AIアプリからは使用できます。",
         line: "記録がユーザー別のため表示できません",
       };
     case "unreachable":
       return {
         title: "サーバーに接続できません",
-        text: "サーバーが停止しているか、ネットワークに接続していない可能性があります。",
+        text: "サーバーが停止しているか、ネットワークに接続されていない可能性があります。",
         line: "サーバーに接続できません",
       };
     case "untrusted":
       return {
-        title: "サーバーの証明書を検証できません",
-        text: "安全な接続を確認できないため、サーバーに接続していません。サーバーの管理者に確認してください。",
-        line: "サーバーの証明書を検証できません",
+        title: "サーバーの証明書の検証に失敗しました",
+        text: "安全な接続を確認できないため未接続です。サーバーの管理者に確認してください。",
+        line: "サーバーの証明書の検証に失敗しました",
       };
     case "unknown_remote":
       return {
-        title: "サーバーの登録が見つかりません",
-        text: "サーバーの登録が解除されたか、登録の一覧を読み取れません。",
-        line: "サーバーの登録が見つかりません",
+        title: "サーバーが登録されていません",
+        text: "登録が削除されたか、登録の一覧を読み取れない可能性があります。",
+        line: "サーバーが登録されていません",
       };
     case "keychain_unavailable":
       return {
         title: "ログイン情報を取得できません",
-        text: "OSの鍵保管庫を使用できないため、サーバーにログインできません。",
-        line: "OSの鍵保管庫を使用できないためログインできません",
+        text: "OSの資格情報ストアを使用できないためログインできません。",
+        line: "OSの資格情報ストアを使用できないためログインできません",
       };
     case "http":
       // It knows who asks, and lets them read nothing.

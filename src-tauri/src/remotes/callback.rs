@@ -221,13 +221,11 @@ impl Wanted {
             Some(back) if first() => (
                 "200 OK",
                 match back {
-                    Back::Code(_) => {
-                        "ブラウザーでの認証が完了しました。CPersona+に戻ってください。"
-                    }
-                    Back::Refused(_) => "ログインは完了していません。CPersona+に戻ってください。",
+                    Back::Code(_) => "ブラウザでの認証が完了しました。CPersona+に戻ってください。",
+                    Back::Refused(_) => "ログインが完了していません。CPersona+に戻ってください。",
                 },
             ),
-            _ => ("400 Bad Request", "このページは無効です。"),
+            _ => ("400 Bad Request", "無効なページです。"),
         };
         let page = format!(
             "<!doctype html><html lang=\"ja\"><meta charset=\"utf-8\">\

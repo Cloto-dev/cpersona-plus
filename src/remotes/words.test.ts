@@ -44,12 +44,12 @@ const EVERY: {
   list_unusable: [{ kind: "list_unusable", message: "why, in English" }],
 };
 
-it("says of each error something of its own, in one sentence and without the app's English", () => {
+it("says of each error something of its own, in two sentences at most and without the app's English", () => {
   const all: RemoteError[] = Object.values(EVERY).flat();
   const said = all.map(errorText);
   expect(new Set(said).size).toBe(all.length);
   for (const text of said) {
-    expect(text).toMatch(/^[^。]+。$/);
+    expect(text).toMatch(/^([^。]+。){1,2}$/);
     expect(text).not.toContain("English");
   }
   for (const e of all)
