@@ -5,11 +5,15 @@
 
 import { Fragment, type ReactNode, useEffect, useRef, useState } from "react";
 import { Actions, type Press } from "../Actions";
+import { Line } from "../icons";
 import { Loading } from "../Loading";
 import { APP_ONLY, again, Nothing } from "../Nothing";
+import type { Remote } from "../remotes/api";
+import { WORDS } from "../remotes/words";
 import {
   type Action,
   APPS,
+  type AppId,
   counts,
   type Filter,
   listed,
@@ -20,8 +24,10 @@ import {
   rowView,
   stalled,
 } from "./apps";
+import { atPlace, type Places, placeKey } from "./places";
 import type { Found } from "./status";
 import "./connections.css";
+import "../remotes/remotes.css";
 
 /** The side list's counts once the apps have been looked for. */
 export function filterCounts(found: Found): Record<Filter, number> | null {
@@ -36,14 +42,27 @@ interface Ways {
   onStore: () => void;
   /** Opens the setup. */
   onSetup: () => void;
+  /** The registered servers; null while they are not known. */
+  servers?: Remote[] | null;
+  /** Shows one of them. */
+  onServer?: (id: string) => void;
 }
 
 export function Connections({ found, ...ways }: { found: Found } & Ways) {
   if (found.state === "loading")
     return <Loading title="AIアプリとの接続" what="AIアプリの設定を確認中…" />;
+  const title = <h1>AIアプリとの接続</h1>;
+  const chooses = found.state === "ready" && !!ways.servers?.length;
   return (
     <main>
-      <h1>AIアプリとの接続</h1>
+      {chooses ? (
+        <div>
+          {title}
+          <p className="sub">{WORDS.apps.lead}</p>
+        </div>
+      ) : (
+        title
+      )}
       {found.state === "ready" ? (
         <Rows found={found} {...ways} />
       ) : (
@@ -69,16 +88,21 @@ function Rows({
   damaged,
   onStore,
   onSetup,
+  servers = null,
+  onServer,
 }: { found: Extract<Found, { state: "ready" }> } & Ways) {
   // Whether the approval steps are shown, and whether the approval was looked for since.
   const [help, setHelp] = useState<boolean | "looked">(false);
   // The button whose press waits for the user to agree, as the row showed it, or "every"
   // for the one that disconnects all.
   const [asked, setAsked] = useState<Action | "every" | null>(null);
+  // The place the user chose in a row, by its key.
+  const [picked, setPicked] = useState<Partial<Record<AppId, string>>>({});
   const all = APPS.map((app, i) => {
     const c = found.conns[i];
-    const note = damaged ? stalled(c, found.notes[i]) : found.notes[i];
-    return { app, c, note, view: rowView(app, c, note) };
+    const plain = damaged ? stalled(c, found.notes[i]) : found.notes[i];
+    const { note, places } = atPlace(c, plain, servers, picked[app.id]);
+    return { app, c, note, places, view: rowView(app, c, note, places?.aim) };
   });
   const rows = all.filter(({ c }) => listed(c, filter));
   const toRemove = removable(found.conns, found.notes);
@@ -88,6 +112,7 @@ function Rows({
     !!a?.asks &&
     asked !== "every" &&
     a.id === asked?.id &&
+    placeKey(a.to) === placeKey(asked.to) &&
     a.asks.said.join() === asked.asks?.said.join();
   const holds =
     asked === "every"
@@ -100,17 +125,19 @@ function Rows({
     <>
       <div className="box">
         {rows.length ? (
-          rows.map(({ app, c, note, view }) => {
+          rows.map(({ app, c, note, places, view }) => {
             const { id } = app;
             const plan =
               c.state !== "busy" && note.plan !== "asking" ? note.plan : null;
             const waiting = [view.main, ...view.more].find(waits);
-            const act = ({ does }: Action) => {
+            const act = ({ does, to }: Action) => {
               if (does === "help") setHelp((h) => !h);
               else if (does === "store") onStore();
               else if (does === "setup") onSetup();
               else if (does === "plan") found.ask(id);
-              else found.set(id, does);
+              else if (does === "server")
+                to?.kind === "remote" && onServer?.(to.id);
+              else found.set(id, does, to);
             };
             const button = (a: Action): Press => ({
               id: a.id,
@@ -122,6 +149,13 @@ function Rows({
             });
             // While a panel asks, the row's buttons are the panel's.
             const asks = plan || waiting;
+            const actions = (
+              <Actions
+                of={app.name}
+                main={!asks && view.main ? button(view.main) : null}
+                more={asks ? [] : view.more.map(button)}
+              />
+            );
             return (
               <Fragment key={id}>
                 <div className="row" data-k={`cr-${id}`}>
@@ -129,11 +163,22 @@ function Rows({
                     <div className="t">{app.name}</div>
                     <div className={view.warn ? "d w" : "d"}>{view.line}</div>
                   </div>
-                  <Actions
-                    of={app.name}
-                    main={!asks && view.main ? button(view.main) : null}
-                    more={asks ? [] : view.more.map(button)}
-                  />
+                  {places ? (
+                    <div className="rs-end">
+                      <Choose
+                        id={`s-to-${id}`}
+                        app={app.name}
+                        places={places}
+                        waits={c.state === "busy" || note.plan === "asking"}
+                        onChoose={(key) =>
+                          setPicked((before) => ({ ...before, [id]: key }))
+                        }
+                      />
+                      {actions}
+                    </div>
+                  ) : (
+                    actions
+                  )}
                 </div>
                 {c.state === "pending" && help && (
                   <div className="help arrive" data-k="cr-help">
@@ -239,6 +284,47 @@ function Rows({
         </div>
       )}
     </>
+  );
+}
+
+/** Which CPersona the app of a row is to use. Nothing is changed by choosing: that takes the
+ * row's button. */
+function Choose({
+  id,
+  app,
+  places,
+  waits,
+  onChoose,
+}: {
+  id: string;
+  app: string;
+  places: Places;
+  waits: boolean;
+  onChoose: (key: string) => void;
+}) {
+  return (
+    <span className="rs-sel">
+      <select
+        id={id}
+        aria-label={WORDS.apps.choose(app)}
+        value={places.chosen}
+        disabled={waits}
+        onChange={(e) => onChoose(e.target.value)}
+      >
+        {places.all.map(({ to, name }) => (
+          <option value={placeKey(to)} key={placeKey(to)}>
+            {name}
+          </option>
+        ))}
+        {/* It cannot be chosen, only left. */}
+        {places.gone !== null && (
+          <option value={places.gone} disabled>
+            {WORDS.apps.gone}
+          </option>
+        )}
+      </select>
+      <Line d="M3.5 6 8 10.5 12.5 6" px={12} />
+    </span>
   );
 }
 

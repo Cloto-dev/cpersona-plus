@@ -1,6 +1,7 @@
 // The AI apps the connections screen lists, and what each row shows in each state: one
 // line, the button wanted most, the others, and what a press asks the user to agree to.
 import type { Target } from "../api";
+import { WORDS } from "../remotes/words";
 
 export type AppId = "code" | "codex" | "desktop" | "cursor" | "agy" | "grok";
 
@@ -54,7 +55,16 @@ export type Reason =
   /** The CPersona that is set up is of a version that cannot reach a registered server. */
   | "no_relay"
   /** CPersona+'s own CPersona is set up and does not start. */
-  | "damaged";
+  | "damaged"
+  /** The user is not signed in to the server. */
+  | "sign_in"
+  /** The sign-in to the server is in this app alone, where no AI app reaches it. */
+  | "session_only"
+  /** The server the app is connected to is registered no more. */
+  | "gone"
+  /** Another install is in the way of a server, and not of this computer's CPersona, which
+   * it can be switched to. */
+  | "switch_first";
 
 /** What switching an entry of another install to the app's own CPersona does, as the
  * app works it out. It names the settings the entry keeps and holds no value. */
@@ -201,8 +211,11 @@ export interface Action {
   label: string;
   id: string;
   /** What the button does: change the row that way, ask what a switch would do, show the
-   * approval steps, have another store chosen, or open the setup. */
-  does: Exclude<Way, "switch"> | "plan" | "help" | "store" | "setup";
+   * approval steps, have another store chosen, open the setup, or show a server. */
+  does: Exclude<Way, "switch"> | "plan" | "help" | "store" | "setup" | "server";
+  /** The CPersona the app is to use then, where the user has more than one to choose from;
+   * for "server" the one to show. */
+  to?: Target;
   primary?: boolean;
   disabled?: boolean;
   /** What the user agrees to first, a paragraph each, and the label of the button that
@@ -234,18 +247,57 @@ export interface Note {
   other?: boolean;
   switchBlocked?: Reason | null;
   undo?: AppStatus["undo"];
+  uses?: Uses | null;
+  localBlocked?: Reason | null;
+  remoteBlocked?: Reason | null;
+  dropsSettings?: boolean;
+  /** Why the app gets no memory from the registered server it is connected to. */
+  server?: Reason | null;
   /** What a switch would do, for the user to agree to; "asking" until it is known. */
   plan?: Plan | "asking";
+}
+
+/** The CPersona that is chosen in a row, where the user has more than one: this computer's,
+ * or that of a registered server. */
+export interface Aim {
+  to: Target;
+  /** What the user knows it by. */
+  name: string;
+  /** The one the app is connected to, where that is another. */
+  from?: string;
+  /** Why an AI app gets no memory from it now, whatever its settings say. */
+  unfit?: Reason;
 }
 
 /** A row while CPersona+'s own CPersona does not start: nothing is offered that would have an
  * AI app start it. */
 export function stalled(c: Conn, note: Note): Note {
   const free = c.state === "off" && !note.blocked;
+  const damaged = "damaged" as const;
   return {
     ...note,
-    ...(free && { blocked: "damaged" as const }),
-    ...(note.switchBlocked === null && { switchBlocked: "damaged" as const }),
+    ...(free && { blocked: damaged }),
+    ...(note.switchBlocked === null && { switchBlocked: damaged }),
+    ...(note.localBlocked === null && { localBlocked: damaged }),
+    ...(note.remoteBlocked === null && { remoteBlocked: damaged }),
+  };
+}
+
+/** What a row rests on with `aim` chosen in it: what is in the way is then that of the place
+ * the app would be connected to. */
+function aimed(note: Note, here: boolean, aim: Aim): Note {
+  const { to, from, unfit } = aim;
+  if (here && from === undefined) return note;
+  // What is wrong with the place it leaves is in the way of nothing.
+  const at = { ...note, server: null };
+  if (to.kind === "local")
+    return here ? { ...at, blocked: note.localBlocked ?? null } : at;
+  const first = !here && switchable(note);
+  return {
+    ...at,
+    blocked: first ? "switch_first" : (note.remoteBlocked ?? unfit ?? null),
+    // The store on this computer is not opened.
+    newStore: false,
   };
 }
 
@@ -323,6 +375,7 @@ const REASONS: Partial<Record<Reason, string>> = {
   unversioned: "CPersonaのバージョンを確認できないため切り替えできません",
   folder_only: "特定のフォルダーでのみ有効な設定のため切り替え対象外です",
   turned_off: "AIアプリ側で無効に設定されているため切り替えできません",
+  ...WORDS.apps.reasons,
 };
 
 /** The same where a switch is what cannot be made, for the reasons connecting has too. */
@@ -351,7 +404,8 @@ function problemOf(note: Note): Problem | null {
   // Of another install's entry that cannot be switched, that says more than that it is there.
   if (blocked === "other_install")
     return { reason: note.switchBlocked ?? blocked, way: "switch" };
-  return blocked && { reason: blocked };
+  const reason = blocked ?? note.server;
+  return reason ? { reason } : null;
 }
 
 function why({ reason, way }: Problem, note: Note, here: boolean): string {
@@ -374,8 +428,13 @@ export function hasPlugin({ plugin }: Pick<Note, "plugin">): boolean {
   return plugin === "installed" || plugin === "unapproved";
 }
 
-/** What a row's line says, and whether that is something wrong. */
-function lineOf(c: Conn, note: Note): Pick<RowView, "line" | "warn"> {
+/** What a row's line says, and whether that is something wrong. `from`: another place than
+ * the one the app is connected to, which is this, is chosen. */
+function lineOf(
+  c: Conn,
+  note: Note,
+  from?: string,
+): Pick<RowView, "line" | "warn"> {
   const state = connected(c) ? "接続済み" : "未接続";
   const wrong = (line: string) => ({ line, warn: true });
   const rest = (text?: string | false) => ({
@@ -389,6 +448,7 @@ function lineOf(c: Conn, note: Note): Pick<RowView, "line" | "warn"> {
     const fine = ["other_install", "remote"].includes(problem.reason);
     return fine ? rest(text) : wrong(text);
   }
+  if (from !== undefined) return rest(WORDS.apps.now(from));
   if (c.state === "pending") return wrong("フックの承認が必要です");
   if (connected(c)) {
     if (note.plugin === "absent")
@@ -402,6 +462,9 @@ function lineOf(c: Conn, note: Note): Pick<RowView, "line" | "warn"> {
     return rest(`${lender.name}の設定でCPersonaを使用する場合があります`);
   return rest(hasPlugin(note) && "プラグインのみインストール済みです");
 }
+
+const REPLACES_PLUGIN =
+  "別の配布元のCPersonaプラグインを削除し、CPersona+のプラグインをインストールします。";
 
 /** What a press of a button that changes the row asks the user to agree to first: what the
  * change takes away or cannot keep. */
@@ -420,18 +483,31 @@ function asks(c: Conn, note: Note, does: "on" | "undo" | "off"): string[] {
     said.push(
       "既存の記録先は追加の設定があるため使用できず、接続後は新しい空の記録先を使用します。既存の記憶は削除されません。",
     );
-  if (note.plugin === "other")
-    said.push(
-      "別の配布元のCPersonaプラグインを削除し、CPersona+のプラグインをインストールします。",
-    );
+  if (note.plugin === "other") said.push(REPLACES_PLUGIN);
   if (note.undo === "ready")
     said.push("インストール後は「元に戻す」を使用できません。");
   return said;
 }
 
+/** What the user agrees to before a connected app is given another CPersona. */
+function moveAsks(app: AiApp, note: Note, from: string, to: string): string[] {
+  const said = [WORDS.apps.moves(from, to)];
+  if (note.dropsSettings) said.push(WORDS.apps.drops);
+  if (note.plugin === "other") said.push(REPLACES_PLUGIN);
+  if (note.undo === "ready") said.push(WORDS.apps.endsUndo);
+  return [...said, WORDS.apps.restart(app.name)];
+}
+
 /** The button that does away with what the row's line says is in the way, where one does. */
-function remedy(app: AiApp, note: Note): Action | null {
+function remedy(app: AiApp, note: Note, aim?: Aim): Action | null {
   const reason = problemOf(note)?.reason;
+  if ((reason === "sign_in" || reason === "session_only") && aim)
+    return {
+      label: WORDS.apps.openServer,
+      id: `b-sv-${app.id}`,
+      does: "server",
+      to: aim.to,
+    };
   if (reason === "not_set_up" || reason === "damaged")
     return { label: "セットアップを開く", id: `b-su-${app.id}`, does: "setup" };
   // Another store is one for connecting; an entry that is switched keeps its own.
@@ -443,19 +519,25 @@ function remedy(app: AiApp, note: Note): Action | null {
   return null;
 }
 
-/** What a row shows. */
+/** What a row shows. `aim` is the place that is chosen in it, where there is one to choose. */
 export function rowView(
   app: AiApp,
   c: Conn,
-  note: Note = { blocked: null },
+  found: Note = { blocked: null },
+  aim?: Aim,
 ): RowView {
   const only = (line: string) => ({ line, warn: false, main: null, more: [] });
   if (c.state === "miss") return only("未検出");
   if (c.state === "busy") return only("処理中");
-  if (note.plan === "asking") return only("確認中");
+  if (found.plan === "asking") return only("確認中");
 
-  const { plugin, blocked } = note;
   const here = connected(c);
+  const note = aim ? aimed(found, here, aim) : found;
+  const { plugin, blocked } = note;
+  // The app is to go from one place to another, and until then nothing else is offered but
+  // what ends the connection.
+  const from = here ? aim?.from : undefined;
+  const stays = from === undefined;
   const change = (
     does: "on" | "undo" | "off",
     label: string,
@@ -470,11 +552,25 @@ export function rowView(
       ...(said.length && { asks: { said, ok } }),
     };
   };
-  const offers = switchable(note);
+  const offers = stays && switchable(note);
   const connect = !here &&
     !blocked && {
       ...change("on", "接続", "cn", "接続する"),
+      ...(aim && { to: aim.to }),
       primary: true,
+    };
+  const move: Action | false = !stays &&
+    !blocked &&
+    !!aim && {
+      label: WORDS.apps.move,
+      id: `b-mv-${app.id}`,
+      does: "on",
+      to: aim.to,
+      primary: true,
+      asks: {
+        said: moveAsks(app, note, from, aim.name),
+        ok: WORDS.apps.moveAgree,
+      },
     };
   const plan: Action | false = offers && {
     label: "切り替え",
@@ -485,6 +581,7 @@ export function rowView(
   // Connecting again adds the plugin that is missing.
   const add =
     here &&
+    stays &&
     !blocked &&
     (plugin === "absent"
       ? change("on", "インストール", "pl", "インストールする")
@@ -492,6 +589,7 @@ export function rowView(
         change("on", "プラグイン切り替え", "pl", "切り替える"));
   const undo =
     here &&
+    stays &&
     !blocked &&
     note.undo === "ready" &&
     change("undo", "元に戻す", "un", "元に戻す");
@@ -507,7 +605,8 @@ export function rowView(
   };
   // Where connecting or a switch is offered, what was in its way is gone.
   const main =
-    (!connect && !offers && remedy(app, note)) ||
+    move ||
+    (!connect && !offers && remedy(app, note, aim)) ||
     help ||
     add ||
     connect ||
@@ -517,5 +616,5 @@ export function rowView(
   const more = [help, plan, add, undo, disconnect].filter(
     (a): a is Action => !!a && a !== main,
   );
-  return { ...lineOf(c, note), main, more };
+  return { ...lineOf(c, note, from), main, more };
 }

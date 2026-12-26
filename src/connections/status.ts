@@ -3,6 +3,7 @@
 // another app's settings), so outside it nothing is asked.
 import { invoke } from "@tauri-apps/api/core";
 import { useEffect, useState } from "react";
+import type { Target } from "../api";
 import { inApp } from "../platform";
 import type { AppId, AppStatus, Plan, Seen, Way } from "./apps";
 import { connectionBoard, type Known } from "./board";
@@ -15,8 +16,9 @@ export type Found =
       again: () => void;
     })
   | (Extract<Known, { state: "ready" }> & {
-      /** Changes one app's settings; a switch, as the plan shown says. */
-      set: (id: AppId, dir: Way) => void;
+      /** Changes one app's settings; a switch, as the plan shown says. `to`: the CPersona
+       * the app is to use, where the user chose one. */
+      set: (id: AppId, dir: Way, to?: Target) => void;
       /** Reads the settings again. */
       look: () => Promise<void>;
       /** Shows what switching one app does, for the user to agree to. */
