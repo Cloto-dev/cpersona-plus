@@ -114,7 +114,7 @@ impl Desk {
         fs::write(file, text).unwrap();
     }
 
-    fn now(&self, id: &str) -> String {
+    pub(super) fn now(&self, id: &str) -> String {
         fs::read_to_string(self.file(id)).unwrap()
     }
 
@@ -447,7 +447,9 @@ fn a_switch_is_not_undone_while_the_plugin_that_goes_with_it_is_there() {
         d.written(id);
         d.switch(id).unwrap();
         assert_eq!(d.row(id).undo, Some(Undo::Ready), "{id}");
-        let connected = d.with(|c| c.connect(id, Some(Plugin::Absent))).unwrap();
+        let connected = d
+            .with(|c| c.connect(id, Some(Plugin::Absent), None))
+            .unwrap();
         assert!(matches!(
             connected.plugin,
             Some(Plugin::Installed | Plugin::Unapproved)
@@ -464,7 +466,8 @@ fn a_switch_is_not_undone_while_the_plugin_settings_cannot_be_read() {
     let d = with_uvx(Desk::with_package("switch-plugin-unreadable"));
     let before = d.written("code");
     d.switch("code").unwrap();
-    d.with(|c| c.connect("code", Some(Plugin::Absent))).unwrap();
+    d.with(|c| c.connect("code", Some(Plugin::Absent), None))
+        .unwrap();
     let plugins = d.places.home.join(".claude/settings.json");
     let readable = fs::read_to_string(&plugins).unwrap();
     let switched = d.now("code");

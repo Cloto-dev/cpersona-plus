@@ -43,6 +43,15 @@ pub fn start(app: &AppHandle) {
     }
 }
 
+/// The ids of the registered servers, which an AI app can be connected to. None where the list
+/// cannot be read.
+pub fn ids(app: &AppHandle) -> Vec<String> {
+    let remotes = app.try_state::<Remotes>();
+    let all = remotes.and_then(|remotes| remotes.list.all().ok());
+    let all = all.into_iter().flatten();
+    all.map(|remote| remote.id).collect()
+}
+
 /// GETs `/api/v1/<route>` of the server `id`, for `api_get`.
 pub fn get(
     app: &AppHandle,

@@ -1,6 +1,7 @@
 //! Adding CPersona+'s one MCP entry to an AI app's settings, and removing it. For the apps
-//! that take one, [`plugin`] adds and removes CPersona's plugin with it, and [`switch`] has
-//! an entry of another install start CPersona+'s CPersona.
+//! that take one, [`plugin`] adds and removes CPersona's plugin with it, [`switch`] has an
+//! entry of another install start CPersona+'s CPersona, and [`remote`] has the entry reach a
+//! server on another computer.
 //!
 //! The settings belong to another program, which may write them at any time, and are
 //! changed through that program's own command where it has one. So a change can fail
@@ -20,6 +21,7 @@
 //! cannot be read as settings is never written.
 
 pub mod plugin;
+pub mod remote;
 pub mod switch;
 
 use std::ffi::{OsStr, OsString};
@@ -42,8 +44,10 @@ use crate::provision::terminal::{
     Opened, SHELL_LIMIT, SYSTEM_PATH, login_shell, opened_now, own_path, user_env,
 };
 use crate::provision::{self, Call, Env, Host, System, Wanted, newer};
+use crate::remotes::{self, Target};
 use crate::service::{Record, Settings};
 use crate::tray;
+use remote::Uses;
 use switch::Undo;
 
 /// The name of the entry CPersona+ adds.
@@ -108,6 +112,10 @@ pub enum Reason {
     FolderOnly,
     /// The entry of the other install says that it is turned off.
     TurnedOff,
+    /// No server is registered by the id to connect to.
+    UnknownRemote,
+    /// The CPersona that is set up is of a version that relays to no registered server.
+    NoRelay,
 }
 
 /// Why a change did not happen, as the screens get it.
@@ -180,6 +188,16 @@ pub struct Row {
     /// one was last used with settings an entry does not carry, so it is not the store an
     /// entry names ([`store_to_name`]). False where connecting adds no entry.
     pub new_store: bool,
+    /// The CPersona the app uses; None when its settings tell of none.
+    pub uses: Option<Uses>,
+    /// Why the app may not be connected to the store on this computer. As `blocked`, but told
+    /// also where CPersona+'s entry is there and is for a server.
+    pub local_blocked: Option<Reason>,
+    /// Why the app may not be connected to a registered server, whichever it is.
+    pub remote_blocked: Option<Reason>,
+    /// Whether connecting to a server would leave out settings the entry that is there gives
+    /// CPersona, which stay in the copy of the file alone.
+    pub drops_settings: bool,
 }
 
 /// What a change needs of this computer. Everything is passed in, so tests point it
@@ -204,6 +222,8 @@ pub struct Connector<'a> {
     pub copies: &'a Path,
     /// The folder of CPersona+'s own marketplace, whether or not it is there.
     pub marketplace: &'a Path,
+    /// The ids of the registered servers.
+    pub remotes: &'a [String],
     /// The package of the CPersona that is set up, and its version.
     pub package: Option<(&'a Path, &'a str)>,
     /// The user's login shell.
@@ -250,6 +270,10 @@ impl Connector<'_> {
             plugin: self.plugin(app),
             // One who chose the store knows that it is another.
             new_store: adds && !self.chosen && self.passes_over_a_store(),
+            uses: self.uses(app),
+            local_blocked: self.local_blocked(app, all),
+            remote_blocked: self.remote_blocked(app, all),
+            drops_settings: self.drops_settings(app),
         }
     }
 
@@ -269,7 +293,7 @@ impl Connector<'_> {
 
     fn remote(&self, app: &App) -> Option<Remote> {
         let mut others = app.others(self.launcher());
-        if others.any(|e| e.server().is_some()) {
+        if others.any(|e| e.server().is_some() || e.remote().is_some()) {
             Some(Remote::Set)
         } else {
             app.connector_seen.then_some(Remote::Seen)
@@ -296,6 +320,16 @@ impl Connector<'_> {
 
     /// Why CPersona+'s entry may not be added to `app`'s settings, if it may not.
     fn blocked(&self, app: &App, all: &[App]) -> Option<Reason> {
+        match self.untouchable(app, all) {
+            None if app.holds_ours(self.launcher()) => None,
+            None => self.store_blocked(all),
+            reason => reason,
+        }
+    }
+
+    /// Why `app`'s settings may hold no entry of CPersona+'s, whatever that is for. Nothing is
+    /// in the way of one that is there, but that the file may not be the one in use.
+    fn untouchable(&self, app: &App, all: &[App]) -> Option<Reason> {
         let status = app.status(self.launcher());
         let theirs = |lender: &App| lender.status(self.launcher()).other;
         if !status.present {
@@ -308,7 +342,14 @@ impl Connector<'_> {
             Some(Reason::Unreadable)
         } else if status.other || self.lenders(app, all).any(theirs) {
             Some(Reason::OtherInstall)
-        } else if self.newer_opens(all, self.store) {
+        } else {
+            None
+        }
+    }
+
+    /// Why an entry may not name the store on this computer, if it may not.
+    fn store_blocked(&self, all: &[App]) -> Option<Reason> {
+        if self.newer_opens(all, self.store) {
             Some(Reason::Newer)
         } else if let Some(reason) = self.store_differs(all, self.store, &Settings::default()) {
             Some(reason)
@@ -375,7 +416,8 @@ impl Connector<'_> {
         }
         match command.as_ref().map_err(|reason| *reason)? {
             Some(command) => {
-                let add = adding(app.id, &settings(self.store), launcher);
+                let set = settings(self.store);
+                let add = adding(app.id, NAME, &set, launcher, &[]);
                 self.run(app, command, &[add])?;
             }
             None => self.add(app, launcher)?,
@@ -656,14 +698,21 @@ pub(super) fn given(id: &str) -> &'static [&'static str] {
     }
 }
 
-/// The arguments with which each app's command adds an entry that carries `settings`. They
-/// differ in where those go: Claude Code's `-e` takes every word up to the next flag, so
-/// the name goes before it. Claude Code writes to the folder it runs in unless told `user`.
-fn adding(id: &str, settings: &[(&str, String)], launcher: &Path) -> Vec<OsString> {
+/// The arguments with which each app's command adds an entry `name` that carries `settings`
+/// and gives the launcher `args`. They differ in where the settings go: Claude Code's `-e`
+/// takes every word up to the next flag, so the name goes before it. Claude Code writes to the
+/// folder it runs in unless told `user`.
+fn adding(
+    id: &str,
+    name: &str,
+    settings: &[(&str, String)],
+    launcher: &Path,
+    args: &[&str],
+) -> Vec<OsString> {
     let (before, flag, after): (&[&str], &str, &[&str]) = match id {
-        "code" => (&["--scope", "user", NAME], "-e", &["--"]),
-        "codex" => (&[NAME], "--env", &["--"]),
-        _ => (&["--scope", "user"], "--env", &[NAME, "--"]),
+        "code" => (&["--scope", "user", name], "-e", &["--"]),
+        "codex" => (&[name], "--env", &["--"]),
+        _ => (&["--scope", "user"], "--env", &[name, "--"]),
     };
     let set = settings.iter();
     let set = set.flat_map(|(name, value)| [flag.into(), format!("{name}={value}").into()]);
@@ -674,6 +723,7 @@ fn adding(id: &str, settings: &[(&str, String)], launcher: &Path) -> Vec<OsStrin
         .chain(set)
         .chain(after.iter().map(OsString::from))
         .chain([launcher.into()])
+        .chain(args.iter().map(OsString::from))
         .collect()
 }
 
@@ -1280,6 +1330,7 @@ fn on_this_computer<T>(
     let noted = processes::noted(&processes::stores_path(&home));
     let chosen = general::chosen_store(app);
     let store = store_in_use(&places, &running, &noted, chosen.as_ref());
+    let remotes = remotes::commands::ids(app);
     let env: Vec<_> = std::env::vars_os().collect();
     Ok(work(&Connector {
         sys: &Host,
@@ -1292,6 +1343,7 @@ fn on_this_computer<T>(
         noted: &noted,
         copies: &data.join("settings-copies"),
         marketplace: &data.join("marketplace"),
+        remotes: &remotes,
         package: package
             .as_ref()
             .map(|(dir, version)| (dir.as_path(), version.as_str())),
@@ -1326,14 +1378,17 @@ async fn change(
 
 /// Adds CPersona+'s entry to one AI app's settings, and the plugin to one that takes it,
 /// and answers with its row as the settings then read. `plugin` is the one its row showed:
-/// another marketplace's is removed only when the user was shown it.
+/// another marketplace's is removed only when the user was shown it. `to` is the CPersona the
+/// app is to use from then on; without it an entry that is there stays what it is, and a new
+/// one is for the store on this computer.
 #[tauri::command]
 pub async fn connect_app(
     app: tauri::AppHandle,
     id: String,
     plugin: Option<plugin::Plugin>,
+    to: Option<Target>,
 ) -> Result<Row, Failure> {
-    change(app, id, move |c, id| c.connect(id, plugin)).await
+    change(app, id, move |c, id| c.connect(id, plugin, to.as_ref())).await
 }
 
 /// Removes CPersona+'s entry from one AI app's settings, and its plugin, and answers with
