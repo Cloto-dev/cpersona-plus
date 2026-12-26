@@ -3,6 +3,7 @@
 //! writes what it wrote.
 
 mod remote;
+mod replaced;
 mod switch;
 
 use std::cell::{Cell, RefCell};
@@ -40,6 +41,11 @@ enum Behaves {
     Mangles,
     /// It does its work, and no copy can be made after it.
     LeavesNoRoom,
+    /// It removes an entry and adds none.
+    AddsNothing,
+    /// The same, and nothing can be written to the folder of the settings after it.
+    #[cfg(unix)]
+    AddsNothingAndLocks,
 }
 
 struct Fake {
@@ -242,6 +248,9 @@ impl System for Fake {
             _ => return answer(false, "usage"),
         };
         with_servers(&settings_file(call, tool), |servers| match added {
+            Some(_) if self.behaves.get() == Behaves::AddsNothing => {}
+            #[cfg(unix)]
+            Some(_) if self.behaves.get() == Behaves::AddsNothingAndLocks => {}
             // Claude Code's refuses a name that is there.
             Some(_) if tool == "claude" && servers.contains_key(name) => {}
             Some((set, program, args)) => {
@@ -264,8 +273,15 @@ impl System for Fake {
         });
         if self.behaves.get() == Behaves::LeavesNoRoom {
             let copies = Path::new(var(call, "HOME").unwrap()).with_file_name("copies");
-            fs::remove_dir_all(&copies).unwrap();
+            let _ = fs::remove_dir_all(&copies);
             fs::write(&copies, "a file where the folder should be").unwrap();
+        }
+        #[cfg(unix)]
+        if self.behaves.get() == Behaves::AddsNothingAndLocks {
+            use std::os::unix::fs::PermissionsExt;
+            let file = settings_file(call, tool);
+            let folder = file.parent().unwrap();
+            fs::set_permissions(folder, fs::Permissions::from_mode(0o555)).unwrap();
         }
         answer(self.behaves.get() != Behaves::WorksAndFails, "")
     }

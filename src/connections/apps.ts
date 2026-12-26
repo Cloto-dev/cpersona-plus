@@ -53,6 +53,9 @@ export type Reason =
   | "unknown_remote"
   /** The CPersona that is set up is of a version that cannot reach a registered server. */
   | "no_relay"
+  /** CPersona+'s entry that was there is gone: the app's own command took it out and did not
+   * add the new one, and it could not be put back. The newest copy of the settings has it. */
+  | "entry_lost"
   /** CPersona+'s own CPersona is set up and does not start. */
   | "damaged";
 

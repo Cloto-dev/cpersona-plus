@@ -2,29 +2,29 @@
 
 use super::*;
 
-const HOME: &str = "r_7f3a9c2e";
-const WORK: &str = "r_00000001";
+pub(super) const HOME: &str = "r_7f3a9c2e";
+pub(super) const WORK: &str = "r_00000001";
 /// The first version that has the relay.
 const RELAYS: &str = "2.7.0b3";
 
-fn to(id: &str) -> Target {
+pub(super) fn to(id: &str) -> Target {
     Target::Remote { id: id.to_owned() }
 }
 
-fn uses(id: &str) -> Option<Uses> {
+pub(super) fn uses(id: &str) -> Option<Uses> {
     Some(Uses::Remote { id: id.to_owned() })
 }
 
 impl Desk {
     /// As [`Desk::on`], with a CPersona that relays and two registered servers.
-    fn with_remotes(on: Platform, name: &str) -> Desk {
+    pub(super) fn with_remotes(on: Platform, name: &str) -> Desk {
         let mut d = Desk::on(on, name);
         d.version = RELAYS;
         d.remotes = vec![HOME.into(), WORK.into()];
         d
     }
 
-    fn connect_to(&self, id: &str, to: &Target) -> Result<Row, Reason> {
+    pub(super) fn connect_to(&self, id: &str, to: &Target) -> Result<Row, Reason> {
         let entry = |c: &Connector| c.connect_entry_to(id, &c.command(id), to);
         self.with(entry).map_err(|f| f.reason)
     }
