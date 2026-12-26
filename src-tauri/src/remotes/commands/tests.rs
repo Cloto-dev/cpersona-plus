@@ -64,6 +64,7 @@ fn what_the_screens_send_and_get_has_the_form_they_know() {
         json!({
             "base_url": base, "host": host, "host_in_script": null, "sign_in": "oauth",
             "issuer": w.idp.issuer(), "client_id_needed": false,
+            "may_register_again": false,
         })
     );
     let why = Failure::BadAddress {
@@ -90,12 +91,15 @@ fn what_the_screens_send_and_get_has_the_form_they_know() {
         read(json!({"kind": "oauth"})),
         SignIn::Oauth {
             client_id: None,
-            issuer: None
+            issuer: None,
+            register_again: false
         }
     ));
     assert!(matches!(
-        read(json!({"kind": "oauth", "client_id": "c", "issuer": "i"})),
-        SignIn::Oauth { client_id: Some(id), issuer: Some(by) } if (&*id, &*by) == ("c", "i")
+        read(json!({
+            "kind": "oauth", "client_id": "c", "issuer": "i", "register_again": true,
+        })),
+        SignIn::Oauth { client_id: Some(id), issuer: Some(by), register_again: true } if (&*id, &*by) == ("c", "i")
     ));
     let target = |sent: Json| serde_json::from_value::<Target>(sent).unwrap();
     assert_eq!(target(json!({"kind": "local"})), Target::Local);

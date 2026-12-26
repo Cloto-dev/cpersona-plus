@@ -286,6 +286,9 @@ pub struct Note {
     asked: Option<u64>,
     /// The sign-in server knows the client no more.
     pub client_gone: bool,
+    /// The user did not come back from the last page that was opened with the client: they
+    /// can have closed it, or the sign-in server knows the client no more and told them alone.
+    pub not_back: bool,
     /// The system's store has an older sign-in than the app holds, whose refresh token is
     /// used up.
     newer_elsewhere: bool,
@@ -605,6 +608,7 @@ impl Credentials {
                 // The sign-in server knows the client, whatever was noted of that.
                 let note = Note {
                     client_gone: false,
+                    not_back: false,
                     ..answered
                 };
                 self.keep(id, &credential, Some(&found), &turn, note)?;

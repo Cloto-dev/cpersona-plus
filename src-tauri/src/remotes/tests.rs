@@ -170,6 +170,7 @@ pub fn in_browser(client_id: Option<&str>) -> SignIn {
     SignIn::Oauth {
         client_id: client_id.map(str::to_owned),
         issuer: None,
+        register_again: false,
     }
 }
 

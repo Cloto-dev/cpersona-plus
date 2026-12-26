@@ -7,6 +7,7 @@ use super::*;
 const AGAIN: SignIn = SignIn::Oauth {
     client_id: None,
     issuer: None,
+    register_again: false,
 };
 
 /// Has another program listen at the port the last sign-in came back to. A program that
@@ -53,6 +54,124 @@ fn a_client_the_sign_in_server_forgot_is_registered_again() {
             }
         }
     }
+}
+
+/// The page of a sign-in server that knows the client no more goes nowhere, and tells it to the
+/// user alone. Without a refresh token the app has no other way to learn of it.
+#[test]
+fn a_client_whose_page_led_nowhere_is_registered_again_when_the_user_says_so() {
+    let anew = SignIn::Oauth {
+        client_id: None,
+        issuer: None,
+        register_again: true,
+    };
+    for ended in ["signed out", "no refresh token", "refused"] {
+        let w = World::new("led-nowhere");
+        w.idp.state.lock().unwrap().stays = ended != "no refresh token";
+        let row = w.signed_in();
+        match ended {
+            "signed out" => _ = w.app.sign_out(&row.id).unwrap(),
+            "refused" => {
+                w.idp.state.lock().unwrap().end();
+                assert!(get(&w.app, &row.id).is_err());
+            }
+            _ => {
+                w.end_the_token();
+                assert!(get(&w.app, &row.id).is_err());
+            }
+        }
+        let may = || w.app.probe_again(&row.id).unwrap().may_register_again;
+        assert!(!may(), "{ended}");
+        w.idp.state.lock().unwrap().clients.clear();
+        // Not by itself: the user can have closed the page, and who runs the server may have
+        // let in that client alone.
+        for _ in 0..2 {
+            let failed = w.app.sign_in(&row.id, &AGAIN, &w.browser());
+            assert_eq!(failed, Err(Failure::Cancelled), "{ended}");
+            assert_eq!(w.idp.state.lock().unwrap().asked["client_id"], "client-0");
+            assert!(may(), "{ended}");
+        }
+        assert_eq!(w.idp.state.lock().unwrap().registered, 1, "{ended}");
+        // It stays so where the page of the new one led nowhere either.
+        let closes = |_: &str| {
+            w.app.cancel();
+            Ok(())
+        };
+        assert!(w.app.sign_in(&row.id, &anew, &closes).is_err());
+        assert!(may(), "{ended}");
+        let again = w.app.sign_in(&row.id, &anew, &w.browser()).unwrap();
+        assert_eq!(again.client_id.as_deref(), Some("client-2"), "{ended}");
+        assert!(get(&w.app, &row.id).is_ok() && !may(), "{ended}");
+        let again = w.app.sign_in(&row.id, &AGAIN, &w.browser()).unwrap();
+        assert_eq!(again.client_id.as_deref(), Some("client-2"), "{ended}");
+    }
+}
+
+/// Where it is not known that the client is good, or there is no other to be had.
+#[test]
+fn registering_again_is_offered_only_where_it_can_help() {
+    let anew = SignIn::Oauth {
+        client_id: None,
+        issuer: None,
+        register_again: true,
+    };
+    let closes = |w: &World, row: &Row| {
+        let closes = |_: &str| {
+            w.app.cancel();
+            Ok(())
+        };
+        assert!(w.app.sign_in(&row.id, &AGAIN, &closes).is_err());
+        w.app.probe_again(&row.id).unwrap().may_register_again
+    };
+    let may = |w: &World, row: &Row| w.app.probe_again(&row.id).unwrap().may_register_again;
+    // The user came back once more, though without a sign-in: the server knows the client.
+    let w = World::new("came-back");
+    let row = w.signed_in();
+    assert!(closes(&w, &row));
+    let refuses = |page: &str| {
+        let back = w
+            .idp
+            .signs_in(page)
+            .replace("code=", "error=access_denied&was=");
+        thread::spawn(move || visit(&back));
+        Ok(())
+    };
+    let error = "access_denied".to_owned();
+    let refused = w.app.sign_in(&row.id, &AGAIN, &refuses);
+    assert_eq!(refused, Err(Failure::SignInRefused { error }));
+    assert!(!may(&w, &row));
+    // It was renewed since.
+    assert!(closes(&w, &row));
+    w.end_the_token();
+    assert!(get(&w.app, &row.id).is_ok());
+    assert!(!may(&w, &row));
+    // The server registers no app any more, or another one signs users in now.
+    assert!(closes(&w, &row));
+    w.idp.state.lock().unwrap().says = json!({"registration_endpoint": null});
+    assert!(!may(&w, &row));
+    let failed = w.app.sign_in(&row.id, &anew, &no_one);
+    assert_eq!(failed, Err(Failure::ClientIdNeeded));
+    w.idp.state.lock().unwrap().says = json!({});
+    assert!(may(&w, &row));
+    w.idp.state.lock().unwrap().path = "/tenant";
+    assert!(!may(&w, &row));
+    // The client is one the user entered, which no other takes the place of.
+    let w = World::new("entered-only");
+    w.idp.knows("entered");
+    let entered = in_browser(Some("entered"));
+    let added = w.app.add(&w.server.url(), "", &entered, &w.browser());
+    let row = added.unwrap();
+    assert!(!closes(&w, &row));
+    let again = w.app.sign_in(&row.id, &anew, &w.browser()).unwrap();
+    assert_eq!(again.client_id.as_deref(), Some("entered"));
+    assert_eq!(w.idp.state.lock().unwrap().registered, 0);
+    // Nothing is noted of a server that is removed meanwhile.
+    let removes = |_: &str| {
+        w.app.remove(&row.id, true).unwrap();
+        Ok(())
+    };
+    assert!(w.app.sign_in(&row.id, &AGAIN, &removes).is_err());
+    assert_eq!(fs::read_dir(w.home.0.join(".cpersona")).unwrap().count(), 1);
 }
 
 /// One it learns of only when the code is exchanged.

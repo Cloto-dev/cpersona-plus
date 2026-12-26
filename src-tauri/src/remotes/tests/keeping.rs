@@ -7,6 +7,7 @@ use crate::remotes::credential::Note;
 const AGAIN: SignIn = SignIn::Oauth {
     client_id: None,
     issuer: None,
+    register_again: false,
 };
 
 /// Until when a turn is waited for that nobody has. A program that another test starts just

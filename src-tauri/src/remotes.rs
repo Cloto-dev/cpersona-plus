@@ -41,7 +41,8 @@ use serde_json::Value as Json;
 use address::Address;
 use callback::{Back, Ended, Port, Underway, Waiting};
 use credential::{
-    Credential, Credentials, Kind, Renewals, Turn, Want, Without, is_of_the_client, now, revoke,
+    Credential, Credentials, Kind, Note, Renewals, Turn, Want, Without, is_of_the_client, now,
+    revoke,
 };
 use list::{Api, Auth, List, Oauth, Remote, Unusable};
 use look::{Looked, Unknown};
@@ -62,6 +63,9 @@ const TOKEN_LIMIT: Duration = Duration::from_secs(30);
 /// take what it did not before. A sign-in server answers within a second or so, and the system
 /// may end an app that takes long to.
 const LAST: Duration = Duration::from_secs(5);
+
+/// How long it is waited for to note, or to read, how the last sign-in in the browser went.
+const NOTED_WITHIN: Duration = Duration::from_secs(2);
 
 /// Which CPersona the screens read from, or an AI app is to use.
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
@@ -257,6 +261,11 @@ pub enum SignIn {
         /// another by now, it is not made.
         #[serde(default)]
         issuer: Option<String>,
+        /// Has the app register itself anew where it did before, and not use the client it is
+        /// ([`Probed::may_register_again`]). Who runs the server may have let that in alone, so
+        /// it is for the user to say. A client id that is entered goes before it.
+        #[serde(default)]
+        register_again: bool,
     },
 }
 
@@ -322,6 +331,10 @@ pub struct Probed {
     pub issuer: Option<String>,
     /// That needs a client id from the user.
     pub client_id_needed: bool,
+    /// The user did not come back from the last sign-in in the browser, and the sign-in server
+    /// may have shown there that it does not know the app any more, which it tells nobody else.
+    /// The app can register anew where the user says so ([`SignIn::Oauth::register_again`]).
+    pub may_register_again: bool,
 }
 
 /// Opens the system's browser at a page.
@@ -353,6 +366,14 @@ impl With<'_> {
         let entered = client_id.as_deref().map(str::trim);
         entered.filter(|entered| !entered.is_empty())
     }
+
+    /// Whether the user has the app register itself anew.
+    fn registers_again(&self) -> bool {
+        let SignIn::Oauth { register_again, .. } = self.how else {
+            return false;
+        };
+        *register_again
+    }
 }
 
 /// A sign-in the user made, which is not kept yet.
@@ -372,11 +393,11 @@ impl Signed {
     }
 }
 
-/// What the last sign-in to a registered server was with.
-struct Known {
+/// What the last sign-in to the registered server `id` was with, and what was noted since.
+struct Known<'a> {
+    id: &'a str,
     oauth: Oauth,
-    /// The sign-in server knows the client no more.
-    gone: bool,
+    note: Note,
 }
 
 impl Remotes {
@@ -506,11 +527,17 @@ impl Remotes {
     /// Looks at a registered server, for the user to sign in to it again.
     pub fn probe_again(&self, id: &str) -> Result<Probed, Failure> {
         let remote = self.named(id)?;
-        self.probed(&the_address(&remote)?, remote.oauth.as_ref())
+        let note = self.turn_to_note(id).map(|turn| turn.note());
+        let known = remote.oauth.as_ref().map(|oauth| Known {
+            id,
+            oauth: oauth.clone(),
+            note: note.unwrap_or_default(),
+        });
+        self.probed(&the_address(&remote)?, known)
     }
 
     /// `known` is what the last sign-in there was with.
-    fn probed(&self, address: &Address, known: Option<&Oauth>) -> Result<Probed, Failure> {
+    fn probed(&self, address: &Address, known: Option<Known>) -> Result<Probed, Failure> {
         let offer = self.offer(address);
         let offer = match offer {
             Ok(offer) => Some(offer),
@@ -518,16 +545,21 @@ impl Remotes {
             Err(Failure::NoOauth | Failure::BadSignInServer { .. }) => None,
             Err(why) => return Err(why),
         };
+        let registers = offer.as_ref().is_some_and(|offer| offer.register.is_some());
+        let issuer = offer.map(|offer| offer.issuer);
+        let known = known.filter(|known| Some(&known.oauth.issuer) == issuer.as_ref());
         Ok(Probed {
             base_url: address.as_str().to_owned(),
             host: address.host(),
             host_in_script: address.host_in_script(),
-            sign_in: offer.as_ref().map_or(Auth::Token, |_| Auth::Oauth),
-            client_id_needed: offer.as_ref().is_some_and(|offer| {
-                let known = known.is_some_and(|known| known.issuer == offer.issuer);
-                offer.register.is_none() && !known
-            }),
-            issuer: offer.map(|offer| offer.issuer),
+            sign_in: issuer.as_ref().map_or(Auth::Token, |_| Auth::Oauth),
+            client_id_needed: issuer.is_some() && !registers && known.is_none(),
+            // One that is known to be gone is replaced without that.
+            may_register_again: registers
+                && known.is_some_and(|Known { oauth, note, .. }| {
+                    oauth.registered && note.not_back && !note.client_gone
+                }),
+            issuer,
         })
     }
 
@@ -632,8 +664,9 @@ impl Remotes {
             let address = the_address(&remote)?;
             let known = match remote.oauth {
                 Some(oauth) => Some(Known {
+                    id,
                     oauth,
-                    gone: self.turn(id)?.note().client_gone,
+                    note: self.turn(id)?.note(),
                 }),
                 None => None,
             };
@@ -674,13 +707,31 @@ impl Remotes {
 
     /// Notes for the next sign-in to `id` that the last one failed for the client, if it did.
     fn note_a_client_that_is_gone(&self, id: &str, why: &Failure) {
-        if matches!(why, Failure::SignInRefused { error } if is_of_the_client(error))
-            && let Ok(turn) = self.turn(id)
-        {
+        if matches!(why, Failure::SignInRefused { error } if is_of_the_client(error)) {
+            self.note(id, |note| note.client_gone = true);
+        }
+    }
+
+    /// Changes what the next sign-in to `id` finds noted.
+    fn note(&self, id: &str, change: impl FnOnce(&mut Note)) {
+        if let Some(turn) = self.turn_to_note(id) {
             let mut note = turn.note();
-            note.client_gone = true;
+            change(&mut note);
             turn.leave(&note);
         }
+    }
+
+    /// The turn, for what is noted of the last sign-in to `id`. None where another has it for
+    /// long, as the user waits and the next sign-in would find the same again.
+    fn turn_to_note(&self, id: &str) -> Option<Turn> {
+        let turn = self.credentials.turn(id, Instant::now() + NOTED_WITHIN);
+        let turn = turn.ok()?;
+        if matches!(self.list.find(id), Ok(None)) {
+            // It was removed meanwhile, and nothing would ever take the note away.
+            self.credentials.forget(id, turn);
+            return None;
+        }
+        Some(turn)
     }
 
     /// Keeps a new sign-in to a registered server, in the place of the one of before.
@@ -757,7 +808,8 @@ impl Remotes {
         let known = known.filter(|known| known.oauth.issuer == offer.issuer);
         let port = Port::open(known.as_ref().map(|known| known.oauth.port))?;
         with.underway.goes_on()?;
-        let (client_id, registered) = self.client(&offer, &port, with.entered(), known)?;
+        let (client_id, registered) = self.client(&offer, &port, with, known.as_ref())?;
+        let known = known.filter(|known| known.oauth.client_id == client_id);
         let request = Request::new(port.back(), client_id.clone());
         let oauth = Oauth {
             issuer: offer.issuer.clone(),
@@ -768,7 +820,14 @@ impl Remotes {
         let page = request.page(&offer);
         with.underway.goes_on()?;
         (with.browser)(page.as_str()).map_err(|message| Failure::NoBrowser { message })?;
-        let code = self.back(port, &request, &offer, with.underway)?;
+        let code = self.back(port, &request, &offer, with.underway);
+        if let Some(Known { id, note, .. }) = known {
+            let not_back = !matches!(code, Ok(_) | Err(Failure::SignInRefused { .. }));
+            if not_back != note.not_back {
+                self.note(id, |note| note.not_back = not_back);
+            }
+        }
+        let code = code?;
         with.underway.goes_on()?;
         let tokens = request.exchange(&self.net, &offer, &code)?;
         let kind = Kind::Oauth(tokens);
@@ -781,31 +840,33 @@ impl Remotes {
     /// The client the app is at the sign-in server, and whether it registered that itself.
     ///
     /// The one of before stays while it can, as who runs the server may have let it in alone.
-    /// One the app registered is replaced when the sign-in server knows it no more, or when
-    /// the port it was registered with is taken; one the user entered never is.
+    /// One the app registered is replaced when the sign-in server knows it no more, when the
+    /// user says so, or when the port it was registered with is taken; one the user entered
+    /// never is.
     fn client(
         &self,
         offer: &Offer,
         port: &Port,
-        entered: Option<&str>,
-        known: Option<Known>,
+        with: &With,
+        known: Option<&Known>,
     ) -> Result<(String, bool), Failure> {
-        if let Some(entered) = entered {
+        if let Some(entered) = with.entered() {
             let same = known.filter(|known| known.oauth.client_id == entered);
             let registered = same.is_some_and(|known| known.oauth.registered);
             return Ok((entered.to_owned(), registered));
         }
         let register = || oauth::register(&self.net, offer, &port.back());
-        let Some(Known { oauth, gone }) = known else {
+        let Some(Known { oauth, note, .. }) = known else {
             return Ok((register()?, true));
         };
-        if !oauth.registered || !gone && oauth.port == port.number {
-            return Ok((oauth.client_id, oauth.registered));
+        let anew = note.client_gone || with.registers_again();
+        if !oauth.registered || !anew && oauth.port == port.number {
+            return Ok((oauth.client_id.clone(), oauth.registered));
         }
         match register() {
             Ok(id) => Ok((id, true)),
             // Many sign-in servers take any port of this computer.
-            Err(Broken::ClientNeeded) if !gone => Ok((oauth.client_id, true)),
+            Err(Broken::ClientNeeded) if !anew => Ok((oauth.client_id.clone(), true)),
             Err(why) => Err(why.into()),
         }
     }
