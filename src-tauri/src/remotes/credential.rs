@@ -453,7 +453,7 @@ impl Credentials {
     }
 
     /// Before the app ends: gives the system's store all that it did not take, once and up to
-    /// `until`. What it is given then is left to it.
+    /// `until`. What it is given then is left to it. Nothing is tried again by itself any more.
     pub fn end(self: &Arc<Self>, until: Instant) {
         let (tells, told) = mpsc::channel::<()>();
         for name in self.keeper.end() {

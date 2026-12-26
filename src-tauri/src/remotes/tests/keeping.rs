@@ -464,6 +464,36 @@ fn one_sign_in_whose_turn_another_process_has_does_not_keep_the_app_from_giving_
     });
 }
 
+/// Which can take all the time there is.
+#[test]
+fn a_renewal_that_is_waited_for_does_not_keep_the_app_from_giving_the_others() {
+    let w = World::new("slow-renewal");
+    let row = w.signed_in();
+    let idp = Idp::new(&w.by);
+    let server = Server::new(&w.by, Some(&idp));
+    let browser = |page: &str| {
+        let back = idp.signs_in(page);
+        thread::spawn(move || visit(&back));
+        Ok(())
+    };
+    w.vault.refuse_writes(1);
+    let added = w.app.add(&server.url(), "", &in_browser(None), &browser);
+    assert_eq!(added.unwrap().kept, Some(Kept::Session));
+    w.end_the_token();
+    let stopped = w.idp.site.stops_at("/token");
+    thread::scope(|scope| {
+        scope.spawn(|| get(&w.app, &row.id));
+        stopped.meanwhile(|| {
+            let before = Instant::now();
+            w.app.end();
+            // The app is gone by then.
+            assert_eq!(w.vault.all().len(), 2);
+            let took = before.elapsed().as_secs();
+            assert!((4..8).contains(&took), "{took}");
+        });
+    });
+}
+
 /// Those the user is told of before a server is removed are those the screens show.
 #[test]
 fn a_server_is_shown_with_every_ai_app_that_uses_it() {
