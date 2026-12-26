@@ -1,13 +1,12 @@
-import React from "react";
-import ReactDOM from "react-dom/client";
-// The shared stylesheets come first, so a screen's own stylesheet, imported by the
-// screen, follows them in the cascade.
 import "./styles/prototype.css";
 import "./styles/app.css";
-import App from "./App";
+import { language, speak } from "./lang";
 
-ReactDOM.createRoot(document.getElementById("root") as HTMLElement).render(
-  <React.StrictMode>
-    <App />
-  </React.StrictMode>,
-);
+// The screens are loaded once the language is known, as they hold what they say. The shared
+// stylesheets come first, so a screen's own stylesheet, imported by the screen, follows them
+// in the cascade.
+language().then(async (of) => {
+  speak(of);
+  const { draw } = await import("./draw");
+  draw();
+});
