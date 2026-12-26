@@ -310,6 +310,14 @@ command = "npx"
         let then = within.replace("[mcp_servers.files]", "# another's\n[mcp_servers.files]");
         let wanted = &within[from..within.find("[mcp_servers.files]").unwrap()];
         assert_eq!(toml("", &then, "memory").as_deref(), Some(wanted));
+        // Also right behind its last line, where it would be taken for the empty one.
+        let then = THEN.replace("\n[mcp_servers.files]", "# another's\n[mcp_servers.files]");
+        assert!(then.contains("\n# another's") && !then.contains("\n\n# another's"));
+        let bare = entry.trim_end_matches('\n').to_owned() + "\n";
+        assert_eq!(
+            toml("a = 1\n", &then, "memory"),
+            Some(format!("a = 1\n{bare}"))
+        );
         let with = format!("a = 1\n{wanted}# after\n");
         let wanted = format!("a = 1\n{entry}# after\n");
         assert_eq!(toml(&with, THEN, "memory"), Some(wanted));
