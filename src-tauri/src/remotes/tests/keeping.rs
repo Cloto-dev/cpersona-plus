@@ -48,6 +48,8 @@ fn a_server_removed_while_the_user_signs_in_leaves_nothing_behind() {
             thread::sleep(Duration::from_millis(5));
         }
         w.app.list.change(|all| all.clear()).unwrap();
+        w.vault
+            .watch(|| panic!("it was kept for a server that is gone"));
         *turn.lock().unwrap() = None;
         (signs.join().unwrap(), w.listed())
     });
