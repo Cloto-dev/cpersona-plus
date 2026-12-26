@@ -4,8 +4,10 @@
 import { type ReactNode, useEffect, useRef, useState } from "react";
 import { AgentMark } from "../agentMark";
 import type { ApiError } from "../api";
+import { Unavailable } from "../memory/Unavailable";
 import { again, HelpButton, Nothing } from "../Nothing";
 import { inApp } from "../platform";
+import { VIEWING } from "../remotes/viewingWords";
 import type {
   Health as Checked,
   Facts as FactsKnown,
@@ -30,16 +32,28 @@ import "./health.css";
 export function Health({
   known: { health, facts },
   board,
+  remote = false,
   onProcess,
 }: {
   known: Known;
   board: HealthBoard;
+  /** The store is on another computer, where nothing can be put right from here. */
+  remote?: boolean;
   /** Opens the process screen. */
   onProcess: () => void;
 }) {
   useEffect(() => {
     board.open();
   }, [board]);
+  const failure = (error: ApiError, other: string) =>
+    error.kind !== "unreachable"
+      ? other
+      : remote
+        ? VIEWING.noAnswer
+        : WORDS.unreachable;
+  // Of a server there is more to say than that both failed: what is to be done about it.
+  if (remote && health.state === "failed" && facts.state === "failed")
+    return <Unavailable error={facts.error} onRetry={board.open} />;
   // Both ask the same service: when it answers neither, that is one thing to say. What it
   // could not do of each is two.
   const nothing = unanswered(health) && unanswered(facts);
@@ -64,7 +78,7 @@ export function Health({
       {!nothing && (
         <div className="box">
           {shown ? (
-            <Facts state={shown} onProcess={onProcess} />
+            <Facts state={shown} onProcess={remote ? null : onProcess} />
           ) : facts.state === "failed" ? (
             <Nothing
               line={failure(facts.error, WORDS.factsFailed)}
@@ -82,9 +96,6 @@ export function Health({
 
 const unanswered = (asked: Checked | FactsKnown) =>
   asked.state === "failed" && asked.error.kind === "unreachable";
-
-const failure = (error: ApiError, other: string) =>
-  error.kind === "unreachable" ? WORDS.unreachable : other;
 
 function Verdict({
   health,
@@ -173,7 +184,14 @@ const Icon = ({ sign }: { sign: Sign }) => (
   </svg>
 );
 
-function Facts({ state, onProcess }: { state: State; onProcess: () => void }) {
+function Facts({
+  state,
+  onProcess,
+}: {
+  state: State;
+  /** Null where the process screen does not have the store. */
+  onProcess: (() => void) | null;
+}) {
   const agents = agentsOf(state);
   return (
     <>
@@ -207,7 +225,7 @@ function Rows({
   onProcess,
 }: {
   group: GroupData;
-  onProcess: () => void;
+  onProcess: (() => void) | null;
 }) {
   // One button for all that lack a vector: the process screen makes them all at once.
   // A browser's process screen has no such button.
@@ -218,7 +236,7 @@ function Rows({
         <div className="hl-fact" key={f.name}>
           <span className="k2">{f.name}</span>
           <span className={f.lacks ? "f1 hl-lacks" : "f1"}>{f.value}</span>
-          {f === first && (
+          {f === first && onProcess && (
             <HelpButton
               help={{
                 id: "b-hl-process",

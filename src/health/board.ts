@@ -2,8 +2,8 @@
 // visit. The check reads the whole store and takes seconds on a large one, so its answer
 // stands, with its time, until the user asks for another or the window closes; one that runs
 // goes on when the screen is left. The facts are quick, and are read at each visit.
-import { useState } from "react";
-import { type ApiError, apiGet, asApiError } from "../api";
+import { type ApiError, type apiGet, asApiError, type Target } from "../api";
+import { readerOf, useOfSource } from "../memory/ofSource";
 import { latest } from "../search/search";
 import type { HealthAnswer, State } from "./data";
 
@@ -112,8 +112,14 @@ export function healthBoard(
 
 export type HealthBoard = ReturnType<typeof healthBoard>;
 
-export function useHealth(): { known: Known; board: HealthBoard } {
-  const [known, setKnown] = useState(UNASKED);
-  const [board] = useState(() => healthBoard(apiGet, setKnown));
-  return { known, board };
+export function useHealth(source: Target): {
+  known: Known;
+  board: HealthBoard;
+} {
+  const { made, known } = useOfSource<HealthBoard, Known>(
+    source,
+    UNASKED,
+    (of, tell) => healthBoard(readerOf(of), tell),
+  );
+  return { known, board: made };
 }

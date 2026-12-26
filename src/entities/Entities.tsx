@@ -16,6 +16,7 @@ import { parseStored, ymd } from "../format";
 import { Loading } from "../Loading";
 import { Unavailable } from "../memory/Unavailable";
 import { Cut, Nothing } from "../Nothing";
+import { sourceKey, sourceNow } from "../source";
 import {
   aliasParts,
   countText,
@@ -37,6 +38,8 @@ type Tab = "mentions" | "relations";
 
 /** What the screen was showing when it was left, so it comes back as it was. */
 interface Kept {
+  /** The source it was of: another one has other names, and its own numbers for them. */
+  of: string;
   q: string;
   sel: EntityRow | null;
   tab: Tab;
@@ -145,7 +148,8 @@ function useSeen(active: boolean, onSeen: () => void) {
 }
 
 export function Entities({ onConnect }: { onConnect: () => void }) {
-  const start = useRef(kept).current;
+  const [of] = useState(() => sourceKey(sourceNow()));
+  const start = useRef(kept?.of === of ? kept : null).current;
   const [text, setText] = useState(start?.q ?? "");
   const [q, setQ] = useState(start?.q ?? "");
   const composing = useRef(false);
@@ -187,7 +191,7 @@ export function Entities({ onConnect }: { onConnect: () => void }) {
   }, [list.shown, sel]);
 
   // Kept for the next visit.
-  const now = { q, sel, tab };
+  const now = { of, q, sel, tab };
   const latest = useRef(now);
   latest.current = now;
   useEffect(

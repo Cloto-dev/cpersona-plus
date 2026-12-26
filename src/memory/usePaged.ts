@@ -2,8 +2,9 @@
 // offset, answering {total, rows}), newest first. The first page is asked for
 // when the list opens, and the next one when its last row comes into view.
 import { useCallback, useEffect, useRef, useState } from "react";
-import { type ApiError, apiGet, asApiError } from "../api";
+import { type ApiError, asApiError } from "../api";
 import type { CutAt } from "../Nothing";
+import { readShown } from "../source";
 import { appendPage } from "./paging";
 
 /** How many rows one request asks for. */
@@ -35,7 +36,7 @@ export function usePaged<T extends { id: number }>(route: string) {
     const g = ++generation.current;
     asking.current = true;
     setShown({ state: "loading" });
-    apiGet<Page<T>>(route, { limit: String(PAGE), offset: "0" }).then(
+    readShown<Page<T>>(route, { limit: String(PAGE), offset: "0" }).then(
       (page) => {
         if (g !== generation.current) return;
         asking.current = false;
@@ -58,7 +59,7 @@ export function usePaged<T extends { id: number }>(route: string) {
       setShown((s) =>
         s.state === "ready" && s.cut ? { ...s, cut: "again" } : s,
       );
-      apiGet<Page<T>>(route, {
+      readShown<Page<T>>(route, {
         limit: String(PAGE),
         offset: String(from),
       }).then(

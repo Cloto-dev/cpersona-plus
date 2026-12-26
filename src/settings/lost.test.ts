@@ -93,6 +93,7 @@ it("opens the setup from the model's section where that is not done or has an up
     stage: "",
     setup,
     connections() {},
+    remote() {},
   };
   for (const [state, button] of [
     ["not_set_up", "b-model-setup"],
@@ -119,7 +120,7 @@ it("offers the model once an update that went on behind the section is done", as
     const ways = { needed: false, damaged: false, stage, setup() {} };
     return createElement(
       Ways,
-      { value: { ...ways, connections() {} } },
+      { value: { ...ways, connections() {}, remote() {} } },
       createElement(EmbeddingModel),
     );
   });

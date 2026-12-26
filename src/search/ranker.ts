@@ -1,7 +1,13 @@
 // The app's ranker: GET /api/v1/search?sort=relevance, which answers what an AI's
 // recall would, in its order. The search's labels say recall, so a service that does
 // not know this sort is shown as one without a search, never with another order.
-import { apiGet, asApiError, type EpisodeRow, type MemoryRow } from "../api";
+import {
+  asApiError,
+  type EpisodeRow,
+  type MemoryRow,
+  type Target,
+} from "../api";
+import { readerOf } from "../memory/ofSource";
 import type { Ranker, Ranking } from "./rank";
 
 type Get = <T>(route: string, query?: Record<string, string>) => Promise<T>;
@@ -19,7 +25,9 @@ interface Instance {
   pid?: number;
 }
 
-export function serviceRanker(get: Get): Ranker {
+/** `named`: the service says which one it is, so what was learned of it is kept for as long
+ * as it runs. */
+export function serviceRanker(get: Get, named = true): Ranker {
   // What was learned, and of which service. One that is asked twice at once is asked once.
   let known: { service: string; ranks: boolean } | null = null;
   let asking: Promise<boolean | null> | null = null;
@@ -34,6 +42,7 @@ export function serviceRanker(get: Get): Ranker {
 
   /** The running service, or null for a server that does not say which one it is. */
   async function service(): Promise<string | null> {
+    if (!named) return null;
     try {
       const { key, version, pid } = await get<Instance>("instance");
       return JSON.stringify([key, version, pid]);
@@ -77,4 +86,6 @@ export function serviceRanker(get: Get): Ranker {
   };
 }
 
-export const ranker: Ranker = serviceRanker(apiGet);
+/** The ranker of `of`. Which service runs is told only on this computer. */
+export const rankerOf = (of: Target): Ranker =>
+  serviceRanker(readerOf(of), of.kind === "local");

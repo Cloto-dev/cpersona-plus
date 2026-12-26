@@ -636,6 +636,7 @@ it("closes a memory for the results of a search, and names them on the next", as
 });
 
 it("leaves a memory open as the Escape key closes the bar over it", async () => {
+  instead.search = { total: 1, rows: [memory] };
   const a = await app("answers");
   await a.open("msub-list");
   await a.press(opens(a));
