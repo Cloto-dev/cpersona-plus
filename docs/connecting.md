@@ -104,7 +104,8 @@ Nothing is changed, and the row says so, where the app cannot tell which file Cl
 
 Before every change the app copies the settings file to `settings-copies` in its data folder,
 which only you can open. It also copies `~/.claude/settings.json`, where Claude Code notes its
-plugins, before it adds or removes the plugin. The last ten copies of each file are kept.
+plugins, before it adds or removes the plugin. The last ten copies of each file are kept, and an older one
+for as long as an entry that was replaced can still come back from it.
 
 **A copy holds everything the file held, so it can hold other servers' tokens.** The copies are
 for you to look into. The app puts one back only when you

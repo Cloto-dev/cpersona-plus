@@ -144,7 +144,8 @@ Nothing in the app deletes a store or a memory. An AI app can delete memories wi
 
 These go by themselves:
 
-- **Settings copies**: the last ten of each file are kept.
+- **Settings copies**: the last ten of each file are kept, and an older one while an entry can still come
+  back from it.
 - **Older versions of CPersona**: an update keeps the new one, the one before it, and any that a
   program still runs. The download cache goes when a setup succeeds.
 - **`code-agent-id`**: when the next plugin has the `agent_id`.
