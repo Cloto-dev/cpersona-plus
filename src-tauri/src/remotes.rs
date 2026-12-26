@@ -360,6 +360,16 @@ struct Signed {
     oauth: Option<Oauth>,
 }
 
+impl Signed {
+    /// Whether it was made as `client`: the same one at the same sign-in server.
+    fn is_of_the_client(&self, client: Option<&Oauth>) -> bool {
+        let (Some(own), Some(client)) = (&self.oauth, client) else {
+            return false;
+        };
+        own.issuer == client.issuer && own.client_id == client.client_id
+    }
+}
+
 /// What the last sign-in to a registered server was with.
 struct Known {
     oauth: Oauth,
@@ -626,8 +636,32 @@ impl Remotes {
                 None => self.note_a_client_that_is_gone(id, why),
             })?;
             let row = self.keep_again(id, &address, &signed, with);
-            row.inspect_err(|_| revoke(&self.net, &signed.credential))
+            row.inspect_err(|_| {
+                if !self.has_another_of_the_client(id, &signed) {
+                    revoke(&self.net, &signed.credential);
+                }
+            })
         })
+    }
+
+    /// Whether the server `id` has another sign-in than `new` that is of the same client, or
+    /// may have one where that cannot be read. It could be ended with `new` ([`Self::revoked`]).
+    fn has_another_of_the_client(&self, id: &str, new: &Signed) -> bool {
+        let is_of_it = match self.list.find(id) {
+            Ok(remote) => remote.is_some_and(|remote| new.is_of_the_client(remote.oauth.as_ref())),
+            Err(_) => true,
+        };
+        is_of_it
+            && match self.credentials.read(id) {
+                Ok(kept) => {
+                    kept.is_some_and(|(kept, _)| match (&kept.kind, &new.credential.kind) {
+                        // It is the new one itself where that could not be taken away.
+                        (Kind::Oauth(kept), Kind::Oauth(new)) => kept.access != new.access,
+                        _ => false,
+                    })
+                }
+                Err(_) => true,
+            }
     }
 
     /// Notes for the next sign-in to `id` that the last one failed for the client, if it did.
@@ -652,11 +686,12 @@ impl Remotes {
         let looked = self.looked(address, signed, with)?;
         let turn = self.turn(id)?;
         with.underway.settle()?;
-        if self.list.find(id)?.is_none() {
+        let Some(remote) = self.list.find(id)? else {
             // It was removed meanwhile: nothing would ever take the sign-in away.
             self.credentials.forget(id, turn);
             return Err(Failure::UnknownRemote);
-        }
+        };
+        let is_of_the_client = signed.is_of_the_client(remote.oauth.as_ref());
         let note = turn.note();
         let before = self.credentials.read(id).ok().flatten();
         let before = before.map(|(credential, _)| credential);
@@ -675,7 +710,8 @@ impl Remotes {
         let why = match noted {
             Ok(Some(remote)) => {
                 drop(turn);
-                self.revoked(before);
+                // The new one could end with it. Nobody has it any more, and it ends in time.
+                self.revoked(before.filter(|_| !is_of_the_client));
                 return Ok(self.row(remote));
             }
             Ok(None) => Failure::UnknownRemote,
@@ -727,17 +763,11 @@ impl Remotes {
         let code = self.back(port, &request, &offer, with.underway)?;
         with.underway.goes_on()?;
         let tokens = request.exchange(&self.net, &offer, &code)?;
-        let is_for_another = oauth::is_for_another(&tokens.access, &offer.resource);
         let kind = Kind::Oauth(tokens);
-        let credential = Credential { bound, kind };
-        if is_for_another {
-            revoke(&self.net, &credential);
-            return Err(Failure::BadSignInServer {
-                message: "its sign-in server gave a token that is not for it".into(),
-            });
-        }
-        let oauth = Some(oauth);
-        Ok(Signed { credential, oauth })
+        Ok(Signed {
+            credential: Credential { bound, kind },
+            oauth: Some(oauth),
+        })
     }
 
     /// The client the app is at the sign-in server, and whether it registered that itself.
@@ -794,12 +824,20 @@ impl Remotes {
         self.waiting.cancel();
     }
 
-    /// What the server is, to one who just signed in.
+    /// What the server is, to one who just signed in. It is sent no token that says that it is
+    /// for another.
     fn looked(&self, address: &Address, signed: &Signed, with: &With) -> Result<Looked, Failure> {
         with.underway.goes_on()?;
         let token = match &signed.credential.kind {
             Kind::Token(token) => token,
-            Kind::Oauth(tokens) => &tokens.access,
+            Kind::Oauth(tokens) => {
+                if oauth::is_for_another(&tokens.access, &tokens.client.resource) {
+                    return Err(Failure::BadSignInServer {
+                        message: "its sign-in server gave a token that is not for it".into(),
+                    });
+                }
+                &tokens.access
+            }
         };
         Ok(look::look(&self.net, address, token)?)
     }
@@ -941,7 +979,8 @@ impl Remotes {
     }
 
     /// Tells the sign-in server of a sign-in that is over. By its own rules that can end what
-    /// else the user gave the same client with it (RFC 7009, section 2.1).
+    /// else the user gave the same client with it (RFC 7009, section 2.1), so it is not told
+    /// while the server has another sign-in of that client.
     fn revoked(&self, ended: Option<Credential>) {
         if let Some(credential) = ended {
             revoke(&self.net, &credential);

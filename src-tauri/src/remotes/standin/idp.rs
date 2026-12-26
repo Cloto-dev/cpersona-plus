@@ -46,8 +46,9 @@ pub struct State {
     used: HashSet<String>,
     /// The access tokens that work now.
     pub good: HashSet<String>,
-    /// How many tokens were given.
+    /// How many tokens were given, and the client each was given to.
     given: usize,
+    of: HashMap<String, String>,
     /// How long a token lasts, in seconds; None: it does not say.
     pub lasts: Option<u64>,
     /// It gives a new refresh token with each renewal.
@@ -63,10 +64,12 @@ pub struct State {
     /// How often a refresh token was used again.
     pub reused: usize,
     pub revoked: Vec<String>,
+    /// A token that is revoked ends all that the user gave its client (RFC 7009, section 2.1).
+    pub ends_all: bool,
 }
 
 impl State {
-    fn tokens(&mut self) -> Json {
+    fn tokens(&mut self, client: &str) -> Json {
         self.given += 1;
         let mut access = format!("access-secret-{}", self.given);
         if let Some(audience) = &self.audience {
@@ -78,6 +81,7 @@ impl State {
             }
             access = format!("{head}.{}.signature", text(said));
         }
+        self.of.insert(access.clone(), client.to_owned());
         self.good.insert(access.clone());
         let mut said = json!({"access_token": access, "token_type": "Bearer"});
         if let Some(lasts) = self.lasts {
@@ -85,6 +89,7 @@ impl State {
         }
         if self.stays && (self.rotates || self.given == 1) {
             let refresh = format!("refresh-secret-{}", self.given);
+            self.of.insert(refresh.clone(), client.to_owned());
             self.fresh.insert(refresh.clone());
             said["refresh_token"] = refresh.into();
         }
@@ -130,7 +135,17 @@ impl State {
             }
             _ => return no("unsupported_grant_type"),
         }
-        Reply::json(200, self.tokens())
+        Reply::json(200, self.tokens(&form["client_id"]))
+    }
+
+    fn revoke(&mut self, token: &str) {
+        self.revoked.push(token.to_owned());
+        if self.ends_all {
+            let of = &self.of;
+            let stays = |other: &String| of[other] != of[token];
+            self.fresh.retain(stays);
+            self.good.retain(stays);
+        }
     }
 
     /// Ends what was given: no token of it works, nor can one be renewed.
@@ -156,6 +171,7 @@ impl Idp {
             used: HashSet::new(),
             good: HashSet::new(),
             given: 0,
+            of: HashMap::new(),
             lasts: Some(3600),
             rotates: true,
             stays: true,
@@ -164,6 +180,7 @@ impl Idp {
             fails: None,
             reused: 0,
             revoked: Vec::new(),
+            ends_all: false,
         }));
         let site = {
             let state = state.clone();
@@ -269,8 +286,7 @@ fn answer(state: &Mutex<State>, seen: &Seen) -> Reply {
             }
         }
         "/revoke" => {
-            let mut state = state.lock().unwrap();
-            state.revoked.push(seen.form()["token"].clone());
+            state.lock().unwrap().revoke(&seen.form()["token"]);
             Reply::text(200, "text/plain", "")
         }
         _ => Reply::text(404, "text/html", "<html>none</html>"),

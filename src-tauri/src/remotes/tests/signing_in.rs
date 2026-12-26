@@ -240,6 +240,7 @@ fn a_sign_in_the_list_cannot_name_is_not_kept() {
 #[test]
 fn a_new_sign_in_the_list_cannot_note_is_given_back() {
     let w = World::new("unnoted");
+    w.idp.knows("entered");
     let row = w.signed_in();
     let file = w.home.list().with_file_name("remotes.json.tmp");
     let breaks = |page: &str| {
@@ -247,7 +248,8 @@ fn a_new_sign_in_the_list_cannot_note_is_given_back() {
         fs::create_dir_all(file.join("in-the-way")).unwrap();
         Ok(())
     };
-    let failed = w.app.sign_in(&row.id, &in_browser(None), &breaks);
+    let entered = in_browser(Some("entered"));
+    let failed = w.app.sign_in(&row.id, &entered, &breaks);
     assert_eq!(kind(&failed.unwrap_err()), "list_unusable");
     assert_eq!(w.kept()[0]["refresh_token"], "refresh-secret-1");
     assert_eq!(w.idp.state.lock().unwrap().revoked, ["refresh-secret-2"]);
