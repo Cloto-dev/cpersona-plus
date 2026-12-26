@@ -421,6 +421,21 @@ impl Credentials {
         serde_json::from_str(&text).ok()
     }
 
+    /// Whether `stored`, the sign-in to `id` that the system's store has, is out of use, so that
+    /// the user has to sign in again. It is not while a process has the turn, as that can be
+    /// about to give the store the one that is noted.
+    pub fn is_out_of_use(&self, id: &str, stored: &Credential) -> bool {
+        if self.noted(id).is_none_or(|note| !note.has_a_newer(stored)) {
+            return false;
+        }
+        let Ok(turn) = self.turn(id, Instant::now()) else {
+            return false;
+        };
+        // It can have been given that one since.
+        let note = turn.note();
+        matches!(self.newest(id, note), Ok(Some((newest, _))) if note.has_a_newer(&newest))
+    }
+
     /// The sign-in to `id` as it is kept.
     pub fn read(&self, id: &str) -> Result<Option<(Credential, Kept)>, Closed> {
         let read = self.keeper.read(&name(id))?;

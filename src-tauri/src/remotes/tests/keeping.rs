@@ -979,7 +979,9 @@ fn a_sign_in_that_another_took_the_place_of_gives_no_token() {
         assert_eq!(w.server.tokens().len(), before, "{by_token}");
         // The app has the new one, until it ends without having given it to the store.
         assert!(get(&w.app, &row.id).is_ok());
+        assert_eq!(w.app.rows().unwrap()[0].signed_in, SignedIn::Yes);
         let app = restarted(&w);
+        assert_eq!(app.rows().unwrap()[0].signed_in, SignedIn::Expired);
         let before = w.server.tokens().len();
         let error = get(&app, &row.id).unwrap_err();
         assert_eq!(kind(&error), "auth_expired", "{by_token}");
@@ -987,6 +989,33 @@ fn a_sign_in_that_another_took_the_place_of_gives_no_token() {
         assert_eq!(w.vault.all(), []);
         assert_eq!(w.idp.renewals(), 0);
     }
+}
+
+/// The number of the newest is noted before the store has it.
+#[test]
+fn a_sign_in_is_not_shown_to_have_ended_while_the_store_is_given_the_next_one() {
+    let w = World::new("shown-meanwhile");
+    let row = w.signed_in();
+    w.end_the_token();
+    let (before, _) = w.app.credentials.read(&row.id).unwrap().unwrap();
+    let (tell, told) = std::sync::mpsc::channel();
+    let (goes_on, waits) = std::sync::mpsc::channel::<()>();
+    let waits = std::sync::Mutex::new(waits);
+    w.vault.watch(move || {
+        let _ = tell.send(());
+        let _ = waits.lock().unwrap().recv();
+    });
+    thread::scope(|scope| {
+        let gets = scope.spawn(|| get(&w.app, &row.id));
+        told.recv_timeout(Duration::from_secs(5)).unwrap();
+        assert_eq!(w.kept()[0]["refresh_token"], "refresh-secret-1");
+        assert_eq!(w.app.rows().unwrap()[0].signed_in, SignedIn::Yes);
+        drop(goes_on);
+        assert!(gets.join().unwrap().is_ok());
+    });
+    assert_eq!(w.app.rows().unwrap()[0].signed_in, SignedIn::Yes);
+    // Nor just after it was, by one who read the one of before.
+    assert!(!w.app.credentials.is_out_of_use(&row.id, &before));
 }
 
 /// On Windows it cannot be read for as long as a process has the turn, which can be noting that

@@ -475,7 +475,10 @@ impl Remotes {
         }
         let (signed_in, kept) = match &found {
             Ok(Some((credential, kept))) => {
-                let good = credential.bound == remote.base_url && credential.lasts();
+                let good = credential.bound == remote.base_url
+                    && credential.lasts()
+                    && (*kept == Kept::Session
+                        || !self.credentials.is_out_of_use(&remote.id, credential));
                 let good = if good {
                     SignedIn::Yes
                 } else {
