@@ -12,6 +12,8 @@ export class Part extends EventTarget {
   gone = false;
   own = "";
   listeners: ((e: object) => void)[] = [];
+  /** What hears the other events, by their names. */
+  hears: Record<string, ((e: object) => void)[]> = {};
   constructor(
     readonly nodeName: string,
     readonly ownerDocument: object,
@@ -72,8 +74,12 @@ export class Part extends EventTarget {
     child.gone = true;
   }
   // React hears every event at the root, once on its way down and once on its way up.
-  addEventListener(type: string, hear: never) {
-    if (type === "click") this.listeners.push(hear);
+  addEventListener(type: string, hear: never, way?: unknown) {
+    const others = this.hears[type] ?? [];
+    this.hears[type] = others;
+    const heard = type === "click" ? this.listeners : others;
+    if (way === true) heard.unshift(hear);
+    else heard.push(hear);
   }
   find(is: (part: Part) => boolean): Part | undefined {
     if (is(this)) return this;

@@ -74,6 +74,19 @@ export interface MemoryRow {
   locked: boolean;
 }
 
+/** What /api/v1/memory answers: one memory in full. */
+export interface Memory {
+  id: number;
+  agent_id: string;
+  project_id: string;
+  channel: string;
+  content: string;
+  timestamp: string;
+  recall_count: number;
+  last_recalled_at: string | null;
+  locked: boolean;
+}
+
 /** What /api/v1/memories answers: one page, newest first, and how many there are. */
 export interface MemoryPage {
   total: number;
@@ -92,4 +105,9 @@ export interface EpisodeRow {
   resolved: boolean;
   keywords: string;
   snippet: string;
+}
+
+/** What /api/v1/episode answers: one episode in full. */
+export interface Episode extends Omit<EpisodeRow, "snippet"> {
+  summary: string;
 }

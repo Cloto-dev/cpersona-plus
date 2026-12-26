@@ -2,9 +2,10 @@
 import { act, createElement } from "react";
 import { createRoot } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { type ApiError, apiGet } from "../api";
+import { type ApiError, apiGet, type EpisodeRow, type MemoryRow } from "../api";
 import { Entities } from "../entities/Entities";
 import { useEntityDetail, useEntityList } from "../entities/useEntities";
+import type { ListSearch } from "../search/useSearch";
 import { blankPage, Part } from "../testPage";
 import { Episodes } from "./Episodes";
 import { List } from "./List";
@@ -17,6 +18,11 @@ vi.mock("../api", async (original) => ({
   ...(await original<typeof import("../api")>()),
   apiGet: vi.fn(),
 }));
+
+const Memories = (props: { search?: ListSearch<MemoryRow> | null }) =>
+  createElement(List, { ...props, onOpen() {} });
+const Conversations = (props: { search?: ListSearch<EpisodeRow> | null }) =>
+  createElement(Episodes, { ...props, onOpen() {} });
 
 /** Has the last row of a list come into view. */
 let seen: () => void;
@@ -107,8 +113,8 @@ async function drawn(what: Parameters<typeof createElement>[0]) {
 }
 
 it.each([
-  ["memories", List],
-  ["episodes", Episodes],
+  ["memories", Memories],
+  ["episodes", Conversations],
 ])(
   "says that the rest of the %s could not be read, and reads it at the press",
   async (_, screen) => {
@@ -145,8 +151,8 @@ it.each([
 );
 
 it.each([
-  ["memories", List],
-  ["episodes", Episodes],
+  ["memories", Memories],
+  ["episodes", Conversations],
 ])(
   "does not say of a search's results that the list of %s was cut",
   async (_, screen) => {
@@ -162,7 +168,7 @@ it.each([
     const draw = (searches: boolean) =>
       act(async () =>
         root.render(
-          createElement(screen as typeof List, {
+          createElement(screen as typeof Memories, {
             search: searches ? (search as never) : null,
           }),
         ),

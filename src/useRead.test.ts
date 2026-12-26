@@ -1,13 +1,13 @@
 import { act, createElement } from "react";
 import { createRoot } from "react-dom/client";
 import { afterEach, expect, it, vi } from "vitest";
-import { apiGet } from "../api";
-import { blankPage, Part } from "../testPage";
+import { apiGet } from "./api";
+import { blankPage, Part } from "./testPage";
 import { type Read, useRead } from "./useRead";
 
-vi.mock("../platform", () => ({ inApp: true }));
-vi.mock("../api", async (real) => ({
-  ...(await real<typeof import("../api")>()),
+vi.mock("./platform", () => ({ inApp: true }));
+vi.mock("./api", async (real) => ({
+  ...(await real<typeof import("./api")>()),
   apiGet: vi.fn(),
 }));
 afterEach(() => vi.unstubAllGlobals());

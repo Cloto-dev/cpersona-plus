@@ -27,6 +27,8 @@ import { type Loaded, overviewLoader } from "./memory/loading";
 import { Overview } from "./memory/Overview";
 import { renewal } from "./memory/renew";
 import { Unavailable, Ways } from "./memory/Unavailable";
+import { MemoryPages } from "./memoryPage/MemoryPages";
+import { useMemoryPages } from "./memoryPage/useMemoryPages";
 import { never } from "./never";
 import { inApp, onMac, overlaidTitleBar } from "./platform";
 import { Processes } from "./process/Process";
@@ -129,12 +131,15 @@ export default function App() {
     setView("set");
     setSection(to);
   };
+  const placeOf = (screen: MemoryScreen) => `${screen} ${chosen}`;
+  const pages = useMemoryPages(view === "mem" ? placeOf(memoryScreen) : view);
   const search = useSearch(
     shown ? ranker : null,
     loaded.state === "ready" ? loaded.data : null,
     view,
     memoryScreen,
     showMemory,
+    pages.drop,
   );
 
   const needed = unfinished(setup.state);
@@ -204,12 +209,16 @@ export default function App() {
     const any = data.counts.memories > 0;
     switch (memoryScreen) {
       case "overview":
-        return any ? <Overview data={data} /> : empty;
+        return any ? <Overview data={data} onOpen={pages.open} /> : empty;
       case "list":
-        return <List search={search.list} />;
+        return <List search={search.list} onOpen={pages.open} />;
       // As in the prototype, with no memory the episodes screen is the empty screen.
       case "episodes":
-        return any ? <Episodes search={search.episodes} /> : empty;
+        return any ? (
+          <Episodes search={search.episodes} onOpen={pages.openEpisode} />
+        ) : (
+          empty
+        );
       case "profiles":
         return any ? (
           <Profiles
@@ -231,6 +240,9 @@ export default function App() {
               setMemoryScreen("profiles");
             }}
             search={search.graph}
+            onOpen={pages.open}
+            centre={pages.onGraph}
+            onCentred={pages.shownOnGraph}
           />
         ) : (
           empty
@@ -370,7 +382,24 @@ export default function App() {
             />
           )}
           <Seen value={shown}>
-            <Ways value={ways}>{main()}</Ways>
+            <Ways value={ways}>
+              {/* The process screen is the one that brings its own main pane. */}
+              {view !== "proc" && (
+                <MemoryPages
+                  of={pages}
+                  ready={loaded.state === "ready"}
+                  screen={memoryScreen}
+                  searched={(search.list ?? search.episodes) !== null}
+                  escapes={search.opened}
+                  onGraph={(id) => {
+                    pages.toGraph(placeOf("network"), id);
+                    setMemoryScreen("network");
+                  }}
+                >
+                  {main()}
+                </MemoryPages>
+              )}
+            </Ways>
           </Seen>
         </div>
       </div>

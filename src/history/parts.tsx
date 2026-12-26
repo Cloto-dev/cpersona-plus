@@ -9,6 +9,8 @@ import {
 } from "react";
 import { step } from "../Actions";
 import { AgentMark } from "../agentMark";
+import { Chevron, Line } from "../icons";
+import { Back, Reading as ReadingPart, useTakenFocus } from "../pageParts";
 import {
   type Effect,
   EVERY_AGENT,
@@ -18,22 +20,6 @@ import {
 } from "./data";
 import { agentName, byDay, rowText, timeOf, took, writeEnd } from "./rows";
 import { WORDS } from "./words";
-
-const Line = ({ d, px }: { d: string; px: number }) => (
-  <svg
-    aria-hidden="true"
-    width={px}
-    height={px}
-    viewBox="0 0 16 16"
-    fill="none"
-    stroke="currentColor"
-    strokeWidth="1.6"
-    strokeLinecap="round"
-    strokeLinejoin="round"
-  >
-    <path d={d} />
-  </svg>
-);
 
 /** What a kind did, as a dot; its word always stands beside it. */
 const Dot = ({ effect }: { effect: Effect }) => (
@@ -106,7 +92,7 @@ function Row(props: {
       ) : (
         <span className="n hi-end">{writeEnd(row)}</span>
       )}
-      <Line d="M6 3.5 10.5 8 6 12.5" px={14} />
+      <Chevron to="right" />
     </button>
   );
 }
@@ -159,20 +145,13 @@ export function Page(props: {
   onBack: () => void;
   children: ReactNode;
 }) {
-  const heading = useRef<HTMLHeadingElement>(null);
-  useEffect(() => heading.current?.focus({ preventScroll: true }), []);
+  const heading = useTakenFocus<HTMLHeadingElement>();
   return (
     <main className="hi">
       <div>
-        <button
-          type="button"
-          className="hi-back"
-          id="b-hi-back"
-          onClick={props.onBack}
-        >
-          <Line d="M10 3.5 5.5 8 10 12.5" px={14} />
+        <Back id="b-hi-back" onPress={props.onBack}>
           {WORDS.back}
-        </button>
+        </Back>
         <h1
           ref={heading}
           tabIndex={-1}
@@ -231,20 +210,14 @@ export function LongList<T>(props: {
   );
 }
 
-/** A part of a page while it is read, which most are at once, and when it cannot be. */
-export const Reading = ({ failed }: { failed: (() => void) | null }) =>
-  failed ? (
-    <p className="hi-line" role="alert">
-      {WORDS.pageFailed}
-      <button type="button" className="btn" id="b-hi-page" onClick={failed}>
-        {WORDS.reload}
-      </button>
-    </p>
-  ) : (
-    <p className="hi-line hi-late" role="status">
-      {WORDS.loadingPage}
-    </p>
-  );
+const READING = {
+  loading: WORDS.loadingPage,
+  failed: WORDS.pageFailed,
+  again: WORDS.reload,
+};
+export const Reading = ({ failed }: { failed: (() => void) | null }) => (
+  <ReadingPart failed={failed} id="b-hi-page" says={READING} />
+);
 
 export interface Option {
   id: string;

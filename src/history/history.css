@@ -231,23 +231,6 @@
     grid-area: 2 / 4 / 3 / 6;
   }
 }
-/* A line in place of rows, or after them. */
-.hi-line {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  min-height: 38px;
-  padding: 10px 16px;
-  font-size: 13px;
-  color: var(--muted);
-}
-main.hi > .hi-line {
-  padding: 0;
-}
-.hi-late {
-  animation: fi 0.2s ease-out 0.4s both;
-}
-
 /* What a kind did. */
 .hi-dot {
   flex: none;
@@ -271,21 +254,9 @@ main.hi > .hi-line {
 }
 
 /* The pages. */
-.hi-back {
-  display: inline-flex;
-  align-items: center;
-  gap: 2px;
-  min-height: 28px;
+.hi .pg-back {
   margin: -6px 0 4px -4px;
-  padding: 0 6px 0 2px;
-  border: 0;
-  border-radius: 6px;
-  background: none;
-  color: var(--accent);
   font-size: 12px;
-}
-.hi-back:hover {
-  background: var(--accent-soft);
 }
 .hi-meta {
   display: flex;

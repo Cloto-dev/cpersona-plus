@@ -16,6 +16,7 @@ interface Bar {
   count: string;
   onApply: (typed: string) => void;
   onEnter: (typed: string) => void;
+  onPick: (index: number) => void;
 }
 /** What the window tells the search. */
 interface Window {
@@ -48,11 +49,19 @@ function Screens(props: {
   at: Window;
   ranker: Ranker;
   show: (screen: MemoryScreen) => void;
+  uncover: () => void;
   see: (search: Search) => void;
 }) {
   const { shown, service, view, screen } = props.at;
   props.see(
-    useSearch(shown ? props.ranker : null, service, view, screen, props.show),
+    useSearch(
+      shown ? props.ranker : null,
+      service,
+      view,
+      screen,
+      props.show,
+      props.uncover,
+    ),
   );
   return null;
 }
@@ -104,8 +113,14 @@ async function opened(
     now = { ...now, view: "mem", screen };
     draw();
   };
+  let uncovered = 0;
+  const uncover = () => {
+    uncovered++;
+  };
   const draw = () =>
-    root.render(createElement(Screens, { at: now, ranker, show, see }));
+    root.render(
+      createElement(Screens, { at: now, ranker, show, uncover, see }),
+    );
   const move = async (to: Partial<Window>) => {
     now = { ...now, ...to };
     await act(async () => draw());
@@ -118,6 +133,12 @@ async function opened(
     /** What was asked since the last look. */
     asked: () => log.splice(0),
     search: () => search,
+    /** Whether what the bar did since the last look was to be seen on the screen. */
+    uncovered: () => {
+      const did = uncovered > 0;
+      uncovered = 0;
+      return did;
+    },
     at: () => now,
     bar: () => (search.bar?.props ?? null) as Bar | null,
     openBar: () => act(async () => search.open?.()),
@@ -260,6 +281,33 @@ describe("useSearch", () => {
     expect(s.search().open).toBeDefined();
     await s.move({ screen: "episodes" });
     expect(s.asked()).toEqual([]);
+  });
+
+  it("uncovers the screen for what it changes there, and not for being open", async () => {
+    const s = await opened(true, { screen: "network" });
+    await s.openBar();
+    expect(s.search().opened).toBe(true);
+    // No query before or now.
+    await s.type(" ");
+    await s.enter("");
+    expect(s.uncovered()).toBe(false);
+    await s.type("login");
+    expect(s.uncovered()).toBe(true);
+    expect(s.search().graph?.query).toBe("login");
+    await s.cmdK();
+    expect(s.search().opened).toBe(false);
+    await s.openBar();
+    expect(s.uncovered()).toBe(false);
+    // The results applied already are shown again, and one is picked.
+    await s.enter("login");
+    expect(s.uncovered()).toBe(true);
+    // A pick is made of results, which there are only of memories the graph draws.
+    await act(async () => s.search().graph?.drawn(new Set([1])));
+    await act(async () => s.bar()?.onPick(0));
+    expect(s.uncovered()).toBe(true);
+    await s.type("");
+    expect(s.uncovered()).toBe(true);
+    expect(s.search().graph?.query).toBe("");
   });
 
   it("asks a service read on another view, where the shortcut works too", async () => {

@@ -278,13 +278,13 @@ function List(props: {
               button={button}
             />
             {nothing && (
-              <p className="hi-line" role="status">
+              <p className="pg-line" role="status">
                 {WORDS.noMatch}
               </p>
             )}
             {next !== null &&
               (listed.stuck ? (
-                <p className="hi-line" role="alert">
+                <p className="pg-line" role="alert">
                   {WORDS.moreFailed}
                   <button
                     type="button"
@@ -335,7 +335,7 @@ function End({ onSeen }: { onSeen: () => void }) {
     [onSeen],
   );
   return (
-    <p className="hi-line" ref={watch}>
+    <p className="pg-line" ref={watch}>
       {WORDS.loading}
     </p>
   );

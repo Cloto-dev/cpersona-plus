@@ -3,23 +3,25 @@
 // each conversation left; the store does not link episodes to memories, so that
 // goes. While a search is applied it lists the search's results instead, best first.
 
-import { AgentMark } from "../agentMark";
 import type { EpisodeRow } from "../api";
-import { fmt, whenStored } from "../format";
+import { fmt } from "../format";
 import { Loading } from "../Loading";
+import type { OpenRecord } from "../memoryPage/useMemoryPages";
 import { Cut, Nothing } from "../Nothing";
 import { SearchHead } from "../search/SearchHead";
 import { useHitScroll } from "../search/useHitScroll";
 import type { ListSearch } from "../search/useSearch";
 import { episodeTime } from "./episode";
+import { OpenRow } from "./OpenRow";
 import { Unavailable } from "./Unavailable";
 import { usePaged } from "./usePaged";
-import "./rows.css";
 
 export function Episodes({
   search = null,
+  onOpen,
 }: {
   search?: ListSearch<EpisodeRow> | null;
+  onOpen: OpenRecord;
 }) {
   const { shown, retry, last, more } = usePaged<EpisodeRow>("episodes");
   const box = useHitScroll("ep", search?.hit);
@@ -62,14 +64,11 @@ export function Episodes({
                 key={e.id}
                 ref={!search && i === rows.length - 1 ? last : undefined}
               >
-                <div className="tx">{e.snippet}</div>
-                <div className="mt">
-                  <span className="agn">
-                    <AgentMark agent={e.agent_id} px={14} />
-                    {e.agent_id}
-                  </span>
-                  <span>{whenStored(episodeTime(e))}</span>
-                </div>
+                <OpenRow
+                  of={{ ...e, timestamp: episodeTime(e) }}
+                  text={e.snippet}
+                  onOpen={onOpen}
+                />
               </div>
             ))
           ) : (
