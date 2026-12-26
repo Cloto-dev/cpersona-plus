@@ -90,7 +90,6 @@ fn a_sign_in_that_ended_is_told_from_a_server_that_does_not_answer() {
     for fails in [
         (500, page.clone()),
         (503, error("temporarily_unavailable")),
-        (502, error("invalid_grant")),
         (400, page.clone()),
         (400, error("invalid_request")),
         (403, page.clone()),
@@ -156,6 +155,7 @@ fn a_refresh_token_stays_where_no_new_one_comes() {
         let kept = &w.kept()[0];
         assert_eq!(kept["access_token"], format!("access-secret-{nth}"));
         assert_eq!(kept["refresh_token"], "refresh-secret-1");
+        assert_eq!(kept["number"], 1);
     }
 }
 
@@ -286,6 +286,29 @@ fn a_renewal_that_got_no_answer_is_not_made_again_at_once() {
     assert_eq!(w.vault.all().len(), 1);
 }
 
+/// What stands before the sign-in server says that no answer came from it, or none in time.
+/// The server can have taken the refresh token by then.
+#[test]
+fn a_renewal_that_a_gateway_got_no_answer_to_is_not_made_again_at_once() {
+    for (status, again) in [(502, false), (504, false), (503, true)] {
+        let w = World::new("gateway");
+        let row = w.signed_in();
+        w.end_the_token();
+        // It says nothing of the sign-in, whatever the words are.
+        let answer = json!({"error": "invalid_grant"}).to_string();
+        w.idp.state.lock().unwrap().fails = Some((status, answer));
+        let error = get(&w.app, &row.id).unwrap_err();
+        assert_eq!(kind(&error), "unreachable", "{status}");
+        w.idp.state.lock().unwrap().fails = None;
+        for remotes in [&w.app, &w.helper()] {
+            assert_eq!(get(remotes, &row.id).is_ok(), again, "{status}");
+        }
+        assert_eq!(w.idp.renewals(), 1 + usize::from(again), "{status}");
+        assert_eq!(w.vault.all().len(), 1, "{status}");
+        assert_eq!(w.app.rows().unwrap()[0].signed_in, SignedIn::Yes);
+    }
+}
+
 #[test]
 fn a_clock_that_was_set_back_does_not_make_a_token_new() {
     let w = World::new("clock");
@@ -302,57 +325,64 @@ fn a_clock_that_was_set_back_does_not_make_a_token_new() {
     assert_eq!(another.unwrap().expose(), SECOND);
 }
 
-/// What was never sent can be sent at once.
+/// What was never sent can be sent at once, as when the computer wakes before its network.
 #[test]
 fn a_renewal_that_did_not_reach_the_server_is_made_again() {
-    let w = World::new("not-reached");
-    let row = w.signed_in();
-    w.end_the_token();
-    let (name, text) = w.vault.all().remove(0);
-    // Nothing listens there any more.
+    // Nothing listens at the first any more, and the second is no name there can be.
     let gone = std::net::TcpListener::bind(("127.0.0.1", 0)).unwrap();
-    let mut said: Json = serde_json::from_str(&text).unwrap();
-    said["token_endpoint"] = format!("https://{}", gone.local_addr().unwrap()).into();
+    let port = gone.local_addr().unwrap().port();
     drop(gone);
-    w.vault.put(&name, &said.to_string());
-    let error = get(&w.app, &row.id).unwrap_err();
-    assert_eq!(kind(&error), "unreachable");
-    w.vault.put(&name, &text);
-    assert!(get(&w.app, &row.id).is_ok());
+    for host in [format!("127.0.0.1:{port}"), "a".repeat(64) + ".invalid"] {
+        let w = World::new("not-reached");
+        let row = w.signed_in();
+        w.end_the_token();
+        let (name, text) = w.vault.all().remove(0);
+        let mut said: Json = serde_json::from_str(&text).unwrap();
+        said["token_endpoint"] = format!("https://{host}/token").into();
+        w.vault.put(&name, &said.to_string());
+        let error = get(&w.app, &row.id).unwrap_err();
+        assert_eq!(kind(&error), "unreachable");
+        w.vault.put(&name, &text);
+        assert!(get(&w.app, &row.id).is_ok(), "{host}");
+    }
 }
 
 /// The process can be ended while it waits, and the next one is to know.
 #[cfg(unix)]
 #[test]
 fn a_renewal_is_noted_before_it_is_sent_and_kept_before_the_app_ends() {
-    let w = World::new("noted");
-    let row = w.signed_in();
-    w.end_the_token();
-    let lock = w.home.0.join(format!(".cpersona/remote-{}.lock", row.id));
-    let note = || serde_json::from_str::<Json>(&fs::read_to_string(&lock).unwrap()).unwrap();
-    let stopped = w.idp.site.stops_at("/token");
-    thread::scope(|scope| {
-        let gets = scope.spawn(|| get(&w.app, &row.id));
-        let ends = stopped.meanwhile(|| {
-            assert!(now().abs_diff(note()["asked"].as_u64().unwrap()) < 5);
-            let ends = scope.spawn(|| {
-                w.app.end();
-                w.kept()[0]["refresh_token"].clone()
+    // Also where the store of secrets does not take what comes at first.
+    for refused in [0, 1] {
+        let w = World::new("noted");
+        let row = w.signed_in();
+        w.end_the_token();
+        w.vault.refuse_writes(refused);
+        let lock = w.home.0.join(format!(".cpersona/remote-{}.lock", row.id));
+        let note = || serde_json::from_str::<Json>(&fs::read_to_string(&lock).unwrap()).unwrap();
+        let stopped = w.idp.site.stops_at("/token");
+        thread::scope(|scope| {
+            let gets = scope.spawn(|| get(&w.app, &row.id));
+            let ends = stopped.meanwhile(|| {
+                assert!(now().abs_diff(note()["asked"].as_u64().unwrap()) < 5);
+                let ends = scope.spawn(|| {
+                    w.app.end();
+                    w.kept()[0]["refresh_token"].clone()
+                });
+                thread::sleep(Duration::from_millis(100));
+                assert!(!ends.is_finished());
+                ends
             });
-            thread::sleep(Duration::from_millis(100));
-            assert!(!ends.is_finished());
-            ends
+            assert_eq!(ends.join().unwrap(), "refresh-secret-2");
+            assert!(gets.join().unwrap().is_ok());
         });
-        assert_eq!(ends.join().unwrap(), "refresh-secret-2");
-        assert!(gets.join().unwrap().is_ok());
-    });
-    assert!(note()["asked"].is_null());
-    holds_no_secret(&fs::read_to_string(&lock).unwrap());
-    // None is begun once the app ends, and nothing is waited for then.
-    w.end_the_token();
-    assert_eq!(kind(&get(&w.app, &row.id).unwrap_err()), "unreachable");
-    assert_eq!(w.idp.renewals(), 1);
-    let before = Instant::now();
-    w.app.end();
-    assert!(before.elapsed() < Duration::from_secs(1));
+        assert!(note()["asked"].is_null());
+        holds_no_secret(&fs::read_to_string(&lock).unwrap());
+        // None is begun once the app ends, and nothing is waited for then.
+        w.end_the_token();
+        assert_eq!(kind(&get(&w.app, &row.id).unwrap_err()), "unreachable");
+        assert_eq!(w.idp.renewals(), 1);
+        let before = Instant::now();
+        w.app.end();
+        assert!(before.elapsed() < Duration::from_secs(1));
+    }
 }

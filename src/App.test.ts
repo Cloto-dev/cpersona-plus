@@ -793,6 +793,7 @@ async function signingIn() {
     sign_in: "oauth",
     issuer: HOME.issuer,
     client_id_needed: false,
+    may_register_again: false,
   };
   instead.remote_add = signedIn.promise;
   const a = await app("answers");

@@ -262,3 +262,91 @@ fn an_entry_is_not_replaced_where_a_terminal_has_the_app_read_elsewhere() {
         }
     }
 }
+
+/// The copy that has it is not one of the many that go, for as long as it can come back.
+#[test]
+fn the_entry_comes_back_however_often_the_app_went_to_another_server() {
+    for id in ALL {
+        let (mut d, entry) = with_own(Platform::HERE, id, "many");
+        let first = d.now(id).into_bytes();
+        for n in 0..COPIES + 3 {
+            d.go(id, &to(if n % 2 == 0 { HOME } else { WORK })).unwrap();
+        }
+        let kept = d.kept();
+        assert_eq!(kept.len(), COPIES + 1, "{id}");
+        assert_eq!(kept[0].1, first, "{id}");
+        assert!(!d.row_now(id).new_store, "{id}");
+        d.go(id, &Target::Local).unwrap();
+        assert_eq!(d.servers(id)["memory"], entry, "{id}");
+        assert_eq!(d.kept()[0].1, first, "{id}");
+        d.go(id, &to(HOME)).unwrap();
+        assert_eq!(d.kept().len(), COPIES, "{id}: it is one of them again");
+    }
+}
+
+/// The user removed that one before.
+#[test]
+fn no_copy_is_kept_beside_the_newest_for_an_entry_that_does_not_come_back() {
+    let mut d = Desk::with_remotes(Platform::HERE, "none-back");
+    d.settings("cursor", serde_json::json!({NAME: d.ours()}));
+    let first = d.now("cursor").into_bytes();
+    d.disconnect("cursor").unwrap();
+    for n in 0..COPIES + 3 {
+        let to = to(if n % 2 == 0 { HOME } else { WORK });
+        d.go("cursor", &to).unwrap();
+        let is_there = d.kept().iter().any(|(_, copy)| *copy == first);
+        assert_eq!(is_there, n + 2 <= COPIES, "{n}");
+    }
+    assert_eq!(d.kept().len(), COPIES);
+}
+
+/// A server that is turned off by a comment, for one.
+#[test]
+fn what_the_user_wrote_after_the_entry_stays_when_that_comes_back() {
+    for id in ["codex", "grok"] {
+        let (mut d, entry) = with_own(Platform::HERE, id, "comments");
+        d.go(id, &to(HOME)).unwrap();
+        let now = d.now(id);
+        let at = now.find("[mcp_servers.memory]").unwrap() + 1;
+        let end = now[at..].find("\n[").map_or(now.len(), |n| at + n + 1);
+        let theirs = "# for later\n# [mcp_servers.db]\n\n# command = \"db\"\n";
+        let with = format!("{}{theirs}{}", &now[..end], &now[end..]);
+        fs::write(d.file(id), with).unwrap();
+        d.go(id, &Target::Local).unwrap();
+        assert!(d.now(id).contains(theirs), "{id}: {}", d.now(id));
+        assert_eq!(d.servers(id)["memory"], entry, "{id}");
+    }
+}
+
+/// Which the app would start nothing by: a new one says what CPersona does.
+#[test]
+fn an_entry_that_the_app_cuts_does_not_come_back() {
+    let (mut d, entry) = with_own(Platform::HERE, "cursor", "cut");
+    // It would come back but for that.
+    let mut cut = entry;
+    cut.as_object_mut().unwrap().remove("args");
+    d.settings("cursor", serde_json::json!({"memory": cut}));
+    d.go("cursor", &to(HOME)).unwrap();
+    let row = d.row_now("cursor");
+    assert_eq!((row.new_store, row.local_blocked), (true, None));
+    assert_eq!(
+        d.go("cursor", &Target::Local).unwrap().uses,
+        Some(Uses::Local)
+    );
+    let args = &d.servers("cursor")["memory"]["args"];
+    assert_eq!(args, &serde_json::json!(["stdio"]));
+}
+
+/// The settings then hold two of ours, of which one is what the app's command wrote.
+#[test]
+fn only_an_entry_that_is_gone_is_put_back() {
+    for id in WITH_COMMAND {
+        let (mut d, entry) = with_own(Platform::HERE, id, "one-of-two");
+        d.settings(id, serde_json::json!({"other": entry}));
+        d.fake.behaves.set(Behaves::KeepsOther);
+        assert_eq!(d.go(id, &to(HOME)), Err(Reason::Failed), "{id}");
+        let servers = d.servers(id);
+        assert_eq!(servers["memory"]["args"][0], "proxy", "{id}");
+        assert_eq!(servers["other"], entry, "{id}");
+    }
+}

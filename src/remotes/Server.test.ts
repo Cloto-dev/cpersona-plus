@@ -249,6 +249,7 @@ const FOUND: Probed = {
   sign_in: "oauth",
   issuer: "https://signin-of-now.example",
   client_id_needed: false,
+  may_register_again: false,
 };
 
 it("signs in again the way it was, with whom the server names now, and says so", async () => {

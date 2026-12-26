@@ -13,7 +13,6 @@ use std::fs;
 use std::io::{Read, Write};
 use std::net::TcpStream;
 use std::path::PathBuf;
-use std::thread;
 
 use serde_json::{Value as Json, json};
 
@@ -120,6 +119,34 @@ impl World {
         added.unwrap()
     }
 
+    /// Has the app run as it does, but give the store of secrets what that did not take
+    /// after this time.
+    pub fn gives_again_after(&mut self, again: Duration) {
+        let credentials = Arc::get_mut(&mut self.app.credentials);
+        credentials.expect("nothing else has it yet").keeper.again = again;
+        self.app.start();
+    }
+
+    /// Has the app give the store of secrets the sign-in to `row` that it holds, now.
+    pub fn gives(&self, row: &Row) {
+        let name = format!("remote:{}", row.id);
+        self.app.credentials.give(&name, soon());
+    }
+
+    /// Has what is noted of the server of `row` be gone, as when the user cleans up.
+    pub fn forgets_the_note(&self, row: &Row) {
+        let lock = format!("remote-{}.lock", row.id);
+        fs::remove_file(self.app.credentials.folder.join(lock)).unwrap();
+    }
+
+    /// Has the one sign-in in the store of secrets say that it was renewed at `time`.
+    pub fn has_it_renewed_at(&self, time: u32) {
+        let (name, _) = self.vault.all().remove(0);
+        let mut kept = self.kept().remove(0);
+        kept["renewed_at"] = time.into();
+        self.vault.put(&name, &kept.to_string());
+    }
+
     /// What the store of secrets has, as JSON.
     pub fn kept(&self) -> Vec<Json> {
         let all = self.vault.all().into_iter();
@@ -158,11 +185,18 @@ impl World {
     }
 }
 
+/// Until when a turn is waited for that nobody has. A program that another test starts just
+/// then can hold it a moment longer than who had it.
+pub fn soon() -> Instant {
+    Instant::now() + Duration::from_secs(5)
+}
+
 /// In the browser, as the client `client_id` that the user entered.
 pub fn in_browser(client_id: Option<&str>) -> SignIn {
     SignIn::Oauth {
         client_id: client_id.map(str::to_owned),
         issuer: None,
+        register_again: false,
     }
 }
 

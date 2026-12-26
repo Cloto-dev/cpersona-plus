@@ -746,10 +746,12 @@ impl Connector<'_> {
         let own = app.own_entries()?.iter();
         let own = own.filter(|e| is(e, Kind::Ours));
         let switch = |ours: &Entry| {
-            let (then, text) = self.before(app, &ours.name, |e| is(e, Kind::Ours))?;
-            if !is(&then?, Kind::Other) {
+            let is_ours = |e: &Entry| is(e, Kind::Ours);
+            let before = self.before(&app.file, app.id, &ours.name, is_ours)?;
+            if !is(&before.entry?, Kind::Other) {
                 return None;
             }
+            let text = before.text;
             let after = switched(&app.file, &text, &ours.name, launcher, given(app.id)).ok()?;
             let left = entries_in(&app.file, &after)?;
             left.contains(ours).then_some((text, after))
