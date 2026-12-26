@@ -1,12 +1,10 @@
 //! What the screens ask for about remote servers.
 
-use serde::Serialize;
 use serde_json::Value as Json;
 use tauri::{AppHandle, Manager};
 use tauri_plugin_opener::OpenerExt;
 
-use super::{Failure, Probed, Remotes, Row, SignIn};
-use crate::connections;
+use super::{Failure, Probed, Remotes, Removed, Row, SignIn};
 use crate::general;
 use crate::service::ApiError;
 
@@ -35,7 +33,7 @@ pub fn start(app: &AppHandle) {
     let copy = general::this_copy(app).filter(|copy| copy.is_absolute());
     match home.zip(copy) {
         Some((home, copy)) => {
-            let remotes = Remotes::of_the_app(&home, copy);
+            let remotes = Remotes::of_the_app(home, copy);
             remotes.start();
             app.manage(remotes);
         }
@@ -82,10 +80,19 @@ pub async fn remotes(app: AppHandle) -> Result<Vec<Row>, Failure> {
     with(app, |_, remotes| remotes.rows()).await
 }
 
-/// What is at the address `url`, before the user signs in there.
+/// What is at the address `url`, or at that of the registered server `id`, before the user
+/// signs in there.
 #[tauri::command]
-pub async fn remote_probe(app: AppHandle, url: String) -> Result<Probed, Failure> {
-    with(app, move |_, remotes| remotes.probe(&url)).await
+pub async fn remote_probe(
+    app: AppHandle,
+    url: Option<String>,
+    id: Option<String>,
+) -> Result<Probed, Failure> {
+    with(app, move |_, remotes| match id {
+        Some(id) => remotes.probe_again(&id),
+        None => remotes.probe(&url.unwrap_or_default()),
+    })
+    .await
 }
 
 /// Registers the server at `url`, once the user is signed in to it. A sign-in in the browser
@@ -112,7 +119,9 @@ pub async fn remote_sign_in(app: AppHandle, id: String, sign_in: SignIn) -> Resu
     .await
 }
 
-/// Ends the sign-in in the browser that is waited for, which then answers `cancelled`.
+/// Ends the sign-in that is underway, which then answers `cancelled`: no browser is opened
+/// after it, and nothing is registered. One that was already being kept answers as if this
+/// had not been asked.
 #[tauri::command]
 pub async fn remote_cancel(app: AppHandle) -> Result<(), Failure> {
     with(app, |_, remotes| {
@@ -134,46 +143,18 @@ pub async fn remote_sign_out(app: AppHandle, id: String) -> Result<Row, Failure>
     with(app, move |_, remotes| remotes.sign_out(&id)).await
 }
 
-/// What came of removing a server.
-#[derive(Debug, PartialEq, Serialize)]
-pub struct Removed {
-    pub removed: bool,
-    /// The AI apps, by their ids, whose settings name the server. They have no memory once it
-    /// is gone, until they are connected to another.
-    pub apps: Vec<&'static str>,
-}
-
 /// Removes the server `id` and the sign-in to it. While AI apps use it that is done only
 /// `anyway`; else the answer names them, and nothing is removed.
 #[tauri::command]
 pub async fn remote_remove(app: AppHandle, id: String, anyway: bool) -> Result<Removed, Failure> {
-    with(app, move |app, remotes| {
-        let home = app.path().home_dir().map_err(|e| Failure::ListUnusable {
-            message: e.to_string(),
-        })?;
-        remove(
-            remotes,
-            &connections::Places::of_this_computer(home),
-            &id,
-            anyway,
-        )
-    })
-    .await
+    with(app, move |_, remotes| remotes.remove(&id, anyway)).await
 }
 
-fn remove(
-    remotes: &Remotes,
-    places: &connections::Places,
-    id: &str,
-    anyway: bool,
-) -> Result<Removed, Failure> {
-    remotes.named(id)?;
-    let apps = connections::apps_on(places, id);
-    let removed = apps.is_empty() || anyway;
-    if removed {
-        remotes.remove(id)?;
+/// Before the app ends.
+pub fn end(app: &AppHandle) {
+    if let Some(remotes) = app.try_state::<Remotes>() {
+        remotes.end();
     }
-    Ok(Removed { removed, apps })
 }
 
 #[cfg(test)]

@@ -22,6 +22,7 @@ mod parts;
 
 use std::collections::HashMap;
 use std::sync::Mutex;
+use std::time::{Duration, Instant};
 
 use serde::Serialize;
 
@@ -54,11 +55,23 @@ pub enum Kept {
     Session,
 }
 
+/// How long the system's store is left alone after it did not take a secret, as it can ask
+/// the user each time.
+const AGAIN: Duration = Duration::from_secs(60);
+
+/// A secret the system's store did not take.
+struct Held {
+    secret: Secret,
+    tried: Instant,
+}
+
 /// The system's store, and what is held in this process where that cannot be used.
 pub struct Keeper {
     system: Box<dyn Vault>,
     /// None in the helper, which has nobody to hold anything for.
-    held: Option<Mutex<HashMap<String, Secret>>>,
+    held: Option<Mutex<HashMap<String, Held>>>,
+    /// [`AGAIN`], but in tests.
+    pub(super) again: Duration,
 }
 
 impl Keeper {
@@ -76,6 +89,27 @@ impl Keeper {
         Keeper {
             system,
             held: holds.then(Mutex::default),
+            again: AGAIN,
+        }
+    }
+
+    /// Whether what the system's store does not take is held in this process.
+    pub fn holds(&self) -> bool {
+        self.held.is_some()
+    }
+
+    /// Whether `name` is held here and it is time to give it to the system's store again. It
+    /// is not for a while after this said so.
+    pub fn tries_again(&self, name: &str) -> bool {
+        let Some(held) = &self.held else {
+            return false;
+        };
+        match held.lock().unwrap().get_mut(name) {
+            Some(held) if held.tried.elapsed() >= self.again => {
+                held.tried = Instant::now();
+                true
+            }
+            _ => false,
         }
     }
 
@@ -83,16 +117,21 @@ impl Keeper {
     /// what that still has is older.
     pub fn read(&self, name: &str) -> Result<Option<(Secret, Kept)>, Closed> {
         if let Some(held) = &self.held
-            && let Some(secret) = held.lock().unwrap().get(name)
+            && let Some(held) = held.lock().unwrap().get(name)
         {
-            return Ok(Some((secret.clone(), Kept::Session)));
+            return Ok(Some((held.secret.clone(), Kept::Session)));
         }
         let secret = self.system.read(name)?;
         Ok(secret.map(|secret| (secret, Kept::Keychain)))
     }
 
     pub fn write(&self, name: &str, secret: &Secret) -> Result<Kept, Closed> {
-        match (self.system.write(name, secret), &self.held) {
+        let mut wrote = self.system.write(name, secret);
+        if wrote.is_err() && !self.holds() {
+            // Once more: it may be the only refresh token that still works, and would be gone.
+            wrote = self.system.write(name, secret);
+        }
+        match (wrote, &self.held) {
             (Ok(()), held) => {
                 if let Some(held) = held {
                     held.lock().unwrap().remove(name);
@@ -100,11 +139,20 @@ impl Keeper {
                 Ok(Kept::Keychain)
             }
             (Err(_), Some(held)) => {
-                held.lock().unwrap().insert(name.to_owned(), secret.clone());
+                let one = Held {
+                    secret: secret.clone(),
+                    tried: Instant::now(),
+                };
+                held.lock().unwrap().insert(name.to_owned(), one);
                 Ok(Kept::Session)
             }
             (Err(closed), None) => Err(closed),
         }
+    }
+
+    /// Takes what the system's store has under `name` out of it; what is held here stays.
+    pub fn clear(&self, name: &str) -> Result<(), Closed> {
+        self.system.delete(name)
     }
 
     /// `only_here` says that the system's store never had it, so that a store that cannot be
@@ -136,8 +184,16 @@ pub mod fake {
     struct State {
         kept: Mutex<HashMap<String, Secret>>,
         closed: AtomicBool,
-        /// How many of the next writes fail.
+        /// How many of the next writes fail, and how many of the next deletions.
         refuses: AtomicUsize,
+        stays: AtomicUsize,
+    }
+
+    /// Whether this one is to fail, which is one less then.
+    fn is_one_of(left: &AtomicUsize) -> bool {
+        let one = |left: usize| left.checked_sub(1);
+        let update = left.fetch_update(Ordering::SeqCst, Ordering::SeqCst, one);
+        update.is_ok()
     }
 
     impl Fake {
@@ -148,6 +204,10 @@ pub mod fake {
 
         pub fn refuse_writes(&self, next: usize) {
             self.0.refuses.store(next, Ordering::SeqCst);
+        }
+
+        pub fn refuse_deletes(&self, next: usize) {
+            self.0.stays.store(next, Ordering::SeqCst);
         }
 
         /// Has it hold `text`, as if it had been kept before.
@@ -183,12 +243,7 @@ pub mod fake {
 
         fn write(&self, name: &str, secret: &Secret) -> Result<(), Closed> {
             self.open()?;
-            let one = |left: usize| left.checked_sub(1);
-            let refuses = &self.0.refuses;
-            if refuses
-                .fetch_update(Ordering::SeqCst, Ordering::SeqCst, one)
-                .is_ok()
-            {
+            if is_one_of(&self.0.refuses) {
                 return Err(Closed("it refused".into()));
             }
             let mut kept = self.0.kept.lock().unwrap();
@@ -198,6 +253,9 @@ pub mod fake {
 
         fn delete(&self, name: &str) -> Result<(), Closed> {
             self.open()?;
+            if is_one_of(&self.0.stays) {
+                return Err(Closed("it refused".into()));
+            }
             self.0.kept.lock().unwrap().remove(name);
             Ok(())
         }

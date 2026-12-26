@@ -6,9 +6,9 @@
 
 use std::io::{Read, Write};
 use std::net::{Ipv4Addr, TcpListener, TcpStream};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
 use std::sync::mpsc::{self, RecvTimeoutError, Sender};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, Weak};
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -26,6 +26,9 @@ const HEAD_LIMIT: Duration = Duration::from_secs(10);
 const MOST: usize = 16 * 1024;
 const PATH: &str = "/callback";
 const LOOK_EVERY: Duration = Duration::from_millis(50);
+/// How long a port that is wanted is waited for. The sign-in before can have had it, and a
+/// program that was just being started then holds it until it runs.
+const LET_GO: Duration = Duration::from_secs(1);
 
 /// What the browser came back with.
 #[derive(PartialEq)]
@@ -44,25 +47,87 @@ pub enum Ended {
     Failed(String),
 }
 
-/// The sign-ins that are waited for. A new one takes the place of the one before it, whose
-/// page the user can have closed.
+/// A sign-in of the user, from when they ask for it until it is kept. It can be ended up to
+/// the moment it begins to be kept ([`Underway::settle`]), whatever it is doing: from then on
+/// it is done, and ending it changes nothing.
 #[derive(Default)]
-pub struct Waiting(Mutex<Option<Arc<AtomicBool>>>);
+pub struct Underway {
+    /// The registered server it is to; None for one that is being added.
+    of: Option<String>,
+    in_browser: bool,
+    /// Whether it may go on, one of those below.
+    state: AtomicU8,
+}
+
+const GOES_ON: u8 = 0;
+const OVER: u8 = 1;
+const SETTLED: u8 = 2;
+
+impl Underway {
+    fn turns(&self, state: u8) -> bool {
+        let order = Ordering::SeqCst;
+        let turned = self.state.compare_exchange(GOES_ON, state, order, order);
+        turned.is_ok()
+    }
+
+    pub fn is_over(&self) -> bool {
+        self.state.load(Ordering::SeqCst) == OVER
+    }
+
+    /// Asked before each step that another computer or the user would see.
+    pub fn goes_on(&self) -> Result<(), Ended> {
+        match self.is_over() {
+            true => Err(Ended::Cancelled),
+            false => Ok(()),
+        }
+    }
+
+    /// The sign-in is about to be kept. After this it cannot be ended.
+    pub fn settle(&self) -> Result<(), Ended> {
+        match self.turns(SETTLED) {
+            true => Ok(()),
+            false => Err(Ended::Cancelled),
+        }
+    }
+}
+
+/// The sign-ins that are underway.
+#[derive(Default)]
+pub struct Waiting(Mutex<Vec<Weak<Underway>>>);
 
 impl Waiting {
-    /// Begins one, and ends the one before it.
-    pub fn begin(&self) -> Arc<AtomicBool> {
-        let new = Arc::new(AtomicBool::new(false));
-        if let Some(old) = self.0.lock().unwrap().replace(new.clone()) {
-            old.store(true, Ordering::Relaxed);
+    /// Begins one, to the registered server `of` if it is to one. One in the browser takes the
+    /// place of any other there, whose page the user can have closed.
+    pub fn begin(&self, of: Option<&str>, in_browser: bool) -> Arc<Underway> {
+        if in_browser {
+            self.end_those(|one| one.in_browser);
         }
+        let new = Arc::new(Underway {
+            of: of.map(str::to_owned),
+            in_browser,
+            ..Underway::default()
+        });
+        self.0.lock().unwrap().push(Arc::downgrade(&new));
         new
     }
 
     pub fn cancel(&self) {
-        if let Some(old) = self.0.lock().unwrap().take() {
-            old.store(true, Ordering::Relaxed);
-        }
+        self.end_those(|_| true);
+    }
+
+    /// Ends those to the registered server `id`.
+    pub fn end(&self, id: &str) {
+        self.end_those(|one| one.of.as_deref() == Some(id));
+    }
+
+    fn end_those(&self, which: impl Fn(&Underway) -> bool) {
+        self.0.lock().unwrap().retain(|one| {
+            let one = one.upgrade();
+            if let Some(one) = one.as_ref().filter(|one| which(one)) {
+                one.turns(OVER);
+            }
+            one.is_some()
+        });
     }
 }
 
@@ -76,8 +141,17 @@ impl Port {
     /// registered with, else any.
     pub fn open(wanted: Option<u16>) -> Result<Port, Ended> {
         let open = |number| TcpListener::bind((Ipv4Addr::LOCALHOST, number));
-        let wanted = wanted.and_then(|number| open(number).ok());
-        let listener = wanted.map_or_else(|| open(0), Ok);
+        let until = Instant::now() + LET_GO;
+        let own = wanted.and_then(|number| {
+            loop {
+                match open(number) {
+                    Ok(listener) => return Some(listener),
+                    Err(_) if Instant::now() < until => thread::sleep(LOOK_EVERY),
+                    Err(_) => return None,
+                }
+            }
+        });
+        let listener = own.map_or_else(|| open(0), Ok);
         let opened = listener.and_then(|listener| {
             listener.set_nonblocking(true)?;
             let number = listener.local_addr()?.port();
@@ -91,15 +165,15 @@ impl Port {
         format!("http://127.0.0.1:{}{PATH}", self.number)
     }
 
-    /// Waits for the answer with `state`, up to `limit` and until `cancelled`. `issuer` is
-    /// who it has to be of, where it says; `named` that it has to say.
+    /// Waits for the answer with `state`, up to `limit` and while `underway` goes on. `issuer`
+    /// is who it has to be of, where it says; `named` that it has to say.
     pub fn wait(
         self,
         state: &Secret,
         issuer: &str,
         named: bool,
         limit: Duration,
-        cancelled: &AtomicBool,
+        underway: &Underway,
     ) -> Result<Back, Ended> {
         let until = Instant::now() + limit;
         let wanted = Arc::new(Wanted {
@@ -119,9 +193,7 @@ impl Port {
                 Ok(back) => return Ok(back),
                 Err(RecvTimeoutError::Timeout | RecvTimeoutError::Disconnected) => {}
             }
-            if cancelled.load(Ordering::Relaxed) {
-                return Err(Ended::Cancelled);
-            }
+            underway.goes_on()?;
             if Instant::now() >= until {
                 return Err(Ended::Late);
             }
@@ -250,8 +322,8 @@ mod tests {
         let state = Secret::new(state);
         thread::scope(|scope| {
             let limit = Duration::from_secs(2);
-            let never = AtomicBool::new(false);
-            let waits = scope.spawn(move || port.wait(&state, ISSUER, named, limit, &never));
+            let on = Underway::default();
+            let waits = scope.spawn(move || port.wait(&state, ISSUER, named, limit, &on));
             let asked = targets.iter().map(|target| browse(number, target));
             let asked = asked.collect();
             (waits.join().unwrap(), asked)
@@ -298,9 +370,9 @@ mod tests {
             write!(stream, "GET {target} HTTP/1.1\r\n\r\n").unwrap();
             stream
         });
-        let never = AtomicBool::new(false);
+        let on = Underway::default();
         let limit = Duration::from_secs(2);
-        let back = port.wait(&Secret::new("s"), ISSUER, false, limit, &never);
+        let back = port.wait(&Secret::new("s"), ISSUER, false, limit, &on);
         assert_eq!(code(back).as_deref(), Some("the-code"));
         let mut works = 0;
         for mut stream in streams {
@@ -339,31 +411,65 @@ mod tests {
         let _silent = TcpStream::connect((Ipv4Addr::LOCALHOST, number)).unwrap();
         thread::scope(|scope| {
             scope.spawn(move || browse(number, "/callback?code=the-code&state=s"));
-            let never = AtomicBool::new(false);
+            let on = Underway::default();
             let limit = Duration::from_secs(3);
-            let back = port.wait(&Secret::new("s"), ISSUER, false, limit, &never);
+            let back = port.wait(&Secret::new("s"), ISSUER, false, limit, &on);
             assert_eq!(code(back).as_deref(), Some("the-code"));
         });
     }
 
     #[test]
     fn it_ends_when_the_time_is_over_and_when_it_is_cancelled() {
-        let wait = |limit, cancelled: &AtomicBool| {
+        let wait = |limit, underway: &Underway| {
             let port = Port::open(None).unwrap();
-            port.wait(&Secret::new("s"), ISSUER, false, limit, cancelled)
+            port.wait(&Secret::new("s"), ISSUER, false, limit, underway)
         };
-        let never = AtomicBool::new(false);
-        assert!(wait(Duration::ZERO, &never) == Err(Ended::Late));
+        let on = Underway::default();
+        assert!(wait(Duration::ZERO, &on) == Err(Ended::Late));
         let waiting = Waiting::default();
-        let first = waiting.begin();
-        let second = waiting.begin();
+        let first = waiting.begin(None, true);
+        let second = waiting.begin(None, true);
         assert!(
             wait(LIMIT, &first) == Err(Ended::Cancelled),
             "by the next one"
         );
-        assert!(!second.load(Ordering::Relaxed));
+        assert!(!second.is_over());
         waiting.cancel();
         assert!(wait(LIMIT, &second) == Err(Ended::Cancelled));
+    }
+
+    #[test]
+    fn a_sign_in_is_ended_by_what_takes_its_place_and_not_once_it_is_kept() {
+        let waiting = Waiting::default();
+        let home = waiting.begin(Some("home"), true);
+        // One by a token is no other page in the browser.
+        let token = waiting.begin(None, false);
+        let work = waiting.begin(Some("work"), false);
+        assert!([&home, &token, &work].iter().all(|one| !one.is_over()));
+        waiting.end("work");
+        assert!(work.is_over() && !home.is_over() && !token.is_over());
+        assert!(work.goes_on().is_err() && work.settle().is_err());
+        // It is being kept.
+        home.settle().unwrap();
+        waiting.cancel();
+        assert!(!home.is_over() && home.goes_on().is_ok());
+        assert!(token.is_over());
+        // Those that are done are not remembered.
+        drop((home, token, work));
+        waiting.cancel();
+        assert!(waiting.0.lock().unwrap().is_empty());
+    }
+
+    #[test]
+    fn a_port_that_is_let_go_soon_is_waited_for() {
+        let held = Port::open(None).unwrap();
+        let number = held.number;
+        let lets_go = thread::spawn(move || {
+            thread::sleep(Duration::from_millis(100));
+            drop(held);
+        });
+        assert_eq!(Port::open(Some(number)).unwrap().number, number);
+        lets_go.join().unwrap();
     }
 
     #[test]

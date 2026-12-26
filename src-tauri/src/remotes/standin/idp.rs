@@ -1,6 +1,7 @@
-//! A sign-in server that holds to the rules: a code and a refresh token are each good for one
-//! use, a code only for the proof, the client and the address it was asked with, and a second
-//! use of a refresh token ends the whole sign-in.
+//! A sign-in server that holds to the rules: it knows the clients that were registered and
+//! where each is sent back to, a code and a refresh token are each good for one use, a code
+//! only for the proof, the client and the address it was asked with, and a second use of a
+//! refresh token ends the whole sign-in.
 
 use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex};
@@ -28,8 +29,15 @@ pub struct State {
     pub says: Json,
     /// Another issuer than its own, in its description.
     pub issuer: Option<String>,
-    /// Which clients it knows, by the address they are sent back to.
-    pub clients: HashMap<String, String>,
+    /// The clients it knows, each with the address it is sent back to; None: to any port of
+    /// the user's computer.
+    pub clients: HashMap<String, Option<String>>,
+    /// How many clients were registered, those it forgot among them.
+    pub registered: usize,
+    /// It names itself in its answers, and says that it does.
+    pub names_itself: bool,
+    /// The audience its access tokens tell, which are JWTs then; None: they tell nothing.
+    pub audience: Option<Json>,
     /// The page the browser was opened at last, by its query.
     pub asked: HashMap<String, String>,
     codes: HashMap<String, HashMap<String, String>>,
@@ -44,6 +52,10 @@ pub struct State {
     pub lasts: Option<u64>,
     /// It gives a new refresh token with each renewal.
     pub rotates: bool,
+    /// It gives a refresh token at all.
+    pub stays: bool,
+    /// It does what it is asked and the connection ends before its answer.
+    pub breaks_off: bool,
     /// How long it takes for a token.
     pub takes: Duration,
     /// What it answers when a token is asked for, in place of one.
@@ -56,13 +68,22 @@ pub struct State {
 impl State {
     fn tokens(&mut self) -> Json {
         self.given += 1;
-        let access = format!("access-secret-{}", self.given);
+        let mut access = format!("access-secret-{}", self.given);
+        if let Some(audience) = &self.audience {
+            let text = |part: Json| BASE64_URL_SAFE_NO_PAD.encode(part.to_string());
+            let head = text(json!({"alg": "RS256", "typ": "at+jwt"}));
+            let mut said = json!({"jti": access});
+            if !audience.is_null() {
+                said["aud"] = audience.clone();
+            }
+            access = format!("{head}.{}.signature", text(said));
+        }
         self.good.insert(access.clone());
         let mut said = json!({"access_token": access, "token_type": "Bearer"});
         if let Some(lasts) = self.lasts {
             said["expires_in"] = lasts.into();
         }
-        if self.rotates || self.given == 1 {
+        if self.stays && (self.rotates || self.given == 1) {
             let refresh = format!("refresh-secret-{}", self.given);
             self.fresh.insert(refresh.clone());
             said["refresh_token"] = refresh.into();
@@ -74,6 +95,9 @@ impl State {
         let no = |error: &str| Reply::json(400, json!({"error": error}));
         if let Some((status, body)) = &self.fails {
             return Reply::text(*status, "application/json", body.clone());
+        }
+        if !self.clients.contains_key(&form["client_id"]) {
+            return no("invalid_client");
         }
         match form["grant_type"].as_str() {
             "authorization_code" => {
@@ -123,6 +147,9 @@ impl Idp {
             says: json!({}),
             issuer: None,
             clients: HashMap::new(),
+            registered: 0,
+            names_itself: false,
+            audience: None,
             asked: HashMap::new(),
             codes: HashMap::new(),
             fresh: HashSet::new(),
@@ -131,6 +158,8 @@ impl Idp {
             given: 0,
             lasts: Some(3600),
             rotates: true,
+            stays: true,
+            breaks_off: false,
             takes: Duration::ZERO,
             fails: None,
             reused: 0,
@@ -147,6 +176,12 @@ impl Idp {
         self.site.url() + self.state.lock().unwrap().path
     }
 
+    /// Who runs the server registers a client that is sent back to any port.
+    pub fn knows(&self, client: &str) {
+        let mut state = self.state.lock().unwrap();
+        state.clients.insert(client.to_owned(), None);
+    }
+
     /// How often the tokens were asked for.
     pub fn renewals(&self) -> usize {
         let seen = self.site.seen();
@@ -156,6 +191,12 @@ impl Idp {
 
     /// What the user's browser is sent back to once they signed in on `page`.
     pub fn signs_in(&self, page: &str) -> String {
+        self.shows(page)
+            .expect("the server knows the client and where it is sent back to")
+    }
+
+    /// The same; None where the server shows an error and sends the browser nowhere.
+    pub fn shows(&self, page: &str) -> Option<String> {
         let page = Url::parse(page).unwrap();
         assert_eq!(page.port(), Some(self.site.port));
         assert_eq!(page.path(), "/authorize");
@@ -164,13 +205,21 @@ impl Idp {
         assert_eq!(asked["response_type"], "code");
         assert_eq!(asked["code_challenge_method"], "S256");
         state.asked = asked.clone();
+        let to = state.clients.get(&asked["client_id"])?.as_ref();
+        if to.is_some_and(|to| *to != asked["redirect_uri"]) {
+            return None;
+        }
         let code = format!("code-secret-{}", state.codes.len());
         let mut back = Url::parse(&asked["redirect_uri"]).unwrap();
         back.query_pairs_mut()
             .append_pair("code", &code)
             .append_pair("state", &asked["state"]);
+        if state.names_itself {
+            let issuer = self.site.url() + state.path;
+            back.query_pairs_mut().append_pair("iss", &issuer);
+        }
         state.codes.insert(code, asked);
-        back.into()
+        Some(back.into())
     }
 }
 
@@ -190,6 +239,7 @@ fn answer(state: &Mutex<State>, seen: &Seen) -> Reply {
                 "revocation_endpoint": format!("{here}/revoke"),
                 "code_challenge_methods_supported": ["S256"],
                 "scopes_supported": ["offline_access", "memory"],
+                "authorization_response_iss_parameter_supported": state.names_itself,
             });
             for (name, value) in state.says.as_object().unwrap() {
                 match value {
@@ -203,14 +253,20 @@ fn answer(state: &Mutex<State>, seen: &Seen) -> Reply {
             let asked = seen.json();
             let back = asked["redirect_uris"][0].as_str().unwrap().to_owned();
             let mut state = state.lock().unwrap();
-            let id = format!("client-{}", state.clients.len());
-            state.clients.insert(id.clone(), back);
+            let id = format!("client-{}", state.registered);
+            state.registered += 1;
+            state.clients.insert(id.clone(), Some(back));
             Reply::json(201, json!({"client_id": id}))
         }
         "/token" => {
             let takes = state.lock().unwrap().takes;
             thread::sleep(takes);
-            state.lock().unwrap().token(&seen.form())
+            let mut state = state.lock().unwrap();
+            let reply = state.token(&seen.form());
+            match state.breaks_off {
+                true => Reply::none(),
+                false => reply,
+            }
         }
         "/revoke" => {
             let mut state = state.lock().unwrap();

@@ -1,12 +1,13 @@
 //! Signing in with the browser.
 
+use std::sync::atomic::{AtomicBool, Ordering};
+
 use super::*;
 
 /// Signs in with the browser to a server that is not registered; `client_id` is one the user
 /// entered.
 fn add(w: &World, client_id: Option<&str>) -> Result<Row, Failure> {
-    let client_id = client_id.map(str::to_owned);
-    let oauth = SignIn::Oauth { client_id };
+    let oauth = in_browser(client_id);
     w.app.add(&w.server.url(), "Home", &oauth, &w.browser())
 }
 
@@ -86,7 +87,7 @@ fn what_a_server_says_of_its_sign_in_is_checked_before_the_browser_opens() {
 
 /// Why a server's sign-in is not begun. The user can still enter a token.
 fn unfit(w: &World) -> String {
-    let oauth = SignIn::Oauth { client_id: None };
+    let oauth = in_browser(None);
     let failed = w.app.add(&w.server.url(), "", &oauth, &no_one);
     let probed = w.app.probe(&w.server.url()).unwrap();
     assert_eq!((probed.sign_in, probed.issuer), (Auth::Token, None));
@@ -120,9 +121,11 @@ fn a_client_id_is_asked_for_where_the_app_cannot_register_itself() {
     let none = json!({"registration_endpoint": null});
     w.idp.state.lock().unwrap().says = none;
     assert!(w.app.probe(&w.server.url()).unwrap().client_id_needed);
-    let oauth = SignIn::Oauth { client_id: None };
+    let oauth = in_browser(None);
     let failed = w.app.add(&w.server.url(), "", &oauth, &no_one);
     assert_eq!(failed, Err(Failure::ClientIdNeeded));
+    // Who runs the sign-in server registered it there.
+    w.idp.knows("entered");
     let row = add(&w, Some(" entered ")).unwrap();
     assert_eq!(row.client_id.as_deref(), Some("entered"));
     // One that has the address and refuses.
@@ -141,7 +144,7 @@ fn signing_in_again_stays_the_client_the_server_knows() {
     let error = get(&w.app, &row.id).unwrap_err();
     assert_eq!(kind(&error), "auth_expired");
     assert_eq!(w.app.rows().unwrap()[0].signed_in, SignedIn::Expired);
-    let oauth = SignIn::Oauth { client_id: None };
+    let oauth = in_browser(None);
     let again = w.app.sign_in(&row.id, &oauth, &w.browser()).unwrap();
     assert_eq!(again.client_id, row.client_id);
     assert_eq!((again.signed_in, again.id), (SignedIn::Yes, row.id.clone()));
@@ -168,7 +171,7 @@ fn signing_in_again_stays_the_client_the_server_knows() {
 fn nothing_is_kept_of_a_sign_in_that_did_not_end_well() {
     let w = World::new("not-ended");
     // The user refuses.
-    let oauth = SignIn::Oauth { client_id: None };
+    let oauth = in_browser(None);
     let refuses = |page: &str| {
         let back = w.idp.signs_in(page);
         let back = back.replace("code=code-secret", "error=access_denied&x");
@@ -225,12 +228,35 @@ fn a_sign_in_the_list_cannot_name_is_not_kept() {
             fs::create_dir_all(file.join("in-the-way")).unwrap();
             Ok(())
         };
-        let oauth = SignIn::Oauth { client_id: None };
+        let oauth = in_browser(None);
         let failed = w.app.add(&w.server.url(), "", &oauth, &breaks);
         assert_eq!(kind(&failed.unwrap_err()), "list_unusable");
         assert_eq!(w.vault.all(), []);
         assert_eq!(w.idp.state.lock().unwrap().revoked, ["refresh-secret-1"]);
     }
+}
+
+/// What is kept then is the sign-in of before, which stays as good as it was.
+#[test]
+fn a_new_sign_in_the_list_cannot_note_is_given_back() {
+    let w = World::new("unnoted");
+    let row = w.signed_in();
+    let file = w.home.list().with_file_name("remotes.json.tmp");
+    let breaks = |page: &str| {
+        w.browser()(page)?;
+        fs::create_dir_all(file.join("in-the-way")).unwrap();
+        Ok(())
+    };
+    let failed = w.app.sign_in(&row.id, &in_browser(None), &breaks);
+    assert_eq!(kind(&failed.unwrap_err()), "list_unusable");
+    assert_eq!(w.kept()[0]["refresh_token"], "refresh-secret-1");
+    assert_eq!(w.idp.state.lock().unwrap().revoked, ["refresh-secret-2"]);
+    assert!(get(&w.app, &row.id).is_ok());
+    // A server that could not be taken out has no sign-in any more, here or there.
+    assert!(w.app.remove(&row.id, true).is_err());
+    assert_eq!((w.listed(), w.vault.all().len()), (1, 0));
+    let revoked = w.idp.state.lock().unwrap().revoked.clone();
+    assert_eq!(revoked, ["refresh-secret-2", "refresh-secret-1"]);
 }
 
 /// The browser's page after the sign-in is the app's own, and says nothing of the server.
@@ -243,10 +269,140 @@ fn the_browser_is_told_to_go_back_to_the_app() {
         thread::spawn(move || tell.send(visit(&back)));
         Ok(())
     };
-    let oauth = SignIn::Oauth { client_id: None };
+    let oauth = in_browser(None);
     w.app.add(&w.server.url(), "", &oauth, &browser).unwrap();
     let page = told.recv().unwrap();
     assert!(page.starts_with("HTTP/1.1 200 "), "{page}");
     assert!(page.contains("CPersona+に戻ってください。"), "{page}");
     holds_no_secret(&page);
+}
+
+/// Whatever the sign-in is at when the user cancels it.
+#[test]
+fn a_sign_in_that_is_cancelled_goes_no_further() {
+    const ISSUER: &str = "/.well-known/oauth-authorization-server";
+    // Where it is then, and whether the browser was opened and a token given by then.
+    for (at_idp, path, opened, given) in [
+        (false, "/mcp", false, false),
+        (true, ISSUER, false, false),
+        (true, "/register", false, false),
+        (true, "/token", true, true),
+        (false, "/api/v1/overview", true, true),
+    ] {
+        for again in [false, true] {
+            let w = World::new("cancelled");
+            let row = again.then(|| w.signed_in());
+            // Else the client is one that is there already.
+            w.idp.state.lock().unwrap().path = "/tenant";
+            let path = match path {
+                ISSUER => "/.well-known/oauth-authorization-server/tenant",
+                path => path,
+            };
+            let site = if at_idp { &w.idp.site } else { &w.server.site };
+            let (before, sent) = (w.idp.state.lock().unwrap().registered, w.server.tokens());
+            let was_opened = AtomicBool::new(false);
+            let browser = |page: &str| {
+                was_opened.store(true, Ordering::Relaxed);
+                w.browser()(page)
+            };
+            let stopped = site.stops_at(path);
+            let failed = thread::scope(|scope| {
+                let signs = scope.spawn(|| match &row {
+                    Some(row) => w.app.sign_in(&row.id, &in_browser(None), &browser),
+                    None => w.app.add(&w.server.url(), "", &in_browser(None), &browser),
+                });
+                stopped.meanwhile(|| w.app.cancel());
+                signs.join().unwrap()
+            });
+            assert_eq!(failed, Err(Failure::Cancelled), "{path} {again}");
+            assert_eq!(was_opened.load(Ordering::Relaxed), opened, "{path}");
+            let state = w.idp.state.lock().unwrap();
+            let registers = opened || path == "/register";
+            assert_eq!(state.registered - before, usize::from(registers), "{path}");
+            // What was given is given back, and was not used.
+            let nth = 1 + usize::from(again);
+            let revoked: Vec<_> = given
+                .then(|| format!("refresh-secret-{nth}"))
+                .into_iter()
+                .collect();
+            assert_eq!(state.revoked, revoked, "{path} {again}");
+            if path == "/token" {
+                assert_eq!(w.server.tokens(), sent, "{again}");
+            }
+            drop(state);
+            assert_eq!(w.vault.all().len(), usize::from(again), "{path}");
+            let kept = again.then(|| w.kept()[0]["refresh_token"].clone());
+            assert!(kept.is_none_or(|kept| kept == "refresh-secret-1"), "{path}");
+        }
+    }
+    // Also where it would have failed: it is not what the user is to be told then.
+    let w = World::new("cancelled-failed");
+    let closed = json!({"registration_endpoint": w.idp.site.url() + "/closed"});
+    w.idp.state.lock().unwrap().says = closed;
+    let stopped = w.idp.site.stops_at("/closed");
+    let oauth = in_browser(None);
+    let failed = thread::scope(|scope| {
+        let adds = scope.spawn(|| w.app.add(&w.server.url(), "", &oauth, &no_one));
+        stopped.meanwhile(|| w.app.cancel());
+        adds.join().unwrap()
+    });
+    assert_eq!(failed, Err(Failure::Cancelled));
+    // One by a token is ended too.
+    let w = World::new("cancelled-token");
+    let stopped = w.server.site.stops_at("/api/v1/overview");
+    let failed = thread::scope(|scope| {
+        let adds = scope.spawn(|| w.app.add(&w.server.url(), "", &token(TOKEN), &no_one));
+        stopped.meanwhile(|| w.app.cancel());
+        adds.join().unwrap()
+    });
+    assert_eq!((failed, w.listed()), (Err(Failure::Cancelled), 0));
+}
+
+/// The one the user was shown is the one they trust with their password.
+#[test]
+fn a_sign_in_is_made_with_the_sign_in_server_that_was_shown_alone() {
+    let w = World::new("shown");
+    let shown = |issuer: Option<String>| SignIn::Oauth {
+        client_id: None,
+        issuer,
+    };
+    let issuer = w.app.probe(&w.server.url()).unwrap().issuer;
+    let sees = shown(issuer.clone());
+    // The server names another one by the time the user goes on.
+    w.idp.state.lock().unwrap().path = "/tenant";
+    let failed = w.app.add(&w.server.url(), "", &sees, &no_one);
+    assert_eq!(kind(&failed.unwrap_err()), "bad_sign_in_server");
+    assert_eq!(w.idp.state.lock().unwrap().registered, 0);
+    w.idp.state.lock().unwrap().path = "";
+    let row = w.app.add(&w.server.url(), "", &sees, &w.browser()).unwrap();
+    assert_eq!(row.issuer, issuer);
+
+    // The same for one that is registered, which is looked at by its id.
+    let failed = w.app.probe(&w.server.url()).unwrap_err();
+    let id = row.id.clone();
+    assert_eq!(failed, Failure::Duplicate { id });
+    assert_eq!(w.app.probe_again(&row.id).unwrap().issuer, issuer);
+    let unknown = w.app.probe_again("r_00000000");
+    assert_eq!(unknown, Err(Failure::UnknownRemote));
+    w.idp.state.lock().unwrap().path = "/tenant";
+    let failed = w.app.sign_in(&row.id, &sees, &no_one);
+    assert_eq!(kind(&failed.unwrap_err()), "bad_sign_in_server");
+    let probed = w.app.probe_again(&row.id).unwrap();
+    assert_eq!(probed.issuer, Some(w.idp.issuer()));
+    assert_ne!(probed.issuer, issuer);
+    let again = w
+        .app
+        .sign_in(&row.id, &shown(probed.issuer.clone()), &w.browser());
+    assert_eq!(again.unwrap().issuer, probed.issuer);
+}
+
+/// The app has a client at the sign-in server of before, and none at another.
+#[test]
+fn a_client_id_is_asked_for_again_only_where_there_is_none() {
+    let w = World::new("needed-again");
+    let row = w.signed_in();
+    w.idp.state.lock().unwrap().says = json!({"registration_endpoint": null});
+    assert!(!w.app.probe_again(&row.id).unwrap().client_id_needed);
+    w.idp.state.lock().unwrap().path = "/tenant";
+    assert!(w.app.probe_again(&row.id).unwrap().client_id_needed);
 }

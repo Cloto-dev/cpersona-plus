@@ -12,11 +12,24 @@
 //! the lock, read what is kept now, use it if someone renewed it meanwhile, else ask, keep
 //! what came, and only then use it.
 //!
+//! What cannot be ruled out is that the answer to a renewal is lost: the new refresh token is
+//! in it alone, and the one that was sent may work no more. It is made rare, and what happens
+//! then is this:
+//!
+//! | What happens | What is done |
+//! | --- | --- |
+//! | There is no time left for the answer and for keeping it | The renewal is not begun |
+//! | No answer comes, as the network fails | Whoever has the lock next does not send the same token at once, which a server that took it would hold for a theft ([`Note::asked`]). It is sent once more later: where the server did take it, that ends the sign-in, and the user signs in again |
+//! | The app ends, or the helper has to answer | The renewal is waited for ([`Renewals`]), by the app for a few seconds |
+//! | The process is killed, as the relay does to a helper that did not answer in 20 seconds | As if no answer came |
+//! | The system's store does not take what came | The app holds it until the store does, and notes that the store has an older one, if that cannot be taken out ([`Note::newer_elsewhere`]). A helper has nobody to hold it for: the sign-in is lost |
+//!
 //! [`bound`]: Credential::bound
 
 use std::fs::{self, File, OpenOptions, TryLockError};
-use std::io;
+use std::io::{self, Read, Seek, Write};
 use std::path::{Path, PathBuf};
+use std::sync::{Arc, Condvar, Mutex};
 use std::thread;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
@@ -24,6 +37,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value as Json;
 
 use super::address::Address;
+use super::list::List;
 use super::net::{Answer, Ask, Body, Lost, Net};
 use super::secret::Secret;
 use super::vault::{Closed, Keeper, Kept};
@@ -36,9 +50,14 @@ const BEFORE_IT_ENDS: u64 = 30;
 const JUST_RENEWED: u64 = 20;
 /// How long the server that signs users in has for a renewal.
 const RENEWAL_LIMIT: Duration = Duration::from_secs(10);
+/// How long the system's store has to take what came of it.
+const TO_KEEP: Duration = Duration::from_secs(3);
 /// A renewal that cannot be waited for to its end is not begun: its answer has the one new
 /// refresh token there is.
-const LEAST: Duration = Duration::from_secs(3);
+const LEAST: Duration = RENEWAL_LIMIT.saturating_add(TO_KEEP);
+/// For how many seconds after a renewal that got no answer the same refresh token is not
+/// sent again.
+const UNANSWERED: u64 = 30;
 /// No answer of such a server is near this.
 pub const MOST: usize = 256 * 1024;
 
@@ -165,9 +184,10 @@ impl Credential {
 }
 
 impl Tokens {
+    /// Whether the access token is to be used. One that no other can follow is used to its end.
     fn good(&self, now: u64) -> bool {
-        self.expires_at
-            .is_none_or(|ends| ends > now + BEFORE_IT_ENDS)
+        let before = self.refresh.as_ref().map_or(0, |_| BEFORE_IT_ENDS);
+        self.expires_at.is_none_or(|ends| ends > now + before)
     }
 
     /// The tokens an answer of the sign-in server gives, asked for at `now`; None when it is
@@ -226,12 +246,93 @@ pub struct Credentials {
     pub keeper: Keeper,
     /// Where the locks are: CPersona's folder of the user.
     pub folder: PathBuf,
+    /// Where it is noted which sign-ins the system's store does not have
+    /// ([`super::list::Remote::session_only`]); None in the helper, as the app alone writes
+    /// that.
+    pub list: Option<Arc<List>>,
+    pub renewals: Renewals,
 }
 
 /// The turn to change one server's sign-in, given up when this is dropped or the process
 /// ends.
 pub struct Turn {
-    _locked: File,
+    locked: File,
+}
+
+/// What the one who had the turn leaves for the next, in the lock's file. It has no secret.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Note {
+    /// When the refresh token that is kept was sent, if no answer came to that.
+    asked: Option<u64>,
+    /// The sign-in server knows the client no more.
+    pub client_gone: bool,
+    /// The system's store has an older sign-in than the app holds, whose refresh token is
+    /// used up.
+    newer_elsewhere: bool,
+}
+
+impl Turn {
+    /// One that cannot be read says nothing.
+    pub fn note(&self) -> Note {
+        let mut text = String::new();
+        let mut file = &self.locked;
+        let read = file.rewind().and_then(|()| file.read_to_string(&mut text));
+        let note = read.ok().and_then(|_| serde_json::from_str(&text).ok());
+        note.unwrap_or_default()
+    }
+
+    /// Nothing is done where it cannot be written: what it tells of is rare, and the sign-in
+    /// itself does not depend on it.
+    pub fn leave(&self, note: &Note) {
+        let text = serde_json::to_string(note).expect("numbers are JSON");
+        let mut file = &self.locked;
+        let empty = file.set_len(0).and_then(|()| file.rewind());
+        let _ = empty.and_then(|()| file.write_all(text.as_bytes()));
+    }
+}
+
+/// The renewals this process makes now, from before they are sent until what came is kept.
+#[derive(Default)]
+pub struct Renewals {
+    underway: Mutex<Underway>,
+    ended: Condvar,
+}
+
+#[derive(Default)]
+struct Underway {
+    count: usize,
+    /// The process ends, and begins none.
+    over: bool,
+}
+
+struct Renewal<'a>(&'a Renewals);
+
+impl Drop for Renewal<'_> {
+    fn drop(&mut self) {
+        self.0.underway.lock().unwrap().count -= 1;
+        self.0.ended.notify_all();
+    }
+}
+
+impl Renewals {
+    /// None once the process ends.
+    fn begin(&self) -> Option<Renewal<'_>> {
+        let mut underway = self.underway.lock().unwrap();
+        if underway.over {
+            return None;
+        }
+        underway.count += 1;
+        Some(Renewal(self))
+    }
+
+    /// Before the process ends: has no more begin, and waits up to `most` for those underway.
+    pub fn end(&self, most: Duration) {
+        let mut underway = self.underway.lock().unwrap();
+        underway.over = true;
+        let some = |underway: &mut Underway| underway.count > 0;
+        drop(self.ended.wait_timeout_while(underway, most, some));
+    }
 }
 
 /// What a sign-in is kept under.
@@ -251,7 +352,7 @@ impl Credentials {
         let file = open_lock(&self.lock_file(id)).map_err(failed)?;
         loop {
             match file.try_lock() {
-                Ok(()) => return Ok(Turn { _locked: file }),
+                Ok(()) => return Ok(Turn { locked: file }),
                 Err(TryLockError::Error(e)) => return Err(failed(e)),
                 Err(TryLockError::WouldBlock) if Instant::now() >= until => {
                     return Err(Without::Offline("another renewal did not end".into()));
@@ -261,22 +362,77 @@ impl Credentials {
         }
     }
 
-    pub fn read(&self, id: &str) -> Result<Option<(Credential, Kept)>, Closed> {
+    fn found(&self, id: &str) -> Result<Option<(Credential, Kept)>, Closed> {
         let read = self.keeper.read(&name(id))?;
         Ok(read.and_then(|(stored, kept)| Some((Credential::of(&stored)?, kept))))
     }
 
-    /// Keeps a sign-in. `_turn` is that server's.
-    pub fn write(&self, id: &str, credential: &Credential, _turn: &Turn) -> Result<Kept, Closed> {
-        let (name, stored) = (name(id), credential.stored());
-        // Once more: what is kept here may be the only refresh token that still works.
-        self.keeper
-            .write(&name, &stored)
-            .or_else(|_| self.keeper.write(&name, &stored))
+    /// The sign-in to `id` as it is kept. One the system's store did not take is given to it
+    /// once more now and then.
+    pub fn read(&self, id: &str) -> Result<Option<(Credential, Kept)>, Closed> {
+        let found = self.found(id)?;
+        // Under the turn, as it could else be written over a newer one. Who has that writes
+        // it anyway.
+        if self.keeper.tries_again(&name(id))
+            && let Ok(turn) = self.turn(id, Instant::now())
+            && let Some((credential, Kept::Session)) = self.found(id)?
+        {
+            let kept = self.keep(id, &credential, &turn, turn.note())?;
+            return Ok(Some((credential, kept)));
+        }
+        Ok(found)
     }
 
-    pub fn delete(&self, id: &str, only_here: bool, _turn: &Turn) -> Result<(), Closed> {
-        self.keeper.delete(&name(id), only_here)
+    /// Keeps a new sign-in, or new tokens of one. `turn` is that server's.
+    pub fn write(&self, id: &str, credential: &Credential, turn: &Turn) -> Result<Kept, Closed> {
+        self.keep(id, credential, turn, Note::default())
+    }
+
+    /// Keeps a sign-in, and has `note` say how the system's store is then.
+    fn keep(
+        &self,
+        id: &str,
+        credential: &Credential,
+        turn: &Turn,
+        mut note: Note,
+    ) -> Result<Kept, Closed> {
+        let kept = self.keeper.write(&name(id), &credential.stored())?;
+        // An older one that stays there would be used by a helper, and by the app when it
+        // starts again.
+        let has_older =
+            kept == Kept::Session && !self.only_here(id) && self.keeper.clear(&name(id)).is_err();
+        if !has_older {
+            self.mark(id, kept == Kept::Session);
+        }
+        note.newer_elsewhere = has_older;
+        turn.leave(&note);
+        Ok(kept)
+    }
+
+    /// Whether the system's store is known to have no sign-in to `id`, as for a server that
+    /// is not in the list. The helper does not say so.
+    fn only_here(&self, id: &str) -> bool {
+        let found = self.list.as_ref().map(|list| list.find(id));
+        match found {
+            Some(Ok(remote)) => remote.is_none_or(|remote| remote.session_only),
+            Some(Err(_)) | None => false,
+        }
+    }
+
+    /// Notes whether that is so. Where the list cannot be written it stays as it is, and is
+    /// put right when the servers are shown.
+    pub fn mark(&self, id: &str, only_here: bool) {
+        if let Some(list) = &self.list {
+            let _ = list.mark(id, only_here);
+        }
+    }
+
+    /// Takes the sign-in to `id` away. Where the system's store cannot be used that fails,
+    /// unless it is known to have none.
+    pub fn delete(&self, id: &str, _turn: &Turn) -> Result<(), Closed> {
+        self.keeper.delete(&name(id), self.only_here(id))?;
+        self.mark(id, true);
+        Ok(())
     }
 
     /// Takes the lock's file away with the server it is for. Whoever waits for it finds no
@@ -287,10 +443,10 @@ impl Credentials {
     }
 
     /// The sign-in to `id`, if it was made at `address`.
-    fn at(&self, id: &str, address: &Address) -> Result<Credential, Without> {
-        let (credential, _) = self.read(id)?.ok_or(Without::Expired)?;
-        match credential.bound == address.as_str() {
-            true => Ok(credential),
+    fn at(&self, id: &str, address: &Address) -> Result<(Credential, Kept), Without> {
+        let found = self.read(id)?.ok_or(Without::Expired)?;
+        match found.0.bound == address.as_str() {
+            true => Ok(found),
             false => Err(Without::Moved),
         }
     }
@@ -305,21 +461,64 @@ impl Credentials {
         want: Want,
         until: Instant,
     ) -> Result<Secret, Without> {
-        let found = self.at(id, address)?;
+        let (found, _) = self.at(id, address)?;
         if let Some(token) = at_hand(&found, want)? {
             return Ok(token);
         }
         let turn = self.turn(id, until)?;
         // Another process can have renewed it, and the user signed in again or out, while
         // the turn was waited for.
-        let found = self.at(id, address)?;
+        let (found, kept) = self.at(id, address)?;
         if let Some(token) = at_hand(&found, want)? {
             return Ok(token);
         }
         let Kind::Oauth(tokens) = &found.kind else {
             return Err(Without::Expired);
         };
-        match renewed(net, tokens, until) {
+        let note = turn.note();
+        // It would be refused each time, and some servers take a second use of a refresh
+        // token for a theft. One that cannot be deleted is only that.
+        let over = |note: Note| {
+            turn.leave(&note);
+            let _ = self.delete(id, &turn);
+            Err(Without::Expired)
+        };
+        if note.newer_elsewhere && kept == Kept::Keychain {
+            return match self.keeper.holds() {
+                // The app that held the newer one has ended.
+                true => over(note),
+                false => Err(Without::Closed(
+                    "it did not take the newest sign-in, which the app holds".into(),
+                )),
+            };
+        }
+        let Some(refresh) = &tokens.refresh else {
+            // Only its time tells that it ended: a server can refuse a token that is good, as
+            // when it cannot check it.
+            return match tokens.good(now()) {
+                true => Err(Without::Expired),
+                false => over(note),
+            };
+        };
+        let later = |why: &str| Err(Without::Offline(why.into()));
+        if (note.asked).is_some_and(|asked| now().abs_diff(asked) < UNANSWERED) {
+            return later("the last renewal got no answer");
+        }
+        if until.saturating_duration_since(Instant::now()) < LEAST {
+            return later("there is no time left to renew it");
+        }
+        let Some(_renewal) = self.renewals.begin() else {
+            return later("the program ends");
+        };
+        turn.leave(&Note {
+            asked: Some(now()),
+            ..note
+        });
+        let answered = Note {
+            asked: None,
+            ..note
+        };
+        match renewed(net, tokens, refresh) {
             Ok(tokens) => {
                 let token = tokens.access.clone();
                 let credential = Credential {
@@ -329,13 +528,15 @@ impl Credentials {
                 self.write(id, &credential, &turn)?;
                 Ok(token)
             }
-            Err(Without::Expired) => {
-                // It would be refused each time, and some servers take a second use of a
-                // refresh token for a theft. One that cannot be deleted is only that.
-                let _ = self.delete(id, false, &turn);
-                Err(Without::Expired)
+            Err(Unrenewed::Over { client_gone }) => over(Note {
+                client_gone,
+                ..answered
+            }),
+            Err(Unrenewed::Not(why)) => {
+                turn.leave(&answered);
+                Err(why)
             }
-            Err(why) => Err(why),
+            Err(Unrenewed::Unanswered(why)) => Err(Without::Offline(why)),
         }
     }
 }
@@ -362,7 +563,7 @@ fn at_hand(credential: &Credential, want: Want) -> Result<Option<Secret>, Withou
 
 fn open_lock(file: &Path) -> io::Result<File> {
     let mut options = OpenOptions::new();
-    options.write(true).create(true).truncate(false);
+    options.read(true).write(true).create(true).truncate(false);
     #[cfg(unix)]
     {
         use std::os::unix::fs::OpenOptionsExt;
@@ -371,13 +572,18 @@ fn open_lock(file: &Path) -> io::Result<File> {
     options.open(file)
 }
 
-/// Has the sign-in server give new tokens for the refresh token of `tokens`.
-fn renewed(net: &Net, tokens: &Tokens, until: Instant) -> Result<Tokens, Without> {
-    let refresh = tokens.refresh.as_ref().ok_or(Without::Expired)?;
-    let left = until.saturating_duration_since(Instant::now());
-    if left < LEAST {
-        return Err(Without::Offline("there is no time left to renew it".into()));
-    }
+/// Why there are no new tokens.
+enum Unrenewed {
+    /// The sign-in ended, or the app is not known there any more.
+    Over { client_gone: bool },
+    /// The sign-in server gave none for now, or was not reached.
+    Not(Without),
+    /// Whether it took the refresh token is not known.
+    Unanswered(String),
+}
+
+/// Has the sign-in server give new tokens for `refresh`, the refresh token of `tokens`.
+fn renewed(net: &Net, tokens: &Tokens, refresh: &Secret) -> Result<Tokens, Unrenewed> {
     let client = &tokens.client;
     let answer = asked(
         net,
@@ -388,29 +594,33 @@ fn renewed(net: &Net, tokens: &Tokens, until: Instant) -> Result<Tokens, Without
             ("client_id", &client.client_id),
             ("resource", &client.resource),
         ],
-        left.min(RENEWAL_LIMIT),
+        RENEWAL_LIMIT,
     );
     let answer = answer.map_err(|lost| match lost {
-        Lost::Offline(why) | Lost::Untrusted(why) => Without::Offline(why),
+        Lost::Offline(why) | Lost::Untrusted(why) => Unrenewed::Not(Without::Offline(why)),
+        Lost::Unanswered(why) => Unrenewed::Unanswered(why),
     })?;
+    let not = |why: String| Unrenewed::Not(Without::Offline(why));
     let said = answer.json();
     if answer.works() {
         let tokens =
             said.and_then(|said| Tokens::in_answer(&said, client.clone(), Some(refresh.clone())));
-        return tokens.ok_or_else(|| Without::Offline("no token was in the answer".into()));
+        return tokens.ok_or_else(|| not("no token was in the answer".into()));
     }
     match refusal(&answer) {
-        // The sign-in ended, or the app is not known there any more.
-        Some(error)
-            if ["invalid_grant", "invalid_client", "unauthorized_client"].contains(&&*error) =>
-        {
-            Err(Without::Expired)
-        }
-        _ => Err(Without::Offline(format!(
+        Some(error) if error == "invalid_grant" => Err(Unrenewed::Over { client_gone: false }),
+        Some(error) if is_of_the_client(&error) => Err(Unrenewed::Over { client_gone: true }),
+        _ => Err(not(format!(
             "the sign-in server answered with HTTP {}",
             answer.status
         ))),
     }
+}
+
+/// Whether a sign-in server refuses with this word for not knowing the client, or not as one
+/// that may ask.
+pub fn is_of_the_client(error: &str) -> bool {
+    matches!(error, "invalid_client" | "unauthorized_client")
 }
 
 /// POSTs a form to a sign-in server.

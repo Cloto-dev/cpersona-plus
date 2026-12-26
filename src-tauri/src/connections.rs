@@ -677,16 +677,20 @@ fn starts_relay(e: &Entry) -> bool {
             .any(|arg| arg == "cpersona.proxy_stdio" || file_name(arg) == "proxy_stdio.py")
 }
 
-/// The AI apps, by their ids, whose settings start CPersona's relay to the registered server
-/// `remote`, be it in one folder only.
-pub fn apps_on(places: &Places, remote: &str) -> Vec<&'static str> {
-    let on = |read: &Read| match read {
-        Read::Entries(entries) => entries.iter().any(|e| e.remote() == Some(remote)),
-        Read::Absent | Read::Unreadable => false,
+/// The AI apps, by their ids, whose settings start CPersona's relay to registered servers, be
+/// it in one folder only, each with the ids of those.
+pub fn apps_on_servers(places: &Places) -> Vec<(&'static str, Vec<String>)> {
+    let on = |app: &App| {
+        let entries = app.reads.iter().flat_map(|read| match read {
+            Read::Entries(entries) => entries.as_slice(),
+            Read::Absent | Read::Unreadable => &[],
+        });
+        let ids: Vec<_> = entries
+            .filter_map(|e| Some(e.remote()?.to_owned()))
+            .collect();
+        (!ids.is_empty()).then_some((app.id, ids))
     };
-    let all = apps(places).into_iter();
-    let all = all.filter(|app| app.reads.iter().any(on));
-    all.map(|app| app.id).collect()
+    apps(places).iter().filter_map(on).collect()
 }
 
 /// The store an entry has CPersona open on this computer, when its settings tell

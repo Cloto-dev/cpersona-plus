@@ -51,7 +51,7 @@ impl Server {
             resource: None,
             open: false,
         }));
-        let idp = idp.map(|idp| (idp.issuer(), idp.state.clone()));
+        let idp = idp.map(|idp| (idp.site.url(), idp.state.clone()));
         let site = {
             let does = does.clone();
             by.site(move |seen| answer(&does.lock().unwrap(), idp.as_ref(), seen))
@@ -84,7 +84,8 @@ fn answer(does: &Does, idp: Option<&(String, Arc<Mutex<State>>)>, seen: &Seen) -
     }
     let here = format!("https://{}", seen.headers["host"]);
     const DESCRIBED: &str = "/.well-known/oauth-protected-resource/mcp";
-    if let Some((issuer, _)) = idp.filter(|_| seen.path() == DESCRIBED) {
+    if let Some((idp, state)) = idp.filter(|_| seen.path() == DESCRIBED) {
+        let issuer = idp.clone() + state.lock().unwrap().path;
         let own = format!("{here}/mcp");
         return Reply::json(
             200,

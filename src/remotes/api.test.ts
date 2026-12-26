@@ -19,6 +19,7 @@ beforeEach(() => {
 it("asks for each command with the arguments the app takes", () => {
   remotes.list();
   remotes.probe("https://memory.example");
+  remotes.probeAgain(ID);
   remotes.add("https://memory.example", "Home", { kind: "oauth" });
   remotes.signIn(ID, { kind: "token", token: "t" });
   remotes.cancel();
@@ -28,6 +29,7 @@ it("asks for each command with the arguments the app takes", () => {
   expect(asked()).toEqual([
     ["remotes"],
     ["remote_probe", { url: "https://memory.example" }],
+    ["remote_probe", { id: ID }],
     [
       "remote_add",
       {

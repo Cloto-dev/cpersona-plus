@@ -19,6 +19,7 @@ use tauri::{AppHandle, Manager};
 
 use crate::controls::Stage;
 use crate::embedding;
+use crate::remotes::on_this_computer;
 use crate::service::{self, ApiError, Record};
 use crate::tool_surface::{of_store, with_records};
 
@@ -272,9 +273,11 @@ pub async fn vectors(app: AppHandle, store: String) -> Result<Answer, ApiError> 
 }
 
 /// Have `store`'s service make the embeddings that are missing. Returns when that is over;
-/// what came of it is in the next answer.
+/// what came of it is in the next answer. For a server on another computer it is refused at
+/// once, as nothing is noted of one here.
 #[tauri::command]
 pub async fn vectors_add(app: AppHandle, store: String) -> Result<(), ApiError> {
+    on_this_computer(&store)?;
     with_records(app.clone(), move |_, records| {
         app.state::<Vectors>()
             .press(&store, || add(&records, &store, REPAIR_LIMIT));

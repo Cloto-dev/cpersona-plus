@@ -48,6 +48,10 @@ pub struct Oauth {
     /// The port the browser came back to. A client that was registered for it is kept to it
     /// by some servers.
     pub port: u16,
+    /// The app registered the client itself, and can do so again. A list of before this was
+    /// noted does not say so, and the client is then taken for the user's.
+    #[serde(default)]
+    pub registered: bool,
 }
 
 /// A registered server. Times are in seconds since 1970.
@@ -67,7 +71,8 @@ pub struct Remote {
     /// The user signed out here, so that there is no sign-in says nothing else.
     #[serde(default)]
     pub signed_out: bool,
-    /// The sign-in was last kept in the app alone, and not in the system's store.
+    /// The system's store is known to have no sign-in to it: one there is, is held by the app
+    /// alone.
     #[serde(default)]
     pub session_only: bool,
     pub added_at: u64,
@@ -178,6 +183,19 @@ impl List {
         let done = change(&mut remotes);
         self.write(remotes)?;
         Ok(done)
+    }
+
+    /// Notes whether the system's store has no sign-in to the server `id`
+    /// ([`Remote::session_only`]). Where it says so already nothing is written.
+    pub fn mark(&self, id: &str, session_only: bool) -> Result<(), Unusable> {
+        let _turn = self.changing.lock().unwrap();
+        let mut remotes = self.all()?;
+        let mut others = remotes.iter_mut();
+        match others.find(|one| one.id == id && one.session_only != session_only) {
+            Some(remote) => remote.session_only = session_only,
+            None => return Ok(()),
+        }
+        self.write(remotes)
     }
 
     /// As the app starts: has the list name this copy of it, and puts right a file that

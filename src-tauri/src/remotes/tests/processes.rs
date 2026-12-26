@@ -52,7 +52,10 @@ fn one_of_the_processes() {
     let home = PathBuf::from(home);
     let net = Net::for_tests(Some(&fs::read(authority_file(&home)).unwrap()));
     let keeper = Keeper::over(Box::new(Folder(home.clone())), false);
-    let remotes = Remotes::with(&home, PathBuf::new(), keeper, net);
+    let places = Home(home.clone());
+    let remotes = Remotes::with(places.places(), PathBuf::new(), keeper, net);
+    // Its folder is the other process's to take away.
+    std::mem::forget(places);
     let done = match get(&remotes, &id) {
         Ok(_) => "it worked".to_owned(),
         Err(error) => format!("{error:?}"),

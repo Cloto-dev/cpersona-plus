@@ -277,22 +277,22 @@ fn a_server_is_removed_from_the_list_and_the_store_of_secrets() {
     let w = World::new("remove");
     let row = w.signed_in();
     let refresh = w.kept()[0]["refresh_token"].clone();
-    w.app.remove(&row.id).unwrap();
+    w.app.remove(&row.id, true).unwrap();
     assert_eq!(w.listed(), 0);
     assert_eq!(w.vault.all(), []);
     assert_eq!(w.idp.state.lock().unwrap().revoked, [refresh]);
     let files = fs::read_dir(w.home.0.join(".cpersona")).unwrap();
     let files: Vec<_> = files.flatten().map(|file| file.file_name()).collect();
     assert_eq!(files, ["remotes.json"]);
-    assert_eq!(w.app.remove(&row.id), Err(Failure::UnknownRemote));
+    assert_eq!(w.app.remove(&row.id, true), Err(Failure::UnknownRemote));
     // One whose sign-in cannot be taken away stays, so that it can be tried again.
     let row = w.with_token();
     w.vault.close(true);
-    let failed = w.app.remove(&row.id).unwrap_err();
+    let failed = w.app.remove(&row.id, true).unwrap_err();
     assert_eq!(kind(&failed), "keychain_unavailable");
     w.vault.close(false);
     assert_eq!(w.listed(), 1);
-    w.app.remove(&row.id).unwrap();
+    w.app.remove(&row.id, true).unwrap();
     assert_eq!((w.listed(), w.vault.all().len()), (0, 0));
 }
 
@@ -330,6 +330,6 @@ fn without_a_store_of_secrets_the_sign_in_is_held_in_the_app_alone() {
     let row = &w.helper().rows().unwrap()[0];
     assert_eq!(row.signed_in, SignedIn::KeychainUnavailable);
     // What the store never had does not keep the server from being removed.
-    w.app.remove(&row.id).unwrap();
+    w.app.remove(&row.id, true).unwrap();
     assert_eq!(w.listed(), 0);
 }

@@ -9,6 +9,7 @@ use std::collections::HashMap;
 use std::io::{Read, Write};
 use std::net::{Ipv4Addr, Shutdown, TcpListener, TcpStream};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::mpsc::{Receiver, Sender, channel};
 use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::Duration;
@@ -74,6 +75,11 @@ impl Reply {
         }
     }
 
+    /// The connection ends without one.
+    pub fn none() -> Reply {
+        Reply::text(0, "", "")
+    }
+
     pub fn with(mut self, name: &'static str, value: impl Into<String>) -> Reply {
         self.headers.push((name, value.into()));
         self
@@ -119,11 +125,30 @@ impl Authority {
 
 type Says = Arc<dyn Fn(&Seen) -> Reply + Send + Sync>;
 
+/// A request that waits for its answer, once it is there.
+pub struct Stopped {
+    there: Receiver<()>,
+    _until: Sender<()>,
+}
+
+impl Stopped {
+    /// Waits for the request, and has it wait for its answer until `work` is done.
+    pub fn meanwhile<T>(self, work: impl FnOnce() -> T) -> T {
+        let limit = Duration::from_secs(20);
+        self.there.recv_timeout(limit).expect("the request came");
+        work()
+    }
+}
+
+/// The path of the request that waits next, and what it tells and waits for.
+type Stop = Arc<Mutex<Option<(&'static str, Sender<()>, Receiver<()>)>>>;
+
 pub struct Site {
     pub port: u16,
     seen: Arc<Mutex<Vec<Seen>>>,
     /// How many connections were made to it, whatever came over them.
     touched: Arc<AtomicUsize>,
+    stop: Stop,
     over: Arc<AtomicBool>,
     serves: Option<thread::JoinHandle<()>>,
 }
@@ -135,7 +160,22 @@ impl Site {
         let port = listener.local_addr().unwrap().port();
         let seen: Arc<Mutex<Vec<Seen>>> = Arc::default();
         let touched = Arc::new(AtomicUsize::new(0));
+        let stop = Stop::default();
         let over = Arc::new(AtomicBool::new(false));
+        let says: Says = {
+            let stop = stop.clone();
+            Arc::new(move |request| {
+                let waits = stop
+                    .lock()
+                    .unwrap()
+                    .take_if(|(at, ..)| *at == request.path());
+                if let Some((_, tell, until)) = waits {
+                    let _ = tell.send(());
+                    let _ = until.recv();
+                }
+                says(request)
+            })
+        };
         let serves = {
             let (seen, touched, over) = (seen.clone(), touched.clone(), over.clone());
             thread::spawn(move || {
@@ -155,6 +195,7 @@ impl Site {
             port,
             seen,
             touched,
+            stop,
             over,
             serves: Some(serves),
         }
@@ -162,6 +203,13 @@ impl Site {
 
     pub fn url(&self) -> String {
         format!("https://127.0.0.1:{}", self.port)
+    }
+
+    /// Has the next request for `path` wait.
+    pub fn stops_at(&self, path: &'static str) -> Stopped {
+        let ((tell, there), (go, until)) = (channel(), channel());
+        *self.stop.lock().unwrap() = Some((path, tell, until));
+        Stopped { there, _until: go }
     }
 
     pub fn seen(&self) -> Vec<Seen> {
@@ -190,6 +238,9 @@ fn answer(stream: TcpStream, config: Arc<ServerConfig>, says: &Says, seen: &Mute
     };
     seen.lock().unwrap().push(request.clone());
     let reply = says(&request);
+    if reply.status == 0 {
+        return;
+    }
     let headers = reply.headers.iter();
     let headers: String = headers.map(|(n, v)| format!("{n}: {v}\r\n")).collect();
     let _ = write!(

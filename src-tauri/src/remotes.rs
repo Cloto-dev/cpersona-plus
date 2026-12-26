@@ -30,16 +30,18 @@ mod oauth;
 mod secret;
 mod vault;
 
-use std::path::{Path, PathBuf};
-use std::sync::atomic::AtomicBool;
+use std::path::PathBuf;
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value as Json;
 
 use address::Address;
-use callback::{Back, Ended, Port, Waiting};
-use credential::{Credential, Credentials, Kind, Turn, Want, Without, now, revoke};
+use callback::{Back, Ended, Port, Underway, Waiting};
+use credential::{
+    Credential, Credentials, Kind, Renewals, Turn, Want, Without, is_of_the_client, now, revoke,
+};
 use list::{Api, Auth, List, Oauth, Remote, Unusable};
 use look::{Looked, Unknown};
 use net::{Lost, Net};
@@ -47,12 +49,17 @@ use oauth::{Broken, Offer, Request};
 use secret::Secret;
 use vault::{Closed, Keeper, Kept};
 
+use crate::connections::{self, Places};
 use crate::service::{ApiError, patience, query_text};
 
 pub use list::is_id;
 
 /// How long a token is waited for, a renewal under way elsewhere included.
 const TOKEN_LIMIT: Duration = Duration::from_secs(30);
+
+/// How long the app waits for a renewal as it ends. A sign-in server answers within a second or
+/// so, and the system may end an app that takes long to.
+const LAST_RENEWAL: Duration = Duration::from_secs(5);
 
 /// Which CPersona the screens read from, or an AI app is to use.
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
@@ -180,7 +187,7 @@ impl From<Closed> for Failure {
 impl From<Lost> for Failure {
     fn from(lost: Lost) -> Failure {
         match lost {
-            Lost::Offline(message) => Failure::Offline { message },
+            Lost::Offline(message) | Lost::Unanswered(message) => Failure::Offline { message },
             Lost::Untrusted(message) => Failure::Untrusted { message },
         }
     }
@@ -243,6 +250,10 @@ pub enum SignIn {
     Oauth {
         #[serde(default)]
         client_id: Option<String>,
+        /// Who the user was shown that the sign-in is with ([`Probed::issuer`]). Where that is
+        /// another by now, it is not made.
+        #[serde(default)]
+        issuer: Option<String>,
     },
 }
 
@@ -280,9 +291,20 @@ pub struct Row {
     pub signed_in: SignedIn,
     /// Where the sign-in is kept; None when there is none.
     pub kept: Option<Kept>,
+    /// The AI apps, by their ids, whose settings name the server, be it in one folder only:
+    /// those that have no memory once it is removed, until they are connected to another.
+    pub apps: Vec<&'static str>,
     /// Seconds since 1970.
     pub added_at: u64,
     pub checked_at: u64,
+}
+
+/// What came of removing a server.
+#[derive(Debug, PartialEq, Serialize)]
+pub struct Removed {
+    pub removed: bool,
+    /// As [`Row::apps`].
+    pub apps: Vec<&'static str>,
 }
 
 /// What is found at an address before anything is sent there but the question.
@@ -304,28 +326,66 @@ pub type Browser<'a> = &'a dyn Fn(&str) -> Result<(), String>;
 
 /// All that is needed of this computer for remote servers.
 pub struct Remotes {
-    list: List,
+    list: Arc<List>,
     credentials: Credentials,
     net: Net,
     waiting: Waiting,
+    /// Where the AI apps' settings are.
+    places: Places,
+}
+
+/// How the user signs in, for as long as they want to.
+struct With<'a> {
+    how: &'a SignIn,
+    browser: Browser<'a>,
+    underway: &'a Underway,
+}
+
+impl With<'_> {
+    /// The client id the user entered.
+    fn entered(&self) -> Option<&str> {
+        let SignIn::Oauth { client_id, .. } = self.how else {
+            return None;
+        };
+        let entered = client_id.as_deref().map(str::trim);
+        entered.filter(|entered| !entered.is_empty())
+    }
+}
+
+/// A sign-in the user made, which is not kept yet.
+struct Signed {
+    credential: Credential,
+    /// None when it is by a token.
+    oauth: Option<Oauth>,
+}
+
+/// What the last sign-in to a registered server was with.
+struct Known {
+    oauth: Oauth,
+    /// The sign-in server knows the client no more.
+    gone: bool,
 }
 
 impl Remotes {
     /// The app's own. `helper` is this copy of the app.
-    pub fn of_the_app(home: &Path, helper: PathBuf) -> Remotes {
-        let net = Net::of_this_computer();
-        Remotes::with(home, helper, Keeper::of_the_app(), net)
+    pub fn of_the_app(home: PathBuf, helper: PathBuf) -> Remotes {
+        let (places, net) = (Places::of_this_computer(home), Net::of_this_computer());
+        Remotes::with(places, helper, Keeper::of_the_app(), net)
     }
 
-    fn with(home: &Path, helper: PathBuf, keeper: Keeper, net: Net) -> Remotes {
+    fn with(places: Places, helper: PathBuf, keeper: Keeper, net: Net) -> Remotes {
+        let list = Arc::new(List::new(&places.home, helper));
         Remotes {
-            list: List::new(home, helper),
             credentials: Credentials {
+                list: keeper.holds().then(|| list.clone()),
                 keeper,
-                folder: list::folder(home),
+                folder: list::folder(&places.home),
+                renewals: Renewals::default(),
             },
+            list,
             net,
             waiting: Waiting::default(),
+            places,
         }
     }
 
@@ -334,6 +394,12 @@ impl Remotes {
         if let Err(Unusable(why)) = self.list.name_the_helper() {
             eprintln!("the list of remote servers was not renewed: {why}");
         }
+    }
+
+    /// Before the app ends: a renewal that was sent is waited for a little, as the refresh
+    /// token that works from then on is in its answer.
+    pub fn end(&self) {
+        self.credentials.renewals.end(LAST_RENEWAL);
     }
 
     fn named(&self, id: &str) -> Result<Remote, Failure> {
@@ -347,11 +413,22 @@ impl Remotes {
 
     pub fn rows(&self) -> Result<Vec<Row>, Failure> {
         let all = self.list.all()?;
-        Ok(all.into_iter().map(|remote| self.row(remote)).collect())
+        let apps = connections::apps_on_servers(&self.places);
+        let row = |remote| self.row_with(remote, &apps);
+        Ok(all.into_iter().map(row).collect())
     }
 
     fn row(&self, remote: Remote) -> Row {
+        self.row_with(remote, &connections::apps_on_servers(&self.places))
+    }
+
+    /// `apps` are the AI apps that use registered servers.
+    fn row_with(&self, remote: Remote, apps: &[OnServers]) -> Row {
         let found = self.credentials.read(&remote.id);
+        if remote.session_only && matches!(found, Ok(Some((_, Kept::Keychain)))) {
+            // The list could not be written when the system's store took it.
+            self.credentials.mark(&remote.id, false);
+        }
         let (signed_in, kept) = match &found {
             Ok(Some((credential, kept))) => {
                 let good = credential.bound == remote.base_url && credential.lasts();
@@ -376,6 +453,7 @@ impl Remotes {
             mcp_url: address.as_ref().map(Address::mcp).unwrap_or_default(),
             host: address.as_ref().map(Address::host).unwrap_or_default(),
             host_in_script: address.as_ref().and_then(Address::host_in_script),
+            apps: apps_on(apps, &remote.id),
             id: remote.id,
             label: remote.label,
             base_url: remote.base_url,
@@ -403,8 +481,18 @@ impl Remotes {
 
     /// Looks at what a user entered, without a token.
     pub fn probe(&self, url: &str) -> Result<Probed, Failure> {
-        let address = self.new_address(url)?;
-        let offer = self.offer(&address);
+        self.probed(&self.new_address(url)?, None)
+    }
+
+    /// Looks at a registered server, for the user to sign in to it again.
+    pub fn probe_again(&self, id: &str) -> Result<Probed, Failure> {
+        let remote = self.named(id)?;
+        self.probed(&the_address(&remote)?, remote.oauth.as_ref())
+    }
+
+    /// `known` is what the last sign-in there was with.
+    fn probed(&self, address: &Address, known: Option<&Oauth>) -> Result<Probed, Failure> {
+        let offer = self.offer(address);
         let offer = match offer {
             Ok(offer) => Some(offer),
             // The server can still be signed in to by a token.
@@ -416,7 +504,10 @@ impl Remotes {
             host: address.host(),
             host_in_script: address.host_in_script(),
             sign_in: offer.as_ref().map_or(Auth::Token, |_| Auth::Oauth),
-            client_id_needed: offer.as_ref().is_some_and(|o| o.register.is_none()),
+            client_id_needed: offer.as_ref().is_some_and(|offer| {
+                let known = known.is_some_and(|known| known.issuer == offer.issuer);
+                offer.register.is_none() && !known
+            }),
             issuer: offer.map(|offer| offer.issuer),
         })
     }
@@ -436,13 +527,36 @@ impl Remotes {
         sign_in: &SignIn,
         browser: Browser,
     ) -> Result<Row, Failure> {
-        let address = self.new_address(url)?;
-        let label = Some(label.trim()).filter(|label| !label.is_empty());
-        let label = label.map_or_else(|| address.host(), str::to_owned);
-        let (credential, oauth) = self.signed(&address, None, sign_in, browser)?;
-        let looked = self.looked(&address, &credential)?;
-        let added = self.keep(&address, label, &credential, oauth, looked);
-        added.inspect_err(|_| revoke(&self.net, &credential))
+        self.while_wanted(None, sign_in, browser, |with| {
+            let address = self.new_address(url)?;
+            let label = Some(label.trim()).filter(|label| !label.is_empty());
+            let label = label.map_or_else(|| address.host(), str::to_owned);
+            let signed = self.signed(&address, None, with)?;
+            let row = self.keep(&address, label, &signed, with);
+            row.inspect_err(|_| revoke(&self.net, &signed.credential))
+        })
+    }
+
+    /// Has the user sign in, to the registered server `of` if it is to one, for as long as
+    /// they want to: whatever a sign-in that was ended fails with, that is why.
+    fn while_wanted(
+        &self,
+        of: Option<&str>,
+        how: &SignIn,
+        browser: Browser,
+        signs_in: impl FnOnce(&With) -> Result<Row, Failure>,
+    ) -> Result<Row, Failure> {
+        let in_browser = matches!(how, SignIn::Oauth { .. });
+        let underway = self.waiting.begin(of, in_browser);
+        let row = signs_in(&With {
+            how,
+            browser,
+            underway: &underway,
+        });
+        row.map_err(|why| match underway.is_over() {
+            true => Failure::Cancelled,
+            false => why,
+        })
     }
 
     /// Notes a server the user is signed in to, and keeps the sign-in.
@@ -450,22 +564,21 @@ impl Remotes {
         &self,
         address: &Address,
         label: String,
-        credential: &Credential,
-        oauth: Option<Oauth>,
-        looked: Looked,
+        signed: &Signed,
+        with: &With,
     ) -> Result<Row, Failure> {
-        // Another window can have registered it while the user signed in.
-        self.new_address(address.as_str())?;
+        let looked = self.looked(address, signed, with)?;
         let id = self.new_id()?;
         let turn = self.turn(&id)?;
-        let kept = self.credentials.write(&id, credential, &turn)?;
+        with.underway.settle()?;
+        let kept = self.credentials.write(&id, &signed.credential, &turn)?;
         let now = now();
         let remote = Remote {
             id: id.clone(),
             label,
             base_url: address.as_str().to_owned(),
-            auth: auth_of(credential),
-            oauth,
+            auth: auth_of(&signed.credential),
+            oauth: signed.oauth.clone(),
             api: looked.api,
             server_version: looked.version,
             signed_out: false,
@@ -473,75 +586,178 @@ impl Remotes {
             added_at: now,
             checked_at: now,
         };
-        if let Err(why) = self.list.change(|all| all.push(remote.clone())) {
-            // A sign-in no list names would stay for good.
-            let _ = self.credentials.delete(&id, false, &turn);
-            return Err(why.into());
-        }
-        Ok(self.row(remote))
+        // It can have been registered while the user signed in.
+        let there = self.list.change(|all| {
+            let there = all.iter().find(|one| one.base_url == remote.base_url);
+            let there = there.map(|there| there.id.clone());
+            if there.is_none() {
+                all.push(remote.clone());
+            }
+            there
+        });
+        let why = match there {
+            Ok(None) => return Ok(self.row(remote)),
+            Ok(Some(id)) => Failure::Duplicate { id },
+            Err(why) => why.into(),
+        };
+        // A sign-in no list names would stay for good.
+        let _ = self.credentials.delete(&id, &turn);
+        self.credentials.forget(&id, turn);
+        Err(why)
     }
 
     /// Signs in again to a server that is registered.
     pub fn sign_in(&self, id: &str, sign_in: &SignIn, browser: Browser) -> Result<Row, Failure> {
-        let remote = self.named(id)?;
-        let address = remote.address().ok_or(Failure::BadAddress {
-            why: address::Wrong::Unreadable,
-        })?;
-        let (credential, oauth) = self.signed(&address, remote.oauth, sign_in, browser)?;
-        let looked = self.looked(&address, &credential)?;
-        let turn = self.turn(id)?;
-        let kept = self.credentials.write(id, &credential, &turn)?;
-        self.changed(id, |remote| {
-            remote.auth = auth_of(&credential);
-            // With a token the client of before is kept, for a later sign-in in the browser.
-            remote.oauth = oauth.or(remote.oauth.take());
-            remote.signed_out = false;
-            remote.session_only = kept == Kept::Session;
-            found(remote, looked);
+        self.while_wanted(Some(id), sign_in, browser, |with| {
+            let remote = self.named(id)?;
+            let address = the_address(&remote)?;
+            let known = match remote.oauth {
+                Some(oauth) => Some(Known {
+                    oauth,
+                    gone: self.turn(id)?.note().client_gone,
+                }),
+                None => None,
+            };
+            let signed = self.signed(&address, known, with);
+            let signed = signed.inspect_err(|why| match with.entered() {
+                // What was entered now is no client of the app's to forget.
+                Some(_) => {}
+                None => self.note_a_client_that_is_gone(id, why),
+            })?;
+            let row = self.keep_again(id, &address, &signed, with);
+            row.inspect_err(|_| revoke(&self.net, &signed.credential))
         })
+    }
+
+    /// Notes for the next sign-in to `id` that the last one failed for the client, if it did.
+    fn note_a_client_that_is_gone(&self, id: &str, why: &Failure) {
+        if matches!(why, Failure::SignInRefused { error } if is_of_the_client(error))
+            && let Ok(turn) = self.turn(id)
+        {
+            let mut note = turn.note();
+            note.client_gone = true;
+            turn.leave(&note);
+        }
+    }
+
+    /// Keeps a new sign-in to a registered server, in the place of the one of before.
+    fn keep_again(
+        &self,
+        id: &str,
+        address: &Address,
+        signed: &Signed,
+        with: &With,
+    ) -> Result<Row, Failure> {
+        let looked = self.looked(address, signed, with)?;
+        let turn = self.turn(id)?;
+        with.underway.settle()?;
+        // Before the sign-in is kept, as after that nothing is to fail: it would be given back.
+        let remote = self.list.change(|all| {
+            let remote = all.iter_mut().find(|remote| remote.id == id)?;
+            remote.auth = auth_of(&signed.credential);
+            // With a token the client of before is kept, for a later sign-in in the browser.
+            remote.oauth = signed.oauth.clone().or(remote.oauth.take());
+            remote.signed_out = false;
+            found(remote, looked);
+            Some(remote.clone())
+        })?;
+        let Some(remote) = remote else {
+            // It was removed meanwhile: nothing would ever take the sign-in away.
+            self.credentials.forget(id, turn);
+            return Err(Failure::UnknownRemote);
+        };
+        let before = self.credentials.read(id).ok().flatten();
+        self.credentials.write(id, &signed.credential, &turn)?;
+        drop(turn);
+        self.revoked(before.map(|(credential, _)| credential));
+        Ok(self.row(remote))
     }
 
     /// The sign-in of the user at `address`; `known` is what the last one there was with.
     fn signed(
         &self,
         address: &Address,
-        known: Option<Oauth>,
-        sign_in: &SignIn,
-        browser: Browser,
-    ) -> Result<(Credential, Option<Oauth>), Failure> {
+        known: Option<Known>,
+        with: &With,
+    ) -> Result<Signed, Failure> {
         let bound = address.as_str().to_owned();
-        let entered = match sign_in {
+        let shown = match with.how {
             SignIn::Token { token } => {
                 let token = token.entered().ok_or(Failure::BadToken)?;
                 let kind = Kind::Token(token);
-                return Ok((Credential { bound, kind }, None));
+                return Ok(Signed {
+                    credential: Credential { bound, kind },
+                    oauth: None,
+                });
             }
-            SignIn::Oauth { client_id } => client_id.as_deref().map(str::trim),
+            SignIn::Oauth { issuer, .. } => issuer,
         };
-        let cancelled = self.waiting.begin();
         let offer = self.offer(address)?;
-        let known = known.filter(|known| known.issuer == offer.issuer);
-        let port = Port::open(known.as_ref().map(|known| known.port))?;
-        // The one of before stays the one that who runs the server has let in.
-        let client_id = match entered.filter(|entered| !entered.is_empty()) {
-            Some(entered) => entered.to_owned(),
-            None => match known {
-                Some(known) => known.client_id,
-                None => oauth::register(&self.net, &offer, &port.back())?,
-            },
-        };
+        if shown.as_ref().is_some_and(|shown| *shown != offer.issuer) {
+            return Err(Failure::BadSignInServer {
+                message: "its sign-in server is another than the one that was shown".into(),
+            });
+        }
+        let known = known.filter(|known| known.oauth.issuer == offer.issuer);
+        let port = Port::open(known.as_ref().map(|known| known.oauth.port))?;
+        with.underway.goes_on()?;
+        let (client_id, registered) = self.client(&offer, &port, with.entered(), known)?;
         let request = Request::new(port.back(), client_id.clone());
         let oauth = Oauth {
             issuer: offer.issuer.clone(),
             client_id,
             port: port.number,
+            registered,
         };
         let page = request.page(&offer);
-        browser(page.as_str()).map_err(|message| Failure::NoBrowser { message })?;
-        let back = self.back(port, &request, &offer, &cancelled)?;
-        let tokens = request.exchange(&self.net, &offer, &back)?;
+        with.underway.goes_on()?;
+        (with.browser)(page.as_str()).map_err(|message| Failure::NoBrowser { message })?;
+        let code = self.back(port, &request, &offer, with.underway)?;
+        with.underway.goes_on()?;
+        let tokens = request.exchange(&self.net, &offer, &code)?;
+        let is_for_another = oauth::is_for_another(&tokens.access, &offer.resource);
         let kind = Kind::Oauth(tokens);
-        Ok((Credential { bound, kind }, Some(oauth)))
+        let credential = Credential { bound, kind };
+        if is_for_another {
+            revoke(&self.net, &credential);
+            return Err(Failure::BadSignInServer {
+                message: "its sign-in server gave a token that is not for it".into(),
+            });
+        }
+        let oauth = Some(oauth);
+        Ok(Signed { credential, oauth })
+    }
+
+    /// The client the app is at the sign-in server, and whether it registered that itself.
+    ///
+    /// The one of before stays while it can, as who runs the server may have let it in alone.
+    /// One the app registered is replaced when the sign-in server knows it no more, or when
+    /// the port it was registered with is taken; one the user entered never is.
+    fn client(
+        &self,
+        offer: &Offer,
+        port: &Port,
+        entered: Option<&str>,
+        known: Option<Known>,
+    ) -> Result<(String, bool), Failure> {
+        if let Some(entered) = entered {
+            let same = known.filter(|known| known.oauth.client_id == entered);
+            let registered = same.is_some_and(|known| known.oauth.registered);
+            return Ok((entered.to_owned(), registered));
+        }
+        let register = || oauth::register(&self.net, offer, &port.back());
+        let Some(Known { oauth, gone }) = known else {
+            return Ok((register()?, true));
+        };
+        if !oauth.registered || !gone && oauth.port == port.number {
+            return Ok((oauth.client_id, oauth.registered));
+        }
+        match register() {
+            Ok(id) => Ok((id, true)),
+            // Many sign-in servers take any port of this computer.
+            Err(Broken::ClientNeeded) if !gone => Ok((oauth.client_id, true)),
+            Err(why) => Err(why.into()),
+        }
     }
 
     /// The code the browser comes back with.
@@ -550,30 +766,30 @@ impl Remotes {
         port: Port,
         request: &Request,
         offer: &Offer,
-        cancelled: &AtomicBool,
+        underway: &Underway,
     ) -> Result<Secret, Failure> {
         let (issuer, named) = (&offer.issuer, offer.names_itself);
-        match port.wait(&request.state, issuer, named, callback::LIMIT, cancelled)? {
+        match port.wait(&request.state, issuer, named, callback::LIMIT, underway)? {
             Back::Code(code) => Ok(code),
             Back::Refused(error) => Err(Failure::SignInRefused { error }),
         }
     }
 
-    /// Ends a sign-in in the browser that is waited for.
+    /// Ends each sign-in that is underway, in the browser or by a token. One that waits for
+    /// another computer's answer ends once that is there, and one that is being kept already
+    /// is kept ([`Underway::settle`]).
     pub fn cancel(&self) {
         self.waiting.cancel();
     }
 
-    /// What the server is, to one who just signed in. A sign-in it does not take is ended.
-    fn looked(&self, address: &Address, credential: &Credential) -> Result<Looked, Failure> {
-        let token = match &credential.kind {
+    /// What the server is, to one who just signed in.
+    fn looked(&self, address: &Address, signed: &Signed, with: &With) -> Result<Looked, Failure> {
+        with.underway.goes_on()?;
+        let token = match &signed.credential.kind {
             Kind::Token(token) => token,
             Kind::Oauth(tokens) => &tokens.access,
         };
-        look::look(&self.net, address, token).map_err(|why| {
-            revoke(&self.net, credential);
-            why.into()
-        })
+        Ok(look::look(&self.net, address, token)?)
     }
 
     /// Changes the entry of a server, and gives its row as it is then.
@@ -651,7 +867,7 @@ impl Remotes {
             let (net, wait) = (&self.net, patience(route));
             let answer = look::read(net, &address, route, &query, Some(token), wait);
             let answer = answer.map_err(|lost| match lost {
-                Lost::Offline(message) | Lost::Untrusted(message) => {
+                Lost::Offline(message) | Lost::Unanswered(message) | Lost::Untrusted(message) => {
                     ApiError::Unreachable { message }
                 }
             })?;
@@ -664,44 +880,70 @@ impl Remotes {
 
     /// Ends the sign-in to a server, which stays registered.
     pub fn sign_out(&self, id: &str) -> Result<Row, Failure> {
-        let remote = self.named(id)?;
+        self.named(id)?;
+        self.waiting.end(id);
         let turn = self.turn(id)?;
-        let ended = self.end(&remote, &turn)?;
+        let ended = self.taken(id, &turn)?;
         drop(turn);
-        let row = self.changed(id, |remote| {
-            remote.signed_out = true;
-            remote.session_only = false;
-        });
+        let row = self.changed(id, |remote| remote.signed_out = true);
         self.revoked(ended);
         row
     }
 
-    /// Takes a server out of the list, and its sign-in away.
-    pub fn remove(&self, id: &str) -> Result<(), Failure> {
-        let remote = self.named(id)?;
+    /// Takes a server out of the list, and its sign-in away. While AI apps use it that is done
+    /// only `anyway`; else the answer names them, and nothing is changed.
+    pub fn remove(&self, id: &str, anyway: bool) -> Result<Removed, Failure> {
+        self.named(id)?;
+        let apps = apps_on(&connections::apps_on_servers(&self.places), id);
+        let removed = apps.is_empty() || anyway;
+        if removed {
+            self.take_out(id)?;
+        }
+        Ok(Removed { removed, apps })
+    }
+
+    fn take_out(&self, id: &str) -> Result<(), Failure> {
+        self.waiting.end(id);
         let turn = self.turn(id)?;
         // First: were the list changed first, a sign-in that stays would be nobody's.
-        let ended = self.end(&remote, &turn)?;
-        self.list.change(|all| all.retain(|one| one.id != id))?;
-        self.credentials.forget(id, turn);
+        let ended = self.taken(id, &turn)?;
+        let out = self.list.change(|all| all.retain(|one| one.id != id));
+        if out.is_ok() {
+            self.credentials.forget(id, turn);
+        }
         self.revoked(ended);
-        Ok(())
+        Ok(out?)
     }
 
     /// Takes a sign-in away, and gives what it was.
-    fn end(&self, remote: &Remote, turn: &Turn) -> Result<Option<Credential>, Failure> {
-        let kept = self.credentials.read(&remote.id).ok().flatten();
-        self.credentials
-            .delete(&remote.id, remote.session_only, turn)?;
+    fn taken(&self, id: &str, turn: &Turn) -> Result<Option<Credential>, Failure> {
+        let kept = self.credentials.read(id).ok().flatten();
+        self.credentials.delete(id, turn)?;
         Ok(kept.map(|(credential, _)| credential))
     }
 
-    /// Tells the sign-in server of a sign-in that is over.
+    /// Tells the sign-in server of a sign-in that is over. By its own rules that can end what
+    /// else the user gave the same client with it (RFC 7009, section 2.1).
     fn revoked(&self, ended: Option<Credential>) {
         if let Some(credential) = ended {
             revoke(&self.net, &credential);
         }
     }
+}
+
+/// The AI apps on each registered server, as [`connections::apps_on_servers`] tells.
+type OnServers = (&'static str, Vec<String>);
+
+/// The AI apps among `apps` that are on the server `id`.
+fn apps_on(apps: &[OnServers], id: &str) -> Vec<&'static str> {
+    let on = apps.iter().filter(|(_, ids)| ids.iter().any(|on| on == id));
+    on.map(|(app, _)| *app).collect()
+}
+
+fn the_address(remote: &Remote) -> Result<Address, Failure> {
+    remote.address().ok_or(Failure::BadAddress {
+        why: address::Wrong::Unreadable,
+    })
 }
 
 fn auth_of(credential: &Credential) -> Auth {

@@ -10,13 +10,14 @@
 //!   asked for a tunnel, so it sees which server is reached and nothing else.
 //! - Within a time, and up to a length.
 
+use std::io::ErrorKind;
 use std::sync::Arc;
 use std::time::Duration;
 
 use rustls::crypto::ring;
 use serde_json::Value as Json;
 use ureq::tls::{RootCerts, TlsConfig};
-use ureq::{Agent, Proxy, http};
+use ureq::{Agent, Proxy, Timeout, http};
 
 use super::secret::Secret;
 
@@ -26,8 +27,10 @@ const CONNECT_LIMIT: Duration = Duration::from_secs(10);
 /// Why a request got no answer.
 #[derive(Debug, PartialEq)]
 pub enum Lost {
-    /// The server was not reached, or did not answer in time.
+    /// The server was not reached.
     Offline(String),
+    /// The request was sent, or may have been, and no answer came to it.
+    Unanswered(String),
     /// Something answered that the system does not take for the server.
     Untrusted(String),
 }
@@ -178,14 +181,22 @@ fn lost(error: ureq::Error) -> Lost {
     if let Some(Tls::InvalidCertificate(_)) = tls {
         return Lost::Untrusted(error.to_string());
     }
-    match error {
-        ureq::Error::Io(e) => Lost::Offline(format!("the server did not answer: {e}")),
-        ureq::Error::HostNotFound => Lost::Offline("the server's name was not found".into()),
-        ureq::Error::Timeout(_) => Lost::Offline("the server did not answer in time".into()),
-        ureq::Error::BodyExceedsLimit(_) => Lost::Offline("the answer is too long".into()),
+    // What comes before a request is sent, and else it may have been.
+    let lost: fn(String) -> Lost = match &error {
+        ureq::Error::HostNotFound
+        | ureq::Error::ConnectionFailed
+        | ureq::Error::Timeout(Timeout::Resolve | Timeout::Connect) => Lost::Offline,
+        ureq::Error::Io(e) if e.kind() == ErrorKind::ConnectionRefused => Lost::Offline,
+        _ => Lost::Unanswered,
+    };
+    lost(match error {
+        ureq::Error::Io(e) => format!("the server did not answer: {e}"),
+        ureq::Error::HostNotFound => "the server's name was not found".into(),
+        ureq::Error::Timeout(_) => "the server did not answer in time".into(),
+        ureq::Error::BodyExceedsLimit(_) => "the answer is too long".into(),
         // Not in its own words, as some repeat a part of the request.
-        _ => Lost::Offline("the server did not answer as one".into()),
-    }
+        _ => "the server did not answer as one".into(),
+    })
 }
 
 /// The proxy that the environment names, or that the user set in the system's settings. An

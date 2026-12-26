@@ -14,6 +14,15 @@
 //! | A proof key by SHA-256 goes with the request (PKCE, RFC 7636) | A program that catches the code could use it |
 //! | The answer has the random `state` of the request | A page could have the app take a sign-in of someone else |
 //! | The answer names the same issuer, where the server names one (RFC 9207) | One sign-in server's code could be taken to another |
+//! | The sign-in server is still the one the user was shown | The server could name another one between the two |
+//! | An access token says that it is for this server ([`is_for_another`]) | A sign-in server that takes no notice of `resource` could give one for another server, which this one would be sent |
+//!
+//! Two things are not told by these. An access token can be a text that only its sign-in
+//! server can read: that one is sent to the server without knowing what it is for. And a
+//! server may name an address above its own as what tokens are for, as one that serves all of
+//! its host does. Where the servers of several people are told apart by the path alone, one
+//! of them can so be sent a token that is good at the others: such a host is to be trusted as
+//! a whole.
 
 use std::time::Duration;
 
@@ -257,6 +266,31 @@ pub fn register(net: &Net, offer: &Offer, back: &str) -> Result<String, Broken> 
     id.map(str::to_owned).ok_or(Broken::ClientNeeded)
 }
 
+/// Whether an access token says that it is not for `resource`. One that is a JWT has to name
+/// what it is for (RFC 9068), as CPersona asks of it; any other says nothing that can be read
+/// here.
+pub fn is_for_another(token: &Secret, resource: &str) -> bool {
+    let parts: Vec<_> = token.expose().split('.').collect();
+    let [head, said, _] = parts[..] else {
+        return false;
+    };
+    let read = |part: &str| {
+        let bytes = BASE64_URL_SAFE_NO_PAD.decode(part).ok()?;
+        let said = serde_json::from_slice::<Json>(&bytes).ok()?;
+        said.is_object().then_some(said)
+    };
+    let (Some(head), Some(said)) = (read(head), read(said)) else {
+        return false;
+    };
+    let is_this = |audience: &Json| audience.as_str() == Some(resource);
+    let is_for_this = match said.get("aud") {
+        Some(Json::Array(all)) => all.iter().any(is_this),
+        Some(one) => is_this(one),
+        None => false,
+    };
+    head.get("alg").is_some() && !is_for_this
+}
+
 /// One request to sign in, and what its answer is told by. Its proof is a secret until the
 /// code is used.
 pub struct Request {
@@ -359,6 +393,37 @@ mod tests {
         for (i, text) in texts.iter().enumerate() {
             assert_eq!(text.len(), 43, "32 bytes");
             assert!(!texts[..i].contains(text));
+        }
+    }
+
+    #[test]
+    fn only_a_token_that_can_be_read_says_what_it_is_for() {
+        let own = "https://a.example/mcp";
+        let part = |said: Json| BASE64_URL_SAFE_NO_PAD.encode(said.to_string());
+        let head = part(json!({"alg": "RS256"}));
+        let jwt = |said: Json| format!("{head}.{}.sig", part(said));
+        let other = |token: &str| is_for_another(&Secret::new(token), own);
+        assert!(!other(&jwt(json!({"aud": own}))));
+        assert!(!other(&jwt(json!({"aud": ["https://b.example", own]}))));
+        for said in [
+            json!({"aud": "https://a.example/mcp/"}),
+            json!({"aud": ["https://b.example"]}),
+            json!({"aud": []}),
+            json!({"aud": null}),
+            json!({"aud": {"https://a.example/mcp": true}}),
+            json!({"sub": "me"}),
+        ] {
+            assert!(other(&jwt(said.clone())), "{said}");
+        }
+        let another = part(json!({"aud": "x"}));
+        for unread in [
+            "opaque".to_owned(),
+            "a.b.c".to_owned(),
+            format!("{head}.{another}"),
+            format!("{head}.{another}.c.d.e"),
+            format!("{another}.{another}.sig"),
+        ] {
+            assert!(!other(&unread), "{unread}");
         }
     }
 
