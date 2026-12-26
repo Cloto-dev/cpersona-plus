@@ -670,12 +670,7 @@ impl Remotes {
                 }),
                 None => None,
             };
-            let signed = self.signed(&address, known, with);
-            let signed = signed.inspect_err(|why| match with.entered() {
-                // What was entered now is no client of the app's to forget.
-                Some(_) => {}
-                None => self.note_a_client_that_is_gone(id, why),
-            })?;
+            let signed = self.signed(&address, known, with)?;
             let row = self.keep_again(id, &address, &signed, with);
             row.inspect_err(|_| {
                 if !self.has_another_of_the_client(id, &signed) {
@@ -703,13 +698,6 @@ impl Remotes {
                 }
                 Err(_) => true,
             }
-    }
-
-    /// Notes for the next sign-in to `id` that the last one failed for the client, if it did.
-    fn note_a_client_that_is_gone(&self, id: &str, why: &Failure) {
-        if matches!(why, Failure::SignInRefused { error } if is_of_the_client(error)) {
-            self.note(id, |note| note.client_gone = true);
-        }
     }
 
     /// Changes what the next sign-in to `id` finds noted.
@@ -809,6 +797,7 @@ impl Remotes {
         let port = Port::open(known.as_ref().map(|known| known.oauth.port))?;
         with.underway.goes_on()?;
         let (client_id, registered) = self.client(&offer, &port, with, known.as_ref())?;
+        // What comes of it tells of the client of before only where it is that one.
         let known = known.filter(|known| known.oauth.client_id == client_id);
         let request = Request::new(port.back(), client_id.clone());
         let oauth = Oauth {
@@ -821,16 +810,22 @@ impl Remotes {
         with.underway.goes_on()?;
         (with.browser)(page.as_str()).map_err(|message| Failure::NoBrowser { message })?;
         let code = self.back(port, &request, &offer, with.underway);
+        let not_back = !matches!(code, Ok(_) | Err(Failure::SignInRefused { .. }));
+        let tokens = code.and_then(|code| {
+            with.underway.goes_on()?;
+            Ok(request.exchange(&self.net, &offer, &code)?)
+        });
         if let Some(Known { id, note, .. }) = known {
-            let not_back = !matches!(code, Ok(_) | Err(Failure::SignInRefused { .. }));
-            if not_back != note.not_back {
-                self.note(id, |note| note.not_back = not_back);
+            let gone = matches!(&tokens, Err(Failure::SignInRefused { error })
+                if is_of_the_client(error));
+            if gone || not_back != note.not_back {
+                self.note(id, |note| {
+                    note.not_back = not_back;
+                    note.client_gone |= gone;
+                });
             }
         }
-        let code = code?;
-        with.underway.goes_on()?;
-        let tokens = request.exchange(&self.net, &offer, &code)?;
-        let kind = Kind::Oauth(tokens);
+        let kind = Kind::Oauth(tokens?);
         Ok(Signed {
             credential: Credential { bound, kind },
             oauth: Some(oauth),
