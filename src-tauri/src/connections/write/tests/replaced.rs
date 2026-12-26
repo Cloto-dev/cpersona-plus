@@ -263,6 +263,43 @@ fn an_entry_is_not_replaced_where_a_terminal_has_the_app_read_elsewhere() {
     }
 }
 
+/// The copy that has it is not one of the many that go, for as long as it can come back.
+#[test]
+fn the_entry_comes_back_however_often_the_app_went_to_another_server() {
+    for id in ALL {
+        let (mut d, entry) = with_own(Platform::HERE, id, "many");
+        let first = d.now(id).into_bytes();
+        for n in 0..COPIES + 3 {
+            d.go(id, &to(if n % 2 == 0 { HOME } else { WORK })).unwrap();
+        }
+        let kept = d.kept();
+        assert_eq!(kept.len(), COPIES + 1, "{id}");
+        assert_eq!(kept[0].1, first, "{id}");
+        assert!(!d.row_now(id).new_store, "{id}");
+        d.go(id, &Target::Local).unwrap();
+        assert_eq!(d.servers(id)["memory"], entry, "{id}");
+        assert_eq!(d.kept()[0].1, first, "{id}");
+        d.go(id, &to(HOME)).unwrap();
+        assert_eq!(d.kept().len(), COPIES, "{id}: it is one of them again");
+    }
+}
+
+/// The user removed that one before.
+#[test]
+fn no_copy_is_kept_beside_the_newest_for_an_entry_that_does_not_come_back() {
+    let mut d = Desk::with_remotes(Platform::HERE, "none-back");
+    d.settings("cursor", serde_json::json!({NAME: d.ours()}));
+    let first = d.now("cursor").into_bytes();
+    d.disconnect("cursor").unwrap();
+    for n in 0..COPIES + 3 {
+        let to = to(if n % 2 == 0 { HOME } else { WORK });
+        d.go("cursor", &to).unwrap();
+        let is_there = d.kept().iter().any(|(_, copy)| *copy == first);
+        assert_eq!(is_there, n + 2 <= COPIES, "{n}");
+    }
+    assert_eq!(d.kept().len(), COPIES);
+}
+
 /// A server that is turned off by a comment, for one.
 #[test]
 fn what_the_user_wrote_after_the_entry_stays_when_that_comes_back() {

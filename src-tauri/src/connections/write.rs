@@ -54,8 +54,8 @@ use switch::Undo;
 
 /// The name of the entry CPersona+ adds.
 const NAME: &str = "cpersona";
-/// How many copies of one app's settings are kept. They can hold other servers'
-/// tokens, so they do not pile up.
+/// How many copies of one app's settings are kept, besides one that an entry can come back
+/// from ([`Connector::replaced`]). They can hold other servers' tokens, so they do not pile up.
 const COPIES: usize = 10;
 /// How long an app's command may take. It only edits a file.
 const COMMAND_LIMIT: Duration = Duration::from_secs(60);
@@ -667,8 +667,15 @@ impl Connector<'_> {
         let kind = file.extension().and_then(OsStr::to_str).unwrap_or("");
         let copy = self.copies.join(format!("{label}-{next:013}.{kind}"));
         write_new(&copy, &bytes, 0o600).map_err(|_| Reason::NoCopy)?;
-        for (_, old) in kept.iter().rev().skip(COPIES - 1) {
-            let _ = fs::remove_file(old);
+        let mut old = kept.iter().rev().skip(COPIES - 1).peekable();
+        if old.peek().is_some() {
+            let entries = std::str::from_utf8(&bytes).ok();
+            let entries = entries.and_then(|text| switch::entries_in(file, text));
+            let comes_back = self.replaced_in(file, label, &entries.unwrap_or_default());
+            let comes_back = comes_back.map(|before| before.number);
+            for (_, old) in old.filter(|(number, _)| Some(*number) != comes_back) {
+                let _ = fs::remove_file(old);
+            }
         }
         Ok(Some(bytes))
     }
