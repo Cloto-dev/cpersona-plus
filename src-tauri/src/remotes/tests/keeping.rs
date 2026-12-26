@@ -595,6 +595,10 @@ fn a_refresh_token_that_still_works_is_not_taken_out_of_the_store() {
         assert_eq!(w.vault.all().len(), usize::from(!rotates));
         let noted = w.app.list.find(&row.id).unwrap().unwrap();
         assert_eq!(noted.session_only, rotates);
+        // Nor when the store refuses it once more.
+        w.vault.refuse_writes(1);
+        w.gives(&row);
+        assert_eq!(w.vault.all().len(), usize::from(!rotates));
         assert_eq!(get(&restarted(&w), &row.id).is_ok(), !rotates);
         assert_eq!(get(&w.helper(), &row.id).is_ok(), !rotates);
         assert!(get(&w.app, &row.id).is_ok());

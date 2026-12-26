@@ -328,34 +328,38 @@ fn a_renewal_that_did_not_reach_the_server_is_made_again() {
 #[cfg(unix)]
 #[test]
 fn a_renewal_is_noted_before_it_is_sent_and_kept_before_the_app_ends() {
-    let w = World::new("noted");
-    let row = w.signed_in();
-    w.end_the_token();
-    let lock = w.home.0.join(format!(".cpersona/remote-{}.lock", row.id));
-    let note = || serde_json::from_str::<Json>(&fs::read_to_string(&lock).unwrap()).unwrap();
-    let stopped = w.idp.site.stops_at("/token");
-    thread::scope(|scope| {
-        let gets = scope.spawn(|| get(&w.app, &row.id));
-        let ends = stopped.meanwhile(|| {
-            assert!(now().abs_diff(note()["asked"].as_u64().unwrap()) < 5);
-            let ends = scope.spawn(|| {
-                w.app.end();
-                w.kept()[0]["refresh_token"].clone()
+    // Also where the store of secrets does not take what comes at first.
+    for refused in [0, 1] {
+        let w = World::new("noted");
+        let row = w.signed_in();
+        w.end_the_token();
+        w.vault.refuse_writes(refused);
+        let lock = w.home.0.join(format!(".cpersona/remote-{}.lock", row.id));
+        let note = || serde_json::from_str::<Json>(&fs::read_to_string(&lock).unwrap()).unwrap();
+        let stopped = w.idp.site.stops_at("/token");
+        thread::scope(|scope| {
+            let gets = scope.spawn(|| get(&w.app, &row.id));
+            let ends = stopped.meanwhile(|| {
+                assert!(now().abs_diff(note()["asked"].as_u64().unwrap()) < 5);
+                let ends = scope.spawn(|| {
+                    w.app.end();
+                    w.kept()[0]["refresh_token"].clone()
+                });
+                thread::sleep(Duration::from_millis(100));
+                assert!(!ends.is_finished());
+                ends
             });
-            thread::sleep(Duration::from_millis(100));
-            assert!(!ends.is_finished());
-            ends
+            assert_eq!(ends.join().unwrap(), "refresh-secret-2");
+            assert!(gets.join().unwrap().is_ok());
         });
-        assert_eq!(ends.join().unwrap(), "refresh-secret-2");
-        assert!(gets.join().unwrap().is_ok());
-    });
-    assert!(note()["asked"].is_null());
-    holds_no_secret(&fs::read_to_string(&lock).unwrap());
-    // None is begun once the app ends, and nothing is waited for then.
-    w.end_the_token();
-    assert_eq!(kind(&get(&w.app, &row.id).unwrap_err()), "unreachable");
-    assert_eq!(w.idp.renewals(), 1);
-    let before = Instant::now();
-    w.app.end();
-    assert!(before.elapsed() < Duration::from_secs(1));
+        assert!(note()["asked"].is_null());
+        holds_no_secret(&fs::read_to_string(&lock).unwrap());
+        // None is begun once the app ends, and nothing is waited for then.
+        w.end_the_token();
+        assert_eq!(kind(&get(&w.app, &row.id).unwrap_err()), "unreachable");
+        assert_eq!(w.idp.renewals(), 1);
+        let before = Instant::now();
+        w.app.end();
+        assert!(before.elapsed() < Duration::from_secs(1));
+    }
 }

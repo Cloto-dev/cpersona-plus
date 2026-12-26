@@ -131,23 +131,30 @@ fn registering_again_is_offered_only_where_it_can_help() {
     assert!(!closes_that_of(&w, &row, &in_browser(Some("another"))));
     // The user came back once more, though without a sign-in: the server knows the client.
     assert!(closes(&w, &row));
-    let refuses = |page: &str| {
-        let back = w
-            .idp
-            .signs_in(page)
-            .replace("code=", "error=access_denied&was=");
-        thread::spawn(move || visit(&back));
-        Ok(())
+    let refuses = |error: &str| {
+        let opens = |page: &str| {
+            let with = format!("error={error}&was=");
+            let back = w.idp.signs_in(page).replace("code=", &with);
+            thread::spawn(move || visit(&back));
+            Ok(())
+        };
+        let refused = w.app.sign_in(&row.id, &AGAIN, &opens);
+        let error = error.to_owned();
+        assert_eq!(refused, Err(Failure::SignInRefused { error }));
     };
-    let error = "access_denied".to_owned();
-    let refused = w.app.sign_in(&row.id, &AGAIN, &refuses);
-    assert_eq!(refused, Err(Failure::SignInRefused { error }));
+    refuses("access_denied");
     assert!(!may(&w, &row));
     // It was renewed since.
     assert!(closes(&w, &row));
     w.end_the_token();
     assert!(get(&w.app, &row.id).is_ok());
     assert!(!may(&w, &row));
+    // So was one that the server had said it does not let sign in.
+    refuses("unauthorized_client");
+    w.end_the_token();
+    assert!(get(&w.app, &row.id).is_ok());
+    let again = w.app.sign_in(&row.id, &AGAIN, &w.browser()).unwrap();
+    assert_eq!(again.client_id.as_deref(), Some("client-0"));
     // The server registers no app any more, or another one signs users in now.
     assert!(closes(&w, &row));
     w.idp.state.lock().unwrap().says = json!({"registration_endpoint": null});
