@@ -339,7 +339,10 @@ impl Turn {
         let text = format!("{text:<NOTE_LENGTH$}");
         let mut file = &self.locked;
         let wrote = file.rewind().and_then(|()| file.write_all(text.as_bytes()));
-        let _ = wrote.and_then(|()| file.set_len(text.len() as u64));
+        // Without a note the newest is looked for in all places. With an old one, one that is
+        // used up can be taken for the newest.
+        let length = wrote.map_or(0, |()| text.len());
+        let _ = file.set_len(length as u64);
     }
 }
 
