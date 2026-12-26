@@ -19,7 +19,7 @@
 //! | What happens | What is done |
 //! | --- | --- |
 //! | There is no time left for the answer and for keeping it | The renewal is not begun |
-//! | No answer comes, as the network fails | Whoever has the lock next does not send the same token at once, which a server that took it would hold for a theft ([`Note::asked`]). It is sent once more later: where the server did take it, that ends the sign-in, and the user signs in again |
+//! | No answer comes, as the network fails, or what stands before the server says that it got none | Whoever has the lock next does not send the same token at once, which a server that took it would hold for a theft ([`Note::asked`]). It is sent once more later: where the server did take it, that ends the sign-in, and the user signs in again |
 //! | The app ends, or the helper has to answer | The renewal is waited for ([`Renewals`]), by the app for a few seconds |
 //! | The process is killed, as the relay does to a helper that did not answer in 20 seconds | As if no answer came |
 //! | The system's store does not take what came | The app holds it until the store does, tries that again by itself ([`Credentials::gives_again`]), and once more as it ends. An older one that the store has stays where it has the same refresh token, as it can be renewed still. Any other is taken out, and where it cannot be that is noted ([`Note::newer_elsewhere`]). A helper has nobody to hold it for: the sign-in is lost |
@@ -705,13 +705,14 @@ fn renewed(net: &Net, tokens: &Tokens, refresh: &Secret) -> Result<Tokens, Unren
             said.and_then(|said| Tokens::in_answer(&said, client.clone(), Some(refresh.clone())));
         return tokens.ok_or_else(|| not("no token was in the answer".into()));
     }
+    let why = format!("the sign-in server answered with HTTP {}", answer.status);
     match refusal(&answer) {
         Some(error) if error == "invalid_grant" => Err(Unrenewed::Over { client_gone: false }),
         Some(error) if is_of_the_client(&error) => Err(Unrenewed::Over { client_gone: true }),
-        _ => Err(not(format!(
-            "the sign-in server answered with HTTP {}",
-            answer.status
-        ))),
+        // Of a gateway that got no answer of the server behind it, or none in time: that one
+        // can have taken the refresh token.
+        _ if matches!(answer.status, 502 | 504) => Err(Unrenewed::Unanswered(why)),
+        _ => Err(not(why)),
     }
 }
 

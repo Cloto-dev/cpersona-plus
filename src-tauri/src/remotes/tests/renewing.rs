@@ -90,7 +90,6 @@ fn a_sign_in_that_ended_is_told_from_a_server_that_does_not_answer() {
     for fails in [
         (500, page.clone()),
         (503, error("temporarily_unavailable")),
-        (502, error("invalid_grant")),
         (400, page.clone()),
         (400, error("invalid_request")),
         (403, page.clone()),
@@ -284,6 +283,29 @@ fn a_renewal_that_got_no_answer_is_not_made_again_at_once() {
     assert_eq!(w.idp.renewals(), 1);
     assert_eq!(w.idp.state.lock().unwrap().reused, 0);
     assert_eq!(w.vault.all().len(), 1);
+}
+
+/// What stands before the sign-in server says that no answer came from it, or none in time.
+/// The server can have taken the refresh token by then.
+#[test]
+fn a_renewal_that_a_gateway_got_no_answer_to_is_not_made_again_at_once() {
+    for (status, again) in [(502, false), (504, false), (503, true)] {
+        let w = World::new("gateway");
+        let row = w.signed_in();
+        w.end_the_token();
+        // It says nothing of the sign-in, whatever the words are.
+        let answer = json!({"error": "invalid_grant"}).to_string();
+        w.idp.state.lock().unwrap().fails = Some((status, answer));
+        let error = get(&w.app, &row.id).unwrap_err();
+        assert_eq!(kind(&error), "unreachable", "{status}");
+        w.idp.state.lock().unwrap().fails = None;
+        for remotes in [&w.app, &w.helper()] {
+            assert_eq!(get(remotes, &row.id).is_ok(), again, "{status}");
+        }
+        assert_eq!(w.idp.renewals(), 1 + usize::from(again), "{status}");
+        assert_eq!(w.vault.all().len(), 1, "{status}");
+        assert_eq!(w.app.rows().unwrap()[0].signed_in, SignedIn::Yes);
+    }
 }
 
 #[test]
