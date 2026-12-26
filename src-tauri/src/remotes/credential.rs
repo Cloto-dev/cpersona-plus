@@ -19,7 +19,7 @@
 //! | What happens | What is done |
 //! | --- | --- |
 //! | There is no time left for the answer and for keeping it | The renewal is not begun |
-//! | No answer comes, as the network fails, or what stands before the server says that it got none | Whoever has the lock next does not send the same token at once, which a server that took it would hold for a theft ([`Note::asked`]). It is sent once more later: where the server did take it, that ends the sign-in, and the user signs in again |
+//! | No answer comes, as the network fails, or one that does not tell what came of the token: the server failed, or there is no token in it that can be read | Whoever has the lock next does not send the same token at once, which a server that took it would hold for a theft ([`Note::asked`]). It is sent once more later: where the server did take it, that ends the sign-in, and the user signs in again |
 //! | The app ends, or the helper has to answer | The renewal is waited for ([`Renewals`]), by the app for a few seconds |
 //! | The process is killed, as the relay does to a helper that did not answer in 20 seconds | As if no answer came |
 //! | The system's store does not take what came | The app holds it until the store does, tries that again by itself ([`Credentials::gives_again`]), and once more as it ends. An older one that the store has stays where it has the same refresh token, as it can be renewed still, and any other is taken out. A helper has nobody to hold it for: the sign-in is lost |
@@ -732,7 +732,7 @@ enum Unrenewed {
     Over { client_gone: bool },
     /// The sign-in server gave none for now, or was not reached.
     Not(Without),
-    /// Whether it took the refresh token is not known.
+    /// Whether it took the refresh token is not known, or what it gave for that.
     Unanswered(String),
 }
 
@@ -755,21 +755,21 @@ fn renewed(net: &Net, tokens: &Tokens, refresh: &Secret) -> Result<Tokens, Unren
         Lost::Untrusted(why) => Unrenewed::Not(Without::Untrusted(why)),
         Lost::Unanswered(why) => Unrenewed::Unanswered(why),
     })?;
-    let not = |why: String| Unrenewed::Not(Without::Offline(why));
     let said = answer.json();
     if answer.works() {
         let tokens =
             said.and_then(|said| Tokens::in_answer(&said, client.clone(), Some(refresh.clone())));
-        return tokens.ok_or_else(|| not("no token was in the answer".into()));
+        // It can have taken the refresh token, and what it gave for that cannot be read.
+        return tokens.ok_or_else(|| Unrenewed::Unanswered("no token was in the answer".into()));
     }
     let why = format!("the sign-in server answered with HTTP {}", answer.status);
     match refusal(&answer) {
         Some(error) if error == "invalid_grant" => Err(Unrenewed::Over { client_gone: false }),
         Some(error) if is_of_the_client(&error) => Err(Unrenewed::Over { client_gone: true }),
-        // Of a gateway that got no answer of the server behind it, or none in time: that one
-        // can have taken the refresh token.
-        _ if matches!(answer.status, 502 | 504) => Err(Unrenewed::Unanswered(why)),
-        _ => Err(not(why)),
+        // The server can have taken the refresh token before it failed, or before a gateway
+        // gave up on it. A 503 says that it did nothing.
+        _ if answer.status >= 500 && answer.status != 503 => Err(Unrenewed::Unanswered(why)),
+        _ => Err(Unrenewed::Not(Without::Offline(why))),
     }
 }
 
