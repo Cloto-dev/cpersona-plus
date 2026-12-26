@@ -10,12 +10,6 @@ const AGAIN: SignIn = SignIn::Oauth {
     register_again: false,
 };
 
-/// Until when a turn is waited for that nobody has. A program that another test starts just
-/// then can hold it a moment longer than who had it.
-fn soon() -> Instant {
-    Instant::now() + Duration::from_secs(5)
-}
-
 fn revoked(w: &World) -> Vec<String> {
     w.idp.state.lock().unwrap().revoked.clone()
 }
@@ -337,6 +331,14 @@ fn a_used_refresh_token_the_store_still_has_is_not_used() {
     let error = get(&w.helper(), &row.id).unwrap_err();
     assert_eq!(kind(&error), "keychain_unavailable");
     assert!(get(&w.app, &row.id).is_ok());
+    // Nor after it refused the newer one again, whatever the times say of the two.
+    w.has_it_renewed_at(u32::MAX);
+    w.vault.refuse_writes(1);
+    w.vault.refuse_deletes(1);
+    w.gives(&row);
+    assert_eq!(w.app.rows().unwrap()[0].kept, Some(Kept::Session));
+    let error = get(&w.helper(), &row.id).unwrap_err();
+    assert_eq!(kind(&error), "keychain_unavailable");
     // It is not said to have none, so the server stays while it cannot be asked.
     w.vault.close(true);
     assert!(w.app.remove(&row.id, true).is_err());
@@ -614,9 +616,7 @@ fn what_a_helper_renewed_is_not_written_over_by_what_the_app_holds() {
         assert!(get(&w.helper(), &row.id).is_ok());
         assert_eq!(w.kept()[0]["refresh_token"], "refresh-secret-3");
         if is_given {
-            w.app
-                .credentials
-                .give(&format!("remote:{}", row.id), soon());
+            w.gives(&row);
             assert_eq!(w.app.rows().unwrap()[0].kept, Some(Kept::Keychain));
         } else {
             w.idp.state.lock().unwrap().good.remove("access-secret-2");
@@ -627,6 +627,33 @@ fn what_a_helper_renewed_is_not_written_over_by_what_the_app_holds() {
         assert!(get(&w.app, &row.id).is_ok());
         assert_eq!(w.kept()[0]["refresh_token"], "refresh-secret-4");
         assert_eq!(w.idp.state.lock().unwrap().reused, 0);
+    }
+}
+
+/// The older one can have the same refresh token, or one that was used without that being
+/// noted, as when the folder cannot be written to.
+#[test]
+fn an_older_sign_in_in_the_store_is_written_over() {
+    for rotates in [false, true] {
+        let w = World::new("older");
+        w.idp.state.lock().unwrap().rotates = rotates;
+        let row = w.signed_in();
+        w.end_the_token();
+        w.vault.refuse_writes(1);
+        w.vault.refuse_deletes(1);
+        assert!(get(&w.app, &row.id).is_ok());
+        assert_eq!(w.kept()[0]["access_token"], "access-secret-1");
+        w.has_it_renewed_at(5);
+        fs::remove_file(
+            w.app
+                .credentials
+                .folder
+                .join(format!("remote-{}.lock", row.id)),
+        )
+        .unwrap();
+        w.gives(&row);
+        assert_eq!(w.kept()[0]["access_token"], "access-secret-2");
+        assert_eq!(w.app.rows().unwrap()[0].kept, Some(Kept::Keychain));
     }
 }
 

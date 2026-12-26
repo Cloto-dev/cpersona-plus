@@ -144,16 +144,14 @@ impl Credential {
         Secret::new(serde_json::to_string(&stored).expect("texts and numbers are JSON"))
     }
 
-    /// Whether the two are renewed with one refresh token, so that either is as good.
-    fn is_renewed_as(&self, other: &Credential) -> bool {
-        let (Kind::Oauth(own), Kind::Oauth(others)) = (&self.kind, &other.kind) else {
-            return false;
-        };
-        let same = own.refresh.is_some() && own.refresh == others.refresh;
-        same && own.client == others.client && self.bound == other.bound
+    fn refresh(&self) -> Option<&Secret> {
+        match &self.kind {
+            Kind::Token(_) => None,
+            Kind::Oauth(tokens) => tokens.refresh.as_ref(),
+        }
     }
 
-    /// Whether another refresh token came since `other`.
+    /// Whether another refresh token came since `other`, which is of the same sign-in.
     fn follows(&self, other: &Credential) -> bool {
         let (Kind::Oauth(own), Kind::Oauth(others)) = (&self.kind, &other.kind) else {
             return false;
@@ -474,8 +472,9 @@ impl Credentials {
         };
     }
 
-    /// Keeps a sign-in, and has `note` say how the system's store is then. `before` is the one
-    /// it is of, where `note` does not say that the store has an older one than that.
+    /// Keeps a sign-in, and has `note` say how the system's store is then. `before` is what
+    /// this was before it was renewed, which the store has unless `note` says that it has an
+    /// older one; None for a new sign-in.
     fn keep(
         &self,
         id: &str,
@@ -488,7 +487,7 @@ impl Credentials {
         // An older one that stays there is used by a helper, and by the app when it starts
         // again. So it has to go where its refresh token was used, and is good where not.
         let before = before.filter(|_| !note.newer_elsewhere);
-        let is_good = before.is_some_and(|before| before.is_renewed_as(credential));
+        let is_good = before.is_some_and(|before| before.refresh() == credential.refresh());
         let has_older = kept == Kept::Session
             && !self.only_here(id)
             && (is_good || self.keeper.clear(&name(id)).is_err());

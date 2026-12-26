@@ -115,18 +115,21 @@ fn registering_again_is_offered_only_where_it_can_help() {
         issuer: None,
         register_again: true,
     };
-    let closes = |w: &World, row: &Row| {
+    let closes_that_of = |w: &World, row: &Row, how: &SignIn| {
         let closes = |_: &str| {
             w.app.cancel();
             Ok(())
         };
-        assert!(w.app.sign_in(&row.id, &AGAIN, &closes).is_err());
+        assert!(w.app.sign_in(&row.id, how, &closes).is_err());
         w.app.probe_again(&row.id).unwrap().may_register_again
     };
+    let closes = |w: &World, row: &Row| closes_that_of(w, row, &AGAIN);
     let may = |w: &World, row: &Row| w.app.probe_again(&row.id).unwrap().may_register_again;
-    // The user came back once more, though without a sign-in: the server knows the client.
+    // The page was that of another client, and says nothing of the app's own.
     let w = World::new("came-back");
     let row = w.signed_in();
+    assert!(!closes_that_of(&w, &row, &in_browser(Some("another"))));
+    // The user came back once more, though without a sign-in: the server knows the client.
     assert!(closes(&w, &row));
     let refuses = |page: &str| {
         let back = w
@@ -154,6 +157,14 @@ fn registering_again_is_offered_only_where_it_can_help() {
     w.idp.state.lock().unwrap().says = json!({});
     assert!(may(&w, &row));
     w.idp.state.lock().unwrap().path = "/tenant";
+    assert!(!may(&w, &row));
+    w.idp.state.lock().unwrap().path = "";
+    assert!(may(&w, &row));
+    // The app knows by now that the client is gone, and registers without being told to.
+    w.end_the_token();
+    let answer = json!({"error": "invalid_client"}).to_string();
+    w.idp.state.lock().unwrap().fails = Some((401, answer));
+    assert!(get(&w.app, &row.id).is_err());
     assert!(!may(&w, &row));
     // The client is one the user entered, which no other takes the place of.
     let w = World::new("entered-only");

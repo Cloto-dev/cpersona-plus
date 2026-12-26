@@ -387,6 +387,22 @@ mod tests {
         assert_eq!(keeper.due(), None);
     }
 
+    /// Who is to give it can find that another process has the lock of that sign-in.
+    #[test]
+    fn what_is_due_is_named_again_only_after_its_time() {
+        let system = Fake::default();
+        let mut keeper = Keeper::over(Box::new(system.clone()), true);
+        keeper.again = Duration::from_millis(50);
+        system.close(true);
+        let _ = keeper.write("a", &Secret::new("one"));
+        let named = [(); 3].map(|()| {
+            assert_eq!(keeper.due(), Some(vec!["a".to_owned()]));
+            Instant::now()
+        });
+        // Each time is counted from when it was named, a little before it is seen here.
+        assert!(named[2] - named[0] >= Duration::from_millis(80));
+    }
+
     fn text(read: Result<Option<(Secret, Kept)>, Closed>) -> Option<(String, Kept)> {
         let read = read.ok().flatten();
         read.map(|(secret, kept)| (secret.expose().to_owned(), kept))

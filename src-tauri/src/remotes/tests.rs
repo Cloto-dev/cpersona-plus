@@ -127,6 +127,20 @@ impl World {
         self.app.start();
     }
 
+    /// Has the app give the store of secrets the sign-in to `row` that it holds, now.
+    pub fn gives(&self, row: &Row) {
+        let name = format!("remote:{}", row.id);
+        self.app.credentials.give(&name, soon());
+    }
+
+    /// Has the one sign-in in the store of secrets say that it was renewed at `time`.
+    pub fn has_it_renewed_at(&self, time: u32) {
+        let (name, _) = self.vault.all().remove(0);
+        let mut kept = self.kept().remove(0);
+        kept["renewed_at"] = time.into();
+        self.vault.put(&name, &kept.to_string());
+    }
+
     /// What the store of secrets has, as JSON.
     pub fn kept(&self) -> Vec<Json> {
         let all = self.vault.all().into_iter();
@@ -163,6 +177,12 @@ impl World {
     pub fn listed(&self) -> usize {
         self.app.rows().unwrap().len()
     }
+}
+
+/// Until when a turn is waited for that nobody has. A program that another test starts just
+/// then can hold it a moment longer than who had it.
+pub fn soon() -> Instant {
+    Instant::now() + Duration::from_secs(5)
 }
 
 /// In the browser, as the client `client_id` that the user entered.
