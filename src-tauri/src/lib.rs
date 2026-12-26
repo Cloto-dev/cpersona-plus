@@ -10,6 +10,7 @@ mod service;
 mod tool_surface;
 mod tray;
 mod vectors;
+mod window;
 
 use std::sync::Mutex;
 
@@ -20,14 +21,28 @@ use tauri::Manager;
 #[derive(Default)]
 struct Current(Mutex<Option<Record>>);
 
-fn find(app: &tauri::AppHandle) -> Option<Record> {
-    let home = app.path().home_dir().ok()?;
-    service::first_running(&service::records(&service::service_dir(&home))).map(|(r, _)| r)
+/// The path of the store the user chose in the setup, which is the one the screens show.
+fn chosen(app: &tauri::AppHandle) -> Option<String> {
+    general::chosen_store(app).map(|chosen| chosen.path)
 }
 
-/// The services that run now, the one the screens read from first: the one found last
-/// while it runs, then the newest. Told by the proof alone, as asking which run must not
-/// count as use.
+/// Whether the screens may read from the service of `record`: only from the `chosen` store's
+/// where one was chosen, also while that one does not run. Another store's memories would be
+/// taken for the user's own.
+fn may_show(record: &Record, chosen: Option<&str>) -> bool {
+    chosen.is_none_or(|store| record.serves(store))
+}
+
+fn find(app: &tauri::AppHandle) -> Option<Record> {
+    let home = app.path().home_dir().ok()?;
+    let mut found = service::records(&service::service_dir(&home));
+    let store = chosen(app);
+    found.retain(|r| may_show(r, store.as_deref()));
+    service::first_running(&found).map(|(r, _)| r)
+}
+
+/// The services that run now, the one found last first while it runs, then the newest. Told by
+/// the proof alone, as asking which run must not count as use.
 fn running_services(app: &tauri::AppHandle) -> Vec<Record> {
     let Ok(home) = app.path().home_dir() else {
         return Vec::new();
@@ -40,8 +55,9 @@ fn running_services(app: &tauri::AppHandle) -> Vec<Record> {
     told.filter_map(|(r, runs)| runs.then_some(r)).collect()
 }
 
-/// GET `/api/v1/<route>` from the running service. The service found last is asked
-/// first; when it cannot be reached, the services are looked for again once.
+/// GET `/api/v1/<route>` from the running service, the chosen store's where one was chosen.
+/// The service found last is asked first; when it cannot be reached, the services are looked
+/// for again once.
 #[tauri::command]
 async fn api_get(
     app: tauri::AppHandle,
@@ -51,7 +67,8 @@ async fn api_get(
     tauri::async_runtime::spawn_blocking(move || {
         let state = app.state::<Current>();
         let known = state.0.lock().unwrap().clone();
-        if let Some(record) = known {
+        let store = chosen(&app);
+        if let Some(record) = known.filter(|r| may_show(r, store.as_deref())) {
             match service::get(&record, &route, &query) {
                 Err(ApiError::Unreachable { .. }) => {}
                 answer => return answer,
@@ -107,9 +124,11 @@ pub fn run() {
         .manage(tray::Tray::default())
         .manage(controls::Acts::default())
         .manage(controls::Asked::default())
+        .manage(controls::Renewed::default())
         .manage(vectors::Vectors::default())
         .manage(connections::write::Changing::default())
         .setup(|app| {
+            window::open(app)?;
             general::start(app.handle());
             tray::start(app.handle());
             // The window is made hidden (tauri.conf.json), so none flashes up at login.
@@ -132,10 +151,12 @@ pub fn run() {
             general::general_set,
             processes::services,
             controls::service_act,
+            controls::service_renew,
             controls::embedding_pause,
             provision::provision_state,
             provision::provision_run,
             provision::first_run::setup_store,
+            provision::first_run::setup_choose_store,
             provision::first_run::setup_service,
             provision::terminal::terminal_command,
             provision::terminal::terminal_command_add,
@@ -158,4 +179,18 @@ pub fn run() {
                 tray::open_window(_app);
             }
         });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use service::tests::record_of;
+
+    #[test]
+    fn the_screens_show_the_chosen_store_or_none() {
+        let old = record_of(1, "t", "/s/old.db");
+        assert!(may_show(&old, Some("/s/old.db")));
+        assert!(!may_show(&old, Some("/s/new.db")));
+        assert!(may_show(&old, None));
+    }
 }

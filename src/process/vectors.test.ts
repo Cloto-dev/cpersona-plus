@@ -25,35 +25,45 @@ const counts = (more: Partial<Counts> = {}): Counts => ({
 const answer = (said: Said, more: Partial<Answer> = {}): Answer => ({
   said,
   known: true,
+  model: "bge-m3-int8",
   press: null,
   ...more,
 });
-/** The row's word, description and whether it has its button. */
+/** The row's line, whether it warns, and what its button does. */
 const read = (said: Said, more: Partial<Answer> = {}) => {
   const row = vectorsRow(answer(said, more));
-  return row && [row.word, row.description, row.canAdd];
+  return row && [row.line, row.warn, row.main];
 };
+
+const DONE = "埋め込み追加済み";
+const REPAIRING = "修復・追加中、残り1,234件です";
+const MISSING = "埋め込みのない記録が1,234件、自動追加は停止中です";
+const PARKED = "埋め込みモデルが使用不可のため中断中、残り1,234件です";
 
 describe("the row of the embeddings", () => {
   it("says that every record has one", () => {
-    const all = [
-      "完了",
-      "すべての記憶とエピソードに埋め込みがあります。",
-      false,
-    ];
     // A repair made the last ones while the fill waits for the embedding server, or while
     // there is none, and what the fill could not do earlier was done since.
     for (const fill of ["idle", "disabled", "paused_backend"] as const)
-      expect(read(counts({ remaining: 0, failed: 3, fill }))).toEqual(all);
+      expect(read(counts({ remaining: 0, failed: 3, fill }))).toEqual([
+        DONE,
+        false,
+        null,
+      ]);
+  });
+
+  it("is called by the model that makes them", () => {
+    const name = (model: string | null) =>
+      vectorsRow(answer(counts(), { model }))?.name;
+    expect(name("bge-m3-int8")).toBe("bge-m3 (int8)");
+    expect(name("text-embedding-3-small")).toBe("text-embedding-3-small");
+    // None is set up, or a configured server did not say which it runs.
+    expect(name(null)).toBe("埋め込みモデル");
   });
 
   it("offers to make the missing ones where nothing does", () => {
     for (const fill of ["idle", "disabled"] as const)
-      expect(read(counts({ fill }))).toEqual([
-        "未追加",
-        "埋め込みのない記録が1,234件あります。自動追加は停止しており、これらの記録はキーワード検索でのみ見つかります。",
-        true,
-      ]);
+      expect(read(counts({ fill }))).toEqual([MISSING, false, "add"]);
   });
 
   it("says how far the fill is", () => {
@@ -61,72 +71,71 @@ describe("the row of the embeddings", () => {
       read(
         counts({ fill: "running", done: 1000, total: 5000, remaining: 4000 }),
       ),
-    ).toEqual([
-      "追加中",
-      "埋め込みが自動で追加されています。5,000件のうち1,000件が完了しています。",
-      false,
-    ]);
+    ).toEqual(["追加中、5,000件中1,000件完了", false, null]);
     expect(read(counts({ fill: "queued" }))).toEqual([
-      "待機中",
-      "埋め込みの追加を待機しています。残り1,234件です。",
+      "追加待ち、残り1,234件です",
       false,
+      null,
     ]);
     // Nothing runs while the fill waits for the embedding server.
     expect(read(counts({ fill: "paused_backend" }))).toEqual([
-      "中断中",
-      "埋め込みサーバーを使用できないため、追加が中断されています。残り1,234件で、使用可能になると自動で再開されます。",
+      PARKED,
       true,
+      "add",
     ]);
   });
 
   it("does not say that a server which is starting cannot be used", () => {
     expect(read(counts({ fill: "paused_backend", server_ok: true }))).toEqual([
-      "待機中",
-      "埋め込みの追加を待機しています。残り1,234件です。",
+      "追加待ち、残り1,234件です",
       false,
+      null,
     ]);
     // Where no fill waits for it, nothing else makes them.
-    expect(read(counts({ server_ok: true }))?.[2]).toBe(true);
+    expect(read(counts({ server_ok: true }))?.[2]).toBe("add");
   });
 
   it("says that a repair runs, whatever the fill does", () => {
-    const repairing = [
-      "修復中",
-      "記録先の修復が実行されています。進捗は不明で、残り1,234件です。",
-      false,
-    ];
     for (const fill of ["idle", "queued", "paused_backend"] as const)
-      expect(read(counts({ repairing: true, fill }))).toEqual(repairing);
+      expect(read(counts({ repairing: true, fill }))).toEqual([
+        REPAIRING,
+        false,
+        null,
+      ]);
     // The one the press asked for, also before the service says so.
-    expect(read(counts(), { press: "doing" })).toEqual(repairing);
+    expect(read(counts(), { press: "doing" })).toEqual([
+      REPAIRING,
+      false,
+      null,
+    ]);
   });
 
   it("says that a store is searched without them", () => {
     expect(read({ kind: "off" })).toEqual([
-      "無効",
-      "この記録先では埋め込みが無効に設定されており、キーワード検索のみが使用されます。",
+      "この記録先の埋め込みは無効で、検索はキーワード検索のみです",
       false,
+      null,
     ]);
   });
 
-  it("says that a store has no model yet, and where one is to be had", () => {
+  it("says that a store has no model yet, and leads to where one is to be had", () => {
     expect(read({ kind: "not_set_up" })).toEqual([
-      "未準備",
-      "埋め込みの準備が未完了のため、現在はキーワード検索のみが使用されます。埋め込みモデルは設定の「埋め込みモデル」でダウンロードできます。",
-      false,
+      "埋め込みモデルが未ダウンロードで、検索はキーワード検索のみです",
+      true,
+      "model",
     ]);
   });
 
   it("tells a service that does not run from one that could not be read", () => {
     expect(read({ kind: "stopped" })).toEqual([
-      "不明",
-      "CPersonaサービスが停止しているため、状態は不明です。",
+      "サービスが実行中でないため埋め込みの状態を確認できません",
       false,
+      null,
     ]);
     expect(read({ kind: "unreadable" })).toEqual([
-      "読取不可",
-      "CPersonaサービスは実行中ですが、状態を読み取れませんでした。",
-      false,
+      "埋め込みの状態の取得に失敗しました",
+      true,
+      null,
     ]);
   });
 
@@ -136,35 +145,58 @@ describe("the row of the embeddings", () => {
       expect(vectorsRow(answer({ kind }, { known: false }))).toBeNull();
   });
 
-  it("adds how many records failed, where some are missing", () => {
-    const failed = "追加に失敗した記録が1,000件あります。";
+  it("says how many records failed where nothing goes on, and else what does", () => {
+    for (const fill of ["idle", "disabled"] as const)
+      expect(read(counts({ fill, failed: 1000 }))).toEqual([
+        "1,000件の追加に失敗、未追加は合計1,234件です",
+        true,
+        "add",
+      ]);
     for (const said of [
-      counts(),
       counts({ fill: "running" }),
+      counts({ fill: "queued" }),
       counts({ fill: "paused_backend" }),
-    ]) {
-      const without = vectorsRow(answer(said))?.description;
-      const withThem = vectorsRow(answer({ ...said, failed: 1000 }));
-      expect(withThem?.description).toBe(`${without}${failed}`);
-    }
+      counts({ repairing: true }),
+    ])
+      expect(read({ ...said, failed: 1000 })).toEqual(read(said));
   });
 
-  it("says what came of a press as a problem, also when the service stopped", () => {
-    const said = (press: Answer["press"], of: Said = counts()) =>
-      vectorsRow(answer(of, { press }))?.problem;
-    const failed =
-      "埋め込みの追加を完了できませんでした。完了した分は保存されています。";
-    expect(said("failed")).toBe(failed);
-    expect(said("failed", { kind: "stopped" })).toBe(failed);
-    expect(said("busy")).toBe(
-      "ほかの修復が実行中のため、追加を開始できませんでした。後ほど再度お試しください。",
-    );
-    expect(said("doing")).toBeNull();
-    expect(said(null)).toBeNull();
-    // It can be tried again.
-    expect(vectorsRow(answer(counts(), { press: "failed" }))?.canAdd).toBe(
-      true,
-    );
+  it("says what came of a press while nothing makes the missing ones", () => {
+    const lines = {
+      failed: "追加が途中で失敗しましたが、追加済みの分は保存済みです",
+      busy: "記録先の修復中のため埋め込みを追加できませんでした",
+    };
+    for (const press of ["failed", "busy"] as const) {
+      // It can be tried again, and the mark is still that of the state.
+      for (const [of, mark] of [
+        [counts(), "paused"],
+        [counts({ fill: "disabled" }), "paused"],
+        [counts({ failed: 3 }), "paused"],
+        [counts({ fill: "paused_backend" }), "stopped"],
+      ] as const)
+        expect(vectorsRow(answer(of, { press }))).toEqual({
+          name: "bge-m3 (int8)",
+          mark,
+          line: lines[press],
+          warn: true,
+          main: "add",
+        });
+      // Else the state is what is to be known.
+      for (const of of [
+        counts({ fill: "running", done: 500, total: 1000, remaining: 500 }),
+        counts({ fill: "queued" }),
+        counts({ fill: "paused_backend", server_ok: true }),
+        counts({ repairing: true }),
+        counts({ remaining: 0 }),
+        { kind: "stopped" },
+        { kind: "off" },
+        { kind: "not_set_up" },
+        { kind: "unreadable" },
+      ] as Said[])
+        expect(vectorsRow(answer(of, { press })), JSON.stringify(of)).toEqual(
+          vectorsRow(answer(of)),
+        );
+    }
   });
 
   it("marks what is in order or at work apart from the rest", () => {
@@ -176,6 +208,7 @@ describe("the row of the embeddings", () => {
     expect(mark(counts({ fill: "paused_backend" }))).toBe("stopped");
     for (const said of [
       counts(),
+      counts({ failed: 3 }),
       { kind: "off" },
       { kind: "not_set_up" },
       { kind: "stopped" },
@@ -210,7 +243,7 @@ function follow() {
       asked[asked.length - 1](answer(said, more));
       await settled();
     },
-    word: () => vectorsRow(tell.mock.lastCall?.[0] ?? null)?.word,
+    line: () => vectorsRow(tell.mock.lastCall?.[0] ?? null)?.line,
   };
 }
 
@@ -263,7 +296,7 @@ describe("followVectors", () => {
       await f.say(counts({ remaining: 0 }));
       await vi.advanceTimersByTimeAsync(LONG);
       expect(f.asks()).toBe(2);
-      expect(f.word()).toBe("完了");
+      expect(f.line()).toBe(DONE);
       f.end();
     }
   });
@@ -272,16 +305,16 @@ describe("followVectors", () => {
     const f = follow();
     f.service(100);
     await f.say(counts({ fill: "paused_backend" }));
-    expect(f.word()).toBe("中断中");
+    expect(f.line()).toBe(PARKED);
     await vi.advanceTimersByTimeAsync(PARKED_MS[0] - 1);
     expect(f.asks(), "no sooner than the fill looks").toBe(1);
     await vi.advanceTimersByTimeAsync(1);
     expect(f.asks()).toBe(2);
     await f.say(counts({ fill: "running", done: 1000, remaining: 234 }));
-    expect(f.word()).toBe("追加中");
+    expect(f.line()).toBe("追加中、1,234件中1,000件完了");
     await vi.advanceTimersByTimeAsync(ASK_AGAIN_MS);
     await f.say(counts({ remaining: 0 }));
-    expect(f.word()).toBe("完了");
+    expect(f.line()).toBe(DONE);
   });
 
   it("asks ever more rarely during an outage, and then no more", async () => {
@@ -363,7 +396,7 @@ describe("followVectors", () => {
     f.focus();
     expect(f.asks()).toBe(2);
     await f.say(counts({ remaining: 0 }));
-    expect(f.word()).toBe("完了");
+    expect(f.line()).toBe(DONE);
   });
 
   it("keeps what it knows while the service puts the question off, but not for ever", async () => {
@@ -373,12 +406,12 @@ describe("followVectors", () => {
     f.focus();
     for (let i = 1; i < PUT_OFF_MAX; i++) {
       await f.say({ kind: "later" });
-      expect(f.word()).toBe("未追加");
+      expect(f.line()).toBe(MISSING);
       await vi.advanceTimersByTimeAsync(ASK_AGAIN_MS);
       expect(f.asks()).toBe(2 + i);
     }
     await f.say({ kind: "later" });
-    expect(f.word()).toBe("読取不可");
+    expect(f.line()).toBe("埋め込みの状態の取得に失敗しました");
     await vi.advanceTimersByTimeAsync(LONG);
     expect(f.asks()).toBe(1 + PUT_OFF_MAX);
     // One answer in between, and it counts anew.
@@ -386,7 +419,7 @@ describe("followVectors", () => {
     await f.say(counts());
     f.focus();
     await f.say({ kind: "later" });
-    expect(f.word()).toBe("未追加");
+    expect(f.line()).toBe(MISSING);
   });
 
   it("shows nothing for a store that puts off its first question", async () => {
@@ -394,7 +427,7 @@ describe("followVectors", () => {
     f.service(100);
     for (let i = 1; i <= PUT_OFF_MAX; i++) {
       await f.say({ kind: "later" }, { known: false });
-      expect(f.word()).toBeUndefined();
+      expect(f.line()).toBeUndefined();
       await vi.advanceTimersByTimeAsync(ASK_AGAIN_MS);
     }
   });
@@ -404,13 +437,13 @@ describe("followVectors", () => {
     f.service(100);
     await f.say(counts());
     f.press();
-    expect(f.word()).toBe("修復中");
+    expect(f.line()).toBe(REPAIRING);
     f.press();
     expect(f.adds(), "pressed twice").toBe(1);
     // The app had not heard of the press when it answered.
     expect(f.asks()).toBe(2);
     await f.say(counts());
-    expect(f.word()).toBe("修復中");
+    expect(f.line()).toBe(REPAIRING);
     await vi.advanceTimersByTimeAsync(ASK_AGAIN_MS);
     expect(f.asks()).toBe(3);
     await f.say(counts({ repairing: true }), { press: "doing" });
@@ -418,7 +451,9 @@ describe("followVectors", () => {
     await f.settled();
     expect(f.asks()).toBe(4);
     await f.say(counts({ remaining: 7 }), { press: "failed" });
-    expect(f.word()).toBe("未追加");
+    expect(f.line()).toBe(
+      "追加が途中で失敗しましたが、追加済みの分は保存済みです",
+    );
     expect(f.tell.mock.lastCall?.[0]?.press).toBe("failed");
     await vi.advanceTimersByTimeAsync(LONG);
     expect(f.asks()).toBe(4);
@@ -450,7 +485,7 @@ describe("followVectors", () => {
     const f = follow();
     f.service(100);
     await f.say(counts(), { press: "doing" });
-    expect(f.word()).toBe("修復中");
+    expect(f.line()).toBe(REPAIRING);
     await vi.advanceTimersByTimeAsync(ASK_AGAIN_MS);
     expect(f.asks()).toBe(2);
   });

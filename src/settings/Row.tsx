@@ -1,0 +1,70 @@
+// What the settings' sections are built from: a group of rows under its heading, a row
+// with one line under its name, and the panel that opens under a row.
+import { type ReactNode, useEffect, useRef } from "react";
+
+export function Group(props: { title: string; children: ReactNode }) {
+  return (
+    <div>
+      <h2 className="gsh">{props.title}</h2>
+      <div className="box">{props.children}</div>
+    </div>
+  );
+}
+
+export function Row({
+  name,
+  line,
+  warn,
+  failed,
+  children,
+}: {
+  name: string;
+  line?: ReactNode;
+  /** The line is a problem. */
+  warn?: boolean;
+  /** The last change did not take hold, which is said in place of the line. */
+  failed?: boolean;
+  /** What can be done with the row. */
+  children?: ReactNode;
+}) {
+  return (
+    <div className="srow">
+      <div className="f1">
+        <div>{name}</div>
+        {/* A line of its own, not the other one changed: a screen reader then says it. */}
+        {failed ? (
+          <div className="d w" role="alert" key="failed">
+            設定の変更に失敗しました
+          </div>
+        ) : (
+          line && <div className={warn ? "d w path" : "d path"}>{line}</div>
+        )}
+      </div>
+      {children}
+    </div>
+  );
+}
+
+/** Comes into view as it opens, as the last rows are at the window's end. */
+export function Panel(props: {
+  /** What opened it can no longer be pressed, so the keyboard goes on from here. */
+  focus?: boolean;
+  children: ReactNode;
+}) {
+  const panel = useRef<HTMLDivElement>(null);
+  const { focus } = props;
+  useEffect(() => {
+    if (focus) panel.current?.focus();
+    else panel.current?.scrollIntoView?.({ block: "nearest" });
+  }, [focus]);
+  return (
+    <div
+      className="help arrive"
+      ref={panel}
+      tabIndex={-1}
+      style={{ outline: "none" }}
+    >
+      {props.children}
+    </div>
+  );
+}

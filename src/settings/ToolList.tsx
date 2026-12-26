@@ -1,22 +1,26 @@
-// The settings screen's box for the list of tools the store shows AI apps: which list
-// it is, what decided it, and the store's own choice. It has no counterpart in the
-// design prototype and is built from its settings rows, switch and buttons. A service
-// from before the choice does not answer for it, and there is no box.
+// The settings screen's row for the list of tools the store shows AI apps: whether it is
+// the short one, and the store's own choice. It has no counterpart in the design prototype
+// and is built from its settings rows, switch and buttons. A service from before the
+// choice does not answer for it, and there is no row; nor is there one in a browser, which
+// cannot make the choice.
 //
 // An AI app cannot call a tool its list does not show, so before a change to the short
 // list the AI apps' instructions are looked at for the names it leaves out, and what is
-// found is shown first. While the short list is in use the same row shows it.
+// found is shown first, in a panel under the row. While the short list is in use the row
+// says that there are such names, or that it could not be looked, and has a button to show
+// what was found.
 import { invoke } from "@tauri-apps/api/core";
-import { useEffect, useRef, useState } from "react";
-import { type ApiError, apiGet, asApiError } from "../api";
+import { Fragment, type ReactNode, useEffect, useState } from "react";
+import { Actions } from "../Actions";
+import { apiGet, asApiError } from "../api";
 import { inApp } from "../platform";
-import { shortPath } from "../process/data";
 import { useShown } from "../useShown";
-import { askHome, askStore } from "./store";
+import { Panel, Row } from "./Row";
+import { askStore } from "./store";
 import {
   type Checked,
   canShorten,
-  decidedText,
+  DECIDED,
   type Instructions,
   otherList,
   type Pick,
@@ -27,6 +31,7 @@ import {
   storeDecides,
   type ToolChoice,
   type ToolSurface,
+  toolLine,
 } from "./toolSurface";
 
 /** The list, and the store it was read from. */
@@ -54,22 +59,29 @@ interface Picked extends Pick {
   choice: ToolChoice | null;
 }
 
-export function ToolList() {
+const NAME = "ツールの一覧を短縮";
+
+/** The row and what is open under it; null while there is none to show. */
+export function useToolList(): ReactNode {
   const shown = useShown();
   const [read, setRead] = useState<Read | null>(null);
-  const [home, setHome] = useState("");
   const [choosing, setChoosing] = useState(false);
-  const [error, setError] = useState<ApiError | null>(null);
+  const [failed, setFailed] = useState(false);
+  // The list was changed since the user came to the row.
+  const [changed, setChanged] = useState(false);
   const [checked, setChecked] = useState<Checked | null>(null);
   const [picked, setPicked] = useState<Picked | null>(null);
+  // What was found is shown at the user's press.
+  const [open, setOpen] = useState(false);
   const short = read?.list.surface === "default";
   const shortIn = short ? read.store : null;
 
   useEffect(() => {
-    if (!shown) return;
+    if (!inApp || !shown) return;
     let live = true;
-    setError(null);
-    askHome().then((h) => live && setHome(h));
+    setFailed(false);
+    setChanged(false);
+    setOpen(false);
     askList().then((answer) => live && setRead(answer));
     return () => {
       live = false;
@@ -85,7 +97,7 @@ export function ToolList() {
     };
   }, [shown, shortIn]);
 
-  // A pick is taken back when the window closes or the user leaves the box.
+  // A pick is taken back when the window closes or the user leaves the row.
   useEffect(() => {
     if (shown) return picked?.goBack;
   }, [shown, picked]);
@@ -95,26 +107,31 @@ export function ToolList() {
 
   const choose = async (choice: ToolChoice | null) => {
     setChoosing(true);
-    setError(null);
+    setFailed(false);
+    const show = (now: Read | null) => {
+      setRead(now);
+      if (now && now.list.surface !== list.surface) setChanged(true);
+    };
     try {
       const answer = await invoke("tool_surface_choose", { store, choice });
       const now = readToolSurface(answer);
-      setRead(now && { list: now, store });
-    } catch (e) {
+      show(now && { list: now, store });
+    } catch {
       // The service may have taken the choice before it stopped answering, so what
       // holds now is read again; if that fails too, what was shown stays.
       const now = await askList();
-      if (now) setRead(now);
+      if (now) show(now);
       if (now?.store !== store || now.list.store_choice !== choice)
-        setError(asApiError(e));
+        setFailed(true);
     }
     setChoosing(false);
   };
 
   const pick = (choice: ToolChoice | null) => {
+    setOpen(false);
     if (!canShorten(list, choice)) return choose(choice);
     setChecked(null);
-    setError(null);
+    setFailed(false);
     const step = pickShort({
       check: () => checkInstructions(store),
       show: setChecked,
@@ -125,138 +142,125 @@ export function ToolList() {
   };
 
   const mine = storeDecides(list);
+  const waits = choosing || picked !== null;
   const said = checked && saidOf(checked);
+  const { line, warn, details } = toolLine(list, said, changed);
+  // Beside a failure the button would read as leading to what failed.
+  const offers = details && !failed;
   return (
-    <div className="box">
-      <div className="srow">
-        <div className="f1">
-          <div>ツールの一覧を短縮する</div>
-          <div className="d">
-            AIアプリが最初に読み込むツールの説明の量が約3分の1になります。一覧にないツールもCPersonaの別の経路から使用できます。変更はAIアプリの次のセッションから反映されます。
-          </div>
-        </div>
-        {inApp && (
-          <button
-            type="button"
-            className="sw"
-            role="switch"
-            id="sw-tools"
-            aria-checked={short}
-            aria-label="ツールの一覧を短縮する"
-            disabled={!mine || choosing || picked !== null}
-            onClick={() => pick(otherList(list))}
-          >
-            <i />
-          </button>
-        )}
-      </div>
-      <div className="srow">
-        <div className="f1">
-          <div>現在の一覧: {short ? "短い一覧" : "すべてのツール"}</div>
-          <div className="d path">
-            {mine && (
-              <>
-                記録先「
-                <span className="mono2">{shortPath(store, home)}</span>」
-              </>
-            )}
-            {decidedText(list.decided_by)}
-          </div>
-          {error && (
-            <div className="d w said" role="alert">
-              変更できませんでした。
-              {error.kind === "unreachable"
-                ? "CPersonaサービスに接続できません。"
-                : `エラー内容: ${error.message}`}
-            </div>
-          )}
-        </div>
-        {inApp && mine && list.store_choice !== null && (
-          <button
-            type="button"
-            className="btn"
-            id="b-tools-reset"
-            disabled={choosing || picked !== null}
-            onClick={() => pick(null)}
-          >
-            初期設定に戻す
-          </button>
-        )}
-      </div>
-      {(picked || (said && (short || choosing))) && (
-        <Found said={said} picked={picked} />
+    <Fragment key="tools">
+      <Row name={NAME} line={line} warn={warn} failed={failed}>
+        <Actions
+          of={NAME}
+          main={
+            offers
+              ? {
+                  label: "詳細",
+                  id: "b-tools-said",
+                  open,
+                  onPress: () => setOpen((o) => !o),
+                }
+              : null
+          }
+          more={
+            mine && list.store_choice !== null
+              ? [
+                  {
+                    label: "初期設定に戻す",
+                    id: "b-tools-reset",
+                    disabled: waits,
+                    onPress: () => pick(null),
+                  },
+                ]
+              : []
+          }
+        />
+        <button
+          type="button"
+          className="sw"
+          role="switch"
+          id="sw-tools"
+          aria-checked={short}
+          aria-label={NAME}
+          disabled={!mine || waits}
+          onClick={() => pick(otherList(list))}
+        >
+          <i />
+        </button>
+      </Row>
+      {(picked || (offers && open)) && (
+        <Found said={said} picked={picked} fixed={!mine} />
       )}
-    </div>
+    </Fragment>
   );
 }
 
-/** How long a check may take before the box says that it runs. */
+/** How long a check may take before the panel says that it runs. */
 const SAY_IT_RUNS_MS = 500;
 
 /** What the check found, or that it still runs, which a short check never shows. With a
  *  pick it asks whether to make the change. */
-function Found({ said, picked }: { said: Said | null; picked: Picked | null }) {
-  const row = useRef<HTMLDivElement>(null);
+function Found({
+  said,
+  picked,
+  fixed,
+}: {
+  said: Said | null;
+  picked: Picked | null;
+  /** The switch cannot be used, which the row's line does not say beside what was found. */
+  fixed: boolean;
+}) {
   const [slow, setSlow] = useState(false);
   useEffect(() => {
     const timer = setTimeout(() => setSlow(true), SAY_IT_RUNS_MS);
     return () => clearTimeout(timer);
   }, []);
-  const open = said !== null || slow;
-  const asks = picked !== null;
-  // The switch that opened this is disabled now, so the keyboard goes on from here.
-  useEffect(() => {
-    if (open && asks) row.current?.focus();
-  }, [open, asks]);
-  if (!open) return null;
+  if (!said && !slow) return null;
   return (
-    <div className="srow" ref={row} tabIndex={-1} style={{ outline: "none" }}>
-      <div className="f1">
-        <div role="status">
-          <div className={said?.warn ? "w" : undefined}>
-            {said ? said.title : "指示ファイルを確認中…"}
-          </div>
-          {said?.reason && <div className="d said">{said.reason}</div>}
-          {said?.apps.map(({ name, names }) => (
-            <div className="d path" key={name}>
-              {name}:{" "}
-              {names ? (
-                <span className="mono2">{names.join("、")}</span>
-              ) : (
-                <span className="w">読み取り不可</span>
-              )}
-            </div>
-          ))}
-          {said && (
-            <>
-              <div className="d" style={{ marginTop: 8 }}>
-                短い一覧に含まれないツールを名前で直接呼び出す指示は、短い一覧では動作しません。該当する指示がある場合は、CPersonaのread_ops、write_ops、destructive_opsのいずれかを使用する指示に書き換えてください。
-              </div>
-              {said.about && <div className="d">{said.about}</div>}
-            </>
-          )}
+    <Panel focus={picked !== null}>
+      <div role="status">
+        <div className={said?.warn ? "w" : undefined}>
+          {said ? said.title : "指示ファイルを確認中…"}
         </div>
-        {picked && (
-          <div className="btns" style={{ marginTop: 12 }}>
-            <button
-              type="button"
-              className="btn"
-              id="b-tools-back"
-              onClick={picked.goBack}
-            >
-              キャンセル
-            </button>
-            <button
-              type="button"
-              className="btn p"
-              id="b-tools-on"
-              onClick={picked.goOn}
-            >
-              {picked.choice === null ? "初期設定に戻す" : "短い一覧に変更"}
-            </button>
+        {said?.reason && <div className="said">{said.reason}</div>}
+        {said?.apps.map(({ name, names }) => (
+          <div className="path" key={name}>
+            {name}:{" "}
+            {names ? (
+              <span className="mono2">{names.join("、")}</span>
+            ) : (
+              <span className="w">読み取り不可</span>
+            )}
           </div>
-        )}
+        ))}
       </div>
-    </div>
+      {said && (
+        <p>
+          短い一覧にないツールは名前で呼び出せません。read_ops、write_ops、destructive_opsの呼び出しに変更してください。
+        </p>
+      )}
+      {said?.about && <p>{said.about}</p>}
+      {fixed && <p>{DECIDED}。</p>}
+      {picked && (
+        <div className="btns">
+          <button
+            type="button"
+            className="btn"
+            id="b-tools-back"
+            onClick={picked.goBack}
+          >
+            キャンセル
+          </button>
+          <button
+            type="button"
+            className="btn p"
+            id="b-tools-on"
+            onClick={picked.goOn}
+          >
+            {picked.choice === null ? "初期設定に戻す" : "短い一覧に変更"}
+          </button>
+        </div>
+      )}
+    </Panel>
   );
 }

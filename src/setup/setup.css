@@ -5,6 +5,8 @@
   display: block;
   font-size: 12px;
   color: var(--muted);
+  /* Each AI app that something is left to do in has a line. */
+  white-space: pre-line;
 }
 .task .nt.w {
   color: var(--warn);
@@ -16,6 +18,19 @@
   white-space: pre-wrap;
   overflow-wrap: anywhere;
   user-select: text;
+}
+/* A radio or a check box keeps its size beside a text longer than its row, which would
+   otherwise squeeze it. */
+.opt input,
+.app input {
+  flex: none;
+}
+/* The store that is made where there is none to choose is no button. */
+.opt:not(:has(input)) {
+  cursor: default;
+}
+.oc .d.w {
+  color: var(--warn);
 }
 /* Beside a button the status takes only its own width. */
 .task .st:has(+ .btn) {
@@ -34,6 +49,14 @@
 }
 .ls-status {
   flex-wrap: wrap;
+}
+/* Three buttons do not fit side by side in the smallest window. */
+.nav2 {
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.nav2 > .btn {
+  margin-left: auto;
 }
 .nav2 .acts {
   width: auto;

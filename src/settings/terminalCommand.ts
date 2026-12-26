@@ -23,77 +23,90 @@ export type Does = "add" | "remove" | "look";
 export interface Action {
   label: string;
   id: string;
-  does: Does;
-  disabled?: boolean;
+  /** "steps" shows what the user can do, or hides it. */
+  does: Does | "steps";
 }
 
 export interface CommandView {
-  /** What a terminal finds, then what can be done about it. */
-  sentences: string[];
-  /** A command or a line to copy, shown as it is typed. */
-  code: string | null;
-  actions: Action[];
+  /** What there is to say; null where the app's own command is the one in use. */
+  line: string | null;
+  /** The line is a problem. */
+  warn: boolean;
+  main: Action | null;
+  more: Action[];
+  /** What "steps" shows: what only the user can do, with a command or a line to copy as it
+   *  is typed, or what a press comes to; and what goes on from there. */
+  steps: { text: string; code: string | null; next: Action } | null;
 }
 
 const ADD: Action = { label: "追加", id: "b-cmd-add", does: "add" };
 const REMOVE: Action = { label: "削除", id: "b-cmd-remove", does: "remove" };
-const LOOK: Action = { label: "再確認", id: "b-cmd-look", does: "look" };
+const STEPS: Action = {
+  label: "手順を表示",
+  id: "b-cmd-steps",
+  does: "steps",
+};
+export const LOOK: Action = { label: "再確認", id: "b-cmd-look", does: "look" };
 
-const TOOLS = {
-  uv: { name: "uv tool", uninstall: "uv tool uninstall cpersona" },
-  pipx: { name: "pipx", uninstall: "pipx uninstall cpersona" },
+const UNINSTALL = {
+  uv: "uv tool uninstall cpersona",
+  pipx: "pipx uninstall cpersona",
 };
 
-function found({ finds, at, by }: Look): string {
-  switch (finds) {
-    case "ours":
-      return `ターミナルではCPersona+のcpersona(${at})が使用されます。`;
-    case "another":
-      return `ターミナルでは別のcpersona(${at}${by ? `、${TOOLS[by].name}` : ""})が使用されます。`;
-    case "nothing":
-      return "ターミナルでcpersonaコマンドが見つかりません。";
-    case "unknown":
-      return "ターミナルのPATHを確認できませんでした。";
-  }
-}
-
 export function commandView(look: Look): CommandView {
-  const sentences = [found(look)];
-  const actions: Action[] = [];
-  let code: string | null = null;
-  // The app's own is there, but it is not the one a terminal finds. Where that is not
-  // known, nothing is said of it.
-  if (look.added && (look.finds === "nothing" || look.finds === "another"))
-    sentences.push(
-      "CPersona+が追加したコマンドはターミナルで使用されていません。",
+  const view = (
+    line: string | null,
+    main: Action | null,
+    more: Partial<CommandView> = {},
+  ): CommandView => ({
+    line,
+    warn: false,
+    // The app's own can be there without being the one a terminal finds.
+    main: main ?? (look.added ? REMOVE : null),
+    more: main && look.added ? [REMOVE] : [],
+    steps: null,
+    ...more,
+  });
+  if (look.finds === "ours") return view(null, null);
+  if (look.finds === "unknown")
+    return view("ターミナルのPATHの確認に失敗しました", LOOK, { warn: true });
+  // The app's own is there, which 削除 would not tell, and a terminal does not run it.
+  const unused = look.added
+    ? "CPersona+のコマンドは追加済みですが、ターミナルで無効です"
+    : null;
+  if (!look.set_up)
+    return view(
+      unused ?? "初回セットアップが未完了のため追加できません",
+      null,
+      {
+        warn: unused !== null,
+      },
     );
-  if (look.finds === "unknown") {
-    actions.push(LOOK);
-  } else if (look.finds !== "ours") {
-    if (!look.set_up) {
-      sentences.push("初回セットアップが完了していないため追加できません。");
-      actions.push({ ...ADD, disabled: true });
-    } else if (look.place) {
-      sentences.push(
-        look.finds === "another"
-          ? `「追加」を押すと、CPersona+のcpersonaが${look.place}に配置され、別のcpersonaより優先されます。`
-          : `「追加」を押すと${look.place}に配置されます。`,
+  if (look.finds === "another") {
+    const line =
+      unused ?? "CPersona+以外でインストールしたコマンドを使用中です";
+    // The app's then comes before the other one in every terminal, so that is said first.
+    if (look.place) {
+      const text = `${look.place}に追加し、現在の${look.at}より優先して使用します。既存のコマンドは削除しません。`;
+      const next: Action = { label: "追加する", id: "b-cmd-ok", does: "add" };
+      return view(
+        line,
+        { ...ADD, does: "steps" },
+        { warn: true, steps: { text, code: null, next } },
       );
-      actions.push(ADD);
-    } else if (look.finds === "another") {
-      sentences.push(
-        "CPersona+のcpersonaを使うには、先に別のcpersonaを削除してください。",
-      );
-      if (look.by) code = TOOLS[look.by].uninstall;
-      actions.push(LOOK);
-    } else if (look.line) {
-      sentences.push(
-        `PATHに書き込み可能なフォルダーがないため追加できません。下の1行を${look.line.file}に追記してください。`,
-      );
-      code = look.line.text;
-      actions.push(LOOK);
     }
+    const text =
+      "既存のcpersonaをアンインストールしてから「再確認」を押してください。";
+    const code = look.by && UNINSTALL[look.by];
+    return view(line, STEPS, { warn: true, steps: { text, code, next: LOOK } });
   }
-  if (look.added) actions.push(REMOVE);
-  return { sentences, code, actions };
+  const line = unused ?? "ターミナルにcpersonaコマンドがありません";
+  const warn = unused !== null;
+  if (look.place) return view(line, ADD, { warn });
+  if (!look.line) return view(line, null, { warn });
+  const text = `次の1行を${look.line.file}に追記してから「再確認」を押してください。`;
+  return view(line, STEPS, {
+    warn,
+    steps: { text, code: look.line.text, next: LOOK },
+  });
 }

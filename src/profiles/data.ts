@@ -40,7 +40,7 @@ export function iconChoices(cur: AgentIcon): IconChoice[] {
   return [
     {
       value: "auto",
-      label: "名前から決める",
+      label: "名前から自動設定",
       pressed: cur.kind === "auto",
       shows: null,
     },
@@ -52,7 +52,7 @@ export function iconChoices(cur: AgentIcon): IconChoice[] {
     })),
     {
       value: "img",
-      label: cur.kind === "img" ? "画像を変更" : "画像を選ぶ",
+      label: cur.kind === "img" ? "画像を変更" : "画像を選択",
       pressed: cur.kind === "img",
       shows: cur.kind === "img" ? cur : null,
     },
@@ -75,8 +75,8 @@ export function withNote(notes: Notes, agent: string, msg: string): Notes {
 /** What the picker says when a picture cannot be put in. */
 export function pictureError(reason: string): string {
   if (reason === "type")
-    return "この形式の画像は使えません。PNG・JPEG・WebP の画像を選んでください。";
+    return "この形式の画像は使用できません。PNG・JPEG・WebPの画像を選択してください。";
   if (reason === "size")
-    return "画像が大きすぎます。10 MB 以下の画像を選んでください。";
+    return "画像が大きすぎます。10MB以下の画像を選択してください。";
   return "画像を読み込めませんでした。";
 }

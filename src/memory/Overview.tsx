@@ -62,7 +62,7 @@ export function Overview({ data }: { data: Data }) {
         </p>
       </div>
       <div className="grid2">
-        <Card title="最近の記憶" caption={`直近に保存された${recent.length}件`}>
+        <Card title="最近の記憶" caption="保存日時の新しい順に表示します。">
           {recent.map((r) => (
             <MemoryItem key={r.id} row={r} prefix="rr-" recalls={false} />
           ))}
@@ -70,9 +70,7 @@ export function Overview({ data }: { data: Data }) {
         <Card
           title="よく想起される記憶"
           caption={
-            recalled.length
-              ? `想起回数が多い上位${recalled.length}件`
-              : undefined
+            recalled.length ? "想起回数の多い順に表示します。" : undefined
           }
         >
           {recalled.length ? (
@@ -80,7 +78,7 @@ export function Overview({ data }: { data: Data }) {
               <MemoryItem key={r.id} row={r} prefix="rp-" recalls />
             ))
           ) : (
-            <p className="none">まだありません。</p>
+            <p className="none">想起された記憶はありません。</p>
           )}
         </Card>
       </div>

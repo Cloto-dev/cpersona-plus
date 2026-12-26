@@ -11,33 +11,6 @@
 .st2 .c {
   font-size: 12px;
 }
-.row.pr {
-  padding: 16px 18px;
-}
-.ps {
-  width: 92px;
-  flex: none;
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  font-size: 13px;
-}
-.acts.w236 {
-  width: 236px;
-}
-.ex {
-  display: grid;
-  grid-template-columns: 96px minmax(0, 1fr);
-  row-gap: 6px;
-  column-gap: 12px;
-  font-size: 13px;
-  color: var(--muted);
-  padding: 4px 2px;
-}
-.ex b {
-  color: var(--text);
-  font-weight: 400;
-}
 /* The heading of the box for what every store shares. The prototype has no such box,
    as it gives each store an embedding server; this is its side list's heading (.sd .h). */
 .shd {

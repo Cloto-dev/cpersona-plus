@@ -6,6 +6,7 @@ import type {
   ModelProgress,
   RuntimeAnswer,
   RuntimeProgress,
+  StoreInUse,
 } from "./commands";
 import { controller } from "./controller";
 import { due, finished, type Kept, kept, type Plan } from "./machine";
@@ -83,7 +84,11 @@ function computer(over: Partial<Commands> = {}) {
       exists: false,
       last_used: null,
       search: "vectors",
+      embeds: true,
+      existing: null,
+      new: { path: "/h/s.db", made: false, apart: ["cursor"] },
     }),
+    chooseStore: () => commands.store(),
     startService: async () => {
       calls.push("service");
       return "running";
@@ -142,6 +147,7 @@ describe("the whole run", () => {
     await settle();
     expect(setup.get()).toMatchObject({ open: true, step: 1, versions });
     setup.send({ type: "next", agreed: false });
+    await settle();
     setup.send({ type: "next", agreed: false });
     await settle();
     setup.send({ type: "pick", app: "codex", on: false });
@@ -159,6 +165,27 @@ describe("the whole run", () => {
     const run = setup.get().run;
     expect(run && finished(run)).toBe(true);
     expect(pc.remembered()).toBe(null);
+  });
+
+  it("fetches no model for a user who declined it, before the run or in it", async () => {
+    const pc = computer();
+    const setup = pc.start({ apps: ["code"], agreed: false, declined: true });
+    await settle();
+    expect(pc.calls).toEqual(["runtime", "connect code", "service"]);
+    expect(setup.get().run?.rows.model.at).toBe("absent");
+    const later = computer();
+    const asked = later.start({ apps: ["code"], agreed: false });
+    await settle();
+    expect(later.calls).toEqual(["runtime"]);
+    asked.send({ type: "decline" });
+    await settle();
+    expect(later.calls).toEqual(["runtime", "connect code", "service"]);
+    // One that is there already is used all the same.
+    const there = computer();
+    there.there.model = { state: "ready", dir: "/m" };
+    const kept = there.start({ apps: [], agreed: false, declined: true });
+    await settle();
+    expect(kept.get().run?.rows.model.at).toBe("done");
   });
 
   it("goes on from where it was after a restart, without a window", async () => {
@@ -665,6 +692,315 @@ describe("the store", () => {
   });
 });
 
+describe("the choice of the store", () => {
+  /** A computer with a store there, whose app's process keeps a choice until told not to. */
+  const choosing = () => {
+    const there = { chosen: "/h/old.db", keeps: true };
+    const answer = (): StoreInUse => ({
+      home: "/h",
+      path: there.chosen,
+      exists: there.chosen === "/h/old.db",
+      last_used: null,
+      search: there.chosen === "/h/old.db" ? "others" : "vectors",
+      embeds: true,
+      existing: { path: "/h/old.db", last_used: null, apart: [] },
+      new: { path: "/h/new.db", made: false, apart: ["cursor"] },
+    });
+    const pc = computer({
+      store: async () => answer(),
+      chooseStore: async (path) => {
+        pc.calls.push(`choose ${path}`);
+        if (!there.keeps) throw "no";
+        there.chosen = path;
+        return answer();
+      },
+    });
+    const { apps } = pc.commands;
+    pc.commands.apps = async () => {
+      pc.calls.push(`rows for ${there.chosen}`);
+      return apps();
+    };
+    return { pc, there };
+  };
+  const next = { type: "next", agreed: false } as const;
+
+  it("is kept before the next step says anything, and the apps are asked for after it", async () => {
+    const { pc } = choosing();
+    const setup = pc.start();
+    setup.shown();
+    await settle();
+    pc.calls.length = 0;
+    setup.send({ type: "pick-store", store: "new" });
+    // Picking alone keeps nothing: the user can still leave.
+    await settle();
+    expect(pc.calls).toEqual([]);
+    setup.send(next);
+    // A press before it is kept goes no further.
+    setup.send(next);
+    expect(setup.get()).toMatchObject({ step: 2, keeping: "/h/new.db" });
+    await settle();
+    expect(setup.get()).toMatchObject({
+      step: 2,
+      keeping: null,
+      store: { path: "/h/new.db", search: "vectors" },
+    });
+    setup.send(next);
+    await settle();
+    expect(pc.calls).toEqual(["choose /h/new.db", "rows for /h/new.db"]);
+  });
+
+  it("is kept for the store that is there too, and can be changed until the run", async () => {
+    const { pc, there } = choosing();
+    const setup = pc.start();
+    setup.shown();
+    await settle();
+    setup.send(next);
+    await settle();
+    setup.send({ type: "back" });
+    setup.send({ type: "pick-store", store: "new" });
+    setup.send(next);
+    // Not waited for: the answers come in the order they were asked, and the last counts.
+    setup.send({ type: "back" });
+    setup.send({ type: "pick-store", store: "existing" });
+    setup.send(next);
+    await settle();
+    // The one that is there was kept as well, though it was chosen at first.
+    expect(pc.calls.find((c) => c.startsWith("choose"))).toBe(
+      "choose /h/old.db",
+    );
+    expect(there.chosen).toBe("/h/old.db");
+    expect(setup.get()).toMatchObject({
+      step: 2,
+      keeping: null,
+      store: { path: "/h/old.db", search: "others" },
+    });
+  });
+
+  /** The steps opened over a CPersona that works on the older store, and gone through. */
+  const reopened = async () => {
+    const { pc, there } = choosing();
+    pc.there.runtime = runtime("ready");
+    const setup = pc.start();
+    setup.shown();
+    await settle();
+    setup.send({ type: "again" });
+    await settle();
+    setup.send({ type: "pick-store", store: "new" });
+    setup.send(next);
+    expect(setup.get().was).toBe("/h/old.db");
+    return { pc, there, setup };
+  };
+
+  it("is taken back where the steps were only opened over one that works", async () => {
+    for (const kept of [true, false]) {
+      const { there, setup } = await reopened();
+      // Also when the user is faster than the choice is kept.
+      if (kept) await settle();
+      // Nor does it matter how often the user goes back and on.
+      setup.send({ type: "back" });
+      setup.send(next);
+      if (kept) await settle();
+      setup.send({ type: "back" });
+      setup.send({ type: "leave" });
+      // The screens would else read the store that was turned from.
+      expect(setup.get().open).toBe(true);
+      await settle();
+      expect(there.chosen).toBe("/h/old.db");
+      expect(setup.get()).toMatchObject({
+        open: false,
+        was: null,
+        leaving: false,
+        store: { path: "/h/old.db" },
+      });
+      setup.send({ type: "again" });
+      await settle();
+      expect(setup.get().pickedStore).toBeNull();
+    }
+  });
+
+  it("is left alone where it was only picked, and picked anew the next time", async () => {
+    const { pc, there } = choosing();
+    pc.there.runtime = runtime("ready");
+    const setup = pc.start();
+    setup.shown();
+    await settle();
+    setup.send({ type: "again" });
+    await settle();
+    setup.send({ type: "pick-store", store: "new" });
+    setup.send({ type: "leave" });
+    expect([setup.get().open, there.chosen]).toEqual([false, "/h/old.db"]);
+    setup.send({ type: "again" });
+    expect(setup.get().pickedStore).toBeNull();
+  });
+
+  it("is kept in a first setup that is left before its run", async () => {
+    const { pc, there } = choosing();
+    const setup = pc.start();
+    setup.shown();
+    await settle();
+    setup.send({ type: "enter" });
+    setup.send({ type: "pick-store", store: "new" });
+    setup.send(next);
+    await settle();
+    setup.send({ type: "back" });
+    setup.send({ type: "leave" });
+    await settle();
+    expect([setup.get().open, there.chosen]).toEqual([false, "/h/new.db"]);
+  });
+
+  it("is said not to be taken back, and the steps can be left then", async () => {
+    const { pc, setup } = await reopened();
+    await settle();
+    setup.send({ type: "back" });
+    await settle();
+    pc.commands.chooseStore = () => Promise.reject("no");
+    setup.send({ type: "leave" });
+    await settle();
+    expect(setup.get()).toMatchObject({ open: true, unkept: true, step: 1 });
+    setup.send({ type: "leave" });
+    expect(setup.get().open).toBe(false);
+  });
+
+  it("stays once a run has begun with it", async () => {
+    const { pc, there, setup } = await reopened();
+    await settle();
+    pc.commands.startService = () => Promise.reject("no");
+    setup.send(next);
+    await settle();
+    setup.send(next);
+    await settle();
+    setup.send({ type: "decline" });
+    await settle();
+    // The run would go on with another one than it began with.
+    setup.send({ type: "leave" });
+    await settle();
+    expect([setup.get().open, there.chosen]).toEqual([false, "/h/new.db"]);
+    setup.send({ type: "enter" });
+    for (let i = 0; i < 3; i++) setup.send({ type: "back" });
+    await settle();
+    expect(setup.get().step).toBe(1);
+    // Then the last choice stays, whichever it is.
+    setup.send({ type: "pick-store", store: "existing" });
+    setup.send(next);
+    await settle();
+    setup.send({ type: "back" });
+    setup.send({ type: "leave" });
+    await settle();
+    expect([setup.get().open, there.chosen]).toEqual([false, "/h/old.db"]);
+  });
+
+  it("shows only the last one's answer", async () => {
+    const { pc } = choosing();
+    const { chooseStore } = pc.commands;
+    const waiting: (() => void)[] = [];
+    pc.commands.chooseStore = async (path) => {
+      await new Promise<void>((r) => waiting.push(r));
+      return chooseStore(path);
+    };
+    const setup = pc.start();
+    setup.shown();
+    await settle();
+    setup.send({ type: "pick-store", store: "new" });
+    setup.send(next);
+    setup.send({ type: "back" });
+    setup.send({ type: "pick-store", store: "existing" });
+    setup.send(next);
+    for (const last of [false, false, true]) {
+      await settle();
+      expect(setup.get().keeping).toBe("/h/old.db");
+      expect(waiting).toHaveLength(1);
+      waiting.pop()?.();
+      if (last) await settle();
+    }
+    expect(setup.get()).toMatchObject({ keeping: null, step: 2 });
+  });
+
+  it("is waited for although a question asked before it fails", async () => {
+    const { pc } = choosing();
+    const { store } = pc.commands;
+    const setup = pc.start();
+    setup.shown();
+    await settle();
+    // The window is shown again, and the store asked for once more.
+    let fail = () => {};
+    pc.commands.store = () =>
+      new Promise((_, reject) => {
+        fail = () => reject("no");
+      });
+    setup.shown();
+    await settle();
+    pc.commands.store = store;
+    setup.send({ type: "pick-store", store: "new" });
+    let keep = () => {};
+    const { chooseStore } = pc.commands;
+    pc.commands.chooseStore = async (path) => {
+      await new Promise<void>((r) => {
+        keep = r;
+      });
+      return chooseStore(path);
+    };
+    setup.send(next);
+    fail();
+    await settle();
+    expect(setup.get()).toMatchObject({ step: 2, keeping: "/h/new.db" });
+    keep();
+    await settle();
+    expect(setup.get()).toMatchObject({
+      keeping: null,
+      store: { path: "/h/new.db" },
+    });
+  });
+
+  it("goes back to the choice, and says so, when it could not be kept", async () => {
+    const { pc, there } = choosing();
+    there.keeps = false;
+    const setup = pc.start();
+    setup.shown();
+    await settle();
+    setup.send({ type: "pick-store", store: "new" });
+    setup.send(next);
+    await settle();
+    expect(setup.get()).toMatchObject({
+      step: 1,
+      keeping: null,
+      unkept: true,
+      pickedStore: "new",
+      store: { path: "/h/old.db" },
+    });
+    there.keeps = true;
+    setup.send(next);
+    expect(setup.get().unkept).toBe(false);
+    await settle();
+    expect(setup.get()).toMatchObject({
+      step: 2,
+      store: { path: "/h/new.db" },
+    });
+  });
+
+  it("is kept of the store that is shown where there is nothing to choose between", async () => {
+    const kept: string[] = [];
+    const pc = computer();
+    const { store } = pc.commands;
+    // An AI app names one whose file is not there; a new one would get another path.
+    const shown = async (): Promise<StoreInUse> => ({
+      ...(await store()),
+      path: "/h/named.db",
+    });
+    pc.commands.store = shown;
+    pc.commands.chooseStore = async (path) => {
+      kept.push(path);
+      return shown();
+    };
+    const setup = pc.start();
+    setup.shown();
+    await settle();
+    setup.send(next);
+    await settle();
+    expect(kept).toEqual(["/h/named.db"]);
+    expect(setup.get()).toMatchObject({ step: 2, unkept: false });
+  });
+});
+
 describe("whether the setup is needed", () => {
   const look = async (over: Partial<Commands>) => {
     const setup = computer(over).start();
@@ -678,23 +1014,34 @@ describe("whether the setup is needed", () => {
     expect([s.open, s.needed]).toEqual([false, false]);
   });
 
+  const store = {
+    path: "/s.db",
+    chosen: false,
+    old: false,
+    version: null,
+    behind: false,
+    running: true,
+    started_at: 1,
+    last_used: null,
+    held: false,
+    holdable: false,
+    startable: false,
+    act: null,
+  };
+
   it("does not take someone away from memory that works another way", async () => {
-    const store = {
-      path: "/s.db",
-      version: null,
-      running: true,
-      started_at: 1,
-      last_used: null,
-      held: false,
-      holdable: false,
-      startable: false,
-      act: null,
-    };
     for (const over of [
       { stores: async () => ({ stores: [store] }) },
+      {
+        stores: async () => ({
+          stores: [{ ...store, running: false, held: true }],
+        }),
+      },
       // A remote server, or an install whose settings name no store.
       { apps: async () => [row("codex"), row("cursor", { other: true })] },
       { apps: async () => [row("code", { ours: true })] },
+      // A claude.ai connector that Claude Code has seen.
+      { apps: async () => [row("code", { remote: "seen" })] },
       // What cannot be known is not taken for nothing.
       { apps: async () => [row("code", { unreadable: true })] },
       { apps: () => Promise.reject("no") },
@@ -703,6 +1050,12 @@ describe("whether the setup is needed", () => {
       const s = await look(over);
       expect([s.open, s.needed], String(over.apps)).toEqual([false, true]);
     }
+  });
+
+  it("comes back by itself where only the store of a setup that ended early is listed", async () => {
+    const mine = { ...store, chosen: true, running: false };
+    const s = await look({ stores: async () => ({ stores: [mine] }) });
+    expect([s.open, s.needed]).toEqual([true, true]);
   });
 
   it("does not come back at every opening of the window once it was left", async () => {
@@ -720,6 +1073,29 @@ describe("whether the setup is needed", () => {
     }
     setup.send({ type: "enter" });
     expect(setup.get().open).toBe(true);
+  });
+
+  it("offers to replace an older CPersona, and does only that", async () => {
+    const pc = computer();
+    pc.there.runtime = otherVersion("2.6.0", false);
+    const setup = pc.start();
+    setup.shown();
+    await settle();
+    expect([setup.get().open, setup.get().outdated]).toEqual([false, true]);
+    expect(pc.calls).toEqual([]);
+    setup.send({ type: "enter" });
+    await settle();
+    expect(pc.calls).toEqual(["runtime", "service"]);
+    const { run } = setup.get();
+    expect(run && finished(run)).toBe(true);
+    for (const [now, outdated] of [
+      [runtime("ready"), false],
+      [otherVersion("2.9.0", true), false],
+      [runtime("not_set_up"), false],
+    ] as const) {
+      const s = await look({ runtimeState: async () => now });
+      expect(s.outdated).toBe(outdated);
+    }
   });
 
   it("asks a CPersona that works no more", async () => {

@@ -14,6 +14,7 @@
     "windows": [
       {
         "label": "main",
+        "create": false,
         "title": "CPersona+",
         "width": 1040,
         "height": 680,
@@ -25,7 +26,7 @@
         "visible": false,
         "trafficLightPosition": {
           "x": 14,
-          "y": 12
+          "y": 20
         }
       }
     ],

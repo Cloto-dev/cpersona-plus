@@ -24,12 +24,12 @@ export function EntitiesEmpty({ onConnect }: { onConnect: () => void }) {
       <h1 className="vt">エンティティなし</h1>
       <div className="emc">
         <p>
-          エンティティは、エージェントが宣言する人・プロジェクト・場所などの名前です。同じものについての記憶をつなぐのに使います。
+          エンティティは、エージェントが宣言する人・プロジェクト・場所などの名前です。同じ対象に関する記憶の関連付けに使用されます。
         </p>
         <p className="en-ask">
-          エージェントに次のように頼んでみてください。
+          接続したAIアプリで次のように指示すると、エンティティを追加できます。
           <br />
-          「Caroline と Melanie は友達だと覚えておいて」
+          「CarolineとMelanieは友達だと記憶してください」
         </p>
         <button
           type="button"

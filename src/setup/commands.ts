@@ -72,6 +72,16 @@ export interface StoreInUse {
    *  for, or by their words alone, as the settings the app gives it have it; or as it is
    *  set from elsewhere, which the app does not decide. */
   search: "vectors" | "words" | "others";
+  /** Whether a store that is given the app's settings alone, as a new one is, is searched by
+   *  meaning too. */
+  embeds: boolean;
+  /** The store that is there already; null when there is none, and nothing to choose
+   *  between. `apart`: the AI apps whose settings name another store, which they go on
+   *  using. */
+  existing: { path: string; last_used: string | null; apart: AppId[] } | null;
+  /** The path a new store gets, or has when it was chosen before; `made`: its file is there
+   *  since. */
+  new: { path: string; made: boolean; apart: AppId[] };
 }
 
 /** How the store's service stands after the setup asked for it: it runs, it starts when
@@ -88,6 +98,8 @@ export interface Commands {
    *  then. */
   connect(id: AppId, plugin: Plugin): Promise<Partial<AppRow> | null>;
   store(): Promise<StoreInUse>;
+  /** Keeps the choice of the store at `path`, one of those `store` told of. */
+  chooseStore(path: string): Promise<StoreInUse>;
   startService(): Promise<ServiceStart>;
   /** The stores a service runs for, or an AI app's settings name. */
   stores(): Promise<Pick<Stores, "stores">>;
@@ -103,6 +115,7 @@ export const commands: Commands = {
   apps: () => invoke("connections_status"),
   connect: (id, plugin) => invoke("connect_app", { id, plugin }),
   store: () => invoke("setup_store"),
+  chooseStore: (path) => invoke("setup_choose_store", { path }),
   startService: () => invoke("setup_service"),
   stores: () => invoke("services"),
   onRuntime: (tell) => {

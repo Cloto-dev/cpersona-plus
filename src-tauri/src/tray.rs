@@ -22,8 +22,8 @@
 
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Mutex, OnceLock};
-use std::thread::{self, Thread};
+use std::sync::{Condvar, Mutex};
+use std::thread;
 use std::time::{Duration, Instant};
 
 use tauri::image::Image;
@@ -31,9 +31,10 @@ use tauri::menu::{Menu, MenuItem, PredefinedMenuItem};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
 use tauri::{AppHandle, Emitter, Manager, Window, WindowEvent};
 
-use crate::connections;
+use crate::connections::{self, Named};
 use crate::controls::{self, Acts, Stage, Verb, Verbs};
 use crate::processes::{self, State, Store};
+use crate::provision;
 
 /// The app's window, by its label in the configuration.
 const MAIN: &str = "main";
@@ -60,19 +61,19 @@ const PANEL_WAIT: Duration = Duration::from_secs(1);
 #[derive(Default)]
 struct Settings {
     /// What they said, and from when on they are read again.
-    said: Option<(Vec<String>, Instant)>,
+    said: Option<(Vec<Named>, Instant)>,
 }
 
 impl Settings {
     /// The stores to count in at `now`. The settings are read (`read`) when a look finds
-    /// that no service runs any more (`running`), and from then on every `SETTINGS_EVERY`;
-    /// while one runs, it is the one shown, whatever they name.
+    /// that the service shown does not run any more (`running`), and from then on every
+    /// `SETTINGS_EVERY`; while it runs, it is the one shown, whatever they name.
     fn stores(
         &mut self,
         running: bool,
         now: Instant,
-        read: impl FnOnce() -> Vec<String>,
-    ) -> Vec<String> {
+        read: impl FnOnce() -> Vec<Named>,
+    ) -> Vec<Named> {
         if running {
             self.forget();
             return Vec::new();
@@ -82,7 +83,7 @@ impl Settings {
 
     /// An answer unlike the one before is asked again at the next look, and kept once it
     /// is the same twice: an app may have been in the middle of writing its settings.
-    fn name_stores(&mut self, now: Instant, read: impl FnOnce() -> Vec<String>) -> Vec<String> {
+    fn name_stores(&mut self, now: Instant, read: impl FnOnce() -> Vec<Named>) -> Vec<Named> {
         if let Some((named, again)) = &self.said
             && now < *again
         {
@@ -124,31 +125,35 @@ struct Control {
 }
 
 /// The one store of `stores` to show, and what the CPersona the app set up (`verbs`) can
-/// do to its service. A store whose service runs comes first, and of those the last
-/// started: the memory screens read one that runs. Then one the app is starting, then one
-/// the user keeps stopped, which only the user can start again, then the last used.
+/// do to its service. The one the user chose in the setup, which the memory screens show.
+/// Without a choice a store whose service runs comes first, and of those the last started:
+/// the memory screens read one that runs. Then one the app is starting, then one the user
+/// keeps stopped, which only the user can start again, then the last used.
 fn shown(stores: &[Store], verbs: Verbs, home: &Path) -> Shown {
     let rank = |s: &Store| match s.state() {
         State::Running => 3,
         State::Starting => 2,
         State::Held => 1,
-        State::Paused => 0,
+        State::Paused | State::Unstarted => 0,
     };
     // Of stores nothing tells apart the last wins, which is to be the first named.
-    let Some(store) = stores.iter().rev().max_by(|a, b| {
+    let first = stores.iter().rev().max_by(|a, b| {
         let started = |s: &Store| s.started_at.unwrap_or(0.0);
         let mut order = rank(a).cmp(&rank(b));
         if !a.running {
             order = order.then_with(|| a.last_used.cmp(&b.last_used));
         }
         order.then_with(|| started(a).total_cmp(&started(b)))
-    }) else {
+    });
+    let Some(store) = stores.iter().find(|s| s.chosen).or(first) else {
         return Shown::default();
     };
     let (verb, can) = if store.state() == State::Held {
         (Verb::Start, verbs.start && store.startable)
     } else {
-        (Verb::Hold, verbs.hold && store.holdable)
+        // One that could not be started again from here is not offered to be stopped.
+        let back = store.running || store.startable;
+        (Verb::Hold, verbs.hold && store.holdable && back)
     };
     Shown {
         state: Some(store.state()),
@@ -179,7 +184,8 @@ fn word(state: State) -> &'static str {
         State::Running => "実行中",
         State::Starting => "起動中",
         State::Held => "停止中",
-        State::Paused => "一時停止中",
+        State::Paused => "待機中",
+        State::Unstarted => "未起動",
     }
 }
 
@@ -194,9 +200,9 @@ fn tooltip(state: Option<State>) -> String {
 /// The process screen's line for an act that failed.
 fn failure(verb: Verb) -> &'static str {
     match verb {
-        Verb::Pause => "一時停止できませんでした。",
-        Verb::Hold => "停止できませんでした。",
-        Verb::Start => "起動できませんでした。",
+        Verb::Pause => "一時停止に失敗しました",
+        Verb::Hold => "停止に失敗しました",
+        Verb::Start => "起動に失敗しました",
     }
 }
 
@@ -294,7 +300,7 @@ fn menu_entries(shown: &Shown) -> [Vec<Entry>; 3] {
     };
     let mut service = vec![says(match shown.state {
         Some(state) => format!("CPersonaサービス: {}", word(state)),
-        None => "CPersonaサービスに接続できません".into(),
+        None => "表示する記録先なし".into(),
     })];
     let mut window = vec![does("管理画面を開く", Action::Open, true)];
     if let Some(control) = &shown.control {
@@ -436,10 +442,35 @@ fn image(state: Option<State>) -> Image<'static> {
     let drawn = match state {
         Some(State::Running) => Drawn::Full,
         Some(State::Held) => Drawn::Crossed,
-        Some(State::Starting | State::Paused) | None => Drawn::Faint,
+        Some(State::Starting | State::Paused | State::Unstarted) | None => Drawn::Faint,
     };
     let (pixels, width, height) = mark(MACOS, drawn);
     Image::new_owned(pixels, width, height)
+}
+
+/// The wait between two looks, which can be cut short. It is not the thread's own parking:
+/// a look asks the services in scoped threads, and the last of those to end unparks the one
+/// that began them. Parked after a look, that one would wake at once, and look at the
+/// services without a pause.
+#[derive(Default)]
+struct Wake {
+    asked: Mutex<bool>,
+    told: Condvar,
+}
+
+impl Wake {
+    /// End the wait under way, or else the next one.
+    fn ask(&self) {
+        *self.asked.lock().unwrap() = true;
+        self.told.notify_one();
+    }
+
+    /// Wait for `limit`, or until asked.
+    fn wait(&self, limit: Duration) {
+        let asked = self.asked.lock().unwrap();
+        let waited = self.told.wait_timeout_while(asked, limit, |asked| !*asked);
+        *waited.unwrap().0 = false;
+    }
 }
 
 /// What the app keeps about its icon.
@@ -450,8 +481,8 @@ pub struct Tray {
     /// The state the icon shows; None when it has yet to be drawn. Held while the icon is
     /// drawn, made or taken down, so a state is never kept for another icon than its own.
     drawn: Mutex<Option<Shown>>,
-    /// The thread that looks at the state.
-    looking: OnceLock<Thread>,
+    /// Has the thread that looks at the state look again now.
+    wake: Wake,
     /// The app has changed an AI app's settings since that thread read them.
     changed: AtomicBool,
 }
@@ -493,7 +524,7 @@ pub fn start(app: &AppHandle) {
         }
     });
     let looked = app.clone();
-    let looking = thread::spawn(move || {
+    thread::spawn(move || {
         let mut settings = Settings::default();
         loop {
             if looked.tray_by_id(TRAY).is_some() {
@@ -505,10 +536,9 @@ pub fn start(app: &AppHandle) {
                     *drawn = Some(now);
                 }
             }
-            thread::park_timeout(LOOK_EVERY);
+            looked.state::<Tray>().wake.wait(LOOK_EVERY);
         }
     });
-    let _ = app.state::<Tray>().looking.set(looking.thread().clone());
 }
 
 /// Put the icon up or take it down. On an error there is no icon, and the app goes on as
@@ -532,9 +562,7 @@ pub fn show_icon(app: &AppHandle, on: bool) -> tauri::Result<()> {
 /// Look at the state again now: the icon was put up, or the app has begun or ended
 /// something it does to a service or has learnt what it can do.
 pub fn look_again(app: &AppHandle) {
-    if let Some(looking) = app.state::<Tray>().looking.get() {
-        looking.unpark();
-    }
+    app.state::<Tray>().wake.ask();
 }
 
 /// Look again now, and read the AI apps' settings for it: the app has changed them, or
@@ -604,9 +632,12 @@ fn look(app: &AppHandle, settings: &mut Settings) -> Shown {
     let Ok(home) = app.path().home_dir() else {
         return Shown::default();
     };
-    let stores = processes::look(&home, &app.state::<Acts>(), |running| {
+    let chosen = crate::chosen(app);
+    let newest = provision::newest(app);
+    let acts = app.state::<Acts>();
+    let stores = processes::look(&home, &acts, &newest, chosen.as_deref(), |running| {
         settings.stores(running, Instant::now(), || {
-            connections::configured_stores(&connections::Places::of_this_computer(home.clone()))
+            connections::named_stores(&connections::Places::of_this_computer(home.clone()))
         })
     });
     shown(&stores, controls::verbs(app), &home)
@@ -746,7 +777,10 @@ mod tests {
     fn store(path: &str) -> Store {
         Store {
             path: path.into(),
+            chosen: false,
+            old: false,
             version: None,
+            behind: false,
             running: false,
             started_at: None,
             last_used: None,
@@ -754,6 +788,14 @@ mod tests {
             holdable: true,
             startable: true,
             act: None,
+        }
+    }
+
+    /// The store at `path`, as an AI app's settings name it.
+    fn by(path: &str) -> Named {
+        Named {
+            path: path.into(),
+            old: false,
         }
     }
 
@@ -831,6 +873,48 @@ mod tests {
     }
 
     #[test]
+    fn the_store_chosen_in_the_setup_is_shown_whatever_else_runs() {
+        let mine = |store: Store| Store {
+            chosen: true,
+            ..store
+        };
+        for (store, state) in [
+            (store("/mine.db"), PAUSED),
+            (held("/mine.db"), HELD),
+            (running("/mine.db"), RUNNING),
+        ] {
+            let stores = [running("/other.db"), mine(store), held("/held.db")];
+            assert_eq!(acts_on(&stores), "/mine.db");
+            assert_eq!(show(&stores).state, state);
+        }
+    }
+
+    #[test]
+    fn a_store_only_an_old_cpersona_opens_is_not_said_to_wait() {
+        let old = Store {
+            old: true,
+            ..store("/a.db")
+        };
+        assert_eq!(
+            show(std::slice::from_ref(&old)).state,
+            Some(State::Unstarted)
+        );
+        // Neither of the two is more than the other: the first is shown.
+        let both = [store("/b.db"), old];
+        assert_eq!(show(&both).state, PAUSED);
+    }
+
+    #[test]
+    fn a_store_that_could_not_be_started_again_is_not_offered_to_be_stopped() {
+        let unknown = |store: Store| Store {
+            startable: false,
+            ..store
+        };
+        assert_eq!(show(&[unknown(store("/a.db"))]).control, None);
+        assert!(show(&[unknown(running("/a.db"))]).control.is_some());
+    }
+
+    #[test]
     fn of_two_stores_that_run_the_last_started_is_shown_and_of_two_that_do_not_the_last_used() {
         let ran = |path: &str, started: f64, used: &str| Store {
             started_at: Some(started),
@@ -866,13 +950,10 @@ mod tests {
             let mut stores: Vec<Store> = settings
                 .stores(runs, start + LOOK_EVERY * look, || {
                     reads.push(look);
-                    named(look)
-                        .then(|| "/a.db".to_string())
-                        .into_iter()
-                        .collect()
+                    named(look).then(|| by("/a.db")).into_iter().collect()
                 })
                 .iter()
-                .map(|path| store(path))
+                .map(|named| store(&named.path))
                 .collect();
             stores.extend(runs.then(|| self::running("/runs.db")));
             last = show(&stores).state;
@@ -912,7 +993,7 @@ mod tests {
     fn the_settings_are_read_again_when_they_were_forgotten() {
         let now = Instant::now();
         let mut settings = Settings::default();
-        let named = vec!["/a.db".to_string()];
+        let named = vec![by("/a.db")];
         for _ in 0..2 {
             assert_eq!(settings.stores(false, now, || named.clone()), named);
         }
@@ -930,7 +1011,7 @@ mod tests {
             let mut read = false;
             let stores = settings.stores(false, now, || {
                 read = true;
-                named.into_iter().map(str::to_string).collect()
+                named.into_iter().map(by).collect()
             });
             (stores.len(), read)
         };
@@ -944,6 +1025,39 @@ mod tests {
             [(); 3].map(|()| names(Some("/a.db"))),
             [(1, true), (1, true), (1, false)]
         );
+    }
+
+    #[test]
+    fn a_look_at_the_services_does_not_cut_the_wait_after_it_short() {
+        let wake = Wake::default();
+        let limit = Duration::from_millis(60);
+        let waits = |looks: bool| {
+            let began = Instant::now();
+            if looks {
+                // As a look asks each service beside the others.
+                let asked = thread::scope(|s| s.spawn(|| true).join());
+                assert!(asked.unwrap());
+            }
+            wake.wait(limit);
+            began.elapsed() >= limit
+        };
+        assert_eq!([true, false, true, true].map(waits), [true; 4]);
+
+        // Asked before it began or while it goes on, it ends, and the next one is whole.
+        wake.ask();
+        wake.ask();
+        assert_eq!([(); 2].map(|()| waits(false)), [false, true]);
+        let began = Instant::now();
+        thread::scope(|s| {
+            s.spawn(|| wake.wait(Duration::from_secs(20)));
+            thread::sleep(limit);
+            wake.ask();
+        });
+        assert!(began.elapsed() < Duration::from_secs(10));
+        // The thread that looks waits so, and by no other way.
+        let this = include_str!("tray.rs").split("mod tests").next().unwrap();
+        assert_eq!(this.matches("wake.wait(LOOK_EVERY)").count(), 1);
+        assert!(!this.contains("thread::park"));
     }
 
     /// Neither the thread that looks nor a change of an AI app's settings runs in a test.
@@ -998,6 +1112,9 @@ mod tests {
         assert_eq!(word(State::Paused), screens_word("stopped"));
         assert_eq!(word(State::Held), screens_word("paused"));
         assert_ne!(screens_word("stopped"), screens_word("paused"));
+        let screens = include_str!("../../src/process/data.ts");
+        let unstarted = format!("export const UNSTARTED = {:?};", word(State::Unstarted));
+        assert!(screens.contains(&unstarted), "{unstarted}");
     }
 
     #[test]
@@ -1005,7 +1122,7 @@ mod tests {
         assert_eq!(tooltip(RUNNING), "CPersona+: 実行中");
         assert_eq!(tooltip(STARTING), "CPersona+: 起動中");
         assert_eq!(tooltip(HELD), "CPersona+: 停止中");
-        assert_eq!(tooltip(PAUSED), "CPersona+: 一時停止中");
+        assert_eq!(tooltip(PAUSED), "CPersona+: 待機中");
         assert_eq!(tooltip(NO_STORE), "CPersona+");
     }
 
@@ -1027,10 +1144,10 @@ mod tests {
         let without = |stores: &[Store]| shown(stores, Verbs::default(), Path::new(HOME));
         for (now, says) in [
             (without(&[running("/a.db")]), "CPersonaサービス: 実行中"),
-            (without(&[store("/a.db")]), "CPersonaサービス: 一時停止中"),
+            (without(&[store("/a.db")]), "CPersonaサービス: 待機中"),
             (without(&[held("/a.db")]), "CPersonaサービス: 停止中"),
-            (without(&[]), "CPersonaサービスに接続できません"),
-            (show(&[]), "CPersonaサービスに接続できません"),
+            (without(&[]), "表示する記録先なし"),
+            (show(&[]), "表示する記録先なし"),
         ] {
             assert_eq!(
                 lines(&now),
@@ -1048,7 +1165,7 @@ mod tests {
     fn the_menu_stops_the_store_it_names_or_starts_it_when_kept_stopped() {
         for (stores, says, does, verb) in [
             (running("/Users/a/m.db"), "実行中", "停止", Verb::Hold),
-            (store("/Users/a/m.db"), "一時停止中", "停止", Verb::Hold),
+            (store("/Users/a/m.db"), "待機中", "停止", Verb::Hold),
             (held("/Users/a/m.db"), "停止中", "起動", Verb::Start),
         ] {
             let act = Action::Service(verb, "/Users/a/m.db".into());
@@ -1105,7 +1222,7 @@ mod tests {
         );
         let (said, line, ready) = service(Stage::Failed);
         assert_eq!(said[..2], named.map(String::from));
-        assert_eq!(said[2..], ["停止できませんでした。"]);
+        assert_eq!(said[2..], ["停止に失敗しました"]);
         assert_eq!((line.as_str(), ready), ("停止", true));
     }
 

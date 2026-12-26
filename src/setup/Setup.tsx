@@ -3,7 +3,7 @@
 import { useEffect, useRef } from "react";
 import { useDark } from "../agentMark";
 import { mountFlutedGallery } from "../background/flutedGallery";
-import { APPS } from "../connections/apps";
+import { APPS, type AppId } from "../connections/apps";
 import { shortPath } from "../process/data";
 import { Loader } from "./Loader";
 import {
@@ -15,18 +15,26 @@ import {
   type Run,
   type SetupEvent,
   type Setup as State,
+  type StoreChoice,
+  storeChoice,
+  updates,
 } from "./machine";
 import {
   appNote,
+  goesOnWith,
   lastUsed,
   type ModelStep,
   modelStep,
   noModel,
+  notShared,
   offerText,
   rowsOf,
   rowView,
   runHead,
+  STORES,
+  setupName,
   steps,
+  storeTitle,
 } from "./view";
 import "./setup.css";
 
@@ -38,13 +46,15 @@ export function Setup({ state, send }: { state: State; send: Send }) {
     <div className="su">
       <Steps state={state} />
       <div className="su-r">
-        <div className="k" id="sk">
-          ステップ{state.step}/4
-        </div>
+        {!updates(state) && (
+          <div className="k" id="sk">
+            ステップ{state.step}/4
+          </div>
+        )}
         <div id="sc" className="in" key={state.step}>
-          {state.step === 1 && <StoreStep state={state} />}
+          {state.step === 1 && <StoreStep state={state} send={send} />}
           {state.step === 2 && (
-            <EmbeddingStep model={model} store={state.store} />
+            <EmbeddingStep model={model} store={goesOnWith(state)} />
           )}
           {state.step === 3 && <AppsStep state={state} send={send} />}
           {state.step === 4 && state.run && (
@@ -90,78 +100,142 @@ function Steps({ state }: { state: State }) {
       ref={ref}
       style={{ "--sbgo": dark ? 0.45 : 0.85 } as React.CSSProperties}
     >
-      <h1 className="vt">セットアップ</h1>
-      <div className="rail">
-        <div id="rl">
-          {steps(state).map(({ label, sub }, i) => {
-            const n = i + 1;
-            const at =
-              n < state.step ? " done" : n === state.step ? " cur" : "";
-            // The step just left has its mark drawn.
-            const left =
-              at === " done" && n === state.before && state.step > state.before;
-            return (
-              <div className="rs" key={label}>
-                <div className="col">
-                  <div className={`dot${at}${left ? " new" : ""}`}>
-                    {at === " cur" && <span className="pill" />}
-                    {at === " done" ? <Check /> : <b>{n}</b>}
+      <h1 className="vt">{setupName(state)}</h1>
+      {!updates(state) && (
+        <div className="rail">
+          <div id="rl">
+            {steps(state).map(({ label, sub }, i) => {
+              const n = i + 1;
+              const at =
+                n < state.step ? " done" : n === state.step ? " cur" : "";
+              // The step just left has its mark drawn.
+              const left =
+                at === " done" &&
+                n === state.before &&
+                state.step > state.before;
+              return (
+                <div className="rs" key={label}>
+                  <div className="col">
+                    <div className={`dot${at}${left ? " new" : ""}`}>
+                      {at === " cur" && <span className="pill" />}
+                      {at === " done" ? <Check /> : <b>{n}</b>}
+                    </div>
+                    {n < 4 && <div className="vl" />}
                   </div>
-                  {n < 4 && <div className="vl" />}
+                  <div style={{ paddingTop: 1 }}>
+                    <div className={`lb${at}`}>{label}</div>
+                    <div className="sub">{sub}</div>
+                  </div>
                 </div>
-                <div style={{ paddingTop: 1 }}>
-                  <div className={`lb${at}`}>{label}</div>
-                  <div className="sub">{sub}</div>
-                </div>
-              </div>
-            );
-          })}
+              );
+            })}
+          </div>
+          <p className="foot">AIアプリの接続はセットアップ後も変更できます。</p>
         </div>
-        <p className="foot">AIアプリの接続はセットアップ後も変更できます。</p>
-      </div>
+      )}
     </div>
   );
 }
 
-// Nothing keeps a choice of store yet, so the step shows the one that is used.
-function StoreStep({ state: { store } }: { state: State }) {
+const EMPTY = "空の記録先を作成します";
+const MADE = "前回のセットアップで作成済みの記録先です";
+
+// With no store there yet the step only shows the one that is made: there is nothing to
+// choose.
+export function StoreStep({ state, send }: { state: State; send: Send }) {
+  const { store, unkept } = state;
+  const choice = storeChoice(state);
+  const known = typeof store === "string" ? null : store;
   return (
     <>
-      <h2>記録先の選択</h2>
-      <p className="lead">記憶はこのPC内のファイルに保存されます。</p>
-      {store === "asking" && <p className="small">確認しています…</p>}
+      <h2>{storeTitle(state)}</h2>
+      <p className="lead">記憶の保存先はこのPC内のファイルです</p>
+      {store === "asking" && <p className="small">確認中…</p>}
       {store === "failed" && (
-        <p className="d w">記録先の情報を読み込めませんでした。</p>
+        <p className="d w">記録先の情報を読み込めませんでした</p>
       )}
-      {typeof store !== "string" && (
+      {unkept && <p className="d w">記録先の選択の保存に失敗しました</p>}
+      {known && (
         <div className="opts">
-          <label className="opt on">
-            <input type="radio" name="store" id="st-store" checked readOnly />
-            <span className="oc">
-              <b>{store.exists ? "既存の記録先を使用" : "新規作成"}</b>
-              <span className="d">
-                {store.exists
-                  ? `既存の記録先が検出されました。${lastUsed(store.last_used)}`
-                  : "空の記録先を新規作成します。"}
+          {known.existing && choice ? (
+            <>
+              <StoreOption
+                id="existing"
+                chosen={choice}
+                apart={known.existing.apart}
+                send={send}
+              >
+                <StoreText
+                  title={STORES.existing}
+                  text={lastUsed(known.existing.last_used)}
+                  path={shortPath(known.existing.path, known.home)}
+                />
+              </StoreOption>
+              <StoreOption
+                id="new"
+                chosen={choice}
+                apart={known.new.apart}
+                send={send}
+              >
+                <StoreText
+                  title={STORES.new}
+                  text={known.new.made ? MADE : EMPTY}
+                  path={shortPath(known.new.path, known.home)}
+                />
+              </StoreOption>
+            </>
+          ) : (
+            <div className="opt">
+              <span className="oc">
+                <StoreText
+                  title={STORES.new}
+                  text={EMPTY}
+                  path={shortPath(known.path, known.home)}
+                />
               </span>
-              <span className="mono">{shortPath(store.path, store.home)}</span>
-            </span>
-          </label>
+            </div>
+          )}
         </div>
       )}
     </>
   );
 }
 
-const WHAT_FOR =
-  "異なる表現でも意味の近い記憶を検索できるようにするモデルです。";
-const LEAD: Record<Exclude<ModelStep["state"], "absent">, string> = {
-  asking: WHAT_FOR,
-  later: WHAT_FOR,
-  ready: `${WHAT_FOR}ダウンロードは完了しています。`,
-  offer:
-    "表現が異なっても記憶を検索できるよう、埋め込みモデルをダウンロードします。ダウンロード中もCPersona+を使用できます。",
-};
+const StoreText = (props: { title: string; text: string; path: string }) => (
+  <>
+    <b>{props.title}</b>
+    {props.text && <span className="d">{props.text}</span>}
+    <span className="mono">{props.path}</span>
+  </>
+);
+
+function StoreOption(props: {
+  id: StoreChoice;
+  chosen: StoreChoice;
+  /** The AI apps on another store. */
+  apart: AppId[];
+  send: Send;
+  children: React.ReactNode;
+}) {
+  const { id, chosen, apart, send, children } = props;
+  const warning = id === chosen && notShared(id, apart);
+  return (
+    <label className={id === chosen ? "opt on" : "opt"} data-id={id}>
+      <input
+        type="radio"
+        name="store"
+        value={id}
+        id={`st-${id}`}
+        checked={id === chosen}
+        onChange={() => send({ type: "pick-store", store: id })}
+      />
+      <span className="oc">
+        {children}
+        {warning && <span className="d w">{warning}</span>}
+      </span>
+    </label>
+  );
+}
 
 function EmbeddingStep(props: { model: ModelStep; store: State["store"] }) {
   const { model, store } = props;
@@ -179,7 +253,11 @@ function EmbeddingStep(props: { model: ModelStep; store: State["store"] }) {
   return (
     <>
       <h2>埋め込みモデル</h2>
-      <p className="lead">{LEAD[model.state]}</p>
+      <p className="lead">
+        {model.state === "ready"
+          ? "埋め込みモデルはダウンロード済みです"
+          : "検索語と表現が異なる記憶の検索に使用するモデルです"}
+      </p>
       <div className="kv">
         {rows.map(([name, value]) => (
           <Pair name={name} key={name}>
@@ -194,10 +272,10 @@ function EmbeddingStep(props: { model: ModelStep; store: State["store"] }) {
           </Pair>
         )}
       </div>
-      {model.state === "asking" && <p className="small">確認しています…</p>}
+      {model.state === "asking" && <p className="small">確認中…</p>}
       {model.state === "later" && (
         <p className="small">
-          CPersona未導入のため、ダウンロード可否は未確認です。CPersona導入後に確認し、可能な場合はサイズとダウンロード元を表示します。許可するまでダウンロードは開始されません。
+          サイズとダウンロード元はインストール後に表示し、許可するまでダウンロードしません
         </p>
       )}
       {model.state === "offer" && model.said && (
@@ -223,11 +301,9 @@ function AppsStep({ state, send }: { state: State; send: Send }) {
   return (
     <>
       <h2>AIアプリとの接続</h2>
-      <p className="lead s">
-        接続するAIアプリを選択します。選択したアプリにはCPersona用の設定が1行追加され、書き換え前に元の設定のバックアップが作成されます。
-      </p>
+      <p className="lead s">接続するAIアプリを選択します</p>
       {apps === "failed" && (
-        <p className="d w">AIアプリの設定を読み込めませんでした。</p>
+        <p className="d w">AIアプリの設定を読み込めませんでした</p>
       )}
       {typeof apps !== "string" && (
         <div className="lst">
@@ -265,7 +341,7 @@ function RunStep(props: { state: State; run: Run; send: Send }) {
   return (
     <>
       <h2>{title}</h2>
-      <p className="lead s">{lead}</p>
+      {lead && <p className="lead s">{lead}</p>}
       <div className="tasks">
         {rowsOf(run).map((id) => (
           <Task key={id} id={id} state={state} run={run} send={send} />
@@ -307,14 +383,24 @@ function Task(props: { id: RowId; state: State; run: Run; send: Send }) {
         </button>
       )}
       {offer && (
-        <button
-          type="button"
-          className="btn p"
-          id="b-setup-agree"
-          onClick={() => send({ type: "agree" })}
-        >
-          ダウンロード
-        </button>
+        <>
+          <button
+            type="button"
+            className="btn"
+            id="b-setup-decline"
+            onClick={() => send({ type: "decline" })}
+          >
+            ダウンロードせずに続行
+          </button>
+          <button
+            type="button"
+            className="btn p"
+            id="b-setup-agree"
+            onClick={() => send({ type: "agree" })}
+          >
+            ダウンロード
+          </button>
+        </>
       )}
     </div>
   );
@@ -337,9 +423,11 @@ export function Buttons(props: { state: State; model: ModelStep; send: Send }) {
         : step === 3 && picked(state).length
           ? "接続して次へ"
           : "次へ";
+  // Not while a choice of store is being kept, which takes a moment: a button that is
+  // disabled loses the keyboard's focus. A press then does nothing.
   const waits =
     (step === 1 && state.store === "asking") ||
-    (step === 2 && model.state === "asking") ||
+    (step === 2 && model.state === "asking" && !state.keeping) ||
     (step === 3 && state.apps === "asking") ||
     (step === 4 && !done);
   return (
@@ -362,7 +450,21 @@ export function Buttons(props: { state: State; model: ModelStep; send: Send }) {
             id="b-setup-leave"
             onClick={() => send({ type: "leave" })}
           >
-            管理画面を開く
+            {/* Before a run there is nothing to go on behind the app's screens. */}
+            {run || state.works ? "管理画面を開く" : "後でセットアップ"}
+          </button>
+        )}
+        {agrees && (
+          <button
+            type="button"
+            className="btn lg b"
+            id="b-setup-skip"
+            onClick={({ detail }) =>
+              detail <= 1 &&
+              send({ type: "next", agreed: false, declined: true })
+            }
+          >
+            ダウンロードせずに続行
           </button>
         )}
       </div>
@@ -371,6 +473,7 @@ export function Buttons(props: { state: State; model: ModelStep; send: Send }) {
         className="btn p lg"
         id="next"
         disabled={waits}
+        aria-disabled={step === 2 && state.keeping ? true : undefined}
         onClick={({ detail }) => {
           // The second press of a double click would take the step that has just come,
           // which nobody has read.

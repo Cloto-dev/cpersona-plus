@@ -1,25 +1,31 @@
 import { describe, expect, it } from "vitest";
 import {
   type Act,
+  behind,
   type Control,
   chosen,
   failure,
-  leftHeld,
   looked,
+  notStarted,
   ordered,
   pressed,
   type Screen,
   type Store,
   SWORD,
   serviceControls,
-  serviceDescription,
+  serviceLine,
+  serviceRow,
   serviceState,
+  serviceWord,
   shortPath,
 } from "./data";
 
 const store = (path: string, more: Partial<Store> = {}): Store => ({
   path,
+  chosen: false,
+  old: false,
   version: null,
+  behind: false,
   running: false,
   started_at: null,
   last_used: null,
@@ -39,16 +45,16 @@ describe("the service's state", () => {
     expect(SWORD[serviceState(s)]).toBe("実行中");
   });
 
-  it("reads 一時停止中 when it does not: state stopped, whose mark is the bars", () => {
+  it("reads 待機中 when it does not: state stopped, whose mark is the bars", () => {
     const s = store("/a.db");
     expect(serviceState(s)).toBe("stopped");
-    expect(SWORD[serviceState(s)]).toBe("一時停止中");
+    expect(SWORD[serviceState(s)]).toBe("待機中");
   });
 
-  it("reads 一時停止中 for an embedding server that does not run, however it stopped", () => {
+  it("reads 待機中 for an embedding server that does not run, however it stopped", () => {
     for (const a of [null, act("pause", "doing"), act("pause", "failed")]) {
       const stopped = { running: false, version: null, act: a };
-      expect(SWORD[serviceState(stopped)]).toBe("一時停止中");
+      expect(SWORD[serviceState(stopped)]).toBe("待機中");
       expect(SWORD[serviceState({ ...stopped, running: true })]).toBe("実行中");
     }
   });
@@ -82,15 +88,34 @@ describe("the service's state", () => {
     }
   });
 
-  it("gives the version only while the service runs", () => {
-    expect(
-      serviceDescription(store("/a.db", { running: true, version: "2.7.0b1" })),
-    ).toBe("バージョン2.7.0b1");
+  it("has the version in its line only while the service runs", () => {
+    const line = (more: Partial<Store>) => serviceLine(store("/a.db", more));
+    expect(line({ running: true, version: "2.7.0b1" })).toBe(
+      "実行中、バージョン2.7.0b1",
+    );
+    expect(line({ running: true })).toBe("実行中");
     // A record left behind still names the version that ran; the next start may not.
-    expect(
-      serviceDescription(store("/a.db", { version: "2.7.0b1" })),
-    ).toBeNull();
-    expect(serviceDescription(store("/a.db", { running: true }))).toBeNull();
+    expect(line({ version: "2.7.0b1" })).toBe(
+      "待機中、次に記憶を使用する時に自動で起動します",
+    );
+  });
+
+  it("says in its line what the wait and the stop mean, where that is so", () => {
+    const line = (more: Partial<Store>) => serviceLine(store("/a.db", more));
+    expect(line({ held: true })).toBe(
+      "停止中、起動するまでAIアプリから記憶を使用できません",
+    );
+    expect(line({ act: act("start", "doing") })).toBe("起動中");
+    // No AI app starts it at its next use.
+    expect(line({ old: true })).toBe("未起動");
+  });
+
+  it("does not say of the embedding server that a memory starts it", () => {
+    const server = { running: false, version: "0.10.0", act: null };
+    expect(serviceLine(server)).toBe("待機中");
+    expect(serviceLine({ ...server, running: true })).toBe(
+      "実行中、バージョン0.10.0",
+    );
   });
 });
 
@@ -99,13 +124,14 @@ describe("the service's buttons", () => {
   const labels = (controls: Control[]) =>
     controls.map((c) => (c.disabled ? `(${c.label})` : c.label));
 
-  it("are the prototype's for each state", () => {
+  it("come with the most wanted first, for each state", () => {
     const of = (more: Partial<Store>) =>
       labels(serviceControls(store("/a.db", more), both));
-    expect(of({ running: true })).toEqual(["一時停止", "停止"]);
+    expect(of({ running: true })).toEqual(["停止", "一時停止"]);
     expect(of({})).toEqual(["起動", "停止"]);
     expect(of({ held: true })).toEqual(["起動"]);
-    expect(of({ act: act("start", "doing") })).toEqual([]);
+    for (const held of [true, false])
+      expect(of({ held, act: act("start", "doing") })).toEqual(["(起動)"]);
   });
 
   it("do what they say", () => {
@@ -116,8 +142,8 @@ describe("the service's buttons", () => {
         SWORD[c.to],
       ]);
     expect(of({ running: true })).toEqual([
-      ["一時停止", "pause", "一時停止中"],
       ["停止", "hold", "停止中"],
+      ["一時停止", "pause", "待機中"],
     ]);
     expect(of({ held: true })).toEqual([["起動", "start", "実行中"]]);
   });
@@ -127,66 +153,272 @@ describe("the service's buttons", () => {
       labels(
         serviceControls(store("/a.db", more), { hold: false, start: false }),
       );
-    expect(of({ running: true })).toEqual(["一時停止", "(停止)"]);
-    expect(of({})).toEqual(["(起動)", "(停止)"]);
-    expect(of({ held: true })).toEqual(["(起動)"]);
+    expect(of({ running: true })).toEqual(["一時停止"]);
+    expect(of({})).toEqual([]);
+    expect(of({ held: true })).toEqual([]);
   });
 
   it("offer neither what CPersona would refuse for this store", () => {
     const s = store("/new.db", { holdable: false, startable: false });
-    expect(labels(serviceControls(s, both))).toEqual(["(起動)", "(停止)"]);
+    expect(labels(serviceControls(s, both))).toEqual([]);
     const noted = store("/new.db", { holdable: false });
-    expect(labels(serviceControls(noted, both))).toEqual(["起動", "(停止)"]);
+    expect(labels(serviceControls(noted, both))).toEqual(["起動"]);
   });
 
-  it("wait while the app is at work on the service, and come back after", () => {
+  it("do not offer to stop what could not be started again from here", () => {
+    const of = (more: Partial<Store>) =>
+      labels(
+        serviceControls(store("/a.db", { startable: false, ...more }), both),
+      );
+    expect(of({})).toEqual([]);
+    expect(of({ running: true })).toEqual(["停止", "一時停止"]);
+  });
+
+  it("stay but wait while the app is at work on the service", () => {
     const of = (a: Act) =>
       labels(serviceControls(store("/a.db", { running: true, act: a }), both));
-    expect(of(act("hold", "doing"))).toEqual(["(一時停止)", "(停止)"]);
-    expect(of(act("hold", "failed"))).toEqual(["一時停止", "停止"]);
+    expect(of(act("hold", "doing"))).toEqual(["(停止)", "(一時停止)"]);
+    expect(of(act("hold", "failed"))).toEqual(["停止", "一時停止"]);
+  });
+});
+
+describe("a service of an older CPersona", () => {
+  const both = { hold: true, start: true };
+  const neither = { hold: false, start: false };
+  const fine = { needed: false, damaged: false, outdated: false };
+  const older = store("/a.db", { running: true, behind: true });
+  const way = (
+    s: Store,
+    verbs: typeof both,
+    own: typeof fine,
+  ): string | undefined => {
+    const said = behind(s, verbs, own);
+    return said?.way;
+  };
+
+  it("is replaced by what the app can do about it", () => {
+    expect(way(older, both, fine)).toBe("renew");
+    // The one the app set up is the older one itself, or does not start one.
+    for (const verbs of [both, neither])
+      expect(way(older, verbs, { ...fine, outdated: true })).toBe("update");
+    expect(way(older, neither, { ...fine, needed: true })).toBe("setup");
+    const unknown = { ...older, startable: false };
+    expect(way(unknown, both, fine)).toBe("connections");
+    for (const s of [older, unknown])
+      expect(behind(s, both, fine)?.why).toBe(
+        "バージョンが古いため一部機能を使用できません",
+      );
+  });
+
+  it("is not told of where there is none", () => {
+    for (const more of [{ behind: false }, { running: false }])
+      expect(behind({ ...older, ...more }, both, fine)).toBeNull();
+    const failed = { ...older, act: act("start", "failed") };
+    expect(way(failed, both, fine)).toBe("renew");
+  });
+});
+
+describe("a service that cannot be started from here", () => {
+  const both = { hold: true, start: true };
+  const neither = { hold: false, start: false };
+  const fine = { needed: false, damaged: false, outdated: false };
+  const unset = { ...fine, needed: true };
+  const broken = { ...unset, damaged: true };
+  const unknown = { startable: false, last_used: "2026-12-01T00:00:00+00:00" };
+
+  it("says that the setup has to be done, or repairs it", () => {
+    for (const more of [{}, { held: true }, unknown]) {
+      const s = store("/a.db", more);
+      expect(notStarted(s, neither, unset)).toEqual({
+        why: "セットアップが未完了のため起動できません",
+        way: "setup",
+      });
+      expect(notStarted(s, neither, broken)).toEqual({
+        why: "インストールしたCPersonaの起動に失敗しました",
+        way: "setup",
+      });
+    }
+  });
+
+  it("is no problem where CPersona only does not know how, as its next use does", () => {
+    for (const last_used of [unknown.last_used, null]) {
+      const s = store("/a.db", { ...unknown, last_used });
+      expect(notStarted(s, both, fine)).toBeNull();
+      expect(serviceRow(s, both, fine)).toEqual({
+        line: "待機中、次に記憶を使用する時に自動で起動します",
+        warn: false,
+        way: null,
+      });
+    }
+  });
+
+  it("says that the CPersona is to be replaced, where that is too old to start one", () => {
+    const outdated = { ...fine, outdated: true };
+    for (const more of [{}, { held: true }, { old: true }])
+      expect(notStarted(store("/a.db", more), neither, outdated)).toEqual({
+        why: "CPersonaのバージョンが古いため起動と停止ができません",
+        way: "update",
+      });
+    // Neither would the newer one start a store it knows no settings of.
+    const unknown = store("/a.db", {
+      startable: false,
+      last_used: "2026-12-20",
+    });
+    expect(notStarted(unknown, neither, outdated)).toBeNull();
+    expect(notStarted({ ...unknown, old: true }, neither, outdated)?.way).toBe(
+      "connections",
+    );
+    // One that runs although it is kept stopped is told of elsewhere.
+    const left = store("/a.db", { running: true, held: true });
+    expect(notStarted(left, neither, outdated)).toBeNull();
+    // An older one that can says nothing of it.
+    expect(notStarted(store("/a.db"), both, outdated)).toBeNull();
+  });
+
+  it("says that nothing starts it, where only an old CPersona opens the store", () => {
+    const old = store("/a.db", { old: true });
+    const why = {
+      why: "AIアプリのCPersonaが2.7未満のため自動で起動しません",
+      way: "connections",
+    };
+    // Whether it can be started from here or not.
+    expect(notStarted(old, both, fine)).toEqual(why);
+    expect(notStarted({ ...old, startable: false }, both, fine)).toEqual(why);
+    expect(notStarted(old, neither, fine)).toEqual(why);
+    // Nor where the setup still has something to do but the service can be started.
+    const settingUp = { ...old, startable: false };
+    expect(notStarted(settingUp, both, unset)).toEqual(why);
+    expect(serviceWord(old)).toBe("未起動");
+    // Switching takes the setup first.
+    expect(notStarted(old, neither, unset)?.way).toBe("setup");
+    // One that runs, that the user keeps stopped or that is being started is told as any.
+    expect(notStarted({ ...old, running: true }, both, fine)).toBeNull();
+    expect(notStarted({ ...old, held: true }, both, fine)).toBeNull();
+    expect(serviceWord({ ...old, running: true })).toBe("実行中");
+    expect(serviceWord({ ...old, held: true })).toBe("停止中");
+    expect(serviceWord(store("/a.db"))).toBe("待機中");
+    const starting = { ...old, act: act("start", "doing") };
+    expect(notStarted(starting, both, fine)).toBeNull();
+    expect(serviceWord(starting)).toBe("起動中");
+  });
+
+  it("says nothing where it can be started, runs, or is not known yet", () => {
+    expect(notStarted(store("/a.db"), both, fine)).toBeNull();
+    // The setup is done, and its CPersona has yet to say what it can.
+    expect(notStarted(store("/a.db"), neither, fine)).toBeNull();
+    expect(notStarted(store("/a.db", { running: true }), neither, unset)).toBe(
+      null,
+    );
+    const starting = store("/a.db", { ...unknown, act: act("start", "doing") });
+    expect(notStarted(starting, neither, unset)).toBeNull();
   });
 });
 
 describe("a service that runs although its store is kept stopped", () => {
   const both = { hold: true, start: true };
   const neither = { hold: false, start: false };
+  const fine = { needed: false, damaged: false, outdated: false };
   const left = store("/a.db", { running: true, held: true });
   const labels = (s: Store, verbs: typeof both) =>
     serviceControls(s, verbs).map((c) => [c.label, c.verb, c.disabled]);
 
   it("says that some AI apps are refused, and can be started, which lifts the hold", () => {
-    expect(leftHeld(left, both)).toBe(
-      "「停止」が解除されておらず、サービスは実行中ですが、記憶を使用できないAIアプリがあります。「起動」ボタンを押すと停止が解除されます。",
-    );
+    expect(serviceRow(left, both, fine)).toEqual({
+      line: "停止の設定が残っているため一部のAIアプリで使用できません",
+      warn: true,
+      way: null,
+    });
     expect(labels(left, both)).toEqual([
       ["起動", "start", false],
       ["停止", "hold", false],
     ]);
   });
 
-  it("names no button and keeps the pause where CPersona cannot start it", () => {
-    expect(leftHeld(left, neither)).toBe(
-      "「停止」が解除されておらず、サービスは実行中ですが、記憶を使用できないAIアプリがあります。",
-    );
-    expect(labels(left, neither)).toEqual([
-      ["一時停止", "pause", false],
-      ["停止", "hold", true],
-    ]);
+  it("keeps the pause where CPersona cannot start it", () => {
+    expect(serviceRow(left, neither, fine).warn).toBe(true);
+    expect(labels(left, neither)).toEqual([["一時停止", "pause", false]]);
   });
 
   it("is not told while the app holds or starts it, nor of any other store", () => {
+    const warns = (s: Store) => serviceRow(s, both, fine).warn;
     for (const verb of ["hold", "start"] as const) {
       const s = { ...left, act: act(verb, "doing") };
-      expect(leftHeld(s, both)).toBeNull();
-      expect(labels(s, both)).toEqual([
-        ["一時停止", "pause", true],
-        ["停止", "hold", true],
-      ]);
+      expect(warns(s)).toBe(false);
       // One that failed leaves it as it was.
-      expect(leftHeld({ ...s, act: act(verb, "failed") }, both)).not.toBeNull();
+      const failed = { ...left, act: act(verb, "failed") };
+      expect(labels(failed, both)).toEqual(labels(left, both));
     }
-    expect(leftHeld(store("/a.db", { running: true }), both)).toBeNull();
-    expect(leftHeld(store("/a.db", { held: true }), both)).toBeNull();
+    // A stop that is done reads the same for a moment.
+    expect(labels({ ...left, act: act("hold", "doing") }, both)).toEqual([
+      ["停止", "hold", true],
+      ["一時停止", "pause", true],
+    ]);
+    // The button that was pressed stays in its place.
+    expect(labels({ ...left, act: act("start", "doing") }, both)).toEqual([
+      ["起動", "start", true],
+      ["停止", "hold", true],
+    ]);
+    expect(warns(store("/a.db", { running: true }))).toBe(false);
+    expect(warns(store("/a.db", { held: true }))).toBe(false);
+  });
+});
+
+describe("the line of the service's row", () => {
+  const both = { hold: true, start: true };
+  const fine = { needed: false, damaged: false, outdated: false };
+  const row = (more: Partial<Store>) =>
+    serviceRow(store("/a.db", more), both, fine);
+  const all = { running: true, behind: true, held: true };
+
+  it("tells of the first problem alone, and keeps the way out of the others", () => {
+    const failed = { act: act("hold", "failed") };
+    expect(row({ ...all, ...failed })).toEqual({
+      line: "停止に失敗しました",
+      warn: true,
+      way: "renew",
+    });
+    expect(row(all)).toEqual({
+      line: "バージョンが古いため一部機能を使用できません",
+      warn: true,
+      way: "renew",
+    });
+    expect(row({ ...failed, old: true })).toEqual({
+      line: "停止に失敗しました",
+      warn: true,
+      way: "connections",
+    });
+  });
+
+  it("calls a failed start a failed update only while the older service still runs", () => {
+    const failed = { act: act("start", "failed") };
+    const line = (more: Partial<Store>) => {
+      const said = row({ ...failed, ...more });
+      expect(said.warn).toBe(true);
+      return [said.line, said.way];
+    };
+    const UPDATE = "アップデートに失敗しました";
+    const START = "起動に失敗しました";
+    expect(line({ running: true, behind: true })).toEqual([UPDATE, "renew"]);
+    expect(line(all)).toEqual([UPDATE, "renew"]);
+    expect(line({ behind: true })).toEqual([START, null]);
+    expect(line({ running: true, held: true })).toEqual([START, null]);
+    expect(line({})).toEqual([START, null]);
+  });
+
+  it("tells of none while the app is at work, but keeps the way out in its place", () => {
+    for (const verb of ["start", "pause"] as const) {
+      const working = { version: "2.6.0", act: act(verb, "doing") };
+      expect(row({ ...all, ...working })).toEqual({
+        line: "実行中、バージョン2.6.0",
+        warn: false,
+        way: "renew",
+      });
+    }
+    expect(row({ old: true, act: act("hold", "doing") })).toEqual({
+      line: "未起動",
+      warn: false,
+      way: "connections",
+    });
   });
 });
 
@@ -198,11 +430,11 @@ describe("what the app does to a service", () => {
   });
 
   it("is said in one line when it was not done", () => {
-    expect(failure(act("pause", "failed"))).toBe("一時停止できませんでした。");
-    expect(failure(act("hold", "failed"))).toBe("停止できませんでした。");
-    expect(failure(act("start", "failed"))).toBe("起動できませんでした。");
+    expect(failure(act("pause", "failed"))).toBe("一時停止に失敗しました");
+    expect(failure(act("hold", "failed"))).toBe("停止に失敗しました");
+    expect(failure(act("start", "failed"))).toBe("起動に失敗しました");
     expect(failure(act("pause", "busy"))).toBe(
-      "記憶をベクトルに変換中のため、埋め込みサーバーを一時停止できませんでした。",
+      "埋め込みの追加中のため一時停止できませんでした",
     );
     expect(failure(act("pause", "doing"))).toBeNull();
     expect(failure(null)).toBeNull();
@@ -243,6 +475,15 @@ describe("ordered", () => {
       "/new.db",
     ]);
   });
+});
+
+it("lists the store chosen in the setup first, whatever else runs", () => {
+  const list = [
+    store("/runs.db", { running: true, started_at: 200 }),
+    store("/mine.db", { chosen: true }),
+  ];
+  expect(paths(ordered(list))).toEqual(["/mine.db", "/runs.db"]);
+  expect(paths(ordered(list.reverse()))).toEqual(["/mine.db", "/runs.db"]);
 });
 
 describe("chosen", () => {

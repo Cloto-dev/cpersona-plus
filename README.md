@@ -31,37 +31,69 @@ in that folder. Its path never changes, so AI apps' settings can point to it. A
 setup builds each version in a folder of its own beside the one in use, checks
 that it starts, and switches the launcher last, so it can be run again after it
 stops at any point; the version before is kept for AI apps still running it.
+When the installed CPersona is older than the one this app comes with, a button in the
+app's side bar replaces it and restarts the service of your store, unless you keep that
+stopped or it is in the middle of a request; the older one works until then, and keeps running in the AI apps that are open.
 A setup does not replace a newer CPersona, set up by a newer copy of the app,
 unless it is asked to move CPersona back: the newer version may have changed
 the store in a way the older one does not read.
 
 On a computer with no CPersona the window opens on four steps: the store, the
-embedding model, the AI apps to connect, and the setup itself, which shows each part
+embedding model, the AI apps to connect, and the installation, which shows each part
 with the amounts the programs report and none where they report none. A part that
 fails stops there with its reason until it is tried again, and a part this build or
 the installed CPersona cannot do is marked so and skipped. A setup goes on with the
 window closed. If the app is quit in the middle it goes on at the next start, but one
 that had stopped waits for the user. The steps can be left at any time, and do not come
-back by themselves after that; they are also only offered, by a button, where an AI app
-already has an entry for CPersona or a service runs.
+back by themselves after that; a button in the app's side bar opens them again. They are
+also only offered by that button where an AI app already has an entry for CPersona, one
+[on a server](#a-cpersona-on-a-server) included, or a service runs.
 
 The setup connects the AI apps as the app's own screen does, with
 [CPersona's plugin](#cpersonas-plugin) where one belongs to it. When only the plugin
 cannot be installed, the setup goes on and says so.
 
-The store is not a choice yet: the step shows the one the app's connections use. It is
-one the AI apps' settings name, the one whose service runs or else the last used of
-them; with none, the store of the service that runs; else the last one CPersona noted,
-if it was used with no settings besides its path; else a new file. Nor is a model set up
-yet. CPersona gives records vectors only once the store's settings name an embedding
-mode, all clients of a store have to share its settings, and the app gives a store only
-its path. So a store the app connects is searched by keyword, whether it is new or was
-there before, unless another install, an entry
-[switched from one](#switching-from-another-install) or a running service gives it other
-settings. The step says so, and downloads nothing. Once the app's settings name a mode
-(`settings` in
-[`src-tauri/src/provision/first_run.rs`](src-tauri/src/provision/first_run.rs)), the
-step shows what CPersona would download and asks before it does.
+Where a store is there already, the first step lets you choose between it and a new, empty
+one, and has the one that is there chosen at first. That is one the AI apps' settings name,
+the one whose service runs or else the last used of them; with none, the store of the
+service that runs, or one that CPersona noted as used after it unless some setting names the
+one that runs; else the last one CPersona noted, if it was used with no settings besides its
+path. A new store never takes the path of a file that exists: it is
+`~/.cpersona/memory.db`, or the next free name, `memory-2.db` and so on. Where no store is
+found, there is nothing to choose, and the step shows the new one's path, which then counts
+as your choice.
+
+Your choice is kept in `settings.json` in the app's data folder as you go on from that
+step, and comes before everything the app would tell from the computer: the setup, also one
+that goes on after a restart, the service it starts and the AI apps connected later all use
+the store you chose. A store that was there before counts only while its file is there;
+once it is moved or deleted, the app goes by the computer again. You can go back and choose
+the other one until the setup runs, and again after it failed: it then offers the same two
+stores, also when an AI app has made the new one meanwhile. An AI app that is connected
+already is not moved, whether CPersona+ connected it or it starts another install: it goes
+on using the store its settings name. Under the store you choose, the step names the AI
+apps whose settings name another one, as they do not share memories with it. Once the
+setup is done, the general settings open these steps again to choose another store, and so
+does the screen that connects the AI apps where the settings of the store you chose keep an
+app from being connected. Leaving the steps before the installation goes back to the store
+you had.
+
+Whether the setup offers [the embedding model](#the-embedding-model) follows from what this
+build of the app installs. The app gives a store only its path. CPersona gives the records
+of such a store vectors, for a search by meaning, when the `cembedding` package is installed
+beside it and you agreed to the model. The app looks for that package in its own `uv.lock`:
+
+- When the lock has it, the step names the model, and shows its size and the host it comes
+  from as soon as there is a CPersona to say them. Nothing is downloaded before you agree
+  with both in view: at that step, or during the setup when CPersona is only installed then.
+  You can go on without it at both places, and download it from the settings later.
+- When the lock does not have it, as with 2.7.0b1, which the app installs now, the step says
+  that the setup leaves the model out, and that the store is searched by keyword. It
+  downloads nothing.
+
+A store that gets other settings from another install, an entry
+[switched from one](#switching-from-another-install) or a running service is searched as
+those have it, so the setup offers no model for it either.
 
 The last part starts the store's service with `cpersona service start`, which prefers
 the settings its last service had to the ones it is given, and CPersona refuses an AI
@@ -74,13 +106,19 @@ the hold.
 
 ## Stopping and starting the service
 
-The process screen lists the stores whose service runs, those the AI apps' settings
-name and those kept stopped. For each it offers to pause the service, which starts again
+The process screen lists the store you [chose in the setup](#how-the-app-sets-cpersona-up),
+the stores whose service runs, those the AI apps' settings name and those kept stopped. The
+menu bar icon stands for the one you chose. For each it offers to pause the service, which starts again
 when an AI app next uses memory, to stop it until it is started, and to start it. A pause
 is the service's own stop request. Keeping a service stopped and starting it are
 `cpersona service hold` and `cpersona service start`, run with the CPersona the app set
-up; both are disabled while that version does not have the commands, and a service starts
-with the settings noted for its store, never the app's. An AI app that uses an older
+up; neither is offered while that version does not have the commands, and a service starts
+with the settings noted for its store, never the app's. A store without such settings can
+be neither started nor stopped from the app. Where the service cannot be started, the
+screen says why, and opens the setup if that helps. A store that only AI apps with a CPersona
+before 2.7 use is said to be not started rather than waiting, as such a version has no
+service to start; one that is not known is not called old. An entry that is turned off in
+an AI app's settings names no store here. An AI app that uses an older
 CPersona, one that does not know the hold, still starts a stopped service, while the AI
 apps that use a newer one are still refused it. The screen then says so, and starting the
 service from it lifts the hold.
@@ -101,6 +139,27 @@ repeated only while embeddings are being made or while the service is too busy t
 and, while CPersona waits for an embedding server it cannot use, up to four times within
 nine minutes: after a longer outage the row can be out of date until the window gets the
 focus again.
+
+## When no service answers
+
+The memory screens read from CPersona's service: that of the store you
+[chose in the setup](#how-the-app-sets-cpersona-up) and no other, or before a choice the one
+found last. When it does not answer, they say why as far as the app can tell, and offer what helps:
+
+- The store is kept stopped or is paused: a button starts its service. For one kept stopped
+  while the app's CPersona is not set up or no longer starts, the setup is offered instead.
+- The AI apps start a CPersona of another install whose settings name a version before 2.7,
+  which has no local service, or for whose store no service was ever noted: the setup, and
+  the screen that [switches the install](#switching-from-another-install).
+- The AI apps use [a CPersona on a server](#a-cpersona-on-a-server) and none here: this
+  version of the app cannot show its memories, and the AI apps go on using it.
+- The app's CPersona is not set up, or no longer starts, and there is no other: the setup,
+  which also repairs it.
+
+When none of these is known to be so, they say that the service starts when a connected AI
+app uses memory. A version that is not known is not called old. The app looks when the
+screen opens and after a start, and once more when the CPersona it set up had not yet said
+what it can do. Looking does not count as use of a service.
 
 ## The embedding model
 
@@ -123,8 +182,7 @@ list. Before that change, and while the short list is in use, the app looks for 
 in the instructions that Claude Code, Codex, Antigravity and Grok Build load in every
 project, and says in which app's file they are. It takes the names from CPersona itself.
 It reads those files on this computer only and keeps and sends nothing of them. It does not
-look at files they import, at further rules files, or at a project's own instructions, and
-says so.
+look at files they import, at further rules files, or at a project's own instructions.
 
 ## How the app connects AI apps
 
@@ -134,13 +192,14 @@ nothing else. Every entry names a store, because without one CPersona opens a fi
 whatever folder the AI app starts it in. Claude Code and Codex also get
 [CPersona's plugin](#cpersonas-plugin).
 
-The app chooses the store without asking. So that the AI apps share one memory, it takes
-one that is in use or was used before, and names one of its own in `~/.cpersona` only when
-it finds none to take. The comment on `store_to_name` in
-[`write.rs`](src-tauri/src/connections/write.rs) gives the exact order. The process
-screen lists the store once the app is connected. Look there when an AI app's settings
-name a store whose file is gone, on a drive that is not connected for instance: the new
-entry can name that same path.
+The store is the one you [chose in the setup](#how-the-app-sets-cpersona-up). When the
+existing store you chose is gone, the app takes one that is
+in use or was used before, so that the AI apps share one memory, and names one of its own
+in `~/.cpersona` only when it finds none to take. The comment on `store_to_name` in
+[`write.rs`](src-tauri/src/connections/write.rs) gives the exact order. The process screen
+lists the store. Look there when an AI app's settings name a
+store whose file is gone, on a drive that is not connected for instance: the new entry can
+name that same path.
 
 | AI app | How its settings are changed | The settings file |
 | --- | --- | --- |
@@ -170,8 +229,8 @@ settings files above, from CPersona's running services and from what CPersona no
 last one of each store; it compares the settings inside the app and never shows their
 values. When only a program that is not in the table opened a store with such settings and
 its service has ended, the store is left to that program: an entry then names another one,
-and the memories in the two are not shared. The row says so before you connect when
-that begins a new store although one with your records is there.
+and the memories in the two are not shared. When connecting would begin a new
+store although one with your records is there, the app says so and asks before it connects.
 
 Before every change the settings file is copied to `settings-copies` in the app's data
 folder, which only you can open. **A copy holds everything the file held, so it can hold
@@ -193,7 +252,7 @@ disconnecting removes it before the entry goes. When it cannot be installed, the
 stays, and the row says that the plugin is missing and offers to install it. When it cannot
 be removed, the connection stays too, so that no hook sends the agent to tools it does not
 have. That is so when `~/.claude/settings.json` is not valid JSON, for one: Claude Code
-then removes no plugin, and the row names the file to correct.
+then removes no plugin, and the row names that file.
 
 The app writes no AI app's plugin folder. It keeps a marketplace named `cpersona-plus` in
 its own data folder and has each app install from it with that app's own command
@@ -209,7 +268,7 @@ not carry that command.
   CPersona the plugin was installed from. Disconnect both apps and connect them again to
   get newer ones.
 - **A CPersona plugin from another marketplace is removed first**, as both would remind the
-  agent; the row says so before you press, and one the row did not show is not removed.
+  agent; the app asks before it does, and one it did not ask about is not removed.
   One you turned off, or installed for a single project, is left alone.
 - **An `agent_id` you gave the plugin in Claude Code is kept**, whichever marketplace it
   came from. Claude Code drops it together with the plugin, so the app notes it in
@@ -218,6 +277,21 @@ not carry that command.
   as you connect, Claude Code's settings count and not that note: with no `agent_id` in
   them, the new plugin gets none. The app does not know of a plugin you used in between and
   removed or turned off again, and then uses the noted `agent_id` all the same.
+
+### A CPersona on a server
+
+An entry that reaches a server over a network, by a URL or through CPersona's relay
+(`CPERSONA_REMOTE_URL`), counts as a CPersona of another install when its name, or the host
+or the path of its address, has `cpersona` in it. The app does not connect an AI app beside
+such an entry, and neither switches nor removes it. An entry that starts another program on
+this computer does not count, whatever it is named.
+
+A connector of a claude.ai account is not in the settings of an AI app. Claude Code notes
+the names of those it has seen in `~/.claude.json`, which is not documented. One with
+`cpersona` in its name only keeps the setup from opening by itself, and has the memory
+screens say that they cannot show the memories of such a CPersona if you use one: the app
+does not know whether it is still there. Neither an address nor a connector's name is shown
+or logged.
 
 ### Switching from another install
 
@@ -239,7 +313,7 @@ that have a command, because such a command writes a whole entry: it would have 
 your API keys as arguments, which other programs can read, and would drop the rest of the
 entry.
 
-A switch is not offered, and the row says why, when
+A switch is not offered, and the row of an AI app that is not connected says why, when
 
 - the entry reaches a server over a network, is turned off (`enabled = false` or
   `"disabled": true`), or is held only by a folder's own settings;
@@ -275,8 +349,8 @@ with its settings.
 
 ## The `cpersona` command in a terminal
 
-The general settings say which `cpersona` a terminal opened now would find, by asking your
-shell for its `PATH`, and offer to add the app's own. No administrator rights are needed,
+The general settings look for the `cpersona` a terminal opened now would find, by asking
+your shell for its `PATH`, say when that is not the app's, and offer to add the app's own. No administrator rights are needed,
 and removing takes away only what the app added.
 
 - On macOS and Linux the app makes a link to its launcher in `~/.local/bin`, `~/bin`,
@@ -286,9 +360,9 @@ and removing takes away only what the app added.
 - On Windows it adds the launcher's folder to the end of your own `Path`.
 
 Another `cpersona`, installed with `uv tool`, pipx or pip for instance, is never replaced.
-The settings show where it is. When the app's own can be put before it on `PATH`, they say
-before you press that it then comes first; when it cannot, you have to remove the other one
-first.
+When the app's own can be put before it on `PATH`, the settings say where the other one is
+and that the app's then comes first, and ask before they add it. When it cannot, you have to
+remove the other one first.
 
 ## In the menu bar
 

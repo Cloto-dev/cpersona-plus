@@ -4,7 +4,8 @@
 // goes, and none comes while nothing is known. A stage without an amount adds a violet
 // leaf each tenth of a second while it runs. The newest leaf rises as its share arrives,
 // the two behind it stay lit while the setup runs, and a line under the leaves is drawn
-// for each stage: mint for what is fetched and installed, violet for the others.
+// for each stage: mint for what is fetched and installed, violet for the others. A screen
+// that waits for the store shows it too, as one stage without an amount.
 import { currentRow, due, type RowId, type Run } from "./machine";
 
 const LEAF_BYTES = 6e6;
@@ -43,6 +44,16 @@ export class Ledger {
 
   private get stage() {
     return this.stages[this.stages.length - 1];
+  }
+
+  /** A ledger of one stage that is under way and has no amount. Where nothing moves,
+   * `leaves` are in it from the start. */
+  static waiting(leaves = 0): Ledger {
+    const ledger = new Ledger();
+    ledger.made = ledger.drawn = leaves;
+    ledger.stages.push({ row: "check", from: 0 });
+    ledger.live = true;
+    return ledger;
   }
 
   /** Take in where the run is. */

@@ -16,7 +16,8 @@
 //! | It does not tell the store, how CPersona is started, or all the settings (ssh, docker, a script, a path relative to a folder, a file of settings) | [`Reason::NotTold`] |
 //! | Another entry of the store does not tell the last two, or an AI app's own settings file that names a store cannot be read | [`Reason::NotTold`] |
 //! | Another entry of the store names a newer version, or the store's service is newer | [`Reason::Newer`] |
-//! | Another entry of the store gives other settings, or its service has others: the one that runs, else the last that ran | [`Reason::StoreSettings`] |
+//! | Another entry of the store gives other settings, or its service that runs has others | [`Reason::StoreSettings`] |
+//! | None does so now, and its last service had others | [`Reason::StoreSettingsLast`] |
 //! | CPersona+ is not set up yet | [`Reason::NotSetUp`] |
 //! | The version it starts is newer than CPersona+'s | [`Reason::Newer`] |
 //! | The version it starts cannot be told | [`Reason::Unversioned`] |
@@ -55,9 +56,6 @@ use toml::Spanned;
 use super::*;
 use crate::provision::is_version;
 use crate::provision::terminal::leads_to_launcher;
-
-/// The setting that names the server CPersona's relay reaches.
-const REMOTE_URL: &str = "CPERSONA_REMOTE_URL";
 
 /// What an entry holds when environment variables are taken from elsewhere: by Cursor from
 /// a file, by Codex from its own environment, and by uv from files.
@@ -497,8 +495,8 @@ impl Connector<'_> {
         }
         if self.newer_opens(all, store) {
             Err(Reason::Newer)
-        } else if self.store_differs(all, store, &e.settings(home)) {
-            Err(Reason::StoreSettings)
+        } else if let Some(reason) = self.store_differs(all, store, &e.settings(home)) {
+            Err(reason)
         } else if !self.set_up {
             // Last, as for connecting: what the setup does not change is told before it.
             Err(Reason::NotSetUp)

@@ -129,11 +129,11 @@ describe("matchesQuery", () => {
 
 describe("countText", () => {
   it("shows the matches of all while a query is typed", () => {
-    expect(countText("api", 3, 1041)).toBe("3 / 1,041 件");
+    expect(countText("api", 3, 1041)).toBe("3/1,041件");
   });
 
   it("shows the answer's total for a blank query", () => {
-    expect(countText(" ", 41, null)).toBe("41 件");
+    expect(countText(" ", 41, null)).toBe("41件");
   });
 
   it("says nothing for a query while the store's count is unknown", () => {
@@ -184,7 +184,7 @@ describe("relationView", () => {
       subjectSelf: true,
       objectSelf: false,
       target: 2,
-      label: "Login uses Password。一覧でPasswordの位置を示す",
+      label: "Login uses Password。一覧でPasswordの位置を表示",
     });
   });
 

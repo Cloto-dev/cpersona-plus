@@ -11,90 +11,98 @@ const NOTHING: Look = {
   set_up: true,
 };
 
-/** What the box says and offers: buttons as label#does, "-" for disabled. */
-function box(more: Partial<Look>): string {
+/** What the row says ("!" for a problem) and offers: the button at its end, those in its
+ *  menu in brackets, and the panel under it with its button. */
+function row(more: Partial<Look>): string {
   const v = commandView({ ...NOTHING, ...more });
-  const actions = v.actions.map(
-    (a) => `${a.label}#${a.does}${a.disabled ? "-" : ""}`,
-  );
-  return [v.sentences.join(""), ...(v.code ? [v.code] : []), ...actions].join(
-    " | ",
-  );
+  return [
+    `${v.warn ? "!" : ""}${v.line ?? "-"}`,
+    v.main ? `${v.main.label}#${v.main.does}` : "-",
+    ...v.more.map((a) => `[${a.label}#${a.does}]`),
+    ...(v.steps
+      ? [
+          v.steps.text,
+          v.steps.code ?? "no code",
+          `${v.steps.next.label}#${v.steps.next.does}`,
+        ]
+      : []),
+  ].join(" | ");
 }
 
-const OTHER = {
-  finds: "another",
-  at: "~/.local/bin/cpersona",
-  place: null,
-} as const;
+const AT = "~/.local/bin/cpersona";
+const OURS = { finds: "ours", at: AT, place: null } as const;
+const OTHER = { finds: "another", at: AT, place: null } as const;
+const USED = "!CPersona+以外でインストールしたコマンドを使用中です";
+const NONE = "ターミナルにcpersonaコマンドがありません";
+/** The app's own is there, which 削除 beside it would not tell. */
+const UNUSED = "!CPersona+のコマンドは追加済みですが、ターミナルで無効です";
 
 describe("commandView", () => {
-  it("offers to add the command where a terminal finds none, and says where", () => {
-    expect(box({})).toBe(
-      "ターミナルでcpersonaコマンドが見つかりません。「追加」を押すと~/.local/binに配置されます。 | 追加#add",
-    );
+  it("offers to add the command where a terminal finds none", () => {
+    expect(row({})).toBe(`${NONE} | 追加#add`);
+    // Added once, but not found by a terminal.
+    expect(row({ added: true })).toBe(`${UNUSED} | 追加#add | [削除#remove]`);
+    expect(row({ added: true, place: null })).toBe(`${UNUSED} | 削除#remove`);
   });
 
   it("offers to remove the app's own, and not a line the user added", () => {
-    const ours = {
-      finds: "ours",
-      at: "~/.local/bin/cpersona",
-      place: null,
-    } as const;
-    const text =
-      "ターミナルではCPersona+のcpersona(~/.local/bin/cpersona)が使用されます。";
-    expect(box({ ...ours, added: true })).toBe(`${text} | 削除#remove`);
-    expect(box(ours)).toBe(text);
+    expect(row({ ...OURS, added: true })).toBe("- | 削除#remove");
+    expect(row(OURS)).toBe("- | -");
   });
 
-  it("says before the press that the app's comes before another one", () => {
-    expect(box({ ...OTHER, by: "uv", place: "~/bin" })).toBe(
-      "ターミナルでは別のcpersona(~/.local/bin/cpersona、uv tool)が使用されます。「追加」を押すと、CPersona+のcpersonaが~/binに配置され、別のcpersonaより優先されます。 | 追加#add",
+  it("names another one and what adding comes to before the app's is put before it", () => {
+    const asks =
+      "~/binに追加し、現在の~/.local/bin/cpersonaより優先して使用します。既存のコマンドは削除しません。 | no code | 追加する#add";
+    const other = { ...OTHER, by: "uv", place: "~/bin" } as const;
+    expect(row(other)).toBe(`${USED} | 追加#steps | ${asks}`);
+    expect(row({ ...other, added: true })).toBe(
+      `${UNUSED} | 追加#steps | [削除#remove] | ${asks}`,
     );
   });
 
   it("leaves another one that comes first to the user, with how to remove it when known", () => {
-    const end =
-      "が使用されます。CPersona+のcpersonaを使うには、先に別のcpersonaを削除してください。";
-    const start = "ターミナルでは別のcpersona(~/.local/bin/cpersona";
-    expect(box({ ...OTHER, by: "uv" })).toBe(
-      `${start}、uv tool)${end} | uv tool uninstall cpersona | 再確認#look`,
+    const steps = "手順を表示#steps";
+    const text =
+      "既存のcpersonaをアンインストールしてから「再確認」を押してください。";
+    expect(row({ ...OTHER, by: "uv" })).toBe(
+      `${USED} | ${steps} | ${text} | uv tool uninstall cpersona | 再確認#look`,
     );
-    expect(box({ ...OTHER, by: "pipx" })).toBe(
-      `${start}、pipx)${end} | pipx uninstall cpersona | 再確認#look`,
+    expect(row({ ...OTHER, by: "pipx" })).toBe(
+      `${USED} | ${steps} | ${text} | pipx uninstall cpersona | 再確認#look`,
     );
-    expect(box(OTHER)).toBe(`${start})${end} | 再確認#look`);
-  });
-
-  it("does not let removing the app's own read as removing the other", () => {
-    expect(box({ ...OTHER, added: true })).toBe(
-      "ターミナルでは別のcpersona(~/.local/bin/cpersona)が使用されます。CPersona+が追加したコマンドはターミナルで使用されていません。CPersona+のcpersonaを使うには、先に別のcpersonaを削除してください。 | 再確認#look | 削除#remove",
+    expect(row(OTHER)).toBe(
+      `${USED} | ${steps} | ${text} | no code | 再確認#look`,
+    );
+    // Removing the app's own does not read as removing the other.
+    expect(row({ ...OTHER, added: true })).toBe(
+      `${UNUSED} | ${steps} | [削除#remove] | ${text} | no code | 再確認#look`,
     );
   });
 
   it("gives the line to add where the app has no place", () => {
     const line = { text: 'export PATH="$PATH:$HOME/x"', file: "~/.zshrc" };
-    expect(box({ place: null, line })).toBe(
-      `ターミナルでcpersonaコマンドが見つかりません。PATHに書き込み可能なフォルダーがないため追加できません。下の1行を~/.zshrcに追記してください。 | ${line.text} | 再確認#look`,
+    expect(row({ place: null, line })).toBe(
+      `${NONE} | 手順を表示#steps | 次の1行を~/.zshrcに追記してから「再確認」を押してください。 | ${line.text} | 再確認#look`,
     );
+    expect(row({ place: null })).toBe(`${NONE} | -`);
   });
 
   it("adds nothing before a setup, and removes what is left without one", () => {
-    const text =
-      "ターミナルでcpersonaコマンドが見つかりません。初回セットアップが完了していないため追加できません。";
-    expect(box({ set_up: false, place: null })).toBe(`${text} | 追加#add-`);
-    expect(box({ set_up: false, place: null, added: true })).toBe(
-      "ターミナルでcpersonaコマンドが見つかりません。CPersona+が追加したコマンドはターミナルで使用されていません。初回セットアップが完了していないため追加できません。 | 追加#add- | 削除#remove",
+    const text = "初回セットアップが未完了のため追加できません";
+    expect(row({ set_up: false, place: null })).toBe(`${text} | -`);
+    expect(row({ ...OTHER, set_up: false })).toBe(`${text} | -`);
+    expect(row({ set_up: false, place: null, added: true })).toBe(
+      `${UNUSED} | 削除#remove`,
     );
   });
 
   it("claims nothing where the shell did not tell its PATH", () => {
-    expect(box({ finds: "unknown", place: null })).toBe(
-      "ターミナルのPATHを確認できませんでした。 | 再確認#look",
-    );
-    // Nor that the app's own is not used, which it may well be.
-    expect(box({ finds: "unknown", place: null, added: true })).toBe(
-      "ターミナルのPATHを確認できませんでした。 | 再確認#look | 削除#remove",
+    const text = "!ターミナルのPATHの確認に失敗しました | 再確認#look";
+    expect(row({ finds: "unknown", place: null })).toBe(text);
+    // Nor before a setup that a terminal has no command.
+    expect(row({ finds: "unknown", place: null, set_up: false })).toBe(text);
+    expect(row({ finds: "unknown", place: null, added: true })).toBe(
+      `${text} | [削除#remove]`,
     );
   });
 });

@@ -47,7 +47,7 @@ describe("the model's state in words", () => {
     );
     // Since the app started only the sizes were compared, so no match is claimed.
     expect(text({})).toEqual({
-      text: "サイズ一致・SHA-256未照合",
+      text: "サイズ一致・SHA-256未検証",
       warn: false,
     });
   });
@@ -61,8 +61,8 @@ describe("the model's state in words", () => {
     expect(seen[3].text).toBe("未ダウンロード");
     const [damaged, incomplete, outdated] = seen.map((s) => s.text);
     expect(damaged).toMatch(/^SHA-256不一致.*破損/);
-    expect(incomplete).toContain("ファイル不足");
-    expect(outdated).toContain("現在のCPersonaが使用するモデルと異なります");
+    expect(incomplete).toContain("ファイルの欠落またはサイズ不一致");
+    expect(outdated).toContain("使用中のCPersonaに対応しないモデル");
   });
 
   it("says how much of a download that stopped is there", () => {
@@ -125,12 +125,12 @@ describe("amounts", () => {
 describe("what is offered", () => {
   it("asks to agree to a host, a size and that it can continue", () => {
     expect(consentText(OFFER)).toBe(
-      "huggingface.coから約590MBの埋め込みモデルをダウンロードします。途中で中断しても、続きから再開できます。",
+      "huggingface.coからダウンロードします。サイズは約590MBです。中断した場合は続きから再開できます。",
     );
     // What the app cannot read, it does not make up: the user reads the sentence itself.
     for (const missing of [{ host: null }, { total: null }])
       expect(consentText({ ...OFFER, ...missing })).toBe(
-        "This fetches the embedding model bge-m3-int8. 途中で中断しても、続きから再開できます。",
+        "This fetches the embedding model bge-m3-int8. 中断した場合は続きから再開できます。",
       );
   });
 
@@ -182,17 +182,15 @@ describe("what is offered", () => {
     expect(new Set(known.map(failureText)).size).toBe(4);
     expect(known.map(failureText)).not.toContain(failureText("other"));
     expect(failureText("something new")).toBe(failureText("other"));
-    // Each names its own cause, and what helps where something does.
-    expect(failureText("network")).toContain("ネットワークの問題");
-    expect(failureText("hash_mismatch")).toMatch(
-      /SHA-256が一致しなかった.*再度ダウンロード/,
+    // Each names its own cause.
+    expect(failureText("network")).toMatch(
+      /^ネットワークの問題.*保存済みです$/,
     );
+    expect(failureText("hash_mismatch")).toMatch(/破損.*SHA-256不一致/);
     expect(failureText("disk_full")).toContain("空き容量が不足");
-    expect(failureText("permission")).toContain("書き込めない");
+    expect(failureText("permission")).toContain("書き込めず");
     // Any other failure names no cause, as it is not known.
-    expect(failureText("other")).toBe(
-      "エラーが発生したため、ダウンロードできませんでした。",
-    );
+    expect(failureText("other")).toBe("ダウンロードに失敗しました");
   });
 });
 

@@ -24,7 +24,9 @@ use std::time::{Duration, Instant, SystemTime};
 use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Manager};
 
+use crate::processes::Store;
 use crate::provision::{self, Output};
+use crate::service::Record;
 use crate::{processes, service, tray};
 
 /// How long a `cpersona service` command may run. It ends by itself: it waits for the
@@ -306,6 +308,74 @@ pub fn act(app: &AppHandle, verb: Verb, target: &str) {
             }
         }
     });
+}
+
+/// The service last asked to make way for a newer CPersona's, by its store and its start: one
+/// that goes on is not asked each time the window opens.
+#[derive(Default)]
+pub struct Renewed(Mutex<Option<(String, f64)>>);
+
+impl Renewed {
+    /// Whether the service of `store` is to be asked to make way for the CPersona it is behind,
+    /// which is so once. A start does it, with the settings the older one ran with, as an AI
+    /// app's own start of a newer CPersona does; where those are not known, or the store is
+    /// kept stopped, it is left to the user.
+    fn first(&self, store: &Store) -> bool {
+        if !store.behind || store.held || !store.startable {
+            return false;
+        }
+        let this = Some((store.path.clone(), store.started_at.unwrap_or_default()));
+        let mut last = self.0.lock().unwrap();
+        let first = *last != this;
+        *last = this;
+        first
+    }
+}
+
+/// Have the service the screens read from (`read`) make way for the CPersona `installed`, where
+/// that is newer, by a start (`start`); whether it did. None while none runs.
+fn renew(
+    home: &Path,
+    acts: &Acts,
+    renewed: &Renewed,
+    installed: &str,
+    read: impl Fn() -> Option<Record>,
+    start: impl FnOnce(&str),
+) -> Option<bool> {
+    let path = read()?.store()?.to_owned();
+    let stores = processes::look(home, acts, installed, None, |_| Vec::new());
+    let store = stores
+        .iter()
+        .find(|s| processes::same_file(&s.path, &path))?;
+    if !renewed.first(store) {
+        return Some(false);
+    }
+    start(&store.path);
+    let runs = read()?;
+    Some(!provision::older(runs.version()?, installed))
+}
+
+/// Have it make way before the screens read: from a service of an older CPersona, one an AI app
+/// of another install started, they would show less. Whether another runs now.
+#[tauri::command]
+pub async fn service_renew(app: AppHandle) -> bool {
+    let renewed = tauri::async_runtime::spawn_blocking(move || {
+        let installed = provision::launcher(&app).ok()?.1?;
+        let read = || {
+            let chosen = crate::chosen(&app);
+            let mut services = crate::running_services(&app).into_iter();
+            services.find(|r| crate::may_show(r, chosen.as_deref()))
+        };
+        renew(
+            &app.path().home_dir().ok()?,
+            &app.state::<Acts>(),
+            &app.state::<Renewed>(),
+            &installed,
+            read,
+            |store| act(&app, Verb::Start, store),
+        )
+    });
+    matches!(renewed.await, Ok(Some(true)))
 }
 
 /// Pause, hold or start the service of `store`, a listed store's path.
@@ -651,7 +721,7 @@ mod tests {
         let dir = service::service_dir(&home.0);
         let acts = Acts::default();
         let now = || {
-            let stores = processes::look(&home.0, &acts, |_| Vec::new());
+            let stores = processes::look(&home.0, &acts, "", None, |_| Vec::new());
             stores
                 .into_iter()
                 .map(|s| (s.path.clone(), s.state(), s.act))
@@ -687,11 +757,94 @@ mod tests {
             });
             let acts = Acts::default();
             acts.run("/a.db", Verb::Pause, || {}, || pause(&home.0, "/a.db"));
-            let stores = processes::look(&home.0, &acts, |_| Vec::new());
+            let stores = processes::look(&home.0, &acts, "", None, |_| Vec::new());
             assert_eq!(stores.len(), 1);
             assert_eq!(stores[0].state(), State::Running);
             assert_eq!(stores[0].act, act(Verb::Pause, FAILED));
         });
+    }
+
+    /// A service for `/a.db` that runs `version`, as its record says.
+    fn of_version(home: &Path, version: &str) -> Standin {
+        let dir = service::service_dir(home);
+        let service = Standin::new(&dir, "/a.db", "{}", Stops::After(Duration::ZERO));
+        let file = dir.join(format!("{}.json", service.record.port));
+        let mut record: serde_json::Value =
+            serde_json::from_slice(&fs::read(&file).unwrap()).unwrap();
+        record["version"] = version.into();
+        record["started_at"] = service.record.port.into();
+        fs::write(&file, record.to_string()).unwrap();
+        service
+    }
+
+    #[test]
+    fn an_older_service_makes_way_once_where_it_can_be_started_again() {
+        let noted = r#"{"stores":[{"path":"/a.db","settings":{}}]}"#;
+        let unknown = r#"{"stores":[{"path":"/a.db"}]}"#;
+        let hold = r#"{"store":"/a.db"}"#;
+        for (name, runs, installed, notes, held, asked) in [
+            ("older", "2.7.0b1", "2.7.0b2", noted, None, true),
+            ("same", "2.7.0b2", "2.7.0b2", noted, None, false),
+            ("newer", "2.7.0", "2.7.0b2", noted, None, false),
+            ("unread", "2.7.0+x", "2.7.0b2", noted, None, false),
+            ("unnoted", "2.7.0b1", "2.7.0b2", unknown, None, false),
+            ("held", "2.7.0b1", "2.7.0b2", noted, Some(hold), false),
+        ] {
+            let home = Folder::new(&format!("renew-{name}"));
+            let dir = service::service_dir(&home.0);
+            let mut service = Some(of_version(&home.0, runs));
+            fs::write(home.0.join(".cpersona").join("stores.json"), notes).unwrap();
+            if let Some(hold) = held {
+                fs::write(dir.join("a.hold"), hold).unwrap();
+            }
+            let (acts, renewed) = (Acts::default(), Renewed::default());
+            let read = || {
+                let mut records = service::records(&dir);
+                records.retain(service::answers);
+                records.pop()
+            };
+            let mut starts = 0;
+            let mut renew = |goes: bool| {
+                let start = |store: &str| {
+                    assert_eq!(store, "/a.db");
+                    starts += 1;
+                    if goes {
+                        assert_eq!(pause(&home.0, store), Ok(()));
+                        service = Some(of_version(&home.0, installed));
+                    }
+                };
+                renew(&home.0, &acts, &renewed, installed, read, start)
+            };
+            // One that does not make way is asked once.
+            assert_eq!(renew(false), Some(false), "{name}");
+            assert_eq!(renew(true), Some(false), "{name}");
+            assert_eq!(starts, usize::from(asked), "{name}");
+            let renewed = Renewed::default();
+            let start = |store: &str| {
+                assert_eq!(pause(&home.0, store), Ok(()));
+                service = Some(of_version(&home.0, installed));
+            };
+            let made_way = super::renew(&home.0, &acts, &renewed, installed, read, start);
+            assert_eq!(made_way, Some(asked), "{name}");
+            drop(service);
+            let none = super::renew(&home.0, &acts, &renewed, installed, read, |_| panic!());
+            assert_eq!(none, None, "{name}");
+        }
+    }
+
+    #[test]
+    fn a_start_has_failed_while_the_older_service_goes_on() {
+        let home = Folder::new("behind");
+        let _service = of_version(&home.0, "2.7.0b1");
+        let acts = Acts::default();
+        acts.run("/a.db", Verb::Start, || {}, || Err(FAILED));
+        for (newest, behind, left) in [
+            ("2.7.0b2", true, act(Verb::Start, FAILED)),
+            ("2.7.0b1", false, None),
+        ] {
+            let stores = processes::look(&home.0, &acts, newest, None, |_| Vec::new());
+            assert_eq!((stores[0].behind, stores[0].act), (behind, left));
+        }
     }
 
     #[test]
@@ -784,7 +937,12 @@ mod live {
 
         let acts = Acts::default();
         let now = || {
-            let mut stores = processes::look(&home, &acts, |_| vec![store.clone()]);
+            let mut stores = processes::look(&home, &acts, "", None, |_| {
+                vec![crate::connections::Named {
+                    path: store.clone(),
+                    old: false,
+                }]
+            });
             assert_eq!(stores.len(), 1);
             stores.remove(0)
         };

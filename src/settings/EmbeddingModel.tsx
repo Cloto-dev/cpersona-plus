@@ -42,12 +42,12 @@ export function EmbeddingModel() {
     <>
       {status?.state === "unavailable" && (
         <p className="sub" style={{ margin: 0 }}>
-          現在のCPersonaは埋め込みモデルの管理機能に対応していません。
+          インストール済みのCPersonaが非対応のため、埋め込みモデルを管理できません
         </p>
       )}
       {status?.state === "not_set_up" && (
         <p className="sub" style={{ margin: 0 }}>
-          初回セットアップが完了していないため、埋め込みモデルを管理できません。
+          初回セットアップが未完了のため、埋め込みモデルを管理できません
         </p>
       )}
       <div className="box kv" style={{ border: "1px solid var(--line)" }}>
@@ -74,7 +74,7 @@ export function EmbeddingModel() {
       )}
       {asked.state === "failed" && (
         <Problem
-          text="埋め込みモデルの状態を確認できませんでした。"
+          text="埋め込みモデルの状態を確認できませんでした"
           detail={asked.detail}
         />
       )}
@@ -114,7 +114,7 @@ export function EmbeddingModel() {
             id="b-model-again"
             onClick={() => ask()}
           >
-            もう一度読み込む
+            再読み込み
           </button>
         )}
       </div>
@@ -152,8 +152,8 @@ function Running({ progress }: { progress: EmbeddingProgress }) {
         <div className="f1">
           <div>
             {progress.stage === "verify"
-              ? "ファイルを照合中"
-              : "埋め込みモデルをダウンロードしています"}
+              ? "ファイルを検証中"
+              : "埋め込みモデルをダウンロード中"}
           </div>
           <div className="d">
             {amountText(progress.received, progress.total)}
@@ -242,7 +242,7 @@ function MissingVectors({ shown, home }: { shown: boolean; home: string }) {
       live = false;
     };
   }, [shown]);
-  if (counted.state === "loading") return <span>確認しています…</span>;
+  if (counted.state === "loading") return <span>確認中…</span>;
   if (counted.state === "failed")
     return (
       <span className="d">

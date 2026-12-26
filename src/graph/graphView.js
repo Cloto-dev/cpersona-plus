@@ -3,38 +3,45 @@
 // dragging and the wheel) with a layer of instrument marks over it. The code is the prototype's, with these
 // changes: the made-up network is gone (mountGraph takes the store's); the prototype's design switches are fixed
 // at the values the design settled on (the agent mark a4 with the plain-text roster, the readout M1s, the position
-// cross a); the stylesheet is src/graph/graph.css; the layout is kept per store; the 1,000 cap takes the
+// cross a); the stylesheet is src/graph/graph.css; the layout is kept per store, and once made only
+// the point the user drags moves (src/graph/layout.ts); the 1,000 cap takes the
 // defaults until the settings screen sets it; the agent card's profile link calls back into the app; the agents'
 // marks come from the app's one store of marks (src/agentIconStore.ts), which the profile screen changes; the
 // listeners and observers it adds outside its pane are removed when the graph goes; and the search lights the
-// hits the app ranks (the prototype's stand-in scorer is gone).
+// hits the app ranks (the prototype's stand-in scorer is gone); and the network is drawn before the texts and the
+// recall counts of its memories are read (`tell`).
 import { FIG_NAMES, FIGS, choiceIcon, iconVersion } from "../agentIcons";
 import { getIcon, iconImage, paintIcon } from "../agentIconStore";
+import { COLD, keepLayout, readLayout, startOf } from "./layout";
 
 
   const TXT = {
     graph: "グラフビュー",
-    networkLead: "記憶を点にして、エージェントのまわりに集めています。線は、内容が似ている記憶どうしを結んでいます。",
+    networkLead: "点は記憶(エージェントごとに配置)、線は内容が類似する記憶のつながりです。",
     nGraph: (shown, total, pick) => shown < total
       ? pick === "recall"
-        ? `${total.toLocaleString()} 件のうち、よく想起される記憶を優先して ${shown.toLocaleString()} 件を表示しています`
-        : `${total.toLocaleString()} 件のうち、新しい ${shown.toLocaleString()} 件を表示しています`
-      : `${total.toLocaleString()} 件の記憶`,
-    nBudget: (total, n, prio) => `${total.toLocaleString()} 件の記憶のうち、画面には${prio ? "よく想起される記憶" : "新しい記憶"}から ${n.toLocaleString()} 件まで表示しています。拡大すると、ほかの記憶も表示されます`,
+        ? `${total.toLocaleString()}件中${shown.toLocaleString()}件を表示(よく想起される記憶を優先)`
+        : `${total.toLocaleString()}件中${shown.toLocaleString()}件を表示(新しい記憶から)`
+      : `${total.toLocaleString()}件の記憶`,
+    nBudget: (total, given, n, prio) => given < total
+      ? `${total.toLocaleString()}件中、最新${given.toLocaleString()}件から${prio ? "よく想起される" : ""}${n.toLocaleString()}件まで表示(拡大で追加表示)`
+      : `${total.toLocaleString()}件中、${prio ? "よく想起される記憶" : "新しい記憶"}から${n.toLocaleString()}件まで表示(拡大で残りも表示)`,
 
     layer: {
-      declared: "宣言した関係",
-      similar: "内容が似ている (自動)",
-      structure: "エージェントごとのまとまり"
+      declared: "宣言された関係",
+      similar: "内容の類似(自動)",
+      structure: "エージェントごとのグループ"
     },
-    linesN: n => `${n} 本`,
+    linesN: n => `${n}本`,
     colourByAgent: "エージェントで色分け",
     display: "表示",
-    layerNote: "「内容が似ている」線は、保存された埋め込みから計算したつながりです。エージェントが宣言した関係ではありません。",
-    graphHint: "背景をドラッグで移動 · ホイールで拡大縮小 · 点をクリックで内容を表示 · 選んだ点をドラッグで動かす",
-    similarN: n => `内容が似ている記憶: ${n} 件`,
-    recalled: n => `想起 ${n} 回`,
+    layerNote: "「内容の類似」の線は保存された埋め込みから計算されており、エージェントが宣言した関係ではありません。",
+    graphHint: "背景をドラッグで移動 · ホイールで拡大縮小 · 点をクリックで内容を表示 · 選択した点をドラッグで移動",
+    similarN: n => `類似する記憶: ${n}件`,
+    recalled: n => `想起${n}回`,
     openMemory: "詳細を開く",
+    reading: "記憶の本文を読み込み中…",
+    unread: "記憶の本文を読み込めませんでした。",
     centerHere: "この記憶を中心にする"
   };
 
@@ -104,6 +111,10 @@ import { getIcon, iconImage, paintIcon } from "../agentIconStore";
   }
   function isRecalled(n) {
     return !!(n && n.kind === "memory" && n.recallCount > 0);
+  }
+  /** Not said of a memory whose recall count is not read yet (`recallCount` is null). */
+  function neverRecalled(n) {
+    return !!(n && n.kind === "memory" && n.recallCount === 0);
   }
   function stateRgb(n, pal) {
     return isRecalled(n) ? pal.vio : pal.mint;
@@ -196,9 +207,6 @@ import { getIcon, iconImage, paintIcon } from "../agentIconStore";
   }
 
   let settingsUid = 0;
-  /* how many memories the graph draws: up to 1,000 by default; with the sub-option, the most recalled
-     first (ties to the newer), the rest by newest; without it, the newest. The settings screen will set it */
-  const GRAPH_CAP = { cap: true, prio: true, n: 1000 };
   function buildSettingsDrawerHtml(network, extraClass = "") {
     const gid = `lg-sim-nd-${++settingsUid}`;
     const countOf = k => (network.links || []).filter(l => l.kind === k).length;
@@ -216,7 +224,7 @@ import { getIcon, iconImage, paintIcon } from "../agentIconStore";
     };
     return `<div class="nd-set ${extraClass}">
       <div class="nd-set-head"><strong>${TXT.display}</strong></div>
-      <p class="nd-lead">${TXT.networkLead}<span class="shown">${esc(network.budget ? TXT.nBudget(network.total, network.budget, network.prio) : TXT.nGraph(network.shown, network.total))}</span></p>
+      <p class="nd-lead">${TXT.networkLead}<span class="shown">${esc(network.budget ? TXT.nBudget(network.total, network.given, network.budget, network.prio) : TXT.nGraph(network.shown, network.total))}</span></p>
       <div class="nd-set-rows">
         ${LAYER_ORDER.map(rowHtml).join("")}
         <label class="nd-srow sep">
@@ -236,7 +244,8 @@ import { getIcon, iconImage, paintIcon } from "../agentIconStore";
   }
 
   const NetCore = {
-    create(pane, network, memory, hooks) {
+    create(pane, network, hooks) {
+      let memory = null;
       const FRICTION = 0.86, HUB_FRICTION = 0.4, BH_FROM = 1000;
       const SPRING = { structure: [46, 0.03], declared: [34, 0.08] };
       const cv = hooks.canvas;
@@ -279,9 +288,8 @@ import { getIcon, iconImage, paintIcon } from "../agentIconStore";
         n.degAll = adj.get(n.id).size || 1;
         n.r = hub(n) ? 5.5 : 2.4 + Math.min(2, Math.sqrt(adj.get(n.id).size) * 0.45);
         if (n.kind === "memory") {
-          const m = memory && n.mem != null ? memory[n.mem] : null;
-          n.memData = m;
-          n.recallCount = m ? (m.recall_count || 0) : 0;
+          n.memData = null;
+          n.recallCount = null;   /* not read yet; see core.tell */
           const aEntry = agentMap.get(n.agent);
           if (aEntry) aEntry.count++;
           n.agentIndex = aEntry ? aEntry.index : 0;
@@ -321,8 +329,7 @@ import { getIcon, iconImage, paintIcon } from "../agentIconStore";
       /* where each point was left (as the dashboard): a point seen before starts there; a new one beside the seen points
          it is tied to. One entry per store (hooks.layoutKey) */
       const LAYOUT_KEY = hooks.layoutKey || "cpp.layout";
-      let savedPos = {};
-      try { savedPos = (JSON.parse(localStorage.getItem(LAYOUT_KEY) || "null") || {}).pos || {}; } catch (e) { savedPos = {}; }
+      const saved = readLayout(LAYOUT_KEY), savedPos = saved.pos;
       for (const n of nodes) {
         n.vx = n.vy = 0;
         if (savedPos[n.id]) { [n.x, n.y] = savedPos[n.id]; n.kept = true; } else n.kept = false;
@@ -336,9 +343,10 @@ import { getIcon, iconImage, paintIcon } from "../agentIconStore";
       }
       const keptCount = nodes.filter(n => n.kept).length;
       const saveLayout = () => {
-        const entry = { t: Date.now(), pos: Object.fromEntries(nodes.map(n => [n.id, [Math.round(n.x * 10) / 10, Math.round(n.y * 10) / 10]])) };
-        try { localStorage.setItem(LAYOUT_KEY, JSON.stringify(entry)); } catch (e) { /* past the quota: not remembered */ }
-        for (const n of nodes) n.kept = true;
+        /* while new points find their places only the others have theirs: the new ones start over the next time */
+        if (core.pin) keepLayout(LAYOUT_KEY, nodes.filter(n => n.kept || n.placed), 0);
+        else keepLayout(LAYOUT_KEY, nodes, core.heat);
+        if (!core.heat) for (const n of nodes) n.kept = true;
       };
 
       const drawCap = network.budget || memTotal;   /* the most memories a frame can draw */
@@ -475,10 +483,10 @@ import { getIcon, iconImage, paintIcon } from "../agentIconStore";
       }
 
       function tick(alpha, friction = FRICTION) {
-        const N = nodes;
+        const N = nodes, still = n => n === core.drag || n.placed || (core.pin && n.kept);
         if (N.length > BH_FROM) {
           const tree = quadTree(N);
-          for (const n of N) repel(tree, n, alpha, pushVal(n));
+          for (const n of N) if (!still(n)) repel(tree, n, alpha, pushVal(n));
         } else {
           for (let i = 0; i < N.length; i++) {
             const a = N[i], ra = a.r;
@@ -508,8 +516,7 @@ import { getIcon, iconImage, paintIcon } from "../agentIconStore";
         for (const n of N) {
           n.vx -= n.x * 0.002 * alpha;
           n.vy -= n.y * 0.002 * alpha;
-          if (n === core.drag) continue;
-          if (core.pin && n.kept) { n.vx = n.vy = 0; continue; }
+          if (still(n)) { n.vx = n.vy = 0; continue; }
           const fr = hub(n) ? Math.min(friction, HUB_FRICTION) : friction;
           n.vx *= fr; n.vy *= fr;
           n.x += n.vx; n.y += n.vy;
@@ -612,7 +619,7 @@ import { getIcon, iconImage, paintIcon } from "../agentIconStore";
         const red = RM.matches;
         let needNext = false;
 
-        if (!red && core.heat > 0.004) {
+        if (!red && core.heat > COLD) {
           tick(core.heat, FRICTION);
           core.heat *= 0.985;
           if (core.autoFit) {
@@ -621,7 +628,7 @@ import { getIcon, iconImage, paintIcon } from "../agentIconStore";
             core.view.x += (v.x - core.view.x) * 0.12;
             core.view.y += (v.y - core.view.y) * 0.12;
           }
-          if (core.heat <= 0.004) {
+          if (core.heat <= COLD) {
             if (core.autoFit) Object.assign(core.view, fitView());
             core.autoFit = false;
             core.heat = 0;
@@ -661,6 +668,23 @@ import { getIcon, iconImage, paintIcon } from "../agentIconStore";
         wake();
       }
       core.select = select;
+
+      /* the memories' texts and recall counts, which are read after the network: what is drawn before them says neither.
+         The most recalled come first from here on, and a memory chosen before gets its text. null: they cannot be read */
+      core.tell = texts => {
+        memory = texts;
+        core.unread = !texts;
+        for (const n of nodes) {
+          if (n.kind !== "memory") continue;
+          n.memData = (memory && memory[n.mem]) || null;
+          n.recallCount = n.memData ? n.memData.recall_count : memory ? 0 : null;
+        }
+        rank = null;
+        visPass();   /* the point under a resting pointer may be one of those no longer drawn */
+        if (core.hover && !core.isVis(core.hover)) core.hover = null;
+        if (core.sel && core.sel.kind === "memory" && hooks.onSelect) hooks.onSelect(core.sel, core.sel.memData, core);
+        wake();
+      };
 
       core.setLayer = (kind, on) => {
         core.show[kind] = !!on;
@@ -720,8 +744,8 @@ import { getIcon, iconImage, paintIcon } from "../agentIconStore";
           if (core.drag.moved) {
             const [wx, wy] = core.toWorld(x, y);
             core.drag.x = wx; core.drag.y = wy;
-            core.drag.vx = core.drag.vy = 0;
-            if (!RM.matches) core.heat = Math.max(core.heat, 0.3);
+            /* only this point moves, and it stays where it is put: the forces laid the graph out once */
+            core.drag.placed = true;
             wake();
           }
           return;
@@ -757,7 +781,7 @@ import { getIcon, iconImage, paintIcon } from "../agentIconStore";
           n.vx = n.vy = 0;
           if (hooks.onDrag) hooks.onDrag(n, false, core);
           if (!n.moved) { select(n === core.sel ? null : n); grabCls(); }
-          else wake();
+          else { saveLayout(); wake(); }
         } else if (core.panning) {
           if (Math.hypot(x - core.panning.sx, y - core.panning.sy) < 3) select(null);
           else if (core.panning.v && !RM.matches) core.panV = { ...core.panning.v };
@@ -810,13 +834,15 @@ import { getIcon, iconImage, paintIcon } from "../agentIconStore";
       ro.observe(pane);
 
       const onRmChange = () => {
-        if (RM.matches && core.heat > 0.004) {
+        if (RM.matches && core.heat > COLD) {
           let guard = 0;
-          while (core.heat > 0.004 && guard++ < 500) {
+          while (core.heat > COLD && guard++ < 500) {
             tick(core.heat, FRICTION);
             core.heat *= 0.985;
           }
           core.heat = 0;
+          core.pin = false;
+          saveLayout();
           if (core.autoFit) { fit(); core.autoFit = false; }
         }
         wake();
@@ -825,14 +851,14 @@ import { getIcon, iconImage, paintIcon } from "../agentIconStore";
 
       readVars();
       resize();
-      /* all points seen before: nothing to compute. Some new: only they move (heat 0.3), the seen ones held still.
-         None seen: a first view, from full strength */
-      core.pin = false;
-      if (keptCount === nodes.length) { core.heat = 0; core.autoFit = false; }
-      else if (keptCount > 0) { core.heat = 0.3; core.autoFit = false; core.pin = true; }
+      /* all points seen before: nothing to compute. Some new: only they move, the seen ones held still.
+         None seen, or left before they had settled: from full strength, or from the strength reached */
+      const start = startOf(saved, keptCount, nodes.length);
+      core.heat = start.heat; core.pin = start.hold;
+      if (!start.heat || start.hold) core.autoFit = false;
       if (RM.matches) {
         let guard = 0;
-        while (core.heat > 0.004 && guard++ < 500) {
+        while (core.heat > COLD && guard++ < 500) {
           tick(core.heat, FRICTION);
           core.heat *= 0.985;
         }
@@ -846,12 +872,12 @@ import { getIcon, iconImage, paintIcon } from "../agentIconStore";
         /* settle before the first picture, within a time budget; what is left runs on screen at the strength reached */
         const t0 = performance.now();
         let steps = 0;
-        while (core.heat > 0.004 && performance.now() - t0 < 160) {
+        while (core.heat > COLD && performance.now() - t0 < 160) {
           tick(core.heat, FRICTION);
           core.heat *= 0.985;
           steps++;
         }
-        if (core.heat <= 0.004) {
+        if (core.heat <= COLD) {
           core.heat = 0;
           core.autoFit = false;
           core.pin = false;
@@ -865,6 +891,7 @@ import { getIcon, iconImage, paintIcon } from "../agentIconStore";
       }
 
       core.destroy = () => {
+        if (core.heat > COLD) saveLayout();   /* left before it had settled: it goes on from here */
         core.alive = false;
         if (rafId) { cancelAnimationFrame(rafId); rafId = 0; }
         cv.removeEventListener("pointerdown", onPointerDown);
@@ -1100,7 +1127,7 @@ import { getIcon, iconImage, paintIcon } from "../agentIconStore";
           /* the point that carries the state square: the dragged point, or the point under the pointer while nothing is chosen */
           const markCand = s.drag ? s.drag : (s.hover && !s.sel && !s.hub(s.hover) ? s.hover : null);
           /* only a memory never recalled carries the square (green means "never recalled"; recalled ones have none) */
-          const markNode = markCand && markCand.kind === "memory" && !(markCand.recallCount > 0) ? markCand : null;
+          const markNode = neverRecalled(markCand) ? markCand : null;
 
           for (const n of s.nodes) {
             if (s.hub(n)) continue;
@@ -1166,7 +1193,7 @@ import { getIcon, iconImage, paintIcon } from "../agentIconStore";
   };
 
   const NetworkDesignLeader = {
-    mount(pane, network, memory, opts = {}) {
+    mount(pane, network, opts = {}) {
       const keyRows = buildKeyRowsHtml(network);
       const hintHtml = TXT.graphHint.split(" · ").map(h => `<span>${h}</span>`).join("");
 
@@ -1186,7 +1213,7 @@ import { getIcon, iconImage, paintIcon } from "../agentIconStore";
         ${buildSettingsDrawerHtml(network)}
         <div class="ag-tiles" aria-hidden="true"></div>
         <div class="ag-roster" role="group" aria-label="エージェント"></div>
-        <div class="gs-chip" hidden><span></span><button type="button" aria-label="検索を解除"><svg width="10" height="10" viewBox="0 0 10 10" aria-hidden="true"><path d="M1.5 1.5l7 7M8.5 1.5l-7 7" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/></svg></button></div>
+        <div class="gs-chip" hidden><span></span><button type="button" aria-label="検索をクリア"><svg width="10" height="10" viewBox="0 0 10 10" aria-hidden="true"><path d="M1.5 1.5l7 7M8.5 1.5l-7 7" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/></svg></button></div>
         <div class="d1-callout"></div>
         <div class="d1-hint">${hintHtml}</div>
       </div>`;
@@ -1289,7 +1316,7 @@ import { getIcon, iconImage, paintIcon } from "../agentIconStore";
         const more = v === "a" ? cppIcons.pickerHtml(n.agent)
           : `<div class="mn-acts"><button type="button" class="mn-lk" data-agact="${v === "b" ? "win" : "prof"}">${v === "b" ? "アイコンを変更" : "プロフィールでアイコンを変更"}${CHEV_SVG}</button></div>`;
         calloutEl.innerHTML = `<div class="mn-in"><div class="ag-head"><i class="agm" data-ag="${esc(n.agent)}" data-px="36"></i>
-          <div class="ag-hd"><p class="mn-tx">${esc(n.agent)}</p><div class="mn-mt"><span>記憶 ${st.c} 件</span>${st.last ? `<span>最新 ${esc(day(st.last))}</span>` : ""}</div></div></div>${more}</div>`;
+          <div class="ag-hd"><p class="mn-tx">${esc(n.agent)}</p><div class="mn-mt"><span>記憶${st.c}件</span>${st.last ? `<span>最新: ${esc(day(st.last))}</span>` : ""}</div></div></div>${more}</div>`;
         cppIcons.paintAll(false);
         calloutEl.classList.add("open");
         ui.boxW = calloutEl.offsetWidth || 296;
@@ -1302,7 +1329,7 @@ import { getIcon, iconImage, paintIcon } from "../agentIconStore";
       }
       function openAgWin(agent) {
         agWin.innerHTML = `<div class="nd-set-head"><strong>アイコン</strong><span class="ag-wn"><span>${esc(agent)}</span><button type="button" class="ag-x" aria-label="閉じる" title="閉じる"><svg viewBox="0 0 16 16" width="12" height="12" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M4 4l8 8M12 4l-8 8"/></svg></button></span></div>
-          <div class="ag-big"><i class="agm" data-ag="${esc(agent)}" data-px="48"></i><p class="nd-lead">模様を選ぶか、画像を入れます。</p></div>
+          <div class="ag-big"><i class="agm" data-ag="${esc(agent)}" data-px="48"></i><p class="nd-lead">模様を選択するか、画像を指定します。</p></div>
           ${cppIcons.pickerHtml(agent, false)}`;
         agWin.dataset.ag = agent;
         if (setEl.classList.contains("open")) { setEl.classList.remove("open"); gear.setAttribute("aria-expanded", "false"); }
@@ -1330,7 +1357,7 @@ import { getIcon, iconImage, paintIcon } from "../agentIconStore";
         const vio = isRecalled(n);
         calloutEl.classList.toggle("is-vio", vio);
         calloutEl.classList.toggle("is-drag", !!s.drag);
-        const simExtra = n.deg > 0 ? ` · 最大 ${n.maxSim.toFixed(2)}` : "";
+        const simExtra = n.deg > 0 ? ` · 最大${n.maxSim.toFixed(2)}` : "";
         const mv = "M1s";
         calloutEl.classList.remove("mn", "mn-1", "mn-2", "mn-3", "mn-bg", "mn-bg-e", "mn-bg-s", "mn-bg-h");
         if (mv !== "now") {
@@ -1339,12 +1366,12 @@ import { getIcon, iconImage, paintIcon } from "../agentIconStore";
           if (bgv) calloutEl.classList.add("mn-bg", "mn-bg-" + bgv);
           const dot = `<i class="agm mn-agm" data-ag="${esc(n.agent)}" data-px="14"></i>`;
           calloutEl.innerHTML = `<div class="mn-in"><p class="mn-tx"></p>
-            <div class="mn-mt"><span>${dot}${esc(n.agent)}</span><span>${esc(day(n.timestamp))}</span><span>想起 ${esc(String(n.recallCount))} 回</span><span>${n.deg > 0 ? `似ている記憶 ${n.deg} 件` : "似ている記憶なし"}</span></div>
+            <div class="mn-mt"><span>${dot}${esc(n.agent)}</span><span>${esc(day(n.timestamp))}</span>${n.recallCount == null ? "" : `<span>想起${esc(String(n.recallCount))}回</span>`}<span>${n.deg > 0 ? `類似する記憶${n.deg}件` : "類似する記憶なし"}</span></div>
             <div class="mn-acts"><button type="button" class="mn-lk">${TXT.openMemory}${CHEV_SVG}</button><button type="button" class="mn-lk">${TXT.centerHere}${CHEV_SVG}</button></div></div>`;
           const ad = calloutEl.querySelector(".mn-adot");
           if (ad) ad.style.background = s.pal.agentColor(n.agent);
           const tx = calloutEl.querySelector(".mn-tx");
-          tx.textContent = clipContent(m ? m.content : "");
+          tx.textContent = n.recallCount == null ? (s.unread ? TXT.unread : TXT.reading) : clipContent(m ? m.content : "");
           calloutEl.classList.add("open");
           ui.boxW = calloutEl.offsetWidth || 276;
           ui.boxH = calloutEl.offsetHeight || 130;
@@ -1435,7 +1462,7 @@ import { getIcon, iconImage, paintIcon } from "../agentIconStore";
       }
 
       let lastSel = null;
-      const core = NetCore.create(pane, network, memory, {
+      const core = NetCore.create(pane, network, {
         layoutKey: opts.layoutKey,
         canvas: cv,
         fitPad: { top: 64, bottom: 48, left: 26, right: 26 },
@@ -1710,7 +1737,7 @@ import { getIcon, iconImage, paintIcon } from "../agentIconStore";
               ctx.strokeStyle = rgba(pal.text, 0.62); ctx.lineWidth = 1;
               ctx.beginPath(); ctx.arc(px, py, 4.5, 0, Math.PI * 2); ctx.stroke();
               if (pIdle) { ctx.fillStyle = pal.textCss; ctx.fillRect(Math.round(px - 2.5), Math.round(py - 2.5), 5, 5); }
-              else if (pNode.kind === "memory" && !isRecalled(pNode)) {
+              else if (neverRecalled(pNode)) {
                 /* a memory never recalled: the green square, as at the left of its label */
                 ctx.fillStyle = pal.mintCss; ctx.fillRect(Math.round(px - 2.5), Math.round(py - 2.5), 5, 5);
               }
@@ -1851,7 +1878,7 @@ import { getIcon, iconImage, paintIcon } from "../agentIconStore";
             const sx = n.x * k + vx, sy = n.y * k + vy;
             const half = 8.5 + (1 - hovSnap) * 5;
             drawRoundCorners(ctx, sx, sy, half, rgba(pal.text, 0.78), 1);
-            if (!s.sel && !isRecalled(n)) {
+            if (!s.sel && (n.kind !== "memory" || neverRecalled(n))) {
               const at = s.markAt && s.markAt.n === n ? s.markAt : { x: Math.round(sx - 3), y: Math.round(sy - 3) };
               ctx.fillStyle = rgba(stateRgb(n, pal), 1);
               ctx.fillRect(at.x, at.y, 6, 6);
@@ -1873,7 +1900,7 @@ import { getIcon, iconImage, paintIcon } from "../agentIconStore";
             ctx.moveTo(rix, riy + 6); ctx.lineTo(rix, riy + 14);
             ctx.stroke();
             }
-            if (n.kind === "memory" && !isRecalled(n)) {
+            if (neverRecalled(n)) {
               const at = s.markAt && s.markAt.n === n ? s.markAt : { x: Math.round(sx - 3), y: Math.round(sy - 3) };
               ctx.fillStyle = rgba(stateRgb(n, pal), 1);
               ctx.fillRect(at.x, at.y, 6, 6);
@@ -1999,9 +2026,9 @@ import { getIcon, iconImage, paintIcon } from "../agentIconStore";
     function pickerInner(agent) {
       const cur = get(agent), a = escH(agent);
       const opt = (v, label, inner, on, cls = "") => `<button type="button" class="ag-opt${cls}" data-icv="${v}" aria-pressed="${on}" aria-label="${label}" title="${label}">${inner}</button>`;
-      let h = opt("auto", "名前から決める", "自動", cur.kind === "auto", " ag-auto");
+      let h = opt("auto", "名前から自動設定", "自動", cur.kind === "auto", " ag-auto");
       for (const f of FIGS) h += opt("fig:" + f, FIG_NAMES[f], `<i class="agm" data-ag="${a}" data-px="22" data-icon="fig:${f}"></i>`, cur.kind === "fig" && cur.fig === f);
-      h += opt("img", cur.kind === "img" ? "画像を変更" : "画像を選ぶ", cur.kind === "img" ? `<i class="agm" data-ag="${a}" data-px="22"></i>` : PICTURE_SVG, cur.kind === "img");
+      h += opt("img", cur.kind === "img" ? "画像を変更" : "画像を選択", cur.kind === "img" ? `<i class="agm" data-ag="${a}" data-px="22"></i>` : PICTURE_SVG, cur.kind === "img");
       return h;
     }
     function pickerHtml(agent, label = true) {
@@ -2011,15 +2038,17 @@ import { getIcon, iconImage, paintIcon } from "../agentIconStore";
     return { FIGS, get, image, version, paintInside, paintAll, pickerHtml };
   })();
 
-/** Draw the graph of `network` (the shape /api/v1/graph answers) in `pane`, with each memory's text and recall
- * count from `memory` ({[id]: {content, recall_count}}). Returns {search, pick, destroy}. */
-export function mountGraph(pane, network, memory, opts = {}) {
-  const cap = opts.cap || GRAPH_CAP;
+/** Draw the graph of `network` (the shape /api/v1/graph answers) in `pane`. `tell` gives it each memory's text and
+ * recall count ({[id]: {content, recall_count}}), which take longer to read, or null when they could not be. Returns {tell, search, pick, destroy}. */
+export function mountGraph(pane, network, opts) {
+  /* how many memories the graph draws at once; with `prio` the most recalled first (ties to the newer), without it
+     the newest */
+  const cap = opts.cap;
   const mems = network.nodes.filter(n => n.kind === "memory");
   const agentTotals = {}; for (const m of mems) agentTotals[m.agent] = (agentTotals[m.agent] || 0) + 1;
   const budget = cap.cap && mems.length > cap.n ? cap.n : 0;
-  const net = { ...network, full: network, agentTotals, budget, prio: cap.prio, total: network.total ?? mems.length };
-  const mounted = NetworkDesignLeader.mount(pane, net, memory, opts);
+  const net = { ...network, full: network, agentTotals, budget, prio: cap.prio, total: network.total ?? mems.length, given: mems.length };
+  const mounted = NetworkDesignLeader.mount(pane, net, opts);
   /* the agent marks in the pane (the readout's, the agent card's) are painted as they appear, and again when the
      theme or the colouring by agent changes; the prototype watched the whole page for this */
   const marks = new MutationObserver(() => cppIcons.paintAll(false));
@@ -2036,8 +2065,8 @@ export function mountGraph(pane, network, memory, opts = {}) {
     q = (q || "").trim();
     if (!q) { core.search = null; chip.hidden = true; core.redraw(); return; }
     const hits = ids.map(id => byMem.get(id)).filter(Boolean).slice(0, 30);
-    core.search = new Set(hits.map(n => n.id)); core.sel = null; core.hover = null;
-    chip.hidden = false; chip.firstElementChild.textContent = `「${q}」の想起の結果 ${hits.length}件`;
+    core.search = new Set(hits.map(n => n.id)); core.select(null); core.hover = null;
+    chip.hidden = false; chip.firstElementChild.textContent = `「${q}」の想起結果: ${hits.length}件`;
     if (notes.length) { const el = document.createElement("small"); el.className = "fsn"; el.textContent = notes.join("\n"); chip.firstElementChild.append(el); }
     if (hits.length) {
       let x0 = 1e9, y0 = 1e9, x1 = -1e9, y1 = -1e9;
@@ -2053,5 +2082,5 @@ export function mountGraph(pane, network, memory, opts = {}) {
     core.redraw();
   }
   function pick(id) { const n = byMem.get(id); if (n) core.select(n); }
-  return { search, pick, destroy() { clear.removeEventListener("click", onClear); marks.disconnect(); mounted.destroy(); } };
+  return { tell: core.tell, search, pick, destroy() { clear.removeEventListener("click", onClear); marks.disconnect(); mounted.destroy(); } };
 }

@@ -8,7 +8,10 @@ const HOME = "/Users/hanako";
 
 const store = (path: string, more: Partial<Store> = {}): Store => ({
   path,
+  chosen: false,
+  old: false,
   version: null,
+  behind: false,
   running: false,
   started_at: null,
   last_used: null,
@@ -34,6 +37,8 @@ const app = (id: AppStatus["id"], more: Partial<AppStatus> = {}) => ({
   plugin: null,
   through: null,
   new_store: false,
+  local: null,
+  remote: null,
   ...more,
 });
 const FACTS: Facts = {
@@ -166,6 +171,20 @@ describe("the report", () => {
     expect(report({ setup, stores: idle })).toContain("CPersona 2.8.0");
   });
 
+  it("takes that of the store chosen in the setup before any other that runs", () => {
+    const runs = store("/b.db", { running: true, version: "2.6.0" });
+    const mine = store("/a.db", { chosen: true });
+    const of = (chosen: Store) =>
+      report({
+        setup: { state: "ready", version: "2.7.0b1" },
+        stores: { home: HOME, stores: [runs, chosen] },
+      });
+    expect(of({ ...mine, running: true, version: "2.7.1" })).toContain(
+      "CPersona 2.7.1",
+    );
+    expect(of(mine)).toContain("CPersona 2.7.0b1");
+  });
+
   it("does not give the version set up for a running service's", () => {
     const setup: Setup = { state: "ready", version: "2.7.0b1" };
     for (const version of [null, "2.6.0+local.1"]) {
@@ -180,7 +199,7 @@ describe("the report", () => {
         [
           "CPersona+ 0.1.0",
           "初回セットアップ: 完了",
-          "サービス: 実行中(記録先1)、一時停止中(記録先2)",
+          "サービス: 実行中(記録先1)、待機中(記録先2)",
           "記録先: a.db、b.db",
         ].join("\n"),
       );
@@ -228,7 +247,7 @@ describe("the report", () => {
       ],
     };
     expect(line({ stores: both }, "サービス")).toBe(
-      "実行中(記録先1)、一時停止中(記録先2)",
+      "実行中(記録先1)、待機中(記録先2)",
     );
     expect(line({ stores: both }, "記録先")).toBe("a.db、~/b.db");
     const held = { home: HOME, stores: [store("/srv/a.db", { held: true })] };

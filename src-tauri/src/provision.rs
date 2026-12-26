@@ -141,6 +141,15 @@ impl Wanted {
     }
 }
 
+/// Whether `lock` installs `package`. That another package names it, for an extra that is not
+/// installed, is not enough.
+fn locks(lock: &str, package: &str) -> bool {
+    let lock = lock.parse::<toml::Table>().unwrap_or_default();
+    let packages = lock.get("package").and_then(toml::Value::as_array);
+    let mut names = packages.into_iter().flatten().map(|p| p.get("name"));
+    names.any(|name| name.and_then(toml::Value::as_str) == Some(package))
+}
+
 fn hex(bytes: &[u8]) -> String {
     bytes.iter().map(|b| format!("{b:02x}")).collect()
 }
@@ -296,6 +305,15 @@ pub fn newer(installed: &str, wanted: &str) -> bool {
     match (Version::parse(installed), Version::parse(wanted)) {
         (Some(installed), Some(wanted)) => installed > wanted,
         _ => installed != wanted,
+    }
+}
+
+/// Whether CPersona `version` is known to be older than `than`: a version that cannot be
+/// read is not, as one CPersona cannot read is not replaced either.
+pub fn older(version: &str, than: &str) -> bool {
+    match (Version::parse(version), Version::parse(than)) {
+        (Some(version), Some(than)) => version < than,
+        _ => false,
     }
 }
 
@@ -1214,6 +1232,16 @@ fn told<T>(app: &tauri::AppHandle, tell: impl FnOnce(&Setup) -> T) -> Result<T, 
 /// setup was finished.
 pub fn launcher(app: &tauri::AppHandle) -> Result<(PathBuf, Option<String>), String> {
     told(app, |setup| (setup.layout.launcher(), setup.installed()))
+}
+
+/// The version of the newest CPersona the app has: the one it comes with, or a newer one the
+/// launcher starts.
+pub fn newest(app: &tauri::AppHandle) -> String {
+    let shipped = Wanted::shipped().cpersona;
+    let installed = launcher(app).ok().and_then(|(_, version)| version);
+    installed
+        .filter(|installed| older(&shipped, installed))
+        .unwrap_or(shipped)
 }
 
 /// The Python of the CPersona a finished setup left the launcher starting, for the

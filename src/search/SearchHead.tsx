@@ -19,8 +19,8 @@ export function SearchHead({
     <div className="fsh">
       <span>
         {ranking
-          ? `「${query}」の想起の結果 ${ranking.rows.length}件`
-          : `「${query}」の想起の結果を検索中…`}
+          ? `「${query}」の想起結果: ${ranking.rows.length}件`
+          : `「${query}」の想起結果を検索中…`}
         {ranking &&
           notes(ranking).map((note) => (
             <small className="fsn" key={note}>
@@ -29,7 +29,7 @@ export function SearchHead({
           ))}
       </span>
       <button type="button" className="btn" id="b-sclear" onClick={onClear}>
-        検索を解除
+        検索をクリア
       </button>
     </div>
   );

@@ -1,6 +1,6 @@
-import { describe, expect, it } from "vitest";
-import type { MemoryPage, MemoryRow } from "../api";
-import { drawnMemories, type Network, readTexts } from "./data";
+import { describe, expect, it, vi } from "vitest";
+import type { apiGet, MemoryPage, MemoryRow } from "../api";
+import { drawnMemories, type Network, readGraph, readTexts } from "./data";
 
 const row = (id: number, recall = 0): MemoryRow => ({
   id,
@@ -107,5 +107,92 @@ describe("readTexts", () => {
         .sort((x, y) => x - y),
     ).toEqual([1, 3, 4, 5]);
     expect(asked).toEqual([0, 2, 4]);
+  });
+});
+
+describe("readGraph", () => {
+  /** A service of three memories that answers each request when it is told to. */
+  function reading() {
+    const said: string[] = [];
+    const waiting: { route: string; answer: (what?: unknown) => void }[] = [];
+    const get = vi.fn(
+      (route: string, query?: Record<string, string>) =>
+        new Promise((done, fail) => {
+          const { page } = list([3, 2, 1]);
+          const answers = async () =>
+            route === "graph"
+              ? { nodes: [3, 2].map((mem) => ({ kind: "memory", mem })) }
+              : await page(Number(query?.offset), Number(query?.limit));
+          waiting.push({
+            route,
+            answer: (error) =>
+              error ? fail(error) : answers().then(done, fail),
+          });
+        }),
+    );
+    const stop = readGraph(get as unknown as typeof apiGet, {
+      begins: () => said.push("begins"),
+      network: (n) => said.push(`network of ${n.nodes.length}`),
+      texts: (t) => said.push(`texts of ${t && Object.keys(t)}`),
+      failed: (e) => said.push(`failed: ${e}`),
+    });
+    const next = async (error?: string) => {
+      waiting.shift()?.answer(error);
+      await new Promise((r) => setTimeout(r));
+      return said;
+    };
+    return { stop, next, said, asked: () => waiting.map((w) => w.route) };
+  }
+
+  it("tells the network before the texts are read", async () => {
+    const r = reading();
+    expect(r.said).toEqual(["begins"]);
+    expect(await r.next()).toEqual(["begins", "network of 2"]);
+    expect(r.asked()).toEqual(["memories"]);
+    expect(await r.next()).toEqual(["begins", "network of 2", "texts of 2,3"]);
+  });
+
+  it("says why the network could not be read, and that the texts could not", async () => {
+    expect(await reading().next("no")).toEqual(["begins", "failed: no"]);
+    const r = reading();
+    await r.next();
+    expect((await r.next("no")).slice(2)).toEqual(["texts of null"]);
+  });
+
+  it("asks for nothing and tells nothing once stopped", async () => {
+    for (const error of [undefined, "no"]) {
+      const r = reading();
+      r.stop();
+      expect(await r.next(error)).toEqual(["begins"]);
+      expect(r.asked()).toEqual([]);
+      const later = reading();
+      await later.next();
+      later.stop();
+      expect(await later.next(error)).toEqual(["begins", "network of 2"]);
+    }
+  });
+
+  it("reads no further page once stopped", async () => {
+    const ids = Array.from({ length: 300 }, (_, i) => 300 - i);
+    const asked: string[] = [];
+    let stop = () => {};
+    const { page } = list(ids);
+    const get = async (route: string, query?: Record<string, string>) => {
+      asked.push(route);
+      if (route === "graph")
+        return { nodes: ids.map((mem) => ({ kind: "memory", mem })) };
+      stop();
+      return page(Number(query?.offset), Number(query?.limit));
+    };
+    const failed = vi.fn();
+    stop = readGraph(get as unknown as typeof apiGet, {
+      begins: () => {},
+      network: () => {},
+      texts: failed,
+      failed,
+    });
+    await new Promise((r) => setTimeout(r));
+    expect(asked).toEqual(["graph", "memories"]);
+    expect(failed).not.toHaveBeenCalled();
   });
 });

@@ -1,94 +1,17 @@
 import { invoke } from "@tauri-apps/api/core";
-import {
-  createElement,
-  isValidElement,
-  type ReactElement,
-  type ReactNode,
-} from "react";
+import { act, createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { SETTINGS_SECTIONS } from "../screens";
-import { ask, CommandLine } from "./CommandLine";
+import { ask, useCommandLine } from "./CommandLine";
 import { Settings } from "./Settings";
 import type { Look } from "./terminalCommand";
+import { drawRow } from "./testRow";
 
 vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn() }));
-const platform = vi.hoisted(() => ({ inApp: true }));
+const platform = vi.hoisted(() => ({ inApp: true, onMac: true }));
 vi.mock("../platform", () => platform);
-
-// There is no page to draw on here, so the box is called as the function it is: what its
-// hooks hold is kept for it from one call to the next, and its effects run when a test
-// shows it. Its buttons are pressed by their handlers.
-const held = vi.hoisted(() => ({
-  cells: [] as unknown[],
-  next: 0,
-  effects: [] as (() => unknown)[],
-}));
-vi.mock("react", async (original) => {
-  const cell = (first: unknown) => {
-    const i = held.next++;
-    if (!(i in held.cells)) held.cells[i] = first;
-    return i;
-  };
-  return {
-    ...(await original<typeof import("react")>()),
-    useState: (first: unknown) => {
-      const i = cell(first);
-      const set = (to: unknown) => {
-        held.cells[i] = typeof to === "function" ? to(held.cells[i]) : to;
-      };
-      return [held.cells[i], set];
-    },
-    useRef: (first: unknown) => held.cells[cell({ current: first })],
-    useCallback: (made: unknown) => made,
-    useEffect: (run: () => unknown) => held.effects.push(run),
-  };
-});
-
-type Button = ReactElement<{
-  id: string;
-  disabled?: boolean;
-  onClick: () => void;
-}>;
-
-function buttons(node: ReactNode): Button[] {
-  if (Array.isArray(node)) return node.flatMap(buttons);
-  if (!isValidElement<{ children?: ReactNode }>(node)) return [];
-  if (node.type === "button") return [node as Button];
-  return buttons(node.props.children);
-}
-
-/** The box as it is drawn now. */
-function box() {
-  held.next = 0;
-  held.effects = [];
-  const drawn = CommandLine();
-  const all = buttons(drawn);
-  return {
-    html: renderToStaticMarkup(drawn),
-    /** Each button's id, with "-" for one that cannot be pressed. */
-    ids: all.map(({ props }) => props.id + (props.disabled ? "-" : "")),
-    press: (id: string) => {
-      const button = all.find(({ props }) => props.id === id);
-      if (!button || button.props.disabled) throw new Error(`no button ${id}`);
-      button.props.onClick();
-    },
-  };
-}
-
-/** Shows the box, which looks at once; ends when it is taken away. */
-function show(): () => void {
-  box();
-  const ends = held.effects.map((run) => run());
-  return () => {
-    for (const end of ends) if (typeof end === "function") end();
-  };
-}
-
-// The real one, as a test puts its own in place.
-const later = setTimeout;
-/** Ends once what waited for an answer has run. */
-const settle = () => new Promise((done) => later(done));
+vi.mock("../useShown", () => ({ useShown: () => true }));
 
 /** What the app is asked, each answered by hand. */
 function asked() {
@@ -102,14 +25,8 @@ function asked() {
       new Promise((answer, refuse) =>
         calls.push({
           said,
-          answer: async (look) => {
-            answer(look);
-            await settle();
-          },
-          refuse: async (look) => {
-            refuse(look);
-            await settle();
-          },
+          answer: (look) => act(async () => answer(look)),
+          refuse: (look) => act(async () => refuse(look)),
         }),
       ),
   );
@@ -138,15 +55,27 @@ const OURS: Look = {
   added: true,
   place: null,
 };
-const FAILED = "変更できませんでした。";
+const LINE: Look = {
+  ...NOTHING,
+  place: null,
+  line: { text: 'export PATH="$PATH:$HOME/x"', file: "~/.zshrc" },
+};
+const NAME = "cpersonaコマンド";
+const NONE = "ターミナルにcpersonaコマンドがありません";
+const USED = "CPersona+以外でインストールしたコマンドを使用中です";
+const FAILED = { said: "設定の変更に失敗しました", alert: true };
+/** What the panel says before the app's command is put before the one at `at`. */
+const over = (at: string) =>
+  `~/binに追加し、現在の${at}より優先して使用します。既存のコマンドは削除しません。追加する`;
 
 beforeEach(() => {
   vi.mocked(invoke).mockReset();
   platform.inApp = true;
-  held.cells = [];
-  held.next = 0;
 });
-afterEach(() => vi.unstubAllGlobals());
+afterEach(() => {
+  vi.useRealTimers();
+  vi.unstubAllGlobals();
+});
 
 it("adds with the command the screen showed, and looks and removes without one", () => {
   ask("look", null);
@@ -161,106 +90,198 @@ it("adds with the command the screen showed, and looks and removes without one",
   ]);
 });
 
-it("says that it is looking until the app has answered, and offers a browser nothing", () => {
-  const drawn = () => renderToStaticMarkup(createElement(CommandLine));
-  expect(drawn()).toContain("確認しています…");
-  expect(drawn()).not.toContain("<button");
-  platform.inApp = false;
-  expect(drawn()).toBe("");
-});
-
 it("is in the general section of the settings, and in no other", () => {
   for (const [section] of SETTINGS_SECTIONS) {
-    held.cells = [];
-    held.next = 0;
     const html = renderToStaticMarkup(
-      createElement(Settings, { section, shown: true, unset: false }),
+      createElement(Settings, {
+        section,
+        shown: true,
+        unset: false,
+        onStore: () => {},
+      }),
     );
-    expect(html.includes('id="cmdline"'), section).toBe(section === "general");
+    expect(html.includes(NAME), section).toBe(section === "general");
   }
 });
 
-it("looks when it is shown, and asks nothing in a browser", async () => {
+it("looks when it is shown, and says so until the app has answered", async () => {
   const calls = asked();
-  show();
+  const row = await drawRow(useCommandLine);
   expect(calls.map((c) => c.said)).toEqual([["terminal_command"]]);
+  expect([row.text(), row.ids()]).toEqual([`${NAME}確認中…`, []]);
   await calls[0].answer(NOTHING);
-  expect(box().html).toContain("「追加」を押すと~/.local/binに配置されます。");
-  expect(box().ids).toEqual(["b-cmd-add"]);
+  expect([row.text(), row.ids()]).toEqual([
+    `${NAME}${NONE}追加`,
+    ["b-cmd-add"],
+  ]);
+});
 
-  held.cells = [];
+it("asks nothing in a browser, and shows nothing there", async () => {
+  const calls = asked();
   platform.inApp = false;
-  show();
-  expect(calls).toHaveLength(1);
+  const row = await drawRow(useCommandLine);
+  expect([calls.length, row.text()]).toEqual([0, ""]);
 });
 
 it("adds from what it shows, and offers no second press until that is done", async () => {
   const calls = asked();
-  show();
+  const row = await drawRow(useCommandLine);
   await calls[0].answer(ANOTHER);
-  box().press("b-cmd-add");
+  expect(row.warned()).toEqual([{ said: USED, alert: false }]);
+  // The other command is named first, and nothing is done yet.
+  await row.press("b-cmd-add");
+  expect(row.text()).toBe(`${NAME}${USED}追加${over("~/x/cpersona")}`);
+  expect(calls).toHaveLength(1);
+  await row.press("b-cmd-ok");
   expect(calls[1].said).toEqual([
     "terminal_command_add",
     { at: "~/x/cpersona" },
   ]);
-  expect(box().ids).toEqual(["b-cmd-add-"]);
+  expect(row.ids()).toEqual(["b-cmd-add", "b-cmd-ok-"]);
+  await row.press("b-cmd-ok");
+  expect(calls).toHaveLength(2);
   await calls[1].answer(OURS);
-  expect(box().html).toContain("CPersona+のcpersona(~/.local/bin/cpersona)");
-  expect(box().html).not.toContain(FAILED);
-  expect(box().ids).toEqual(["b-cmd-remove"]);
+  // With the app's own in use there is nothing to say.
+  expect([row.text(), row.ids()]).toEqual([`${NAME}削除`, ["b-cmd-remove"]]);
 });
 
-it("says that a change was refused, and shows what a terminal finds instead", async () => {
+it("is put before no command that the user was not shown, also after a refusal", async () => {
   const calls = asked();
-  show();
+  const row = await drawRow(useCommandLine);
   await calls[0].answer(NOTHING);
-  box().press("b-cmd-add");
+  await row.press("b-cmd-add");
+  expect(calls[1].said[1]).toEqual({ at: null });
+  // Another one came since, so the app refused.
   await calls[1].refuse(ANOTHER);
-  expect(box().html).toContain(FAILED);
-  expect(box().html).toContain("別のcpersona(~/x/cpersona)");
+  const refused = `${NAME}${FAILED.said}追加`;
+  expect([row.text(), row.warned()]).toEqual([refused, [FAILED]]);
+  await row.press("b-cmd-add");
+  expect(row.text()).toBe(`${refused}${over("~/x/cpersona")}`);
+  expect(calls).toHaveLength(2);
 
-  // The next press is from what is shown now, and takes the old failure away.
-  box().press("b-cmd-add");
+  // The next change takes the old failure away. Refused for yet another command, it has
+  // to be asked anew, as the panel's words were of the one before.
+  await row.press("b-cmd-ok");
   expect(calls[2].said[1]).toEqual({ at: "~/x/cpersona" });
-  expect(box().html).not.toContain(FAILED);
+  expect(row.warned()).toEqual([{ said: USED, alert: false }]);
+  await calls[2].refuse({ ...ANOTHER, at: "~/y/cpersona" });
+  expect([row.text(), row.ids()]).toEqual([refused, ["b-cmd-add"]]);
+  await row.press("b-cmd-add");
+  expect(row.text()).toBe(`${refused}${over("~/y/cpersona")}`);
+  expect(calls).toHaveLength(3);
+});
 
-  // Without an answer of what is found, what was shown stays.
-  await calls[2].refuse(null);
-  expect(box().html).toContain(FAILED);
-  expect(box().html).toContain("別のcpersona(~/x/cpersona)");
-  expect(box().ids).toEqual(["b-cmd-add"]);
+it("keeps what was there where a refusal does not say what is found", async () => {
+  const calls = asked();
+  const row = await drawRow(useCommandLine);
+  await calls[0].answer(NOTHING);
+  await row.press("b-cmd-add");
+  await calls[1].refuse(null);
+  expect(row.warned()).toEqual([FAILED]);
+  expect(row.ids()).toEqual(["b-cmd-add"]);
+});
+
+it("drops an answer that comes after it was taken away", async () => {
+  for (const how of ["answer", "refuse"] as const) {
+    const calls = asked();
+    const row = await drawRow(useCommandLine);
+    await row.leave();
+    // Nothing is drawn any more, so what is seen is whether the answer is looked at.
+    const looked = vi.fn(() => "nothing" as const);
+    const late = Object.defineProperty({ ...NOTHING }, "finds", {
+      get: looked,
+    });
+    await calls[0][how](late);
+    expect(looked, how).not.toHaveBeenCalled();
+  }
+});
+
+it("asks again once the first setup is done", async () => {
+  const calls = asked();
+  const looks = () => calls.filter((c) => c.said[0] === "terminal_command");
+  let unset = true;
+  const row = await drawRow(() =>
+    createElement(Settings, {
+      section: "general",
+      shown: true,
+      unset,
+      onStore: () => {},
+    }),
+  );
+  await looks()[0].answer({ ...NOTHING, place: null, set_up: false });
+  const before = `CPersona${NAME}初回セットアップが未完了のため追加できません`;
+  expect(row.text().endsWith(before), row.text()).toBe(true);
+  await row.draw();
+  expect(looks()).toHaveLength(1);
+  unset = false;
+  await row.draw();
+  expect(looks()).toHaveLength(2);
+  await looks()[1].answer(NOTHING);
+  expect(row.text().endsWith(`${NAME}${NONE}追加`), row.text()).toBe(true);
 });
 
 it("shows nothing when the app could not look", async () => {
   const calls = asked();
-  show();
+  const row = await drawRow(useCommandLine);
   await calls[0].refuse(null);
-  expect(box().html).toBe("");
+  expect(row.text()).toBe("");
 });
 
-it("drops an answer that comes after it was taken away", async () => {
+it("shows the steps under the row at a press, and looks again from there", async () => {
   const calls = asked();
-  const leave = show();
-  leave();
-  await calls[0].answer(NOTHING);
-  expect(box().html).toContain("確認しています…");
+  const row = await drawRow(useCommandLine);
+  await calls[0].answer(LINE);
+  const closed = `${NAME}${NONE}手順を表示`;
+  const isClosed = () => {
+    expect([row.text(), row.ids()]).toEqual([closed, ["b-cmd-steps"]]);
+    expect(row.expanded("b-cmd-steps")).toBe("false");
+  };
+  isClosed();
+  await row.press("b-cmd-steps");
+  const steps = `次の1行を~/.zshrcに追記してから「再確認」を押してください。${LINE.line?.text}コピー再確認`;
+  expect(row.text()).toBe(`${closed}${steps}`);
+  expect(row.ids()).toEqual(["b-cmd-steps", "b-cmd-copy", "b-cmd-look"]);
+  expect(row.expanded("b-cmd-steps")).toBe("true");
+  await row.press("b-cmd-steps");
+  isClosed();
+
+  // Looked again with nothing done: the steps stay.
+  await row.press("b-cmd-steps");
+  await row.press("b-cmd-look");
+  expect(calls[1].said).toEqual(["terminal_command"]);
+  await calls[1].answer(LINE);
+  expect(row.text()).toBe(`${closed}${steps}`);
+
+  // Once there are none they go, and are closed if they come back.
+  await row.press("b-cmd-look");
+  await calls[2].answer({ ...LINE, finds: "unknown" });
+  expect(row.ids()).toEqual(["b-cmd-look"]);
+  await row.press("b-cmd-look");
+  await calls[3].answer(LINE);
+  isClosed();
+});
+
+it("has no command to copy where it is not known how the other one was installed", async () => {
+  const calls = asked();
+  const row = await drawRow(useCommandLine);
+  await calls[0].answer({ ...ANOTHER, place: null });
+  await row.press("b-cmd-steps");
+  expect(row.ids()).toEqual(["b-cmd-steps", "b-cmd-look"]);
 });
 
 it("copies the line it shows, and says so for a while", async () => {
-  const line = { text: 'export PATH="$PATH:$HOME/x"', file: "~/.zshrc" };
   const copied: string[] = [];
   vi.stubGlobal("navigator", {
     clipboard: { writeText: async (text: string) => copied.push(text) },
   });
-  const waits: (() => void)[] = [];
-  vi.stubGlobal("setTimeout", (done: () => void) => waits.push(done));
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
   const calls = asked();
-  show();
-  await calls[0].answer({ ...NOTHING, place: null, line });
-  box().press("b-cmd-copy");
-  await settle();
-  expect(copied).toEqual([line.text]);
-  expect(box().html).toContain("コピーしました");
-  waits[0]();
-  expect(box().html).not.toContain("コピーしました");
+  const row = await drawRow(useCommandLine);
+  await calls[0].answer(LINE);
+  await row.press("b-cmd-steps");
+  await row.press("b-cmd-copy");
+  expect(copied).toEqual([LINE.line?.text]);
+  expect(row.text()).toContain("コピー済み");
+  await act(async () => vi.advanceTimersByTime(1800));
+  expect(row.text()).not.toContain("コピー済み");
 });

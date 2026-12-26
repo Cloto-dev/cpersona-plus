@@ -34,6 +34,7 @@ use serde_json::value::RawValue;
 use tauri::Manager;
 
 use super::*;
+use crate::general::{self, Chosen};
 use crate::processes::{self, Noted, same_file};
 use crate::provision::first_run::settings;
 use crate::provision::terminal::{SHELL_LIMIT, SYSTEM_PATH, shell_path, user_env};
@@ -66,10 +67,12 @@ pub enum Reason {
     /// CPersona+ has not finished setting CPersona up.
     NotSetUp,
     /// The same store is opened with other settings than the entry gives or would give, by
-    /// another AI app's entry or by the service that runs for it, or ran last. CPersona
-    /// refuses the clients of a store whose settings differ, so one of the two would be left
-    /// without its memory.
+    /// another AI app's entry or by the service that runs for it. CPersona refuses the clients
+    /// of a store whose settings differ, so one of the two would be left without its memory.
     StoreSettings,
+    /// As that, but only its last service had such settings: nothing read here uses the store
+    /// now, and what had it started can use it again.
+    StoreSettingsLast,
     /// Another change of this app's settings is under way.
     Busy,
     /// The app's own command was not found.
@@ -115,11 +118,44 @@ impl From<Reason> for Failure {
     }
 }
 
+/// The CPersona on this computer that an AI app's settings start and that is not CPersona+'s.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Local {
+    /// The settings name its version, one from before CPersona had a local service, so the
+    /// screens cannot read its store.
+    Old,
+    /// Any other. When its version is not known, nothing is said of it.
+    Other,
+}
+
+/// What tells that an AI app uses a CPersona on a server.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Remote {
+    /// An entry in its settings.
+    Set,
+    /// Only that it once used a connector named so, which may be gone.
+    Seen,
+}
+
+/// The first CPersona version with a local service, and all before its pre-releases.
+const WITH_SERVICE: &str = "2.7.dev0";
+
+/// Whether the CPersona an entry starts is known to have no local service.
+pub(super) fn starts_no_service(e: &Entry) -> bool {
+    switch::pinned_by(e).is_some_and(|v| newer(WITH_SERVICE, &v))
+}
+
 /// One AI app's row on the connections screen.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct Row {
     #[serde(flatten)]
     pub app: AppStatus,
+    /// The CPersona here that entries of another install start; None when none is turned on.
+    pub local: Option<Local>,
+    /// The CPersona on a server the app reaches, or may.
+    pub remote: Option<Remote>,
     /// Why CPersona+'s entry may not be added; None when it may, and when it is there.
     /// Only `unsupported` can stand beside an entry of ours, which then cannot be
     /// removed here either.
@@ -154,6 +190,9 @@ pub struct Connector<'a> {
     pub confirmed: bool,
     /// The store the entry names.
     pub store: &'a str,
+    /// The user chose that store in the setup. One that was there when it was chosen still is
+    /// ([`general::chosen_store`]).
+    pub chosen: bool,
     /// The services that run now.
     pub running: &'a [Record],
     /// The stores CPersona noted, the last used first.
@@ -194,12 +233,38 @@ impl Connector<'_> {
         let adds = blocked.is_none() && !status.ours;
         Row {
             app: status,
+            local: self.local(app),
+            remote: self.remote(app),
             blocked,
             switch_blocked: self.switching(app, all).and_then(Result::err),
             undo: self.undoable(app),
             through: lenders.find(|lender| lender.ours).map(|lender| lender.id),
             plugin: self.plugin(app),
-            new_store: adds && self.passes_over_a_store(),
+            // One who chose the store knows that it is another.
+            new_store: adds && !self.chosen && self.passes_over_a_store(),
+        }
+    }
+
+    fn local(&self, app: &App) -> Option<Local> {
+        let here = app.others(self.launcher());
+        let here = here.filter(|e| e.command.is_some() && !starts_relay(e));
+        // One that may have a service is told before one that has none.
+        here.map(|e| {
+            if starts_no_service(e) {
+                Local::Old
+            } else {
+                Local::Other
+            }
+        })
+        .reduce(|a, b| if a == b { a } else { Local::Other })
+    }
+
+    fn remote(&self, app: &App) -> Option<Remote> {
+        let mut others = app.others(self.launcher());
+        if others.any(|e| e.server().is_some()) {
+            Some(Remote::Set)
+        } else {
+            app.connector_seen.then_some(Remote::Seen)
         }
     }
 
@@ -237,8 +302,8 @@ impl Connector<'_> {
             Some(Reason::OtherInstall)
         } else if self.newer_opens(all, self.store) {
             Some(Reason::Newer)
-        } else if self.store_differs(all, self.store, &Settings::default()) {
-            Some(Reason::StoreSettings)
+        } else if let Some(reason) = self.store_differs(all, self.store, &Settings::default()) {
+            Some(reason)
         } else if !self.set_up {
             // Last: the setup offers every app that only the setup itself is in the way of.
             Some(Reason::NotSetUp)
@@ -255,14 +320,17 @@ impl Connector<'_> {
         named.any(|v| newer(&v, self.version)) || serving.any(|v| newer(v, self.version))
     }
 
-    /// Whether the store at `path` is opened with other settings than `mine`. The entries of
-    /// the apps read here tell, and so does the store's service, which an app not read here,
-    /// or a person, can have started: the one that runs, else the last that ran.
-    fn store_differs(&self, all: &[App], path: &str, mine: &Settings) -> bool {
+    /// Whether the store at `path` is opened with other settings than `mine`, or was last. The
+    /// entries of the apps read here tell, and so does the store's service, which an app not
+    /// read here, or a person, can have started: the one that runs, else the last that ran.
+    fn store_differs(&self, all: &[App], path: &str, mine: &Settings) -> Option<Reason> {
+        if differs_now(all, self.running, path, mine, &self.places.home) {
+            return Some(Reason::StoreSettings);
+        }
         let none_runs = services_of(path, self.running).next().is_none();
         let last = noted_settings(self.noted, path).filter(|_| none_runs);
         last.is_some_and(|last| last != mine)
-            || differs_now(all, self.running, path, mine, &self.places.home)
+            .then_some(Reason::StoreSettingsLast)
     }
 
     /// Adds CPersona+'s entry to the app's settings. Where one is there already,
@@ -822,24 +890,52 @@ fn is_there(path: &str) -> bool {
 /// The store a new entry names. The launcher opens `data/cpersona.db` in whatever folder
 /// an AI app starts it in when it is told none, so an entry always names one.
 ///
-/// It is a store in use where there is one, so that the AI apps share one memory. The
-/// first of these that there is:
+/// The one the user chose in the setup (`chosen`) comes before all others while it counts
+/// ([`general::chosen_store`]): a new one also before its file is there, as nothing else here
+/// tells of it until its first use, and one that was there before only while it still is.
+///
+/// Without a choice it is a store in use where there is one, so that the AI apps share one
+/// memory. The first of these that there is:
 ///
 /// 1. One the AI apps open (`used`): the one whose service runs, else the last used of
 ///    them, else the first listed. Its file is there, or CPersona+'s own entry names it:
 ///    that one is only waiting for its first use.
-/// 2. The first whose service runs (`running`), the one this app's screens show.
+/// 2. The first whose service runs (`running`) and that a setting of an AI app names, be it
+///    for one folder only (`named`), else the first whose service runs; but when no setting
+///    names that one, and CPersona noted (`noted`) that another was used after it, the last
+///    used, as in 4. A service that is never to stop runs on long after anyone used its
+///    store. The note is of when the service started, so it says nothing against one in use.
 /// 3. The first the AI apps' settings name though its file is not there. It can be long
 ///    gone, so it comes after those that surely are in use.
-/// 4. The last used that CPersona noted (`noted`), which a user who removed every
+/// 4. The last used that CPersona noted, which a user who removed every
 ///    connection had, if its file is there and it is known to have been used with nothing
 ///    but its path. A program not read here may still open one used with more, and would be
 ///    refused once an entry without those settings came first.
 /// 5. One of CPersona+'s own (`own_store`).
-fn store_to_name(running: &[&str], used: &[Used], noted: &[Noted], home: &Path) -> String {
+fn store_to_name(
+    chosen: Option<&str>,
+    running: &[&str],
+    used: &[Used],
+    named: &[String],
+    noted: &[Noted],
+    home: &Path,
+) -> String {
+    if let Some(chosen) = chosen {
+        return chosen.to_owned();
+    }
     let (open, not_there): (Vec<_>, Vec<_>) =
         used.iter().partition(|u| u.ours || is_there(&u.path));
     let last_used = || noted.iter().map(|n| n.path.as_str());
+    let alone = |path: &str| noted_settings(noted, path).is_some_and(Settings::is_empty);
+    let free = |path: &&str| is_there(path) && alone(path);
+    let in_use = running
+        .iter()
+        .find(|runs| named.iter().any(|path| same_file(path, runs)));
+    let runs = in_use.or(running.first()).copied();
+    let used_since = runs
+        .filter(|_| in_use.is_none())
+        .and_then(|runs| last_used().position(|path| same_file(path, runs)))
+        .and_then(|before| last_used().take(before).find(free));
     running
         .iter()
         .copied()
@@ -847,32 +943,87 @@ fn store_to_name(running: &[&str], used: &[Used], noted: &[Noted], home: &Path) 
         .find_map(|path| open.iter().find(|u| same_file(&u.path, path)))
         .or(open.first())
         .map(|u| u.path.as_str())
-        .or(running.first().copied())
+        .or(used_since)
+        .or(runs)
         .or(not_there.first().map(|u| u.path.as_str()))
-        .or_else(|| {
-            let alone = |path: &str| noted_settings(noted, path).is_some_and(Settings::is_empty);
-            last_used().find(|path| is_there(path) && alone(path))
-        })
-        .map_or_else(|| own_store(noted, home), str::to_owned)
+        .or_else(|| last_used().find(free))
+        .map_or_else(|| own_store(noted, home, |_| true), str::to_owned)
 }
 
 /// CPersona+'s own store, in CPersona's folder: `memory.db`, or the next name when that
-/// one is noted with settings an entry does not carry.
-fn own_store(noted: &[Noted], home: &Path) -> String {
+/// one is noted with settings an entry does not carry, or is not `free`.
+fn own_store(noted: &[Noted], home: &Path, free: impl Fn(&str) -> bool) -> String {
     let folder = home.join(".cpersona");
     let names = (2..).map(|n| format!("memory-{n}.db"));
     std::iter::once("memory.db".to_owned())
         .chain(names)
         .map(|name| folder.join(name).to_string_lossy().into_owned())
-        .find(|path| noted_settings(noted, path).is_none_or(Settings::is_empty))
+        .find(|path| free(path) && noted_settings(noted, path).is_none_or(Settings::is_empty))
         .expect("the names do not end")
 }
 
 /// The store the app's connections use, by [`store_to_name`]. `running` has the service
 /// the memory screens read from first.
-pub fn store_in_use(places: &Places, running: &[Record], noted: &[Noted]) -> String {
+pub fn store_in_use(
+    places: &Places,
+    running: &[Record],
+    noted: &[Noted],
+    chosen: Option<&Chosen>,
+) -> String {
     let running: Vec<_> = running.iter().filter_map(Record::store).collect();
-    store_to_name(&running, &stores_in_use(places), noted, &places.home)
+    store_to_name(
+        chosen.map(|chosen| chosen.path.as_str()),
+        &running,
+        &stores_in_use(places),
+        &configured_stores(places),
+        noted,
+        &places.home,
+    )
+}
+
+/// The stores the setup has the user choose between.
+#[derive(Debug, PartialEq)]
+pub struct Offered {
+    /// The one that is there; None when none is, and there is no choice then.
+    pub existing: Option<String>,
+    /// The path a new one gets. A file is there only when this one was chosen before and has
+    /// been made since.
+    pub new: String,
+}
+
+/// The stores to choose between, with `chosen` the choice made before. The new store of that
+/// choice stays the new one, whether it waits for its first use or was made meanwhile: a
+/// setup that goes back after it failed offers the same two, so that the one that was there
+/// before can still be chosen. Where no other store is left, it is the one that is there.
+pub fn stores_to_offer(
+    places: &Places,
+    running: &[Record],
+    noted: &[Noted],
+    chosen: Option<&Chosen>,
+) -> Offered {
+    let new = chosen.and_then(|chosen| chosen.new.as_deref());
+    let there = chosen.map(|chosen| chosen.path.as_str());
+    let there = there.filter(|path| Some(*path) != new);
+    let another = |path: &str| new.is_none_or(|new| !same_file(path, new));
+    let running: Vec<_> = running.iter().filter_map(Record::store).collect();
+    let running: Vec<_> = running.into_iter().filter(|path| another(path)).collect();
+    let mut used = stores_in_use(places);
+    used.retain(|u| another(&u.path));
+    let mut others = noted.to_vec();
+    others.retain(|n| another(&n.path));
+    let named = configured_stores(places);
+    let found = store_to_name(there, &running, &used, &named, &others, &places.home);
+    let (existing, new) = match new {
+        _ if is_there(&found) && another(&found) => (Some(found), new),
+        Some(made) if is_there(made) => (Some(made.to_owned()), None),
+        _ => (None, new),
+    };
+    // A link that leads nowhere is in the way of a new file too.
+    let free = |path: &str| fs::symlink_metadata(path).is_err();
+    Offered {
+        existing,
+        new: new.map_or_else(|| own_store(noted, &places.home, free), str::to_owned),
+    }
 }
 
 /// The AI apps whose settings are being changed.
@@ -922,7 +1073,8 @@ fn on_this_computer<T>(
     places.launcher = Some(launcher);
     let running = crate::running_services(app);
     let noted = processes::noted(&processes::stores_path(&home));
-    let store = store_in_use(&places, &running, &noted);
+    let chosen = general::chosen_store(app);
+    let store = store_in_use(&places, &running, &noted, chosen.as_ref());
     let env: Vec<_> = std::env::vars_os().collect();
     let shell = std::env::var_os("SHELL")
         .filter(|s| !s.is_empty())
@@ -934,6 +1086,7 @@ fn on_this_computer<T>(
         version: &installed.unwrap_or_else(|| Wanted::shipped().cpersona),
         confirmed: cfg!(target_os = "macos"),
         store: &store,
+        chosen: chosen.is_some(),
         running: &running,
         noted: &noted,
         copies: &data.join("settings-copies"),

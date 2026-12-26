@@ -1,3 +1,4 @@
+import { invoke } from "@tauri-apps/api/core";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { apiGet, asApiError, type Overview as OverviewData } from "./api";
 import { mountFlutedGallery } from "./background/flutedGallery";
@@ -15,13 +16,15 @@ import {
   SettingsIcon,
   SetupIcon,
 } from "./icons";
+import { Loading, Seen } from "./Loading";
 import { Empty } from "./memory/Empty";
 import { Episodes } from "./memory/Episodes";
 import { List } from "./memory/List";
 import { type Loaded, overviewLoader } from "./memory/loading";
 import { Overview } from "./memory/Overview";
-import { Unavailable } from "./memory/Unavailable";
-import { overlaidTitleBar } from "./platform";
+import { renewal } from "./memory/renew";
+import { Unavailable, Ways } from "./memory/Unavailable";
+import { inApp, onMac, overlaidTitleBar } from "./platform";
 import { Processes } from "./process/Process";
 import { Profiles } from "./profiles/Profiles";
 import {
@@ -35,12 +38,13 @@ import {
 import { ranker } from "./search/ranker";
 import { useSearch } from "./search/useSearch";
 import { Settings } from "./settings/Settings";
-import { damaged, offered, unfinished } from "./setup/machine";
+import { damaged, offered, stage, unfinished } from "./setup/machine";
 import { Setup } from "./setup/Setup";
 import { useSetup } from "./setup/useSetup";
+import { setupName } from "./setup/view";
 import { useShown } from "./useShown";
 
-const askOverview = () =>
+const readOverview = () =>
   apiGet<OverviewData>("overview").then(
     (data): Loaded => ({ state: "ready", data }),
     (e): Loaded => ({ state: "failed", error: asApiError(e) }),
@@ -80,21 +84,30 @@ export default function App() {
   const setup = useSetup(opened);
   // The setup's screens cover the app's, which then do not run behind them either.
   const shown = opened && !setup.state.open;
-  const found = useConnections(
-    shown && view === "conn",
-    unfinished(setup.state),
-  );
+  const setupStage = stage(setup.state);
+  const found = useConnections(shown && view === "conn", setupStage);
   const connectionCounts = filterCounts(found);
   // The agent the graph view's card sends to the profile screen.
   const [profileFocus, setProfileFocus] = useState<string | null>(null);
   const takeProfileFocus = useCallback(() => setProfileFocus(null), []);
 
-  const [overview] = useState(() => overviewLoader(askOverview, setLoaded));
+  const [overview] = useState(() => {
+    const ready = renewal(
+      () => (inApp ? invoke("service_renew") : Promise.resolve(false)),
+      () => overview.load(),
+    );
+    const overview = overviewLoader(
+      () => ready().then(readOverview),
+      setLoaded,
+    );
+    return overview;
+  });
+  // biome-ignore lint/correctness/useExhaustiveDependencies: `setupStage` only has it read again, as the setup starts the service
   useEffect(() => {
     if (!shown) return;
     overview.load();
     return overview.drop;
-  }, [shown, overview]);
+  }, [shown, setupStage, overview]);
 
   const showMemory = useCallback((screen: MemoryScreen) => {
     setView("mem");
@@ -108,13 +121,22 @@ export default function App() {
     showMemory,
   );
 
+  const needed = unfinished(setup.state);
+  const ways = {
+    needed,
+    damaged: damaged(setup.state),
+    stage: setupStage,
+    setup: () => setup.send({ type: "enter" }),
+    connections: () => setView("conn"),
+  };
   const main = () => {
     if (view === "set")
       return (
         <Settings
           section={section}
           shown={shown}
-          unset={unfinished(setup.state)}
+          unset={needed}
+          onStore={() => setup.send({ type: "again" })}
         />
       );
     // The process screen draws its own side list and main pane.
@@ -125,11 +147,19 @@ export default function App() {
           found={found}
           filter={connectionFilter}
           damaged={damaged(setup.state)}
+          onStore={() => setup.send({ type: "again" })}
+          onSetup={ways.setup}
         />
       );
     if (view !== "mem")
       return <Placeholder title={screenTitle(view, memoryScreen, section)} />;
-    if (loaded.state === "loading") return <main />;
+    if (loaded.state === "loading")
+      return (
+        <Loading
+          title={screenTitle(view, memoryScreen, section)}
+          what="記憶の概要を読み込み中…"
+        />
+      );
     if (loaded.state === "failed")
       return <Unavailable error={loaded.error} onRetry={overview.load} />;
     if (memoryScreen === "overview")
@@ -198,8 +228,8 @@ export default function App() {
               className="srch"
               title={
                 search.refused
-                  ? "実行中のCPersonaのバージョンはこの検索機能に未対応のため、検索できません。"
-                  : "検索 (⌘K)"
+                  ? "実行中のCPersonaのバージョンが古いため、検索を使用できません。"
+                  : `検索(${onMac ? "⌘K" : "Ctrl+K"})`
               }
               aria-keyshortcuts="Meta+K Control+K"
               disabled={!search.open}
@@ -236,11 +266,11 @@ export default function App() {
               <button
                 type="button"
                 id="nv-setup"
-                title="セットアップ"
+                title={setupName(setup.state)}
                 onClick={() => setup.send({ type: "enter" })}
               >
                 <SetupIcon />
-                <span>セットアップ</span>
+                <span>{setupName(setup.state)}</span>
               </button>
             )}
             <RailButton
@@ -294,7 +324,17 @@ export default function App() {
               ))}
             </div>
           )}
-          {shown && view === "proc" && <Processes />}
+          {shown && view === "proc" && (
+            <Processes
+              own={{ ...ways, outdated: setup.state.outdated }}
+              onSetup={ways.setup}
+              onConnections={ways.connections}
+              onModel={() => {
+                setView("set");
+                setSection("model");
+              }}
+            />
+          )}
           {view === "set" && (
             <div className="sd">
               <div className="h">設定</div>
@@ -310,7 +350,9 @@ export default function App() {
               ))}
             </div>
           )}
-          {main()}
+          <Seen value={shown}>
+            <Ways value={ways}>{main()}</Ways>
+          </Seen>
         </div>
       </div>
       {search.bar}

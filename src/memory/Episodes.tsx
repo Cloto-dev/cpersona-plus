@@ -2,9 +2,11 @@
 // the design prototype lists them. The prototype also showed how many memories
 // each conversation left; the store does not link episodes to memories, so that
 // goes. While a search is applied it lists the search's results instead, best first.
+
 import { AgentMark } from "../agentMark";
 import type { EpisodeRow } from "../api";
 import { fmt, whenStored } from "../format";
+import { Loading } from "../Loading";
 import { SearchHead } from "../search/SearchHead";
 import { useHitScroll } from "../search/useHitScroll";
 import type { ListSearch } from "../search/useSearch";
@@ -29,7 +31,8 @@ export function Episodes({
         onClear={search?.clear}
       />
     );
-  if (shown.state === "loading") return <main />;
+  if (shown.state === "loading")
+    return <Loading title="エピソード" what="エピソードを読み込み中…" />;
   if (shown.state === "failed")
     return <Unavailable error={shown.error} onRetry={retry} />;
   // Until the first answer comes there are no rows: the list's own order under a
@@ -72,7 +75,7 @@ export function Episodes({
             <div className="lr none">
               {search
                 ? "一致するエピソードはありません。"
-                : "エピソードはまだありません。"}
+                : "エピソードはありません。"}
             </div>
           )}
         </div>

@@ -9,6 +9,8 @@
 //! - The icon is kept in `settings.json` in the app's data folder, and is shown unless
 //!   that says otherwise.
 //!
+//! The same file keeps the store the user chose in the setup, which no switch here shows.
+//!
 //! One rule for every failure: a change that cannot be made whole is taken back, and the
 //! answer to a change is what then holds, read again, so a switch never shows what is not
 //! so. The screen says when that is not what was asked.
@@ -55,6 +57,20 @@ struct Kept {
     /// The copy of the app the login entry was last written for. An app that is moved, or
     /// whose file has another name with each version, leaves an entry that starts nothing.
     login: Option<PathBuf>,
+    /// The path of the store the user chose in the setup, None until they had a choice.
+    store: Option<String>,
+    /// The path of [`Chosen::new`].
+    new_store: Option<String>,
+}
+
+/// The store the user chose in the setup.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Chosen {
+    pub path: String,
+    /// The new store of that choice, by which it is still told from the one that was there
+    /// before once its file is there too. It is `path` when it was chosen, and else one that
+    /// was chosen before and that something came of.
+    pub new: Option<String>,
 }
 
 impl Default for Kept {
@@ -62,6 +78,8 @@ impl Default for Kept {
         Kept {
             icon: true,
             login: None,
+            store: None,
+            new_store: None,
         }
     }
 }
@@ -197,6 +215,38 @@ fn settings_file(app: &AppHandle) -> Result<PathBuf, String> {
         .app_local_data_dir()
         .map_err(|_| "the app's data folder could not be found".to_string())?;
     Ok(folder.join("settings.json"))
+}
+
+/// The store the user chose in the setup; None when there was no choice to make, or when it
+/// does not count now ([`chosen`]).
+pub fn chosen_store(app: &AppHandle) -> Option<Chosen> {
+    chosen(&settings_file(app).ok()?)
+}
+
+/// A store that was there when it was chosen counts only while its file is there. Without it
+/// the user has moved or deleted it, or its drive is not connected, and an entry that named
+/// it would have CPersona make an empty one at that path. A new store counts before its file
+/// is there: it is made when it is first used.
+pub(crate) fn chosen(file: &Path) -> Option<Chosen> {
+    let kept = Kept::read(file);
+    let whole = |path: &String| Path::new(path).is_absolute();
+    let (path, new) = (kept.store.filter(whole)?, kept.new_store.filter(whole));
+    let counts = new.as_ref() == Some(&path) || Path::new(&path).is_file();
+    counts.then_some(Chosen { path, new })
+}
+
+/// Keep the store the user chose.
+pub fn choose_store(app: &AppHandle, choice: Chosen) -> Result<(), String> {
+    choose(&settings_file(app)?, choice).map_err(|e| e.to_string())
+}
+
+pub(crate) fn choose(file: &Path, choice: Chosen) -> io::Result<()> {
+    let kept = Kept {
+        store: Some(choice.path),
+        new_store: choice.new,
+        ..Kept::read(file)
+    };
+    kept.write(file)
 }
 
 pub fn start(app: &AppHandle) {
@@ -472,6 +522,36 @@ mod tests {
             fs::write(app.file(), bytes).unwrap();
             assert_eq!(app.begin(), (OFF, ON), "{bytes:?}");
         }
+    }
+
+    #[test]
+    fn the_chosen_store_is_kept_beside_the_other_settings() {
+        let app = Fake::new("store");
+        app.begin();
+        assert_eq!(chosen(&app.file()), None);
+        app.set(Setting::Icon, false);
+        let choice = |path: &str, new: Option<&str>| Chosen {
+            path: path.into(),
+            new: new.map(str::to_owned),
+        };
+        let there = app.folder.join("two.db");
+        fs::write(&there, b"").unwrap();
+        for path in ["/s/one.db", there.to_str().unwrap()] {
+            let new = "/s/one.db";
+            choose(&app.file(), choice(path, Some(new))).unwrap();
+            app.set(Setting::Login, true);
+            assert_eq!(app.begin(), (ON, OFF));
+            assert_eq!(chosen(&app.file()), Some(choice(path, Some(new))));
+        }
+        // The one that was there is gone, and there again.
+        let two = chosen(&app.file());
+        fs::remove_file(&there).unwrap();
+        assert_eq!(chosen(&app.file()), None);
+        fs::write(&there, b"").unwrap();
+        assert_eq!(chosen(&app.file()), two);
+        // Which store another path is depends on the folder the app runs in.
+        choose(&app.file(), choice("two.db", Some("/s/one.db"))).unwrap();
+        assert_eq!(chosen(&app.file()), None);
     }
 
     #[test]

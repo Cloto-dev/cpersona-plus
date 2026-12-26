@@ -19,7 +19,7 @@ fn state(vectors: serde_json::Value) -> serde_json::Value {
 
 fn told(mode: &str, state: &str, fill: &str) -> serde_json::Value {
     json!({
-        "mode": mode, "state": state, "reason": "/Users/me/x", "repair_busy": false,
+        "mode": mode, "state": state, "model": "bge-m3-int8", "reason": "/Users/me/x", "repair_busy": false,
         "backfill": {
             "state": fill, "scope": "null", "done": 10, "total": 30, "remaining": 20,
             "cursor": null, "failed": 2, "last_error": "http://me:key@host/embed failed",
@@ -30,6 +30,7 @@ fn told(mode: &str, state: &str, fill: &str) -> serde_json::Value {
 
 fn counts(fill: Fill, remaining: u64) -> Said {
     Said::Counts {
+        model: Some("bge-m3-int8".into()),
         repairing: false,
         fill,
         server_ok: true,
@@ -120,7 +121,7 @@ fn why_something_failed_does_not_leave_this_process() {
                 "kind": "counts", "repairing": false, "fill": "idle", "server_ok": false,
                 "done": 10, "total": 30, "remaining": 20, "failed": 2,
             },
-            "known": true,
+            "known": true, "model": "bge-m3-int8",
             "press": null,
         })
     );
@@ -247,6 +248,28 @@ fn a_store_is_known_to_tell_once_it_told_and_until_its_cpersona_does_not() {
     // An earlier CPersona was put back.
     assert!(!known(Said::Silent));
     assert!(!known(Said::Stopped));
+}
+
+#[test]
+fn a_store_keeps_the_name_of_its_model_while_it_cannot_be_asked() {
+    let vectors = Vectors::default();
+    let heard = |said| vectors.hear(STORE, said).model;
+    let named = || read(&state(told("http", "in_use", "idle")));
+    let bge = Some("bge-m3-int8".to_owned());
+    assert_eq!(heard(Said::Stopped), None);
+    assert_eq!(heard(named()), bge);
+    for unsaid in [Said::Stopped, Said::Later, Said::Unreadable] {
+        assert_eq!(heard(unsaid), bge);
+    }
+    assert_eq!(vectors.hear("/b.db", Said::Stopped).model, None, "another");
+    // A configured server that did not say which one it runs.
+    let mut unnamed = told("http", "unknown", "idle");
+    unnamed["model"] = json!(null);
+    assert_eq!(heard(read(&state(unnamed))), None);
+    for without in [Said::Off, Said::NotSetUp, Said::Silent] {
+        assert_eq!(heard(named()), bge);
+        assert_eq!(heard(without), None);
+    }
 }
 
 #[test]

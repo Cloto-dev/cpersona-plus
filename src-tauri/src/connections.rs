@@ -27,8 +27,8 @@ pub struct AppStatus {
     pub present: bool,
     /// An MCP entry starts CPersona+'s own launcher.
     pub ours: bool,
-    /// An MCP entry starts CPersona some other way (uvx, pip, a source checkout,
-    /// a remote server), or is named cpersona.
+    /// An MCP entry starts CPersona some other way (uvx, pip, a source checkout),
+    /// reaches one on a server, or is named cpersona.
     pub other: bool,
     /// A settings file exists but could not be read as JSON or TOML; it may be
     /// in the middle of being rewritten, so "no entry" is not known.
@@ -150,6 +150,8 @@ impl Places {
 }
 
 const DB_PATH: &str = "CPERSONA_DB_PATH";
+/// The setting that names the server CPersona's relay reaches.
+const REMOTE_URL: &str = "CPERSONA_REMOTE_URL";
 
 /// The CPersona version the two lists below were read from. A test compares it with the
 /// version the app installs, as the lists change from version to version.
@@ -197,13 +199,15 @@ fn names_a_path(name: &str) -> bool {
     name != DB_PATH && ends.any(|end| name.ends_with(end))
 }
 
-/// One MCP server entry. The values of its environment variables can be tokens, so it
-/// is neither printed nor sent anywhere: of an entry only its name, its store's path and
-/// its settings' names leave this process.
+/// One MCP server entry. The values of its environment variables can be tokens, and its
+/// address can hold one, so it is neither printed nor sent anywhere: of an entry only its
+/// name, its store's path and its settings' names leave this process.
 #[derive(Clone, PartialEq)]
 struct Entry {
     name: String,
     command: Option<String>,
+    /// The address of a server.
+    url: Option<String>,
     args: Vec<String>,
     /// Its environment variables whose value is text.
     env: Vec<(String, String)>,
@@ -218,6 +222,17 @@ impl Entry {
     fn var(&self, name: &str) -> Option<&str> {
         let mut env = self.env.iter();
         env.find(|(n, _)| n == name).map(|(_, v)| v.as_str())
+    }
+
+    /// The address of the server it reaches over a network: its own, or the one it gives
+    /// CPersona's relay.
+    fn server(&self) -> Option<&str> {
+        let address = match self.command {
+            None => self.url.as_deref(),
+            Some(_) if starts_relay(self) => self.var(REMOTE_URL),
+            Some(_) => None,
+        };
+        address.filter(|address| !address.is_empty())
     }
 
     /// The settings of the store besides its path it gives CPersona, with `home` for `~`,
@@ -279,6 +294,9 @@ struct App {
     plugins: Option<PathBuf>,
     /// `file` first, when it is there; then the narrower scopes.
     reads: Vec<Read>,
+    /// The app once used a connector of the user's claude.ai account whose name has cpersona
+    /// in it. It may be gone since, so this is no sign that there is one.
+    connector_seen: bool,
 }
 
 impl App {
@@ -289,6 +307,16 @@ impl App {
             Some(Read::Absent) | None => Some(&[]),
             Some(Read::Unreadable) => None,
         }
+    }
+
+    /// The entries the app uses CPersona by that are not CPersona+'s. One that is turned off
+    /// is not among them, though it is there ([`AppStatus::other`]).
+    fn others(&self, launcher: Option<&Path>) -> impl Iterator<Item = &Entry> {
+        let entries = self.reads.iter().flat_map(|read| match read {
+            Read::Entries(entries) => entries.as_slice(),
+            Read::Absent | Read::Unreadable => &[],
+        });
+        entries.filter(move |e| !e.off && classify(e, launcher) == Some(Kind::Other))
     }
 
     /// The connections screen's answer for this app.
@@ -352,9 +380,16 @@ fn starts_launcher(command: &str, launcher: &Path) -> bool {
 /// The forms CPersona's own instructions register it with: the name cpersona,
 /// `uvx cpersona` (with or without a version), the `cpersona` command pip puts
 /// on PATH, `python -m cpersona` from a source checkout, and the checkout's
-/// root `server.py`.
+/// root `server.py`. A server reached over a network has no such form: what the user called
+/// it, or its address, tells. That holds for no program started here, as another product can
+/// have cpersona in its name.
 fn is_cpersona(e: &Entry) -> bool {
     if e.name.eq_ignore_ascii_case("cpersona") {
+        return true;
+    }
+    if let Some(address) = e.server()
+        && (has_cpersona(&e.name) || address_has_cpersona(address))
+    {
         return true;
     }
     if let Some(command) = &e.command
@@ -367,6 +402,30 @@ fn is_cpersona(e: &Entry) -> bool {
     e.args
         .iter()
         .any(|arg| package_name(arg).eq_ignore_ascii_case("cpersona") || is_checkout_server(arg))
+}
+
+fn has_cpersona(text: &str) -> bool {
+    text.to_ascii_lowercase().contains("cpersona")
+}
+
+/// Whether the host or the path of an address has cpersona in it. The user and the query are
+/// not looked at: they are given to the server and do not say what it is.
+fn address_has_cpersona(address: &str) -> bool {
+    let rest = address.split_once("://").map_or(address, |(_, rest)| rest);
+    let rest = &rest[..rest.find(['?', '#']).unwrap_or(rest.len())];
+    let (server, path) = rest.split_at(rest.find('/').unwrap_or(rest.len()));
+    let host = server.rsplit('@').next().unwrap_or(server);
+    has_cpersona(host) || has_cpersona(path)
+}
+
+/// Whether `names`, the claude.ai connectors Claude Code notes that it has seen, has one with
+/// cpersona in its name. That note is not documented: in any other form it says nothing.
+fn names_a_connector(names: Option<&Json>) -> bool {
+    match names {
+        Some(Json::Array(names)) => names.iter().filter_map(Json::as_str).any(has_cpersona),
+        Some(Json::Object(names)) => names.keys().any(|name| has_cpersona(name)),
+        _ => false,
+    }
 }
 
 /// The last part of a command's path.
@@ -448,9 +507,13 @@ fn entries_of_json(servers: Option<&Json>) -> Vec<Entry> {
             let env = || env.into_iter().flatten();
             let members = v.as_object().into_iter().flatten().map(|(k, _)| k);
             let members = members.filter(|k| !["type", "command", "args", "env"].contains(&&***k));
+            let command = v.get("command").and_then(Json::as_str).map(str::to_owned);
+            // Not every AI app calls it alike.
+            let url = v.get("url").or(v.get("serverUrl")).and_then(Json::as_str);
             Entry {
                 name: name.clone(),
-                command: v.get("command").and_then(Json::as_str).map(str::to_owned),
+                url: url.map(str::to_owned),
+                command,
                 args: args.into_iter().flatten().map(text).collect(),
                 env: env()
                     .filter_map(|(k, v)| Some((k.clone(), v.as_str()?.to_owned())))
@@ -537,10 +600,12 @@ fn claude_code(p: &Places) -> App {
     known.push(p.home.join(".claude/local/claude"));
     let present = file.exists() || known.iter().any(|c| c.exists());
     let mut reads = Vec::new();
+    let mut connector_seen = false;
     match read_json(&file) {
         Ok(None) => {}
         Err(()) => reads.push(Read::Unreadable),
         Ok(Some(v)) => {
+            connector_seen = names_a_connector(v.get("claudeAiMcpEverConnected"));
             reads.push(Read::Entries(entries_of_json(v.get("mcpServers"))));
             if let Some(Json::Object(projects)) = v.get("projects") {
                 for (folder, project) in projects {
@@ -563,6 +628,7 @@ fn claude_code(p: &Places) -> App {
         }),
         plugins: Some(p.home.join(".claude/settings.json")),
         reads,
+        connector_seen,
     }
 }
 
@@ -584,6 +650,7 @@ fn codex(p: &Places) -> App {
             name: "codex",
             known,
         }),
+        connector_seen: false,
     }
 }
 
@@ -598,6 +665,7 @@ fn claude_desktop(p: &Places) -> App {
         file,
         cli: None,
         plugins: None,
+        connector_seen: false,
     }
 }
 
@@ -615,6 +683,7 @@ fn cursor(p: &Places) -> App {
         file,
         cli: None,
         plugins: None,
+        connector_seen: false,
     }
 }
 
@@ -632,6 +701,7 @@ fn antigravity(p: &Places) -> App {
             known: p.commands("agy"),
         }),
         plugins: None,
+        connector_seen: false,
     }
 }
 
@@ -650,6 +720,7 @@ fn grok(p: &Places) -> App {
             known,
         }),
         plugins: None,
+        connector_seen: false,
     }
 }
 
@@ -665,29 +736,72 @@ fn apps(p: &Places) -> [App; 6] {
     ]
 }
 
+/// A store the AI apps' MCP settings have CPersona open.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Named {
+    /// As the settings write it.
+    pub path: String,
+    /// Every entry that names it so starts a CPersona from before it had a local service, as
+    /// the entry says: none of those has the store's service started.
+    pub old: bool,
+}
+
 /// The stores the AI apps' MCP settings have CPersona open on this computer, each
 /// path once as written, in the order found: the apps in the screen's order,
 /// Claude Code's user scope before each folder's local and project scopes, and
 /// within a file the entries and Claude Code's folders in their names' order, not
-/// the file's, as a settings file is read without its order. Only
-/// these paths leave here. A settings file that is absent or cannot be read names
-/// no store.
-pub fn configured_stores(p: &Places) -> Vec<String> {
+/// the file's, as a settings file is read without its order. An entry that is turned off has
+/// nothing opened. Only these paths leave here, and whether their CPersona is too old for a
+/// service. A settings file that is absent or cannot be read names no store.
+pub fn named_stores(p: &Places) -> Vec<Named> {
     let launcher = p.launcher.as_deref();
-    let mut stores: Vec<String> = Vec::new();
+    let mut stores: Vec<Named> = Vec::new();
     for app in apps(p) {
         for read in &app.reads {
             let Read::Entries(entries) = read else {
                 continue;
             };
-            for path in entries.iter().filter_map(|e| store_of(e, launcher)) {
-                if !stores.iter().any(|s| s == path) {
-                    stores.push(path.to_owned());
+            for e in entries.iter().filter(|e| !e.off) {
+                let Some(path) = store_of(e, launcher) else {
+                    continue;
+                };
+                let old = write::starts_no_service(e);
+                match stores.iter_mut().find(|s| s.path == path) {
+                    Some(store) => store.old &= old,
+                    None => stores.push(Named {
+                        path: path.to_owned(),
+                        old,
+                    }),
                 }
             }
         }
     }
     stores
+}
+
+/// The paths of [`named_stores`].
+pub fn configured_stores(p: &Places) -> Vec<String> {
+    named_stores(p)
+        .into_iter()
+        .map(|store| store.path)
+        .collect()
+}
+
+/// The AI apps, by their ids, whose settings have CPersona open a store, whichever CPersona
+/// that is, but not the one at `path`. One whose settings do not tell its store is not among
+/// them.
+pub fn apps_apart(p: &Places, path: &str) -> Vec<&'static str> {
+    let launcher = p.launcher.as_deref();
+    let apart = |app: &&App| {
+        let entries = app.reads.iter().filter_map(|read| match read {
+            Read::Entries(entries) => Some(entries),
+            Read::Absent | Read::Unreadable => None,
+        });
+        let on = entries.flatten().filter(|e| !e.off);
+        let mut stores = on.filter_map(|e| store_of(e, launcher)).peekable();
+        stores.peek().is_some() && !stores.any(|s| same_file(s, path))
+    };
+    apps(p).iter().filter(apart).map(|app| app.id).collect()
 }
 
 /// Whether an AI app has settings of its own for `store`: an entry of another CPersona
@@ -906,6 +1020,115 @@ mod tests {
                 h.status(&h.places(), "cursor"),
                 is("cursor", true, false, false),
                 "{form}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_server_is_cpersona_by_its_name_or_its_address_and_a_program_here_is_not() {
+        let relay = |url: &str| {
+            let env = serde_json::json!({ "CPERSONA_REMOTE_URL": url });
+            serde_json::json!({"command": "python3", "args": ["proxy_stdio.py"], "env": env})
+        };
+        let at = |url: &str| serde_json::json!({ "url": url });
+        let plain = "https://memory.example/mcp";
+        let cases = [
+            ("my-CPersona", at(plain), true),
+            ("memory", at("https://CPersona.example/mcp"), true),
+            ("memory", at("https://u:p@cpersona.example:8443"), true),
+            ("memory", at("https://memory.example/t/cpersona/mcp"), true),
+            (
+                "memory",
+                serde_json::json!({"serverUrl": "http://cpersona.example/mcp"}),
+                true,
+            ),
+            ("cpersona-relay", relay(plain), true),
+            ("memory", relay("https://cpersona.example/mcp"), true),
+            ("memory", at(plain), false),
+            ("memory", relay(plain), false),
+            // The user and the query do not say what the server is.
+            ("memory", at("https://cpersona:p@memory.example/mcp"), false),
+            (
+                "memory",
+                at("https://memory.example/mcp?for=cpersona"),
+                false,
+            ),
+            ("memory", at("https://memory.example#/cpersona"), false),
+            // No server is reached.
+            ("my-cpersona", relay(""), false),
+            ("my-cpersona", at(""), false),
+            ("my-cpersona", serde_json::json!({}), false),
+            // Another product's program, whatever else its entry holds.
+            (
+                "cpersona-notes",
+                serde_json::json!({"command": "uvx", "args": ["notes"]}),
+                false,
+            ),
+            (
+                "cpersona-notes",
+                serde_json::json!({"command": "notes", "url": "https://cpersona.example/mcp"}),
+                false,
+            ),
+            (
+                "memory",
+                serde_json::json!({"command": "notes", "env": {
+                    "CPERSONA_REMOTE_URL": "https://cpersona.example/mcp"
+                }}),
+                false,
+            ),
+        ];
+        for (name, entry, wanted) in cases {
+            let h = Home::new("server");
+            h.write(
+                "home/.cursor/mcp.json",
+                &mcp(serde_json::json!({ name: entry })),
+            );
+            let servers = serde_json::json!({ "mcp_servers": { name: entry } });
+            h.write(
+                "home/.codex/config.toml",
+                &toml::to_string(&servers).unwrap(),
+            );
+            for id in ["cursor", "codex"] {
+                let status = h.status(&h.places(), id);
+                assert_eq!(status, is(id, true, false, wanted), "{name}: {entry}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_claude_ai_connector_is_only_a_hint_and_its_note_may_have_any_form() {
+        let home = |note: &str| {
+            let h = Home::new("connectors");
+            let text = format!(r#"{{"mcpServers":{{}}{note}}}"#);
+            h.write("home/.claude.json", &text);
+            h
+        };
+        for (note, seen) in [
+            (
+                r#","claudeAiMcpEverConnected":["claude.ai Docs","claude.ai My CPersona"]"#,
+                true,
+            ),
+            (
+                r#","claudeAiMcpEverConnected":{"claude.ai cpersona":true}"#,
+                true,
+            ),
+            (r#","claudeAiMcpEverConnected":["claude.ai Docs"]"#, false),
+            (
+                r#","claudeAiMcpEverConnected":[1,null,["cpersona"]]"#,
+                false,
+            ),
+            (r#","claudeAiMcpEverConnected":"cpersona""#, false),
+            (r#","claudeAiMcpEverConnected":null"#, false),
+            (r#","somethingElse":["cpersona"]"#, false),
+            ("", false),
+        ] {
+            let h = home(note);
+            assert_eq!(claude_code(&h.places()).connector_seen, seen, "{note}");
+            // It is no entry, and does not keep the file from being read.
+            assert_eq!(
+                h.status(&h.places(), "code"),
+                is("code", true, false, false),
+                "{note}"
             );
         }
     }
@@ -1439,6 +1662,40 @@ mod tests {
     }
 
     #[test]
+    fn a_store_is_told_to_have_no_service_only_where_every_entry_says_so() {
+        let h = Home::new("old-stores");
+        let a = db(&h, "a.db");
+        let entry = |package: &str| serde_json::json!({"command": "uvx", "args": [package], "env": env(&a)});
+        let old = |entries: serde_json::Value| {
+            h.write("home/.cursor/mcp.json", &mcp(entries));
+            let named = named_stores(&h.places());
+            named
+                .iter()
+                .map(|n| (n.path == a, n.old))
+                .collect::<Vec<_>>()
+        };
+        let one = |package: &str| old(serde_json::json!({ "cpersona": entry(package) }));
+        assert_eq!(one("cpersona@2.6.9"), [(true, true)]);
+        assert_eq!(one("cpersona==2.6.19"), [(true, true)]);
+        assert_eq!(one("cpersona@2.7.0a1"), [(true, false)]);
+        // A version that is not told is not taken for an old one.
+        assert_eq!(one("cpersona"), [(true, false)]);
+        for (first, second) in [
+            ("cpersona@2.6.9", "cpersona"),
+            ("cpersona", "cpersona@2.6.9"),
+        ] {
+            let both = serde_json::json!({ "cpersona": entry(first), "memory": entry(second) });
+            assert_eq!(old(both), [(true, false)]);
+        }
+        // One that is turned off has nothing opened.
+        let mut off = entry("cpersona");
+        off["enabled"] = false.into();
+        assert_eq!(old(serde_json::json!({ "cpersona": off })), []);
+        let both = serde_json::json!({ "cpersona": off, "memory": entry("cpersona@2.6.9") });
+        assert_eq!(old(both), [(true, true)]);
+    }
+
+    #[test]
     fn a_settings_file_that_cannot_be_read_names_nothing_and_stops_nothing() {
         let h = Home::new("unreadable-stores");
         let a = db(&h, "a.db");
@@ -1480,7 +1737,7 @@ mod tests {
                 true => rules(&path),
                 false => {
                     let text = fs::read_to_string(path).unwrap_or_default();
-                    text.matches(concat!("store_to_", "name(running: &"))
+                    text.matches(concat!("store_to_", "name(\n    chosen: "))
                         .count()
                 }
             };

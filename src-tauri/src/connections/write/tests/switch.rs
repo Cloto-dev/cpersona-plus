@@ -298,6 +298,10 @@ fn a_row_says_that_connecting_leaves_a_store_with_other_settings_for_a_new_one()
         }
         d.noted = noted;
         assert!(d.row(id).new_store, "{id}");
+        // The user chose the new one, and the row gives another reason for it.
+        d.chosen = Some(new_one(&d.store));
+        assert!(!d.row(id).new_store, "{id}");
+        d.chosen = None;
     }
     // Someone who never used CPersona.
     let d = Desk::new("new-store-first");
@@ -772,7 +776,7 @@ fn the_stores_service_has_to_have_the_settings_the_entry_gives() {
         assert_eq!(d.row(id).switch_blocked, None, "{id}");
         for last in [another, nothing] {
             d.noted = vec![last];
-            stays(&d, id, Reason::StoreSettings);
+            stays(&d, id, Reason::StoreSettingsLast);
         }
         d.noted = vec![note(&d.store, None)];
         assert!(d.switch(id).unwrap().app.ours, "{id}");

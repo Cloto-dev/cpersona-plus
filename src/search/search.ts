@@ -80,7 +80,7 @@ export function notes({ vector, agents }: Ranking<unknown>): string[] {
     );
   if (vector && vector !== "used")
     said.push(
-      "埋め込みモデルを使用せずに検索された結果が含まれています。意味が近く表現が異なる内容は見つからないことがあります。",
+      "埋め込みモデルを使用せずに検索された結果が含まれています。意味が近く表現が異なる内容は見つからない場合があります。",
     );
   return said;
 }
@@ -190,7 +190,7 @@ export function results(
   const undrawn = rows.filter((r) => !drawn.has(r.id)).length;
   if (undrawn)
     said.unshift(
-      `グラフビューには新しい記憶のみが表示されるため、検索結果のうち${undrawn}件は表示されていません。`,
+      `グラフビューの対象は最新の記憶のみのため、検索結果のうち${undrawn}件は表示されていません。`,
     );
   return {
     query,

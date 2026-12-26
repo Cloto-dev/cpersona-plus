@@ -132,7 +132,7 @@ describe("barText", () => {
 
 describe("notes", () => {
   const WORDS =
-    "埋め込みモデルを使用せずに検索された結果が含まれています。意味が近く表現が異なる内容は見つからないことがあります。";
+    "埋め込みモデルを使用せずに検索された結果が含まれています。意味が近く表現が異なる内容は見つからない場合があります。";
   const all = { searched: 3, readable: 3 };
 
   it("says nothing of a ranking that lacks nothing, or ranked nothing", () => {
@@ -270,7 +270,7 @@ describe("results", () => {
     const said = (ranked: number[], drawn: number[]) =>
       results("net", memories("login", ranked), new Set(drawn)).notes;
     const note = (n: number) => [
-      `グラフビューには新しい記憶のみが表示されるため、検索結果のうち${n}件は表示されていません。`,
+      `グラフビューの対象は最新の記憶のみのため、検索結果のうち${n}件は表示されていません。`,
     ];
     expect(said([7, 8, 9], [8])).toEqual(note(2));
     expect(said([7, 8, 9], [1])).toEqual(note(3));

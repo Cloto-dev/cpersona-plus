@@ -199,6 +199,8 @@ struct Desk {
     fake: Fake,
     places: Places,
     store: String,
+    /// The store the user chose.
+    chosen: Option<Chosen>,
     running: Vec<Record>,
     noted: Vec<Noted>,
     set_up: bool,
@@ -232,6 +234,7 @@ impl Desk {
                 their_version: RefCell::new(String::new()),
                 calls: RefCell::new(Vec::new()),
             },
+            chosen: None,
             running: Vec::new(),
             noted: Vec::new(),
             set_up: true,
@@ -294,6 +297,7 @@ impl Desk {
             version: OURS,
             confirmed: self.confirmed,
             store: &self.store,
+            chosen: self.chosen.is_some(),
             running: &self.running,
             noted: &self.noted,
             copies: &self.copies(),
@@ -375,7 +379,14 @@ impl Desk {
 
     /// The store a new entry names, from what this home holds and what runs.
     fn store_to_name(&self) -> String {
-        store_in_use(&self.places, &self.running, &self.noted)
+        let chosen = self.chosen.as_ref();
+        store_in_use(&self.places, &self.running, &self.noted, chosen)
+    }
+
+    /// The stores the setup has the user choose between.
+    fn offered(&self) -> Offered {
+        let chosen = self.chosen.as_ref();
+        stores_to_offer(&self.places, &self.running, &self.noted, chosen)
     }
 
     /// An entry that starts the launcher.
@@ -1323,7 +1334,7 @@ fn an_entry_names_the_store_the_ai_apps_share_or_the_one_the_screens_show() {
     let home = Path::new("/home/someone");
     let named = |running: &[&String], used: &[Used], noted: &[Noted]| {
         let running: Vec<&str> = running.iter().map(|s| s.as_str()).collect();
-        store_to_name(&running, used, noted, home)
+        store_to_name(None, &running, used, &[], noted, home)
     };
     let pick = |running: &[&String], configured: &[&String], noted: &[Noted]| {
         named(running, &used(configured, false), noted)
@@ -1346,6 +1357,39 @@ fn an_entry_names_the_store_the_ai_apps_share_or_the_one_the_screens_show() {
     assert_eq!(named(&[&c], &used(&[&gone], true), &noted(&[&c])), gone);
     // They use none: the one the screens show, whatever was used before.
     assert_eq!(pick(&[&c, &b], &[], &noted(&[&a])), c);
+    assert_eq!(pick(&[&c], &[], &noted(&[&c, &a])), c);
+    // One used after it comes first, if it is there and was used with its path alone: that
+    // service may be one that never stops.
+    assert_eq!(pick(&[&c], &[], &noted(&[&a, &b, &c])), a);
+    assert_eq!(pick(&[&c], &[&gone], &noted(&[&a, &c])), a);
+    assert_eq!(pick(&[&c], &[], &noted(&[&gone, &c, &a])), c);
+    for settings in [Some(true), None] {
+        let since = [note(&a, settings), note(&c, Some(false))];
+        assert_eq!(pick(&[&c], &[], &since), c);
+    }
+    // But not while an AI app's settings name the one that runs, be it for one folder only:
+    // the note does not tell how long a service was used. Nor before another that runs.
+    let since = noted(&[&a, &b, &c]);
+    let with = |named: &String| {
+        let running = [b.as_str(), c.as_str()];
+        store_to_name(
+            None,
+            &running,
+            &[],
+            std::slice::from_ref(named),
+            &since,
+            home,
+        )
+    };
+    assert_eq!(
+        [with(&c), with(&b), with(&gone)],
+        [&c, &b, &a].map(Clone::clone)
+    );
+    // Used last itself, it stays the one, also with settings an entry does not carry.
+    let last = [note(&c, Some(true)), note(&a, Some(false))];
+    assert_eq!(pick(&[&c], &[], &last), c);
+    // But not before one the AI apps use.
+    assert_eq!(pick(&[&c], &[&b], &noted(&[&a, &c, &b])), b);
     // None runs either: the last CPersona opened that is still there.
     assert_eq!(pick(&[], &[], &noted(&[&gone, &b, &a])), b);
     let relative = "Cargo.toml".to_owned();
@@ -1353,6 +1397,118 @@ fn an_entry_names_the_store_the_ai_apps_share_or_the_one_the_screens_show() {
     // Nothing is known: a new one.
     let new = home.join(".cpersona").join("memory.db");
     assert_eq!(pick(&[], &[], &noted(&[&gone])), new.to_str().unwrap());
+}
+
+/// The choice of a new store at `path`.
+fn new_one(path: &str) -> Chosen {
+    Chosen {
+        path: path.to_owned(),
+        new: Some(path.to_owned()),
+    }
+}
+
+#[test]
+fn a_store_the_user_chose_is_named_whatever_else_there_is() {
+    let mut d = Desk::new("chosen");
+    let store = |name: &str| d.write(name, "").to_str().unwrap().to_owned();
+    let (there, shown) = (store("there.db"), store("shown.db"));
+    let own = |name: &str| {
+        let path = d.places.home.join(".cpersona").join(name);
+        path.to_str().unwrap().to_owned()
+    };
+    let (first, second, third) = (own("memory.db"), own("memory-2.db"), own("memory-3.db"));
+    let offers = |existing: &str, new: &str| Offered {
+        existing: Some(existing)
+            .filter(|path| !path.is_empty())
+            .map(str::to_owned),
+        new: new.to_owned(),
+    };
+    // With no store there is nothing to choose between.
+    assert_eq!(d.offered(), offers("", &first));
+
+    // Another install's app uses one, and CPersona+ connected another app to it.
+    d.settings(
+        "code",
+        serde_json::json!({NAME: uvx(serde_json::json!({DB_PATH: there}))}),
+    );
+    let ours = serde_json::json!({"command": d.launcher(), "env": {DB_PATH: there}});
+    d.settings("cursor", serde_json::json!({NAME: ours}));
+    d.running = vec![service(&shown, &[DB_PATH])];
+    d.noted = vec![note(&there, Some(false))];
+    assert_eq!(d.offered(), offers(&there, &first));
+    // A new one takes no path a file is at, nor one a link that leads nowhere is at.
+    d.write("home/.cpersona/memory.db", "");
+    assert_eq!(d.offered(), offers(&there, &second));
+    #[cfg(unix)]
+    {
+        std::os::unix::fs::symlink(own("gone.db"), &second).unwrap();
+        assert_eq!(d.offered(), offers(&there, &third));
+        fs::remove_file(&second).unwrap();
+    }
+
+    // The new one is chosen: every later entry names it, before its file is there.
+    let before = (d.servers("code"), d.servers("cursor"));
+    d.chosen = Some(new_one(&second));
+    d.store = d.store_to_name();
+    assert_eq!(d.store, second);
+    assert!(d.connect("codex").unwrap().app.ours);
+    assert_eq!(d.servers("codex")[NAME]["env"][DB_PATH], second.as_str());
+    // The apps that are connected already keep their store.
+    assert_eq!((d.servers("code"), d.servers("cursor")), before);
+    // It is still the new one, though an app names it now, and the other is still there to
+    // go back to.
+    fs::remove_file(d.file("code")).unwrap();
+    d.noted = vec![note(&second, None)];
+    assert_eq!(d.offered(), offers(&there, &second));
+    // Nor does it move when another name is free again.
+    fs::remove_file(&first).unwrap();
+    assert_eq!(d.offered(), offers(&there, &second));
+    d.write("home/.cpersona/memory.db", "");
+
+    // The other way round, the one that is there is named though another one is used.
+    d.chosen = Some(Chosen {
+        path: there.clone(),
+        new: None,
+    });
+    assert_eq!(d.store_to_name(), there);
+    assert_eq!(d.offered(), offers(&there, &second));
+}
+
+#[test]
+fn a_store_that_was_there_when_it_was_chosen_is_not_named_once_it_is_gone() {
+    let mut d = Desk::new("chosen-gone");
+    let store = |name: &str| d.write(name, "").to_str().unwrap().to_owned();
+    let (mine, theirs) = (store("mine.db"), store("theirs.db"));
+    let own = d.places.home.join(".cpersona/memory.db");
+    let own = own.to_str().unwrap().to_owned();
+    let uses = |path: &str| serde_json::json!({NAME: uvx(serde_json::json!({DB_PATH: path}))});
+    d.settings("code", uses(&theirs));
+    let kept = d.root.join("settings.json");
+    let choice = Chosen {
+        path: mine.clone(),
+        new: None,
+    };
+    general::choose(&kept, choice).unwrap();
+    let now = |d: &mut Desk| {
+        d.chosen = general::chosen(&kept);
+        d.store = d.store_to_name();
+        d.store.clone()
+    };
+    assert_eq!(now(&mut d), mine);
+
+    // The store in use is named, and the setup offers no new one at the old path.
+    fs::remove_file(&mine).unwrap();
+    assert_eq!(now(&mut d), theirs);
+    let offered = d.offered();
+    assert_eq!((offered.existing, offered.new), (Some(theirs), own.clone()));
+    // With only one an entry would be refused by, the row says that a new one is begun.
+    fs::remove_file(d.file("code")).unwrap();
+    d.noted = vec![note(d.store.as_str(), Some(true))];
+    assert_eq!(now(&mut d), own);
+    assert!(d.row("cursor").new_store);
+    d.write("mine.db", "");
+    assert_eq!(now(&mut d), mine);
+    assert!(!d.row("cursor").new_store);
 }
 
 #[test]
@@ -1414,7 +1570,7 @@ fn a_store_an_app_uses_is_blocked_by_the_settings_its_last_service_had() {
     d.settings("code", serde_json::json!({"memory": uvx(env)}));
     d.noted = vec![note("/another.db", Some(false)), note(&d.store, Some(true))];
     assert_eq!(d.store_to_name(), d.store);
-    refused(&d, "cursor", Reason::StoreSettings);
+    refused(&d, "cursor", Reason::StoreSettingsLast);
     // A service that runs tells more than the last one did.
     d.running = vec![service(&d.store, &[DB_PATH])];
     assert_eq!(d.row("cursor").blocked, None);
@@ -1428,7 +1584,7 @@ fn a_store_an_app_uses_is_blocked_by_the_settings_its_last_service_had() {
     assert_eq!(d.row("cursor").blocked, None);
     // One file can be noted twice, and the first note that tells counts.
     d.noted.push(note(&d.store, Some(true)));
-    assert_eq!(d.row("cursor").blocked, Some(Reason::StoreSettings));
+    assert_eq!(d.row("cursor").blocked, Some(Reason::StoreSettingsLast));
 }
 
 #[test]
@@ -1459,6 +1615,22 @@ fn a_store_only_one_folders_settings_name_is_not_the_one_the_apps_share() {
     assert_eq!(d.store_to_name(), tried);
 }
 
+#[test]
+fn a_running_store_that_only_a_folders_settings_name_is_the_one_in_use() {
+    let mut d = Desk::new("folder");
+    let store = |name: &str| d.write(name, "").to_str().unwrap().to_owned();
+    let (mine, tried) = (store("mine.db"), store("tried.db"));
+    d.running = vec![service(&mine, &[DB_PATH])];
+    d.noted = vec![note(&tried, Some(false)), note(&mine, Some(false))];
+    assert_eq!(d.store_to_name(), tried);
+    let entry = serde_json::json!({"command": "uvx", "args": ["cpersona"], "env": {DB_PATH: mine}});
+    let folder = serde_json::json!({"mcpServers": {NAME: entry}});
+    let file = serde_json::json!({"projects": {"/work": folder}});
+    fs::write(d.file("code"), file.to_string()).unwrap();
+    assert_eq!(d.store_to_name(), mine);
+    assert_eq!(d.offered().existing, Some(mine));
+}
+
 #[cfg(unix)]
 #[test]
 fn an_entry_spells_the_store_as_the_other_apps_settings_do() {
@@ -1473,7 +1645,7 @@ fn an_entry_spells_the_store_as_the_other_apps_settings_do() {
         path: link.clone(),
         ours: false,
     }];
-    assert_eq!(store_to_name(&running, &used, &[], home), link);
+    assert_eq!(store_to_name(None, &running, &used, &[], &[], home), link);
 }
 
 #[test]
@@ -1502,14 +1674,119 @@ fn a_row_carries_no_path_and_no_setting() {
         serde_json::json!({
             "id": "cursor", "present": true, "ours": false, "other": true,
             "unreadable": false, "blocked": "other_install", "through": null,
-            "plugin": null,
+            "plugin": null, "local": "other", "remote": null,
             "switch_blocked": null, "undo": null, "new_store": false
         })
     );
+    // Of a server and of a connector only that there is one, or was, is told.
+    d.settings(
+        "cursor",
+        serde_json::json!({NAME: {"url": "https://user:secret@cpersona.example/mcp?key=secret"}}),
+    );
+    let seen = r#"{"claudeAiMcpEverConnected":["claude.ai secret CPersona"]}"#;
+    d.write("home/.claude.json", seen);
+    let [code, cursor] = ["code", "cursor"].map(|id| serde_json::to_value(d.row(id)).unwrap());
+    assert_eq!(
+        (&cursor["remote"], &cursor["local"]),
+        (&"set".into(), &Json::Null)
+    );
+    assert_eq!(
+        (&code["remote"], &code["other"]),
+        (&"seen".into(), &false.into())
+    );
+    for row in [code, cursor] {
+        let said = row.to_string();
+        assert!(
+            !said.contains("secret") && !said.contains("example"),
+            "{said}"
+        );
+    }
     assert_eq!(
         serde_json::to_value(Failure::from(Reason::NoCommand)).unwrap(),
         serde_json::json!({"reason": "no_command"})
     );
+}
+
+#[test]
+fn a_row_tells_a_cpersona_here_from_one_on_a_server_and_one_known_to_have_no_service() {
+    let pinned = |package: &str| serde_json::json!({"command": "uvx", "args": [package]});
+    let off = |mut entry: Json| {
+        entry["enabled"] = false.into();
+        entry
+    };
+    let old = || pinned("cpersona==2.6.19");
+    let unknown = || uvx(serde_json::json!({}));
+    let server = || serde_json::json!({"url": "https://memory.example/mcp"});
+    let relay = serde_json::json!({
+        "command": "python3", "args": ["-m", "cpersona.proxy_stdio"],
+        "env": {"CPERSONA_REMOTE_URL": "https://memory.example/mcp", DB_PATH: "/a.db"},
+    });
+    let (is_old, other) = (Some(Local::Old), Some(Local::Other));
+    let set = Some(Remote::Set);
+    let d = Desk::new("told-apart");
+    for (servers, local, remote) in [
+        (serde_json::json!({"a": old()}), is_old, None),
+        (
+            serde_json::json!({"a": pinned("cpersona@2.6")}),
+            is_old,
+            None,
+        ),
+        // The first of 2.7 has the service, before its release too.
+        (
+            serde_json::json!({"a": pinned("cpersona==2.7.0a1")}),
+            other,
+            None,
+        ),
+        (
+            serde_json::json!({"a": pinned("cpersona==2.7.0")}),
+            other,
+            None,
+        ),
+        // A version that is not known is not called old.
+        (serde_json::json!({"a": unknown()}), other, None),
+        (serde_json::json!({"a": old(), "b": unknown()}), other, None),
+        (serde_json::json!({"a": unknown(), "b": old()}), other, None),
+        (serde_json::json!({"a": old(), "b": old()}), is_old, None),
+        (serde_json::json!({"my-cpersona": server()}), None, set),
+        (serde_json::json!({"cpersona": relay}), None, set),
+        (
+            serde_json::json!({"a": old(), "cpersona": server()}),
+            is_old,
+            set,
+        ),
+        // One that is turned off is not used.
+        (
+            serde_json::json!({"a": off(old()), "cpersona": off(server())}),
+            None,
+            None,
+        ),
+        (
+            serde_json::json!({"a": d.ours(), "memory": server()}),
+            None,
+            None,
+        ),
+    ] {
+        let _ = fs::remove_file(d.file("cursor"));
+        d.settings("cursor", servers.clone());
+        let row = d.row("cursor");
+        assert_eq!((row.local, row.remote), (local, remote), "{servers}");
+    }
+}
+
+#[test]
+fn a_server_known_by_its_address_is_neither_switched_nor_removed_nor_connected_beside() {
+    for id in ALL {
+        let d = Desk::new(&format!("server-{id}"));
+        let server = serde_json::json!({"url": "https://cpersona.example/mcp"});
+        d.settings(id, serde_json::json!({"memory": server}));
+        let before = fs::read(d.file(id)).unwrap();
+        let row = d.row(id);
+        assert_eq!(row.blocked, Some(Reason::OtherInstall), "{id}");
+        assert_eq!(row.switch_blocked, Some(Reason::Remote), "{id}");
+        assert_eq!(d.connect(id), Err(Reason::OtherInstall), "{id}");
+        d.disconnect(id).unwrap();
+        assert_eq!(fs::read(d.file(id)).unwrap(), before, "{id}");
+    }
 }
 
 /// Connects and disconnects with each AI app's real command that is on this computer, the

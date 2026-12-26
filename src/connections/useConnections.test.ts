@@ -16,8 +16,8 @@ beforeEach(() => {
   vi.stubGlobal("HTMLIFrameElement", class {});
 });
 
-function Screen(props: { shown: boolean; needed: boolean }) {
-  useConnections(props.shown, props.needed);
+function Screen(props: { shown: boolean; stage: string }) {
+  useConnections(props.shown, props.stage);
   return null;
 }
 
@@ -31,16 +31,16 @@ it("looks again when the setup, which connects AI apps too, ends behind it", asy
     ownerDocument: page,
   });
   const root = createRoot(place as unknown as Element);
-  const show = (shown: boolean, needed: boolean) =>
-    act(async () => root.render(createElement(Screen, { shown, needed })));
-  await show(true, true);
-  await show(true, true);
+  const show = (shown: boolean, stage: string) =>
+    act(async () => root.render(createElement(Screen, { shown, stage })));
+  await show(true, "runs");
+  await show(true, "runs");
   expect(reads()).toBe(1);
-  await show(true, false);
+  await show(true, "done");
   expect(reads()).toBe(2);
   // A screen that is not shown is not looked for.
-  await show(false, false);
-  await show(false, true);
+  await show(false, "done");
+  await show(false, "runs");
   expect(reads()).toBe(2);
   await act(async () => root.unmount());
 });
