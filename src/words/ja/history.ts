@@ -114,6 +114,8 @@ export const history = {
     add: (n: number) => `追加${of(n)}`,
     update: (n: number) => `変更${of(n)}`,
     delete: (n: number) => `削除${of(n)}`,
+    lock: (n: number) => `ロック${of(n)}`,
+    unlock: (n: number) => `ロック解除${of(n)}`,
   },
   /** Beside a recall in the list, where there is little room. */
   found: of,

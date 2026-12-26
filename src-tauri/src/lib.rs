@@ -15,6 +15,7 @@ mod tray;
 mod vectors;
 mod window;
 mod words;
+mod writing;
 
 use std::sync::Mutex;
 
@@ -140,6 +141,7 @@ pub fn run() {
         .manage(controls::Asked::default())
         .manage(controls::Renewed::default())
         .manage(vectors::Vectors::default())
+        .manage(writing::MadeHere::default())
         .manage(connections::write::Changing::default())
         .setup(|app| {
             // Before the window, whose screens ask for the servers.
@@ -190,7 +192,10 @@ pub fn run() {
             tool_surface::store_clear_recalls,
             tool_surface::tool_surface_instructions,
             vectors::vectors,
-            vectors::vectors_add
+            vectors::vectors_add,
+            writing::memory_make,
+            writing::memory_take_back,
+            writing::memory_lock
         ])
         .build(tauri::generate_context!())
         .expect("error while running tauri application")

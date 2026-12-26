@@ -117,6 +117,8 @@ export const history: Words["history"] = {
     add: (n) => `${fmt(n)} added`,
     update: (n) => `${fmt(n)} changed`,
     delete: (n) => `${fmt(n)} deleted`,
+    lock: (n) => `${fmt(n)} locked`,
+    unlock: (n) => `${fmt(n)} unlocked`,
   },
   found: (n) => fmt(n),
   count: items,

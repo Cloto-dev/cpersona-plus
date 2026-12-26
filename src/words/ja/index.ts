@@ -12,6 +12,7 @@ import { settings } from "./settings";
 import { setup } from "./setup";
 import { shell } from "./shell";
 import { viewing } from "./viewing";
+import { writing } from "./writing";
 
 export const ja = {
   shell,
@@ -28,4 +29,5 @@ export const ja = {
   viewing,
   setup,
   settings,
+  writing,
 };
