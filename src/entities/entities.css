@@ -410,3 +410,20 @@ div.en-rel:hover {
   border-color: var(--line-soft);
   background: var(--raised);
 }
+/* In a narrow window the two stay side by side, and what they hold needs less width. */
+@media (max-width: 979px) {
+  .en-pane {
+    padding-inline: 20px;
+  }
+  .en-split {
+    grid-template-columns: 176px minmax(0, 1fr);
+    gap: 12px;
+  }
+  .en-kv {
+    grid-template-columns: minmax(0, 1fr);
+    row-gap: 0;
+  }
+  .en-kv > :nth-child(even) {
+    margin-bottom: 8px;
+  }
+}
