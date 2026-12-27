@@ -23,6 +23,8 @@ pub struct Tray {
     pub open: &'static str,
     pub hold: &'static str,
     pub start: &'static str,
+    /// Has the app updated to this version.
+    pub update: fn(&str) -> String,
     pub quit: &'static str,
 }
 
@@ -62,6 +64,7 @@ pub static JA: Words = Words {
         open: "管理画面を開く",
         hold: "停止",
         start: "起動",
+        update: |version| format!("{version}にアップデート"),
         quit: "CPersona+を終了",
     },
     sign_in: SignIn {
@@ -90,6 +93,7 @@ pub static EN: Words = Words {
         open: "Open CPersona+",
         hold: "Stop",
         start: "Start",
+        update: |version| format!("Update to {version}"),
         quit: "Quit CPersona+",
     },
     sign_in: SignIn {

@@ -576,6 +576,11 @@ fn leave(system: &impl System) {
     system.end();
 }
 
+/// The version the user can agree to now, for the icon's menu.
+pub fn offered(app: &AppHandle) -> Option<String> {
+    app.updates().now().stage.offers().cloned()
+}
+
 /// Before the app ends: waits up to `until` for a swap that is being made, which would leave
 /// half an app behind.
 pub fn end(app: &AppHandle, until: Instant) {
