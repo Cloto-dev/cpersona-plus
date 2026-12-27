@@ -75,6 +75,9 @@ const get = async (at) =>
 /** GitHub with the release of the document, whose files are `documents`. */
 function github(documents, { versions = [], home = {}, breaks } = {}) {
   const assets = new Map(Object.entries(documents));
+  // One without a content is what is left of an upload that failed there.
+  const stateOf = (name) =>
+    assets.get(name) === undefined ? "starter" : "uploaded";
   let ids = 1;
   const numbers = new Map([...assets.keys()].map((name) => [ids++, name]));
   const did = [];
@@ -109,6 +112,7 @@ function github(documents, { versions = [], home = {}, breaks } = {}) {
       numbers.set(id, to);
       return "";
     }
+    if (id && assets.get(name) === undefined) throw new Error("HTTP 404");
     if (id) return assets.get(name);
     return JSON.stringify(
       [
@@ -120,7 +124,9 @@ function github(documents, { versions = [], home = {}, breaks } = {}) {
           {
             tag_name: "update-feed",
             prerelease: true,
-            assets: [...numbers].map(([id, name]) => ({ id, name })),
+            assets: [...numbers].map(([id, name]) => ({
+              ...{ id, name, state: stateOf(name) },
+            })),
             ...home,
           },
         ],
@@ -377,6 +383,18 @@ describe("putting the document out", () => {
     }
   });
 
+  it("goes on where an upload failed at GitHub and left an empty file", async () => {
+    for (const name of ["latest-1.0.0.json", "next.json"]) {
+      const out = { "latest.json": one, [name]: undefined };
+      const { run, assets } = github(out);
+      await putting(run);
+      expect(Object.fromEntries(assets), name).toEqual({
+        "latest.json": two,
+        "latest-1.0.0.json": one,
+      });
+    }
+  });
+
   it("replaces what is left of another try", async () => {
     const left = { "latest.json": one, "next.json": "{}" };
     const { run, assets } = github({ ...left, "latest-1.0.0.json": one });
@@ -443,11 +461,23 @@ describe("the address that the app asks", () => {
     await expect(ask("https://round/", get)).rejects.toThrow(/on and on/);
   });
 
-  /** Serves with one answer after the other, the last of them again and again. */
-  const serving = async (answers, { before } = { before: "old" }) => {
+  /** An answer that breaks off. */
+  const broken = () =>
+    new ReadableStream({
+      start(stream) {
+        stream.enqueue(new TextEncoder().encode("ne"));
+        stream.error(new Error("cut"));
+      },
+    });
+
+  /** Serves with one answer after the other, the last of them again and again. Each takes
+   *  `slow` seconds, and gives how often was waited. */
+  const serving = async (answers, { before, slow = 0 } = { before: "old" }) => {
     let at = 0;
     let waited = 0;
+    let time = 5_000_000;
     const get = async () => {
+      time += slow * 1000;
       const answer = answers[Math.min(at, answers.length - 1)];
       at += 1;
       if (answer instanceof Error) throw answer;
@@ -457,10 +487,14 @@ describe("the address that the app asks", () => {
     };
     const wait = async () => {
       waited += 1;
+      time += 15_000;
     };
+    const now = () => time;
     const say = () => {};
     const of = { address: "https://a/", document: "new", before };
-    await serve(of, { get, wait, tries: 5, say });
+    await serve(of, { get, wait, now, say }).catch((error) => {
+      throw Object.assign(error, { waited });
+    });
     return waited;
   };
 
@@ -468,6 +502,14 @@ describe("the address that the app asks", () => {
     expect(await serving(["new"])).toBe(0);
     expect(await serving(["old", 404, new Error("no"), 502, "new"])).toBe(4);
     expect(await serving([404, "new"], {})).toBe(1);
+    expect(await serving([broken(), "new"])).toBe(1);
+  });
+
+  it("is waited for ten minutes, however slow the answers are", async () => {
+    const waits = async (slow) =>
+      serving([404], { before: "old", slow }).catch(({ waited }) => waited);
+    expect(await waits(0)).toBe(40);
+    expect(await waits(30)).toBe(13);
   });
 
   it("is an error at once where it gives another", async () => {

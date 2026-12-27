@@ -36,6 +36,9 @@ jobs:
     timeout-minutes: 60
     permissions:
       contents: read
+    # The number of the upload, as code that runs after it could put another under its name.
+    outputs:
+      feed: ${{ steps.feed.outputs.artifact-id }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -50,6 +53,15 @@ jobs:
           BACK: ${{ inputs.back }}
           GH_TOKEN: ${{ github.token }}
         run: node scripts/publish-feed.mjs make
+      # The new document, and the one that was out. From here on the code of every package runs,
+      # and nothing that it changes is to go out.
+      - id: feed
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: feed
+          path: feed/
+          if-no-files-found: error
+          retention-days: 90
       # What the app itself makes of the document, for each of the systems it is built for. One
       # value that it cannot read keeps the update from all of them.
       - run: |
@@ -67,13 +79,6 @@ jobs:
         run: |
           cargo test --locked the_document_that_is_to_go_out -- --ignored --nocapture | tee read.log
           grep "^test result: ok. 1 passed" read.log
-      # The new document, and the one that was out.
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: feed
-          path: feed/
-          if-no-files-found: error
-          retention-days: 90
 
   put:
     needs: make
@@ -91,7 +96,7 @@ jobs:
           package-manager-cache: false
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          name: feed
+          artifact-ids: ${{ needs.make.outputs.feed }}
           path: feed
       - env:
           GH_TOKEN: ${{ github.token }}

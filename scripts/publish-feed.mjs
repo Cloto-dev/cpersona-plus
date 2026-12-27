@@ -223,6 +223,11 @@ export async function put(
     const at = `repos/${repo}/releases/assets/${id}`;
     run("gh", ["api", "-X", method, at, ...more], { stdio: "pipe" });
   };
+  // An upload that fails at GitHub can leave a file there that has no content, and nothing else
+  // gets its name before it is gone.
+  const found = home(repo, run);
+  for (const { name, state } of found.assets)
+    if (state !== "uploaded") change("DELETE", found, name);
   let { release, now, next, text } = out();
   if (now === document) return "it was out already";
   // Without a document there, either there never was one, or an earlier try of this ended after
@@ -254,35 +259,40 @@ export async function put(
 const soon = (at, how) =>
   fetch(at, { ...how, signal: AbortSignal.timeout(30_000) });
 
-/** Waits until the app is given `document` at `address`. For a while it can still be `before`,
- *  as copies are kept on the way, or nothing. Anything else is an error at once. */
+/** Waits until the app is given `document` at `address`, for ten minutes. For a while it can still
+ *  be `before`, as copies are kept on the way, or nothing. Anything else is an error at once. */
 export async function serve(
   { address, document, before },
   {
     get = soon,
     wait = () => sleep(15_000),
-    tries = 40,
+    now = Date.now,
     say = console.log,
   } = {},
 ) {
-  let last;
-  for (let i = 0; i < tries; i += 1) {
-    if (i > 0) await wait();
-    const answer = await ask(address, get).catch((error) => ({ error }));
-    if (answer.ok) {
-      const text = await answer.text();
+  const end = now() + 10 * 60_000;
+  const read = async () => {
+    const answer = await ask(address, get);
+    return { status: answer.status, text: answer.ok && (await answer.text()) };
+  };
+  for (;;) {
+    // A slow line can also break off in the middle of an answer.
+    const { status, text, error } = await read().catch((error) => ({ error }));
+    let last = `answers ${status}`;
+    if (error) last = `is not reached (${error.cause?.code ?? error.message})`;
+    else if (text !== false) {
       if (text === document) return;
       if (before === undefined || text !== before)
         throw new Error(
           `${address} gives neither the new document nor the one before, but one with the SHA-256 ${sha256(text)}`,
         );
       last = "still gives the one before";
-    } else if (answer.error) {
-      last = `is not reached (${answer.error.cause?.code ?? answer.error.message})`;
-    } else last = `answers ${answer.status}`;
+    }
     say(`${address} ${last}`);
+    if (now() >= end)
+      throw new Error(`the new document is in place, but ${address} ${last}`);
+    await wait();
   }
-  throw new Error(`the new document is in place, but ${address} ${last}`);
 }
 
 /** Where the app asks for the document. */
