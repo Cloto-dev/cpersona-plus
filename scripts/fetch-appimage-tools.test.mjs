@@ -9,7 +9,7 @@ import {
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { fetchTools, TOOLS } from "./fetch-appimage-tools.mjs";
+import { checkTools, fetchTools, TOOLS } from "./fetch-appimage-tools.mjs";
 import { sha256 } from "./fetch-uv.mjs";
 
 const made = [];
@@ -99,5 +99,64 @@ describe("fetching", () => {
     await fetchTools({ targetDir, download, tools });
     expect(asked.slice(4)).toEqual([tools.linuxdeploy.url]);
     expect(await readFile(dest)).toEqual(contents[tools.linuxdeploy.url]);
+  });
+});
+
+describe("checking what an AppImage was made with", () => {
+  /** The folder that the bundler leaves, made with the pinned tools. */
+  async function bundled() {
+    const targetDir = await folder();
+    const { contents, tools, download } = standIns();
+    // The real one is long enough for the digest that is written into it.
+    tools.runtime.over = [4, 3];
+    await fetchTools({ targetDir, download, tools });
+    const made = await folder();
+    await mkdir(path.join(made, "tools"));
+    for (const { url, left } of Object.values(tools))
+      if (left) await writeFile(path.join(made, left), contents[url]);
+    const zeroed = Buffer.from(contents[tools.linuxdeploy.url]).fill(0, 8, 11);
+    await writeFile(path.join(made, tools.linuxdeploy.left), zeroed);
+    const start = Buffer.from(contents[tools.runtime.url]).fill("md5", 4, 7);
+    const image = path.join(made, "App.AppImage");
+    await writeFile(image, Buffer.concat([start, Buffer.from("the app")]));
+    return { targetDir, made, tools, image };
+  }
+
+  it("takes one that was made with the pinned tools", async () => {
+    const { targetDir, made, tools } = await bundled();
+    await checkTools({ targetDir, made, tools });
+  });
+
+  it("refuses one for each tool that is another, by a byte or by more at its end", async () => {
+    for (const name of ["appRun", "linuxdeploy", "plugin", "runtime"]) {
+      const { targetDir, made, tools, image } = await bundled();
+      const file =
+        name === "runtime" ? image : path.join(made, tools[name].left);
+      const used = await readFile(file);
+      // Right before and after what is written over in the runtime (4 to 6) and in linuxdeploy
+      // (8 to 10).
+      for (const at of [3, 7, 11]) {
+        const other = Buffer.from(used);
+        other[at] ^= 1;
+        await writeFile(file, other);
+        await expect(
+          checkTools({ targetDir, made, tools }),
+          `${name} ${at}`,
+        ).rejects.toThrow(`App.AppImage was made with another ${name}`);
+      }
+      if (name === "runtime") continue;
+      await writeFile(file, Buffer.concat([used, Buffer.from("more")]));
+      await expect(checkTools({ targetDir, made, tools })).rejects.toThrow(
+        `another ${name}`,
+      );
+    }
+  });
+
+  it("refuses a folder without an AppImage", async () => {
+    const { targetDir, made, tools, image } = await bundled();
+    await rm(image);
+    await expect(checkTools({ targetDir, made, tools })).rejects.toThrow(
+      /no AppImage/,
+    );
   });
 });

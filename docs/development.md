@@ -83,7 +83,8 @@ The installers are not signed.
    those that are, and CI checks every change against it.
 3. On Linux it fetches the tools that make an AppImage, which Tauri would download without a check, and
    refuses any whose SHA-256 is not the one pinned in
-   [`scripts/fetch-appimage-tools.mjs`](../scripts/fetch-appimage-tools.mjs).
+   [`scripts/fetch-appimage-tools.mjs`](../scripts/fetch-appimage-tools.mjs). After the build it checks
+   that the AppImage was made with these.
 4. It runs Tauri with [`src-tauri/tauri.bundle.conf.json`](../src-tauri/tauri.bundle.conf.json), which
    adds uv and the licenses to the installer. What differs between the systems is in
    `src-tauri/tauri.windows.conf.json`, `tauri.macos.conf.json` and `tauri.linux.conf.json`, which Tauri
@@ -169,7 +170,7 @@ Compare these files of the bundler with those of the version before, and change 
 `scripts/fetch-appimage-tools.mjs` last:
 
 - `linux/appimage/linuxdeploy.rs` has the names and addresses of the tools in
-  `scripts/fetch-appimage-tools.mjs`.
+  `scripts/fetch-appimage-tools.mjs`, and what it leaves of them beside the AppImage.
 - `linux/appimage/linuxdeploy-plugin-gtk.sh` sets the variables that
   [`xdg-open`](../src-tauri/installer/linux/xdg-open) keeps from a browser.
 - `windows/nsis/languages/English.nsh` and `Japanese.nsh` are in `src-tauri/installer/windows/` too, with

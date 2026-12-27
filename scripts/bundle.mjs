@@ -5,13 +5,14 @@
 //   npm run bundle                          # for this computer
 //   npm run bundle -- --target <triple>
 //
-// Everything after `--` goes to `tauri build`.
+// Everything after `--` goes to `tauri build`, whose options these are.
 
 import { execFileSync } from "node:child_process";
 import { readdir, readFile, rename } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { fetchTools } from "./fetch-appimage-tools.mjs";
+import { parseArgs } from "node:util";
+import { checkTools, fetchTools } from "./fetch-appimage-tools.mjs";
 import {
   ARCHIVES,
   BINARIES,
@@ -76,53 +77,66 @@ function cargoTarget() {
   return JSON.parse(about).target_directory;
 }
 
-async function main(args) {
-  const at = args.indexOf("--target");
-  const target = at === -1 ? hostTarget() : args[at + 1];
-  if (!target || !ARCHIVES[target]) {
+/** What the steps are taken with. A test has its own, as these download and build. */
+const STEPS = {
+  cargoTarget,
+  fetchUv,
+  writeNotices,
+  fetchTools,
+  checkTools,
+  run: execFileSync,
+};
+
+/** Makes the installers as `args` say, which are for `tauri build`, and gives where they are. */
+export async function bundle(args, steps = STEPS) {
+  // In every way that Tauri reads them. The rest is Tauri's own affair.
+  const { target, debug } = parseArgs({
+    args,
+    strict: false,
+    options: {
+      target: { type: "string", short: "t" },
+      debug: { type: "boolean", short: "d" },
+    },
+  }).values;
+  const system = target ?? hostTarget();
+  if (!ARCHIVES[system]) {
     const known = Object.keys(ARCHIVES).join(", ");
     throw new Error(`the app is built for ${known}`);
   }
-  const targetDir = cargoTarget();
-  await fetchUv({ target, outDir: BINARIES, download });
-  await writeNotices(target);
-  const tools = target.includes("linux")
-    ? await fetchTools({ targetDir, download })
-    : {};
-  const tauri = path.join(
-    REPO,
-    "node_modules",
-    "@tauri-apps",
-    "cli",
-    "tauri.js",
-  );
+  const targetDir = steps.cargoTarget();
+  const profile = debug ? "debug" : "release";
+  const bundles = path.join(targetDir, target ?? "", profile, "bundle");
+  const isLinux = system.includes("linux");
+  await steps.fetchUv({ target: system, outDir: BINARIES, download });
+  await steps.writeNotices(system);
+  const tools = isLinux ? await steps.fetchTools({ targetDir, download }) : {};
+  const tauri = ["node_modules", "@tauri-apps", "cli", "tauri.js"];
   const config = path.join("src-tauri", "tauri.bundle.conf.json");
-  execFileSync(
+  steps.run(
     process.execPath,
-    [tauri, "build", "--config", config, ...args],
-    {
-      cwd: REPO,
-      env: { ...process.env, ...tools },
-      stdio: "inherit",
-    },
+    [path.join(REPO, ...tauri), "build", "--config", config, ...args],
+    { cwd: REPO, env: { ...process.env, ...tools }, stdio: "inherit" },
   );
+  if (isLinux) {
+    const made = path.join(bundles, "appimage");
+    await steps.checkTools({ targetDir, made });
+  }
   const settings = path.join(REPO, "src-tauri", "tauri.conf.json");
   const { productName, version } = JSON.parse(await readFile(settings, "utf8"));
-  const profile = args.includes("--debug") ? "debug" : "release";
-  const built = at === -1 ? [targetDir] : [targetDir, target];
-  const bundles = path.join(...built, profile, "bundle");
-  const files = await nameInstallers(bundles, { productName, version, target });
-  console.log(
-    `The installers:\n${files.map((file) => `  ${file}`).join("\n")}`,
-  );
+  return nameInstallers(bundles, { productName, version, target: system });
 }
 
 if (
   process.argv[1] &&
   path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)
 ) {
-  main(process.argv.slice(2)).catch((error) => {
-    console.error(`bundle: ${error.message}`);
-    process.exit(1);
-  });
+  bundle(process.argv.slice(2))
+    .then((files) => {
+      const list = files.map((file) => `  ${file}`).join("\n");
+      console.log(`The installers:\n${list}`);
+    })
+    .catch((error) => {
+      console.error(`bundle: ${error.message}`);
+      process.exit(1);
+    });
 }

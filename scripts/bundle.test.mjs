@@ -1,4 +1,5 @@
 import { execFile } from "node:child_process";
+import { copyFileSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import {
   chmod,
   mkdir,
@@ -16,9 +17,14 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 import { afterEach, describe, expect, it } from "vitest";
-import { nameInstallers, UPDATES } from "./bundle.mjs";
-import { TAURI_CLI } from "./fetch-appimage-tools.mjs";
-import { sha256 } from "./fetch-uv.mjs";
+import { bundle, nameInstallers, UPDATES } from "./bundle.mjs";
+import {
+  checkTools,
+  fetchTools,
+  TAURI_CLI,
+  TOOLS,
+} from "./fetch-appimage-tools.mjs";
+import { hostTarget, sha256 } from "./fetch-uv.mjs";
 import { OUTPUT } from "./third-party.mjs";
 
 const repo = path.join(path.dirname(fileURLToPath(import.meta.url)), "..");
@@ -110,6 +116,123 @@ describe("the names of the installers", () => {
   });
 });
 
+describe("making the installers", () => {
+  /** What the steps are taken with here: a target folder, tools of the test's own, and a bundler
+   *  that does with these what Tauri's does (`prepare_tools` in its linuxdeploy.rs). */
+  async function stands() {
+    const targetDir = await folder();
+    const others = await folder();
+    const { bundle: linux } = await settings("linux.");
+    const { productName, version } = await settings("");
+    const contents = {};
+    const tools = Object.fromEntries(
+      Object.entries(TOOLS).map(([name, { over, ...tool }]) => {
+        contents[tool.url] = Buffer.from(`the pinned ${name}, and more of it`);
+        const pin = sha256(contents[tool.url]);
+        // The digest has another place, as this runtime is a short one.
+        return [name, { ...tool, sha256: pin, over: over && [8, over[1]] }];
+      }),
+    );
+    for (const [name, { file }] of Object.entries(tools)) {
+      await mkdir(path.dirname(path.join(others, file)), { recursive: true });
+      await writeFile(path.join(others, file), `a ${name} that nobody checked`);
+    }
+    const taken = [];
+    const appImage = (made, env) => {
+      const cache = linux.useLocalToolsDir ? targetDir : others;
+      mkdirSync(path.join(made, "tools"), { recursive: true });
+      for (const { file, left } of Object.values(tools))
+        if (left) copyFileSync(path.join(cache, file), path.join(made, left));
+      const deploy = path.join(made, tools.linuxdeploy.left);
+      const changed = readFileSync(deploy).fill(0, 8, 11);
+      writeFileSync(deploy, changed);
+      const runtime =
+        env.LDAI_RUNTIME_FILE ?? path.join(others, tools.runtime.file);
+      const start = readFileSync(runtime).fill("digest", 8, 24);
+      writeFileSync(
+        path.join(made, `${productName}_${version}_amd64.AppImage`),
+        Buffer.concat([start, Buffer.from("the app")]),
+      );
+    };
+    const steps = {
+      cargoTarget: () => targetDir,
+      fetchUv: async ({ target }) => taken.push(`uv for ${target}`),
+      writeNotices: async (target) => taken.push(`notices for ${target}`),
+      fetchTools: (asked) =>
+        fetchTools({ ...asked, tools, download: async (url) => contents[url] }),
+      checkTools: (asked) => checkTools({ ...asked, tools }),
+      run: (program, args, { env }) => {
+        taken.push({ program, args });
+        if (steps.builds) steps.builds(env);
+      },
+    };
+    return { targetDir, version, steps, taken, appImage };
+  }
+
+  const LINUX = "x86_64-unknown-linux-gnu";
+  const INTEL = "x86_64-apple-darwin";
+
+  it("gives Tauri uv, the licenses and the pinned tools for an AppImage", async () => {
+    const { targetDir, version, steps, taken, appImage } = await stands();
+    const made = path.join(targetDir, LINUX, "release", "bundle", "appimage");
+    steps.builds = (env) => appImage(made, env);
+    expect(await bundle(["--target", LINUX], steps)).toEqual([
+      path.join(made, `CPersona-plus_${version}_amd64.AppImage`),
+    ]);
+    const cli = path.join("node_modules", "@tauri-apps", "cli", "tauri.js");
+    const config = path.join("src-tauri", "tauri.bundle.conf.json");
+    const args = [path.join(repo, cli), "build", "--config", config];
+    expect(taken).toEqual([
+      `uv for ${LINUX}`,
+      `notices for ${LINUX}`,
+      { program: process.execPath, args: [...args, "--target", LINUX] },
+    ]);
+  });
+
+  it("gives out no AppImage that was made with other tools", async () => {
+    const { targetDir, steps, appImage } = await stands();
+    const made = path.join(targetDir, LINUX, "release", "bundle", "appimage");
+    steps.builds = () => appImage(made, {});
+    await expect(bundle(["--target", LINUX], steps)).rejects.toThrow(
+      /another runtime than the pinned/,
+    );
+  });
+
+  it("reads the target and the kind of build in every way that Tauri does", async () => {
+    for (const [args, target, ...built] of [
+      [[`--target=${INTEL}`], INTEL, INTEL, "release"],
+      [["-t", INTEL, "--debug"], INTEL, INTEL, "debug"],
+      [["-vd", "--no-sign"], hostTarget(), "debug"],
+      [["-c", "{}", "--", "--debug", "--target", "x"], hostTarget(), "release"],
+    ]) {
+      const { targetDir, steps, taken } = await stands();
+      const dmg = path.join(targetDir, ...built, "bundle", "dmg");
+      steps.builds = () => {
+        mkdirSync(dmg, { recursive: true });
+        writeFileSync(path.join(dmg, "CPersona+_1.dmg"), "");
+      };
+      // On Linux a build for that computer is an AppImage's.
+      steps.checkTools = steps.fetchTools = async () => ({});
+      expect(await bundle(args, steps), args).toEqual([
+        path.join(dmg, "CPersona-plus_1.dmg"),
+      ]);
+      expect(taken.slice(0, 2)).toEqual([
+        `uv for ${target}`,
+        `notices for ${target}`,
+      ]);
+      expect(taken[2].args.slice(-args.length)).toEqual(args);
+    }
+  });
+
+  it("begins nothing for a system that the app is not built for", async () => {
+    for (const args of [["--target", "x"], ["--target"], ["-t=x"]]) {
+      const { steps, taken } = await stands();
+      await expect(bundle(args, steps)).rejects.toThrow(/is built for/);
+      expect(taken).toEqual([]);
+    }
+  });
+});
+
 describe("the bundler's settings", () => {
   it("make an installer only with uv and the licenses, never in a plain build", async () => {
     for (const system of ["", "windows.", "linux.", "macos."])
@@ -130,6 +253,8 @@ describe("the bundler's settings", () => {
     const targets = async (system) => (await settings(system)).bundle.targets;
     expect(await targets("macos.")).toEqual(["app", "dmg"]);
     expect(await targets("linux.")).toEqual(["appimage"]);
+    // Else the bundler takes tools that nobody checked, from a folder that all apps share.
+    expect((await settings("linux.")).bundle.useLocalToolsDir).toBe(true);
     // No MSI: it needs an administrator, and takes no version like 1.0.0-beta.1.
     expect(await targets("windows.")).toEqual(["nsis"]);
   });
