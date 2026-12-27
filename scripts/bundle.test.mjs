@@ -160,7 +160,7 @@ describe("making the installers", () => {
       fetchTools: (asked) =>
         fetchTools({ ...asked, tools, download: async (url) => contents[url] }),
       checkTools: (asked) => checkTools({ ...asked, tools }),
-      run: (program, args, { env }) => {
+      run: (program, args, { env } = {}) => {
         taken.push({ program, args });
         if (steps.builds) steps.builds(env);
       },
@@ -220,6 +220,111 @@ describe("making the installers", () => {
         `notices for ${target}`,
       ]);
       expect(taken[2].args.slice(-args.length)).toEqual(args);
+    }
+  });
+
+  it("is done in two parts for a release, which come to the same", async () => {
+    const { targetDir, version, steps, taken, appImage } = await stands();
+    const made = path.join(targetDir, LINUX, "release", "bundle", "appimage");
+    const args = ["--target", LINUX];
+    expect(await bundle(args, steps, "compile")).toEqual([]);
+    steps.builds = (env) => appImage(made, env);
+    expect(await bundle(args, steps, "pack")).toEqual([
+      path.join(made, `CPersona-plus_${version}_amd64.AppImage`),
+    ]);
+    // Uv and the notices are there from the first, and the second compiles nothing.
+    const words = taken.map((step) => step.args?.slice(1, 3) ?? step);
+    expect(words).toEqual([
+      `uv for ${LINUX}`,
+      `notices for ${LINUX}`,
+      ["build", "--no-bundle"],
+      ["bundle", "--config"],
+    ]);
+    expect(taken.at(-1).args.slice(-2)).toEqual(["--target", LINUX]);
+  });
+
+  it("packs the Mac app for updates too, and names it as the settings have the version", async () => {
+    const { targetDir, steps, taken } = await stands();
+    const bundles = path.join(targetDir, INTEL, "release", "bundle");
+    const dir = path.join(bundles, "macos");
+    steps.builds = () => {
+      const contents = path.join(dir, "CPersona+.app", "Contents");
+      mkdirSync(contents, { recursive: true });
+      writeFileSync(path.join(contents, "Info.plist"), "");
+      delete steps.builds;
+    };
+    const { run } = steps;
+    steps.run = (program, args, how = {}) => {
+      run(program, args, how);
+      if (program === "/usr/bin/tar") writeFileSync(args[1], "packed");
+    };
+    const file = path.join(await folder(), "more.json");
+    await writeFile(file, '{"version":"7.0.0"}');
+    const settings = ["-c", file, "--config", '{"version":"7.7.7"}'];
+    const args = ["--target", INTEL, ...settings];
+    const archive = path.join(dir, UPDATES["darwin-x86_64"]("7.7.7"));
+    expect(await bundle(args, steps)).toEqual([archive]);
+    expect(await readFile(archive, "utf8")).toBe("packed");
+    const { args: tar } = taken.at(-1);
+    expect(tar).toEqual([
+      "-czf",
+      path.join(dir, "CPersona+.app.tar.gz"),
+      "--no-mac-metadata",
+      "--no-xattrs",
+      "-C",
+      dir,
+      "CPersona+.app",
+    ]);
+  });
+
+  it("gives Tauri no empty setting for Apple, and has a signed disk image looked at", async () => {
+    const apple = {
+      APPLE_CERTIFICATE: "c",
+      APPLE_API_KEY: "id",
+      APPLE_API_ISSUER: "i",
+      APPLE_API_KEY_CONTENT: "secret",
+    };
+    const none = Object.fromEntries(Object.keys(apple).map((n) => [n, ""]));
+    for (const env of [apple, none]) {
+      const { targetDir, steps, taken } = await stands();
+      const dmg = path.join(targetDir, INTEL, "release", "bundle", "dmg");
+      let given;
+      steps.builds = (env) => {
+        given = env;
+        if (env.APPLE_API_KEY_PATH)
+          given = { ...env, key: readFileSync(env.APPLE_API_KEY_PATH, "utf8") };
+        mkdirSync(dmg, { recursive: true });
+        writeFileSync(path.join(dmg, "CPersona+_1.dmg"), "");
+        delete steps.builds;
+      };
+      Object.assign(process.env, env);
+      try {
+        await bundle(["--target", INTEL], steps, "pack");
+      } finally {
+        for (const name of Object.keys(env)) delete process.env[name];
+      }
+      const has = Object.keys(given).filter((n) => n.startsWith("APPLE_"));
+      const asked = taken.filter(({ program }) => program === "xcrun");
+      if (env === none) {
+        expect([has, asked]).toEqual([[], []]);
+        continue;
+      }
+      expect(has.sort()).toEqual([
+        "APPLE_API_ISSUER",
+        "APPLE_API_KEY",
+        "APPLE_API_KEY_PATH",
+        "APPLE_CERTIFICATE",
+      ]);
+      expect(given.key).toBe("secret");
+      expect(asked.map(({ args }) => args[0])).toEqual([
+        "notarytool",
+        "stapler",
+      ]);
+      expect(asked[0].args[2]).toBe(path.join(dmg, "CPersona-plus_1.dmg"));
+      // The key does not stay on the disk.
+      await expect(readFile(given.APPLE_API_KEY_PATH)).rejects.toThrow(
+        /ENOENT/,
+      );
     }
   });
 
