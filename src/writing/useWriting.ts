@@ -1,6 +1,7 @@
 // The memory the user is writing, and what became of the last one. It lives with the app and
 // not with the screen that shows it, so a draft is there again after the screen was left.
 import { useEffect, useRef, useState } from "react";
+import { onReload } from "../lang";
 import {
   asUnwritten,
   type Made,
@@ -65,17 +66,18 @@ export function useWriting(
     agent: agents.includes(kept.agent) ? kept.agent : (agents[0] ?? ""),
   };
 
-  useEffect(() => {
-    const leave = () => {
-      try {
-        if (!isBlank(kept)) sessionStorage.setItem(KEY, JSON.stringify(kept));
-      } catch {
-        // It is lost then.
-      }
-    };
-    window.addEventListener("pagehide", leave);
-    return () => window.removeEventListener("pagehide", leave);
-  }, [kept]);
+  // Not each time the window goes: a system can write this storage to its disk.
+  useEffect(
+    () =>
+      onReload(() => {
+        try {
+          if (!isBlank(kept)) sessionStorage.setItem(KEY, JSON.stringify(kept));
+        } catch {
+          // It is lost then.
+        }
+      }),
+    [kept],
+  );
 
   /** Gives what is said then, and nothing where something else is being done. */
   async function alone(work: () => Promise<Said | null>) {

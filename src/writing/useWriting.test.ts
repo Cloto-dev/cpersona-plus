@@ -1,12 +1,21 @@
 import { invoke } from "@tauri-apps/api/core";
 import { act } from "react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { reload } from "../lang";
 import { drawRow } from "../settings/testRow";
 import { useWriting } from "./useWriting";
 
 vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn() }));
 beforeEach(() => vi.mocked(invoke).mockReset());
-afterEach(() => vi.unstubAllGlobals());
+const windows: (() => Promise<void>)[] = [];
+/** The windows that were drawn go. */
+async function leave() {
+  for (const go of windows.splice(0)) await go();
+}
+afterEach(async () => {
+  await leave();
+  vi.unstubAllGlobals();
+});
 
 const written = vi.fn();
 const SAVED = { is: "saved", id: 7, locked: false, shortened: false };
@@ -19,6 +28,7 @@ async function drawn<T>(use: () => T) {
     last = use();
     return null;
   });
+  windows.push(row.leave);
   return { now: () => last, draw: row.draw };
 }
 
@@ -179,16 +189,22 @@ it("has what was being written after the window was loaded again, once", async (
     setItem: (key: string, value: string) => kept.set(key, value),
     removeItem: (key: string) => kept.delete(key),
   };
-  // Each window that is drawn is one of its own.
   const next = async () => {
+    await leave();
     vi.stubGlobal("sessionStorage", sessionStorage);
     return writing();
   };
+  const again = () => {
+    Object.assign(window, { location: { reload() {} } });
+    reload();
+  };
   const first = await next();
-  window.dispatchEvent(new Event("pagehide"));
-  expect(kept.size).toBe(0);
+  again();
+  expect(kept.has("cpp-draft")).toBe(false);
   await act(async () => first.now().write({ text: "a", agent: "codex" }));
-  window.dispatchEvent(new Event("pagehide"));
+  // It is not kept until then.
+  expect(kept.has("cpp-draft")).toBe(false);
+  again();
   expect((await next()).now().draft).toMatchObject({
     text: "a",
     agent: "codex",

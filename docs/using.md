@@ -1,9 +1,9 @@
 # Using CPersona+
 
 This page covers what you can do once CPersona is [set up](setup.md) and
-[connected](connecting.md): reading what is remembered, stopping and starting CPersona, checking the
-state of your store, choosing the tools AI apps are shown, recording recalls, and the icon in the menu
-bar.
+[connected](connecting.md): reading what is remembered, writing and locking memories, stopping
+and starting CPersona, checking the state of your store, choosing the tools AI apps are shown, recording
+recalls, and the icon in the menu bar.
 
 [Words used in these pages](setup.md#words-used-in-these-pages) explains *store*, *service* and
 *embedding*, and says which version of CPersona the app installs now.
@@ -23,7 +23,36 @@ where you were.
 - **Show in graph view** goes to the graph with that memory in the middle. Episodes are not on the
   graph.
 
-The page is for reading. The app cannot change or delete a memory.
+The app cannot change the text of a memory, or delete one, except to
+[undo saving](#writing-a-memory) one you just wrote.
+
+## Writing a memory
+
+**Memories** begins with a line to write in. Press it, write what is to be remembered, choose the agent
+the memory is for, and press **Save**. The memory comes first in the list, and the AI apps that use that
+agent's memories can recall it like any other.
+
+- **Undo saving**, under the new memory, deletes it again and puts what you wrote back in the field. It
+  is there until you write the next one or open another screen.
+- **What you typed stays** when you close the field or open another screen, but not when you quit the
+  app.
+- **The same text is kept once.** Where the store has it already, nothing is saved, and
+  **Show the saved memory** opens the one that is there.
+- **A very long text is cut.** CPersona keeps up to 16,000 characters unless it was set otherwise. The
+  app then says that the end was not saved, and the whole text stays in the field.
+
+## Locking a memory
+
+A locked memory cannot be changed or deleted by itself until it is unlocked. The lock guards against a
+mistake: AI apps have a tool that unlocks a memory, and one that deletes everything of an agent, its
+locked memories too.
+
+In a list, the lock is at the right end of the row, and shows when you point at the row or reach it with
+the keyboard. It always shows on a memory that is locked. The same button is at the top of the memory's
+page.
+
+Writing and locking work on the store on this computer, and once it has a memory. They need a newer
+CPersona than 2.7.0b2; with an older one the app says that it has to be updated.
 
 ## Memories on another computer
 
