@@ -10,7 +10,9 @@
 //!   that says otherwise.
 //!
 //! The same file keeps the store the user chose in the setup and the language of the app
-//! (`language`), which no switch here shows.
+//! (`language`), which no switch here shows. A later version of the app can have written it
+//! and an older one be opened after that, so a change writes the setting it is of, and leaves
+//! all the rest as it was written.
 //!
 //! One rule for every failure: a change that cannot be made whole is taken back, and the
 //! answer to a change is what then holds, read again, so a switch never shows what is not
@@ -21,7 +23,9 @@ use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, PoisonError};
 
+use serde::de::DeserializeOwned;
 use serde::{Deserialize, Deserializer, Serialize};
+use serde_json::{Map, Value};
 use tauri::{AppHandle, Manager};
 use tauri_plugin_autostart::ManagerExt;
 
@@ -52,37 +56,65 @@ pub enum Setting {
     Icon,
 }
 
-/// What `settings.json` holds.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+/// What `settings.json` says of the settings this version knows.
+#[derive(Clone, Debug, PartialEq, Deserialize)]
 #[serde(default)]
 struct Kept {
+    #[serde(deserialize_with = "shown")]
     icon: bool,
     /// The copy of the app the login entry was last written for. An app that is moved, or
     /// whose file has another name with each version, leaves an entry that starts nothing.
+    #[serde(deserialize_with = "known")]
     login: Option<PathBuf>,
     /// The path of the store the user chose in the setup, None until they had a choice.
+    #[serde(deserialize_with = "known")]
     store: Option<String>,
     /// The path of [`Chosen::new`].
+    #[serde(deserialize_with = "known")]
     new_store: Option<String>,
     #[serde(deserialize_with = "known")]
     language: Choice,
 }
 
-/// Change what `file` holds. One change is made after the other: each writes the whole file,
-/// and would undo one that was made since it read it.
-fn change(file: &Path, with: impl FnOnce(&mut Kept)) -> io::Result<()> {
-    static ONE: Mutex<()> = Mutex::new(());
-    let _one = ONE.lock().unwrap_or_else(PoisonError::into_inner);
-    let mut kept = Kept::read(file);
-    with(&mut kept);
-    kept.write(file)
+/// A value this version does not know, as a later one can have kept, is that setting's default,
+/// and the others still count.
+fn known<'de, D: Deserializer<'de>, T: DeserializeOwned + Default>(from: D) -> Result<T, D::Error> {
+    Ok(if_known(from)?.unwrap_or_default())
 }
 
-/// A language this version does not know, as a later one can have kept, is that of the system,
-/// and the rest of the file still counts.
-fn known<'de, D: Deserializer<'de>>(from: D) -> Result<Choice, D::Error> {
-    let kept = serde_json::Value::deserialize(from)?;
-    Ok(serde_json::from_value(kept).unwrap_or_default())
+/// The same for the icon, which is shown.
+fn shown<'de, D: Deserializer<'de>>(from: D) -> Result<bool, D::Error> {
+    Ok(if_known(from)?.unwrap_or(Kept::default().icon))
+}
+
+fn if_known<'de, D: Deserializer<'de>, T: DeserializeOwned>(
+    from: D,
+) -> Result<Option<T>, D::Error> {
+    Ok(serde_json::from_value(Value::deserialize(from)?).ok())
+}
+
+/// All that `file` says. One that cannot be read, or that is no JSON object, says nothing.
+fn said(file: &Path) -> Map<String, Value> {
+    fs::read(file)
+        .ok()
+        .and_then(|bytes| serde_json::from_slice(&bytes).ok())
+        .unwrap_or_default()
+}
+
+/// Have `file` say this of `settings`, by their names in [`Kept`]. One change is made after the
+/// other: each writes the whole file, and would undo one that was made since it read it. It goes
+/// through a temporary file, so the settings are the old ones or the new ones.
+fn change<const N: usize>(file: &Path, settings: [(&str, Value); N]) -> io::Result<()> {
+    static ONE: Mutex<()> = Mutex::new(());
+    let _one = ONE.lock().unwrap_or_else(PoisonError::into_inner);
+    let mut all = said(file);
+    all.extend(settings.map(|(name, value)| (name.to_owned(), value)));
+    if let Some(folder) = file.parent() {
+        fs::create_dir_all(folder)?;
+    }
+    let temp = file.with_extension("json.tmp");
+    fs::write(&temp, serde_json::to_vec(&all)?)?;
+    fs::rename(&temp, file)
 }
 
 /// The store the user chose in the setup.
@@ -108,22 +140,8 @@ impl Default for Kept {
 }
 
 impl Kept {
-    /// A file that cannot be read says nothing, and the icon is then shown.
     fn read(file: &Path) -> Kept {
-        fs::read(file)
-            .ok()
-            .and_then(|bytes| serde_json::from_slice(&bytes).ok())
-            .unwrap_or_default()
-    }
-
-    /// Through a temporary file, so the settings are the old ones or the new ones.
-    fn write(&self, file: &Path) -> io::Result<()> {
-        if let Some(folder) = file.parent() {
-            fs::create_dir_all(folder)?;
-        }
-        let temp = file.with_extension("json.tmp");
-        fs::write(&temp, serde_json::to_vec(self)?)?;
-        fs::rename(&temp, file)
+        serde_json::from_value(Value::Object(said(file))).unwrap_or_default()
     }
 }
 
@@ -153,10 +171,10 @@ fn set(system: &impl System, file: &Path, setting: Setting, on: bool) -> Result<
         Setting::Login if on => write_login(system, file),
         Setting::Login => system.set_login(false),
         Setting::Icon => {
-            let before = Kept::read(file).icon;
-            change(file, |kept| kept.icon = on).map_err(|e| e.to_string())?;
+            let before = said(file).remove("icon").unwrap_or_default();
+            change(file, [("icon", on.into())]).map_err(|e| e.to_string())?;
             system.show_icon(on).inspect_err(|_| {
-                let _ = change(file, |kept| kept.icon = before);
+                let _ = change(file, [("icon", before)]);
             })
         }
     }
@@ -164,7 +182,8 @@ fn set(system: &impl System, file: &Path, setting: Setting, on: bool) -> Result<
 
 /// Write the login entry for this copy of the app.
 fn write_login(system: &impl System, file: &Path) -> Result<(), String> {
-    change(file, |kept| kept.login = system.this_copy()).map_err(|e| e.to_string())?;
+    let copy = serde_json::to_value(system.this_copy()).map_err(|e| e.to_string())?;
+    change(file, [("login", copy)]).map_err(|e| e.to_string())?;
     system.set_login(true).inspect_err(|_| {
         // Half an entry reads as one, and starts nothing.
         let _ = system.set_login(false);
@@ -262,10 +281,11 @@ pub fn choose_store(app: &AppHandle, choice: Chosen) -> Result<(), String> {
 }
 
 pub(crate) fn choose(file: &Path, choice: Chosen) -> io::Result<()> {
-    change(file, |kept| {
-        kept.store = Some(choice.path);
-        kept.new_store = choice.new;
-    })
+    let settings = [
+        ("store", choice.path.into()),
+        ("new_store", choice.new.into()),
+    ];
+    change(file, settings)
 }
 
 /// The language the user chose, by the settings in `file`.
@@ -274,7 +294,7 @@ pub fn language(file: &Path) -> Choice {
 }
 
 pub fn keep_language(file: &Path, language: Choice) -> io::Result<()> {
-    change(file, |kept| kept.language = language)
+    change(file, [("language", serde_json::to_value(language)?)])
 }
 
 pub fn start(app: &AppHandle) {
@@ -309,6 +329,8 @@ pub async fn general_set(app: AppHandle, setting: Setting, on: bool) -> Result<G
 #[cfg(test)]
 mod tests {
     use std::cell::{Cell, RefCell};
+
+    use serde_json::json;
 
     use super::*;
 
@@ -363,6 +385,16 @@ mod tests {
         fn set(&self, setting: Setting, on: bool) -> (Option<bool>, Option<bool>) {
             let _ = set(self, &self.file(), setting, on);
             self.read()
+        }
+
+        /// Has the file be `settings`, as another copy of the app can have left it.
+        fn holds(&self, settings: &Value) {
+            fs::create_dir_all(self.file().parent().unwrap()).unwrap();
+            fs::write(self.file(), settings.to_string()).unwrap();
+        }
+
+        fn held(&self) -> Value {
+            serde_json::from_slice(&fs::read(self.file()).unwrap()).unwrap()
         }
     }
 
@@ -583,9 +615,9 @@ mod tests {
     }
 
     /// What the file holds, without the language.
-    fn all_but_the_language(file: &Path) -> serde_json::Value {
-        let mut kept: serde_json::Value = serde_json::from_slice(&fs::read(file).unwrap()).unwrap();
-        kept.as_object_mut().unwrap().remove("language").unwrap();
+    fn all_but_the_language(app: &Fake) -> Value {
+        let mut kept = app.held();
+        kept.as_object_mut().unwrap().remove("language");
         kept
     }
 
@@ -601,10 +633,10 @@ mod tests {
             new: Some("/s/one.db".into()),
         };
         choose(&app.file(), store).unwrap();
-        let others = all_but_the_language(&app.file());
+        let others = all_but_the_language(&app);
         assert_eq!(
             others,
-            serde_json::json!({
+            json!({
                 "icon": false,
                 "login": "/apps/one",
                 "store": "/s/one.db",
@@ -614,7 +646,7 @@ mod tests {
         for choice in [Choice::En, Choice::Ja, Choice::System, Choice::En] {
             keep_language(&app.file(), choice).unwrap();
             assert_eq!(language(&app.file()), choice);
-            assert_eq!(all_but_the_language(&app.file()), others);
+            assert_eq!(all_but_the_language(&app), others);
         }
         // Nor is it lost when another one is changed, or as the app starts.
         app.set(Setting::Icon, true);
@@ -651,11 +683,108 @@ mod tests {
         }
     }
 
+    /// All that this version knows, each other than its default.
+    fn all() -> Value {
+        json!({
+            "icon": false,
+            "login": "/apps/one",
+            "store": "/s/one.db",
+            "new_store": "/s/two.db",
+            "language": "ja",
+        })
+    }
+
+    #[test]
+    fn a_setting_of_an_unknown_kind_is_its_own_default_and_no_other_ones() {
+        let app = Fake::new("kinds");
+        let kept = Kept {
+            icon: false,
+            login: Some("/apps/one".into()),
+            store: Some("/s/one.db".into()),
+            new_store: Some("/s/two.db".into()),
+            language: Choice::Ja,
+        };
+        app.holds(&all());
+        assert_eq!(Kept::read(&app.file()), kept);
+        let but = |change: fn(&mut Kept)| {
+            let mut kept = kept.clone();
+            change(&mut kept);
+            kept
+        };
+        for (name, expected) in [
+            ("icon", but(|kept| kept.icon = true)),
+            ("login", but(|kept| kept.login = None)),
+            ("store", but(|kept| kept.store = None)),
+            ("new_store", but(|kept| kept.new_store = None)),
+            ("language", but(|kept| kept.language = Choice::System)),
+        ] {
+            for value in [json!(3), json!(null), json!([]), json!({"on": false})] {
+                let mut settings = all();
+                settings[name] = value;
+                app.holds(&settings);
+                assert_eq!(Kept::read(&app.file()), expected, "{settings}");
+            }
+        }
+    }
+
+    /// An older copy of the app that is opened once, as from a disk image, takes nothing from
+    /// the newer one.
+    #[test]
+    fn a_change_leaves_all_else_as_a_later_version_wrote_it() {
+        let app = Fake::new("later");
+        let later = json!({
+            "icon": "when it runs",
+            "login": {"copy": "/apps/one", "hidden": true},
+            "store": ["/s/one.db", "/s/two.db"],
+            "new_store": 7,
+            "language": "fr",
+            "updates": {"check": true, "last": 1798000000.25, "skipped": ["1.2.0", null]},
+        });
+        let choice = Chosen {
+            path: "/s/three.db".into(),
+            new: None,
+        };
+        type Act<'a> = &'a dyn Fn();
+        let acts: [(Act, Value); 5] = [
+            (&|| _ = app.begin(), json!({})),
+            (
+                &|| _ = app.set(Setting::Icon, false),
+                json!({"icon": false}),
+            ),
+            (
+                &|| _ = app.set(Setting::Login, true),
+                json!({"login": "/apps/one"}),
+            ),
+            (
+                &|| choose(&app.file(), choice.clone()).unwrap(),
+                json!({"store": "/s/three.db", "new_store": null}),
+            ),
+            (
+                &|| keep_language(&app.file(), Choice::System).unwrap(),
+                json!({"language": "system"}),
+            ),
+        ];
+        for (act, changed) in acts {
+            app.holds(&later);
+            act();
+            let mut expected = later.clone();
+            for (name, value) in changed.as_object().unwrap() {
+                expected[name] = value.clone();
+            }
+            assert_eq!(app.held(), expected);
+        }
+        // One that did not come about is as it was written too.
+        app.holds(&later);
+        app.icon_fails.set(true);
+        app.set(Setting::Icon, true);
+        assert_eq!(app.held(), later);
+    }
+
     #[test]
     fn changes_made_at_once_are_all_kept() {
         let app = Fake::new("at-once");
         for _ in 0..50 {
-            change(&app.file(), |kept| *kept = Kept::default()).unwrap();
+            app.holds(&json!({}));
             let file = app.file();
             let store = Chosen {
                 path: "/s/one.db".into(),
@@ -664,7 +793,7 @@ mod tests {
             std::thread::scope(|s| {
                 s.spawn(|| keep_language(&file, Choice::En).unwrap());
                 s.spawn(|| choose(&file, store).unwrap());
-                s.spawn(|| change(&file, |kept| kept.icon = false).unwrap());
+                s.spawn(|| change(&file, [("icon", false.into())]).unwrap());
             });
             let kept = Kept::read(&file);
             assert_eq!((kept.language, kept.icon), (Choice::En, false));
