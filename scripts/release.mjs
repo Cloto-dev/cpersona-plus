@@ -97,7 +97,8 @@ export async function releaseUpdater(repo = REPO, first = FIRST_KEY) {
 }
 
 /** Stops unless `version` can be the next: there is no release or tag of it, not even a draft,
- *  and none of a later one. */
+ *  and none of a later one. A finished version has only the finished ones before it, so that one
+ *  with a fix can still come while the next is out for a trial. */
 export function isNext(version, { releases, tags }) {
   const all = [...releases.map((r) => r.tag_name), ...tags.map((t) => t.name)];
   if (all.includes(`v${version}`))
@@ -105,7 +106,8 @@ export function isNext(version, { releases, tags }) {
   const out = releases.filter((r) => !r.draft).map((r) => r.tag_name);
   const later = [...out, ...tags.map((t) => t.name)]
     .filter((name) => name.startsWith("v") && isVersion(name.slice(1)))
-    .filter((name) => compare(name.slice(1), version) > 0);
+    .filter((name) => compare(name.slice(1), version) > 0)
+    .filter((name) => isPrerelease(version) || !isPrerelease(name.slice(1)));
   if (later.length > 0)
     throw new Error(
       `${version} is not higher than what is out: ${[...new Set(later)].join(", ")}`,

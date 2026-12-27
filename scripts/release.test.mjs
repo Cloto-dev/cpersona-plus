@@ -127,6 +127,12 @@ describe("whether a version can be the next", () => {
     const out = [release("v0.9.4"), release("update-feed")];
     next("0.14.0", out, ["v0.9.4", "update-feed", "v2", "x9.0.0"]);
     next("1.0.0", [release("v1.0.0-rc.1")]);
+    // A fix for a finished version, with a prerelease of the one after it out.
+    next(
+      "1.0.1",
+      [release("v1.0.0"), release("v1.1.0-beta.1")],
+      ["v1.1.0-beta.1"],
+    );
     // A draft of a later one is no release.
     next("1.0.0", [release("v1.1.0", true)]);
   });
@@ -142,6 +148,8 @@ describe("whether a version can be the next", () => {
     const releases = [release("v1.0.0"), release("v1.2.0"), release("v1.1.0")];
     expect(() => next("1.1.1", releases)).toThrow(/out: v1\.2\.0$/);
     expect(() => next("1.2.0-rc.1", releases)).toThrow(/out: v1\.2\.0$/);
+    const beta = [release("v1.3.0-beta.10")];
+    expect(() => next("1.3.0-beta.9", beta)).toThrow(/out: v1\.3\.0-beta/);
     expect(() => next("1.1.1", [], ["v1.2.0"])).toThrow(/out: v1\.2\.0$/);
   });
 });

@@ -69,7 +69,8 @@ at the Mac's files.
 2. **Start Release on `main` with the trial turned off.** It asks for your approval twice: for packing
    the Mac app, which signs it for Apple, and for signing the updates. It stops for a version that is
    not higher than all before, for one that the five files do not agree on, and for Mac files that are
-   not signed, notarized and stapled.
+   not signed, notarized and stapled. A finished version has to be higher than the finished ones only:
+   1.0.1 can still come when 1.1.0-beta.1 is out.
 3. **Look at the draft.** It has eleven files, of which `SHA256SUMS.txt` has the sums of the others, and
    points at the commit that was built. Write what is new.
 4. **[Try the update](#trying-an-update)** from the version before to the draft, on each system.
