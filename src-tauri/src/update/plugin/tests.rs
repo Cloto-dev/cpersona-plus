@@ -504,6 +504,109 @@ fn a_document_is_taken_only_where_all_that_the_plugin_knows_of_it_is_in_order() 
     }
 }
 
+/// Every system that the app is built for, as the document names it.
+const SYSTEMS: [&str; 4] = [
+    "darwin-aarch64",
+    "darwin-x86_64",
+    "linux-x86_64",
+    "windows-x86_64",
+];
+
+/// Why the copies of the app on some system would not take the update that `document` tells of.
+/// They check it with `key`, and its files are in `folder`, by the names they are downloaded by.
+fn refused(document: &Value, key: &str, folder: &std::path::Path) -> Option<String> {
+    for system in SYSTEMS {
+        let updater = json!({"endpoints": ["https://127.0.0.1/latest.json"], "pubkey": key});
+        let app = app_of("0.0.0", updater);
+        // As the app has it, but that the plugin looks for this system and not for its own.
+        let reader = Reader {
+            updater: app.updater_builder().target(system).build().unwrap(),
+            newer: Arc::default(),
+        };
+        let offer = match reader.read(document) {
+            Ok(Some(Newer::Fit(offer))) => offer,
+            Ok(Some(Newer::Unfit(_))) => return Some(format!("{system}: it does not fit")),
+            Ok(None) => return Some(format!("{system}: it is no newer version")),
+            Err(e) => return Some(format!("{system}: {e:?}")),
+        };
+        let name = offer.by.download_url.path().rsplit('/').next().unwrap();
+        let Ok(file) = std::fs::read(folder.join(name)) else {
+            return Some(format!("{system}: there is no {name}"));
+        };
+        if let Err(e) = offer.by.verify(&file) {
+            return Some(format!("{system}: {e}"));
+        }
+    }
+    // It asks something of each kind of system, in a way that the app can read.
+    let requires = document.get("requires");
+    let is_enough = |kind, own: &str| is_met(requires, kind, || Some(own.to_owned()));
+    let mut kinds = ["macos", "windows", "linux_glibc"].into_iter();
+    let unread = kinds.find(|kind| is_enough(kind, "0") || !is_enough(kind, "9999"));
+    unread.map(|kind| format!("what it asks of {kind} is not read"))
+}
+
+#[test]
+fn a_document_is_refused_that_one_system_would_not_take() {
+    let folder = std::env::temp_dir().join(format!("cpp-update-feed-{}", std::process::id()));
+    std::fs::create_dir_all(&folder).unwrap();
+    std::fs::write(folder.join("app"), FILE).unwrap();
+    let key = Key::new();
+    let signature = key.sign(FILE.as_bytes(), "version:1.0.1");
+    let file = json!({"url": "https://127.0.0.1/v1/app", "signature": signature});
+    let mut whole = json!({
+        "version": "1.0.1",
+        "requires": {"macos": "0.1", "windows": "0.1", "linux_glibc": "0.1"},
+        "platforms": {},
+    });
+    for system in SYSTEMS {
+        whole["platforms"][system] = file.clone();
+    }
+    let by = key.public();
+    assert_eq!(refused(&whole, &by, &folder), None);
+    assert!(refused(&whole, &Key::new().public(), &folder).is_some());
+    let older = key.sign(FILE.as_bytes(), "version:1.0.0");
+    for (at, value) in [
+        ("/version", json!("0.0.0")),
+        ("/requires", json!(null)),
+        ("/requires/macos", json!("14.x")),
+        ("/requires/windows", json!(10)),
+        ("/requires/linux_glibc", json!("")),
+        ("/platforms/linux-x86_64/signature", json!(older)),
+        (
+            "/platforms/windows-x86_64/url",
+            json!("http://127.0.0.1/v1/app"),
+        ),
+        (
+            "/platforms/darwin-aarch64/url",
+            json!("https://127.0.0.1/v1/other"),
+        ),
+    ] {
+        let mut broken = whole.clone();
+        *broken.pointer_mut(at).unwrap() = value;
+        assert!(refused(&broken, &by, &folder).is_some(), "{at}");
+    }
+    for system in SYSTEMS {
+        let mut broken = whole.clone();
+        broken["platforms"].as_object_mut().unwrap().remove(system);
+        let why = refused(&broken, &by, &folder).unwrap();
+        assert!(why.starts_with(system), "{why}");
+    }
+    std::fs::remove_dir_all(&folder).unwrap();
+}
+
+/// `.github/workflows/update-feed.yml` runs this before a document goes out. One folder has the
+/// document and the key of the copies that will ask for it, the other what they would download.
+#[test]
+#[ignore = "reads a document that is to go out"]
+fn the_document_that_is_to_go_out_is_taken_on_every_system() {
+    let folder = |name| std::path::PathBuf::from(std::env::var_os(name).expect(name));
+    let feed = folder("CPERSONA_PLUS_FEED");
+    let read = |name| std::fs::read_to_string(feed.join(name)).unwrap();
+    let document = serde_json::from_str(&read("latest.json")).unwrap();
+    let files = folder("CPERSONA_PLUS_FEED_FILES");
+    assert_eq!(refused(&document, &read("key.pub"), &files), None);
+}
+
 #[test]
 fn what_a_system_has_to_be_is_compared_by_its_numbers() {
     let is_met = |own: &str, requires: Value| {
