@@ -8,6 +8,7 @@ import {
   damaged,
   due,
   finished,
+  holds,
   initial,
   JOBS,
   type Job,
@@ -477,6 +478,44 @@ describe("when the setup shows", () => {
       apps: [],
       agreed: false,
     });
+  });
+
+  it("holds back a new start of the app while the user chooses or it is at work", () => {
+    const works = act(initial(null), looked({}));
+    expect(holds(works)).toBe(false);
+    // The store that was chosen before is only known here, until it is chosen again.
+    const store = {
+      existing: { path: "/old.db" },
+      new: { path: "/new.db" },
+      path: "/old.db",
+    } as Setup["store"];
+    const steps = act(
+      works,
+      { type: "again" },
+      { type: "store", found: store },
+    );
+    const chosen = act(steps, { type: "pick-store", store: "new" }, next);
+    expect([chosen.was, chosen.step]).toEqual(["/old.db", 2]);
+    const kept = { ...(store as object), path: "/new.db" } as Setup["store"];
+    const later = act(chosen, { type: "store", found: kept });
+    const leaves = act(later, { type: "leave" });
+    expect(leaves.leaving).toBe(true);
+    for (const s of [steps, chosen, later, act(later, next), leaves])
+      expect(holds(s)).toBe(true);
+    expect(holds(act(leaves, { type: "store", found: store }))).toBe(false);
+    // A run does, on its screen or behind the app's, until it is over or stops.
+    const run = act(later, next, next);
+    for (const s of [run, act(run, { type: "leave" })]) {
+      expect(holds(s)).toBe(true);
+      expect(holds(act(s, ...does("runtime")))).toBe(true);
+      const failed = { type: "failed", job: "runtime", row: "python" } as const;
+      expect(holds(act(s, { ...failed, problem }))).toBe(false);
+      expect(holds(act(s, ...JOBS.flatMap(does)))).toBe(false);
+    }
+    // To change the choices after that is to choose again.
+    const failed = { type: "failed", job: "runtime", row: "python" } as const;
+    const back = act(run, { ...failed, problem }, { type: "back" });
+    expect([back.step, holds(back)]).toEqual([3, true]);
   });
 
   it("is not entered when it is not needed", () => {

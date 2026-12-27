@@ -231,6 +231,7 @@ const commands = (count: number): Record<string, unknown> => ({
   update_state: idle(),
   update_after: null,
   update_draft: null,
+  update_setup: null,
 });
 
 /** What the app's process finds before the first setup, where an AI app has a CPersona of
@@ -883,13 +884,38 @@ it("says once over the memories that the app could not be updated, and in the se
   expect(b.has("b-upd-open")).toBe(false);
 });
 
+/** What the app's process was told that the page holds. */
+const toldOf = (what: "draft" | "setup") =>
+  vi
+    .mocked(invoke)
+    .mock.calls.filter(([command]) => command === `update_${what}`)
+    .map(([, said]) => (said as { held: boolean }).held);
+
+it("tells the app's process of the setup while the user chooses at its steps", async () => {
+  vi.mocked(invoke).mockClear();
+  const a = await app("answers");
+  // A page before this one can have been at them.
+  expect(toldOf("setup")).toEqual([false]);
+  for (const step of [1, 2, 3]) {
+    setup.instead = { open: true, step };
+    await a.draw();
+  }
+  expect(toldOf("setup")).toEqual([false, true]);
+  // Between two jobs of its run as well, which the process does not know of.
+  const run = begun({ apps: [], agreed: false });
+  setup.instead = { open: true, step: 4, run };
+  await a.draw();
+  setup.instead = { run };
+  await a.draw();
+  expect(toldOf("setup")).toEqual([false, true]);
+  setup.instead = {};
+  await a.draw();
+  expect(toldOf("setup")).toEqual([false, true, false]);
+});
+
 it("tells the app's process of a memory that is begun, until it is saved or its text is gone", async () => {
   const a = await app("answers");
-  const told = () =>
-    vi
-      .mocked(invoke)
-      .mock.calls.filter(([command]) => command === "update_draft")
-      .map(([, said]) => (said as { held: boolean }).held);
+  const told = () => toldOf("draft");
   vi.mocked(invoke).mockClear();
   await a.open("msub-list", "b-wr-open");
   await a.write("wr-text", " ");

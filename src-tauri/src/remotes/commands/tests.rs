@@ -220,8 +220,9 @@ fn all_that_must_not_be_cut_off_is_told() {
             app,
             "letat_work=app.state::<AtWork>();\
              letacts=app.state::<controls::Acts>().any();\
+             letsets_up=app.state::<provision::Running>().runs();\
              letall=[\
-             (Work::Setup,app.state::<provision::Running>().runs()),\
+             (Work::Setup,sets_up||at_work.has(Work::Setup)),\
              (Work::Model,app.state::<embedding::Model>().downloads()),\
              (Work::Embeddings,app.state::<vectors::Vectors>().any_press(),),\
              (Work::Settings,app.state::<connections::write::Changing>().any(),),\

@@ -63,11 +63,19 @@ import {
 import { rankerOf } from "./search/ranker";
 import { useSearch } from "./search/useSearch";
 import { Settings } from "./settings/Settings";
-import { damaged, due, offered, stage, unfinished } from "./setup/machine";
+import {
+  damaged,
+  due,
+  holds,
+  offered,
+  stage,
+  unfinished,
+} from "./setup/machine";
 import { Setup } from "./setup/Setup";
 import { useSetup } from "./setup/useSetup";
 import { setupName } from "./setup/view";
 import { sourceKey, useSource } from "./source";
+import { tellSetup } from "./update/commands";
 import { NotDone } from "./update/Update";
 import { UpdateOf, useUpdates } from "./update/useUpdate";
 import { versionOf } from "./update/view";
@@ -194,6 +202,11 @@ export default function App({ first = "mem" }: { first?: View }) {
   // update waits for, and has no other way back to it.
   const showsNewer =
     newer !== null && !(offered(setup.state) && due(setup.state.run));
+  // The app's process knows of a setup only while one of its programs runs.
+  const held = holds(setup.state);
+  useEffect(() => {
+    if (inApp) tellSetup(held);
+  }, [held]);
   // The update of the app is gone on with by that of CPersona, where there is something to it.
   const wentIn = update?.after?.went_in === true;
   // biome-ignore lint/correctness/useExhaustiveDependencies: `send` is another one each time

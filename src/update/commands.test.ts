@@ -5,7 +5,7 @@ import { expect, it, vi } from "vitest";
 import lib from "../../src-tauri/src/lib.rs?raw";
 import tray from "../../src-tauri/src/tray.rs?raw";
 import own from "../../src-tauri/src/update.rs?raw";
-import { commands, tellDraft } from "./commands";
+import { commands, tellDraft, tellSetup } from "./commands";
 
 vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn(async () => null) }));
 vi.mock("@tauri-apps/api/event", () => ({
@@ -16,6 +16,7 @@ it("asks with commands that are there, and says what each needs", async () => {
   const { state, auto, check, press, after } = commands;
   await Promise.all([state(), auto(false), check(), press(), after()]);
   await tellDraft(true);
+  await tellSetup(true);
   expect(vi.mocked(invoke).mock.calls).toEqual([
     ["update_state"],
     ["update_auto", { on: false }],
@@ -23,6 +24,7 @@ it("asks with commands that are there, and says what each needs", async () => {
     ["update_press"],
     ["update_after"],
     ["update_draft", { held: true }],
+    ["update_setup", { held: true }],
   ]);
   for (const [name, given] of vi.mocked(invoke).mock.calls) {
     expect(lib).toContain(`            update::${name},\n`);
@@ -43,7 +45,9 @@ it("hears the events the app's process sends, and what they carry", async () => 
   expect(tell).toHaveBeenLastCalledWith("how it stands");
 });
 
-it("does not fail where the draft cannot be told of", async () => {
-  vi.mocked(invoke).mockRejectedValueOnce("no");
-  await expect(tellDraft(false)).resolves.toBeUndefined();
+it("does not fail where what the page holds cannot be told of", async () => {
+  for (const tell of [tellDraft, tellSetup]) {
+    vi.mocked(invoke).mockRejectedValueOnce("no");
+    await expect(tell(false)).resolves.toBeUndefined();
+  }
 });

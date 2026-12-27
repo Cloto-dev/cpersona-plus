@@ -81,3 +81,7 @@ export const commands: Commands = {
 /** Says whether the user has begun a memory that is not saved, which an update would lose. */
 export const tellDraft = (held: boolean) =>
   invoke("update_draft", { held }).catch(() => {});
+
+/** The same of the setup: what was chosen at its steps, or a run of it. */
+export const tellSetup = (held: boolean) =>
+  invoke("update_setup", { held }).catch(() => {});

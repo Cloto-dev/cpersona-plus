@@ -823,7 +823,14 @@ pub async fn update_press(app: AppHandle) -> Result<State, String> {
 /// Whether the page holds the text of a memory that is not saved yet.
 #[tauri::command]
 pub async fn update_draft(app: AppHandle, held: bool) {
-    app.state::<AtWork>().set_draft(held);
+    app.state::<AtWork>().set(Work::Draft, held);
+}
+
+/// Whether the page has the setup in hand: the user chooses at its steps, or a run of it goes
+/// on, also between two of its jobs. What was chosen so far is only on the page.
+#[tauri::command]
+pub async fn update_setup(app: AppHandle, held: bool) {
+    app.state::<AtWork>().set(Work::Setup, held);
 }
 
 /// What became of the last update, once: None when it is asked again, or there was none.

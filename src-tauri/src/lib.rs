@@ -69,7 +69,7 @@ fn running_services(app: &tauri::AppHandle) -> Vec<Record> {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
 enum Work {
-    /// A setup or a repair of CPersona.
+    /// A setup or a repair of CPersona, or the steps at which the user chooses for one.
     Setup,
     /// The download of the embedding model.
     Model,
@@ -110,11 +110,11 @@ impl AtWork {
         self.0.lock().unwrap().contains(&work)
     }
 
-    /// Whether the page holds a draft, which it alone knows, and can say more than once.
-    fn set_draft(&self, held: bool) {
+    /// Whether the page holds `work`, which it alone knows, and can say more than once.
+    fn set(&self, work: Work, held: bool) {
         let mut all = self.0.lock().unwrap();
-        all.retain(|work| *work != Work::Draft);
-        all.extend(held.then_some(Work::Draft));
+        all.retain(|other| *other != work);
+        all.extend(held.then_some(work));
     }
 }
 
@@ -132,8 +132,9 @@ impl Drop for Doing<'_> {
 fn under_way(app: &tauri::AppHandle) -> Vec<Work> {
     let at_work = app.state::<AtWork>();
     let acts = app.state::<controls::Acts>().any();
+    let sets_up = app.state::<provision::Running>().runs();
     let all = [
-        (Work::Setup, app.state::<provision::Running>().runs()),
+        (Work::Setup, sets_up || at_work.has(Work::Setup)),
         (Work::Model, app.state::<embedding::Model>().downloads()),
         (
             Work::Embeddings,
@@ -332,6 +333,7 @@ pub fn run() {
             update::update_check,
             update::update_press,
             update::update_draft,
+            update::update_setup,
             update::update_after,
             vectors::vectors,
             vectors::vectors_add,
@@ -388,14 +390,19 @@ mod tests {
     }
 
     #[test]
-    fn a_draft_is_held_until_the_page_says_it_is_not_however_often_it_was_said() {
+    fn what_the_page_holds_is_held_until_it_says_otherwise_however_often_it_was_said() {
         let at_work = AtWork::default();
         let saves = at_work.begin(Work::Memory);
-        at_work.set_draft(true);
-        at_work.set_draft(true);
-        assert!(at_work.has(Work::Draft));
-        at_work.set_draft(false);
-        assert!(!at_work.has(Work::Draft) && at_work.has(Work::Memory));
+        for (work, other) in [(Work::Draft, Work::Setup), (Work::Setup, Work::Draft)] {
+            at_work.set(other, true);
+            at_work.set(work, true);
+            at_work.set(work, true);
+            assert!(at_work.has(work));
+            at_work.set(work, false);
+            assert!(!at_work.has(work) && at_work.has(other));
+            at_work.set(other, false);
+        }
+        assert!(at_work.has(Work::Memory));
         drop(saves);
         assert!(!at_work.has(Work::Memory));
     }

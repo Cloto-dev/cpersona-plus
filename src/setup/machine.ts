@@ -576,6 +576,12 @@ export const offered = (state: Setup) => !state.open && wanted(state);
 export const updates = ({ open, outdated, run }: Setup) =>
   run ? run.plan.update === true : outdated && !open;
 
+/** Whether a new start of the app would take something from the user: what they chose at the
+ *  steps, with the way back to the store there was before, or a run that is at work. One that
+ *  stopped is remembered, and keeps nobody from a newer app, which can be what mends it. */
+export const holds = ({ open, step, run }: Setup) =>
+  (open && step !== 4) || due(run) !== null;
+
 const go = (state: Setup, step: Step): Setup => ({
   ...state,
   step,

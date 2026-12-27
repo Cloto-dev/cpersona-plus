@@ -893,7 +893,8 @@ fn the_app_does_its_part_by_these_lines() {
         "letafter=left.ok().flatten();letopens=after.is_some();\
          app.manage(Updates::<Update>::new(place,after));",
         "app.updates().after.lock().unwrap().take()",
-        "app.state::<AtWork>().set_draft(held);",
+        "app.state::<AtWork>().set(Work::Draft,held);",
+        "app.state::<AtWork>().set(Work::Setup,held);",
         "let_=self.emit(EVENT,state);",
         "ifplace!=Place::Development{recall(app);letapp=app.clone();thread::spawn(move||{\
          loop{look_if_due(&app);thread::sleep(LOOK_EVERY);}});}",
