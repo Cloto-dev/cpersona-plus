@@ -133,6 +133,12 @@ export default function App({ first = "mem" }: { first?: View }) {
     overviewOf,
   );
   const { known: health, board: healthBoard } = useHealth(source);
+  // The store that answers can become another one, where none was chosen. The memory screens
+  // are made anew for each store: what is on them is told by numbers that are its own, and
+  // goes by them to the store that is shown when it is written to.
+  const [db, setDb] = useState<string | null>(null);
+  if (loaded.state === "ready" && loaded.data.db !== db) setDb(loaded.data.db);
+  const whose = `${sourceKey(source)} ${db}`;
   // The setup starts this computer's service, whose memories are then read again.
   const started = remote ? null : setupStage;
   // biome-ignore lint/correctness/useExhaustiveDependencies: `started` only has it read again
@@ -168,8 +174,7 @@ export default function App({ first = "mem" }: { first?: View }) {
     setView("set");
     setSection(to);
   };
-  const placeOf = (screen: MemoryScreen) =>
-    `${sourceKey(source)} ${screen} ${chosen}`;
+  const placeOf = (screen: MemoryScreen) => `${whose} ${screen} ${chosen}`;
   const pages = useMemoryPages(view === "mem" ? placeOf(memoryScreen) : view);
   const ranker = useMemo(() => rankerOf(source), [source]);
   const search = useSearch(
@@ -236,8 +241,7 @@ export default function App({ first = "mem" }: { first?: View }) {
           />
         );
       case "mem":
-        // Made anew for each source.
-        return <Fragment key={sourceKey(source)}>{memory()}</Fragment>;
+        return <Fragment key={whose}>{memory()}</Fragment>;
       default:
         return never(view);
     }
@@ -483,7 +487,7 @@ export default function App({ first = "mem" }: { first?: View }) {
               <WriterProvider
                 store={mine?.db ?? null}
                 agents={agentsOf(mine)}
-                onWritten={overview.again}
+                onWritten={overview.changed}
               >
                 {/* The process screen is the one that brings its own main pane. */}
                 {view === "mem" && remote ? (

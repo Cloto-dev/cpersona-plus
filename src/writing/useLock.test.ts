@@ -2,17 +2,16 @@ import { invoke } from "@tauri-apps/api/core";
 import { act } from "react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { drawRow } from "../settings/testRow";
+import { readSince, turnsNow } from "./turns";
 import { type Lockable, useLock } from "./useLock";
 
 vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn() }));
 beforeEach(() => vi.mocked(invoke).mockReset());
 afterEach(() => vi.unstubAllGlobals());
 
-const read = (id: number, locked = false): Lockable => ({
-  id,
-  agent_id: "codex",
-  locked,
-});
+/** A memory as an answer that was asked for `at` that count of turns has it. */
+const read = (id: number, locked = false, at = turnsNow()): Lockable =>
+  readSince({ rows: [{ id, agent_id: "codex", locked }] }, at).rows[0];
 
 /** Several that each show the lock of what `of` gives them; `now` is how they are. */
 async function drawn(
@@ -54,14 +53,21 @@ it("goes by the memory once it is read again", async () => {
   await act(async () => now[0].turn());
   await draw();
   expect(now[0].locked).toBe(true);
+  // What was asked for before the lock was turned and comes after it is older than that.
+  of[0].memory = read(7, false, turnsNow() - 1);
+  await draw();
+  expect(now[0].locked).toBe(true);
   // An AI app unlocked it since.
   of[0].memory = read(7);
   await draw();
   expect(now[0].locked).toBe(false);
 });
 
-it("says what could not be done, until it is tried again or the memory is another", async () => {
-  const of = [{ store: "/a.db", memory: read(7, true) }];
+it("says what could not be done, until it is done or the memory is another", async () => {
+  const of = [
+    { store: "/a.db", memory: read(7, true) },
+    { store: "/a.db", memory: read(7, true) },
+  ];
   const { now, draw } = await drawn(of);
   vi.mocked(invoke).mockRejectedValueOnce({ kind: "old" });
   await act(async () => now[0].turn());
@@ -72,9 +78,40 @@ it("says what could not be done, until it is tried again or the memory is anothe
   vi.mocked(invoke).mockRejectedValueOnce("gone");
   await act(async () => now[0].turn());
   expect(now[0].failed).toMatchObject({ to: true });
+  // It was done where the memory is shown besides.
+  await act(async () => now[1].turn());
+  expect([now[0].locked, now[0].failed]).toEqual([true, null]);
+  vi.mocked(invoke).mockRejectedValueOnce("gone");
+  await act(async () => now[0].turn());
+  expect(now[0].failed).toMatchObject({ to: false });
   of[0].memory = read(8);
   await draw();
   expect(now[0].failed).toBeNull();
+  // Neither of these was turned before.
+  of[0].memory = read(20);
+  await draw();
+  vi.mocked(invoke).mockRejectedValueOnce("gone");
+  await act(async () => now[0].turn());
+  expect(now[0].failed).not.toBeNull();
+  of[0].memory = read(21);
+  await draw();
+  expect(now[0].failed).toBeNull();
+});
+
+it("says that it failed also where the memory was read again meanwhile", async () => {
+  const of = [{ store: "/a.db", memory: read(7) }];
+  const { now, draw } = await drawn(of);
+  let fail = (_: unknown) => {};
+  vi.mocked(invoke).mockReturnValueOnce(
+    new Promise((_, no) => {
+      fail = no;
+    }),
+  );
+  await act(async () => void now[0].turn());
+  of[0].memory = read(7);
+  await draw();
+  await act(async () => fail({ kind: "old" }));
+  expect(now[0].failed).toMatchObject({ to: true, why: { kind: "old" } });
 });
 
 it("asks once for two presses, and for nothing where nothing can be written", async () => {

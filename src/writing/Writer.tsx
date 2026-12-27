@@ -42,7 +42,10 @@ export function WriterProvider(props: {
     setWrote((n) => n + 1);
     props.onWritten();
   });
-  const saved = writing.said?.is === "saved" ? writing.said.id : null;
+  const saved =
+    writing.said?.is === "saved" && writing.said.store === store
+      ? writing.said.id
+      : null;
   const writer = useMemo(
     () => (store === null ? null : { store, wrote, saved }),
     [store, wrote, saved],

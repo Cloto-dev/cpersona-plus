@@ -963,4 +963,61 @@ it("turns a lock in the store that is shown, and counts what was written", async
     lock: false,
   });
   expect(reads()).toBe(before + 1);
+  // One that was asked for before the memory was there does not count it.
+  let come = (_: unknown) => {};
+  const counted = await answer("answers", "api_get", { route: "overview" });
+  instead.overview = new Promise((go) => {
+    come = go;
+  });
+  window.dispatchEvent(new Event("focus"));
+  await a.settle();
+  await a.open("b-wr-open");
+  await a.write("wr-text", "newer");
+  await a.open("b-wr-save");
+  const asking = reads();
+  Reflect.deleteProperty(instead, "overview");
+  come(counted);
+  await a.settle();
+  expect(reads()).toBe(asking + 1);
+});
+
+it("has a memory written only for an agent the store has memories of", async () => {
+  const none = await app("holds nothing");
+  await none.open("msub-list");
+  expect(none.has("b-wr-open")).toBe(false);
+  await end();
+  const { overview } = routes(1) as { overview: { agents: object[] } };
+  const nameless = { ...overview.agents[0], id: "" };
+  instead.overview = { ...overview, agents: [nameless, ...overview.agents] };
+  const a = await app("answers");
+  await a.open("msub-list", "b-wr-open");
+  expect(a.text("b-hi-wr-agent")).toBe(`${W.writing.agent} a`);
+  await a.open("b-hi-wr-agent");
+  expect(a.has("b-hi-wr-agent-")).toBe(false);
+});
+
+it("makes the memory screens anew when another store answers", async () => {
+  const { overview, memories } = routes(1) as {
+    overview: object;
+    memories: { rows: object[] };
+  };
+  const a = await app("answers");
+  await a.open("msub-list", "b-wr-open");
+  await a.write("wr-text", "begun");
+  // The service of the store ends, and that of another one is found in its place.
+  const rows = [{ ...memories.rows[0], snippet: "of another store" }];
+  instead.overview = { ...overview, db: "/b.db" };
+  instead.memories = { ...memories, rows };
+  window.dispatchEvent(new Event("focus"));
+  await a.settle();
+  expect(a.says()).toContain("of another store");
+  // The field is closed over the other list, with what was begun in it.
+  expect(a.has("wr-text")).toBe(false);
+  expect(a.text("b-wr-open")).toBe("begun");
+  instead.memory_lock = null;
+  await a.open("b-lock-1");
+  expect(invoke).toHaveBeenCalledWith(
+    "memory_lock",
+    expect.objectContaining({ store: "/b.db" }),
+  );
 });

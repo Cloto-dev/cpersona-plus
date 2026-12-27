@@ -19,6 +19,31 @@ use crate::tool_surface::{of_store, with_records};
 #[derive(Default)]
 pub struct MadeHere(Mutex<HashSet<(String, String, i64)>>);
 
+impl MadeHere {
+    fn add(&self, store: String, agent: String, id: i64) {
+        self.0.lock().unwrap().insert((store, agent, id));
+    }
+
+    /// Runs `delete` on a memory that was made here, and on no other one.
+    fn take_back(
+        &self,
+        store: &str,
+        agent: &str,
+        id: i64,
+        delete: impl FnOnce() -> Result<(), Unwritten>,
+    ) -> Result<(), Unwritten> {
+        let which = (store.into(), agent.into(), id);
+        if !self.0.lock().unwrap().contains(&which) {
+            return Err(Unwritten::Refused {
+                message: "this memory was not made in the app since it started".into(),
+            });
+        }
+        delete()?;
+        self.0.lock().unwrap().remove(&which);
+        Ok(())
+    }
+}
+
 /// What became of a memory the user made.
 #[derive(Debug, Serialize, PartialEq)]
 #[serde(tag = "is", rename_all = "lowercase")]
@@ -102,7 +127,8 @@ fn done(answer: &Value) -> Result<&Value, Unwritten> {
 }
 
 /// Stores `text` as the user's own among the memories of `agent`, open to every project.
-/// The store keeps one copy of a text, also of one an AI app wrote.
+/// The store keeps one copy of a text, also of one an AI app wrote. The lock is a request
+/// of its own, since one that goes with the text also locks the copy that is there already.
 fn make(
     records: &[Record],
     store: &str,
@@ -114,7 +140,6 @@ fn make(
         "op": "add",
         "content": text,
         "source": { "type": "User" },
-        "lock": lock,
     });
     let answers = run(records, store, agent, &[add])?;
     let answer = &answers[0];
@@ -132,7 +157,8 @@ fn make(
     };
     Ok(Made::Saved {
         id,
-        locked: answer["locked"] == true,
+        // It is saved whatever becomes of the lock.
+        locked: lock && set_lock(records, store, agent, id, true).is_ok(),
         shortened: answer["truncated"] == true,
     })
 }
@@ -184,8 +210,7 @@ pub async fn memory_make(
     })
     .await?;
     if let Made::Saved { id, .. } = made {
-        let here = app.state::<MadeHere>();
-        here.0.lock().unwrap().insert((to.0, to.1, id));
+        app.state::<MadeHere>().add(to.0, to.1, id);
     }
     Ok(made)
 }
@@ -198,18 +223,12 @@ pub async fn memory_take_back(
     agent: String,
     id: i64,
 ) -> Result<(), Unwritten> {
-    let which = (store.clone(), agent.clone(), id);
-    if !app.state::<MadeHere>().0.lock().unwrap().contains(&which) {
-        return Err(Unwritten::Refused {
-            message: "this memory was not made in the app since it started".into(),
-        });
-    }
     writing(app.clone(), move |records| {
-        take_back(records, &store, &agent, id)
+        app.state::<MadeHere>().take_back(&store, &agent, id, || {
+            take_back(records, &store, &agent, id)
+        })
     })
-    .await?;
-    app.state::<MadeHere>().0.lock().unwrap().remove(&which);
-    Ok(())
+    .await
 }
 
 /// Locks a memory of `agent`, so that no AI app changes or deletes it, or unlocks it.
@@ -230,7 +249,7 @@ pub async fn memory_lock(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::service::tests::{record_of, serve_once};
+    use crate::service::tests::{record_of, serve_each, serve_once};
 
     const STORE: &str = "/a.db";
 
@@ -249,7 +268,15 @@ mod tests {
     }
 
     fn made(says: &'static str) -> Result<Made, Unwritten> {
-        told(200, says, |r| make(r, STORE, "a", "x", true)).0
+        told(200, says, |r| make(r, STORE, "a", "x", false)).0
+    }
+
+    fn saved(locked: bool, shortened: bool) -> Made {
+        Made::Saved {
+            id: 7,
+            locked,
+            shortened,
+        }
     }
 
     fn refused<T>(message: &str) -> Result<T, Unwritten> {
@@ -260,33 +287,66 @@ mod tests {
 
     #[test]
     fn a_memory_is_stored_as_the_users_own_in_the_store_that_was_named() {
-        for lock in [true, false] {
-            let (out, body) = told(
-                200,
-                r#"{"ok":true,"results":[{"ok":true,"result":"stored","id":7}]}"#,
-                |r| make(r, STORE, "notes", "to \"keep\"\n2", lock),
-            );
-            // Not said to be locked where the service did not say so, whatever was asked.
-            let saved = Made::Saved {
-                id: 7,
-                locked: false,
-                shortened: false,
-            };
-            assert_eq!(out, Ok(saved));
-            let add = json!({"op": "add", "content": "to \"keep\"\n2",
-                "source": {"type": "User"}, "lock": lock});
-            assert_eq!(body, json!({"agent_id": "notes", "ops": [add]}));
-        }
-        assert_eq!(
-            made(
-                r#"{"results":[{"ok":true,"result":"stored","id":7,"locked":true,"truncated":true}]}"#
-            ),
-            Ok(Made::Saved {
-                id: 7,
-                locked: true,
-                shortened: true
-            })
+        let (out, body) = told(
+            200,
+            r#"{"ok":true,"results":[{"ok":true,"result":"stored","id":7}]}"#,
+            |r| make(r, STORE, "notes", "to \"keep\"\n2", false),
         );
+        assert_eq!(out, Ok(saved(false, false)));
+        let add = json!({"op": "add", "content": "to \"keep\"\n2", "source": {"type": "User"}});
+        assert_eq!(body, json!({"agent_id": "notes", "ops": [add]}));
+        assert_eq!(
+            made(r#"{"results":[{"ok":true,"result":"stored","id":7,"truncated":true}]}"#),
+            Ok(saved(false, true))
+        );
+    }
+
+    #[test]
+    fn a_memory_is_locked_once_it_is_saved_and_kept_where_that_fails() {
+        for (says, locked) in [
+            (r#"{"results":[{"ok":true,"locked_id":7}]}"#, true),
+            (r#"{"results":[{"ok":false,"error":"no"}]}"#, false),
+        ] {
+            let stored = r#"{"results":[{"ok":true,"result":"stored","id":7}]}"#;
+            let (port, served) = serve_each("t", 200, [stored, says]);
+            let out = make(&[record_of(port, "t", STORE)], STORE, "a", "x", true);
+            assert_eq!(out, Ok(saved(locked, false)));
+            let ops = served.join().unwrap().into_iter().map(|request| {
+                let body = request.split_once("\r\n\r\n").unwrap().1;
+                serde_json::from_str::<Value>(body).unwrap()["ops"].clone()
+            });
+            let add = json!([{"op": "add", "content": "x", "source": {"type": "User"}}]);
+            let lock = json!([{"op": "lock", "memory_id": 7}]);
+            assert_eq!(ops.collect::<Vec<_>>(), [add, lock]);
+        }
+    }
+
+    #[test]
+    fn a_copy_that_is_there_already_is_not_locked() {
+        // The stand-in answers one request alone, so a second one would fail here.
+        let same = r#"{"results":[{"ok":true,"result":"skipped","id":3}]}"#;
+        let (out, body) = told(200, same, |r| make(r, STORE, "a", "x", true));
+        assert_eq!(out, Ok(Made::Same { id: Some(3) }));
+        assert_eq!(body["ops"][0].get("lock"), None);
+    }
+
+    #[test]
+    fn only_a_memory_that_was_made_here_is_deleted_and_once() {
+        let here = MadeHere::default();
+        here.add(STORE.into(), "a".into(), 5);
+        let other = "this memory was not made in the app since it started";
+        for (store, agent, id) in [("/b.db", "a", 5), (STORE, "b", 5), (STORE, "a", 6)] {
+            let out = here.take_back(store, agent, id, || panic!("asked for"));
+            assert_eq!(out, refused(other), "{store} {agent} {id}");
+        }
+        // One that failed can be tried again.
+        assert_eq!(
+            here.take_back(STORE, "a", 5, || refused("no")),
+            refused("no")
+        );
+        assert_eq!(here.take_back(STORE, "a", 5, || Ok(())), Ok(()));
+        let again = here.take_back(STORE, "a", 5, || panic!("asked for"));
+        assert_eq!(again, refused(other));
     }
 
     #[test]
@@ -294,7 +354,7 @@ mod tests {
         // The user's own copy, one that names no id, and one an AI app wrote.
         for (says, id) in [
             (
-                r#"{"results":[{"ok":true,"result":"skipped","id":3,"locked":true}]}"#,
+                r#"{"results":[{"ok":true,"result":"skipped","id":3}]}"#,
                 Some(3),
             ),
             (r#"{"results":[{"ok":true,"result":"skipped"}]}"#, None),

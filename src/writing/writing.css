@@ -110,7 +110,7 @@
 .box.wr-note > * + * {
   border: 0;
 }
-.wr-note > [role="status"] {
+.wr-note > p:first-child {
   display: flex;
   flex-wrap: wrap;
   align-items: center;

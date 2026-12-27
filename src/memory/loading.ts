@@ -23,6 +23,8 @@ export function overviewLoader(
   const tickets = latest();
   let known: Loaded = { state: "loading" };
   let asking = false;
+  /** The store was changed while it was asked for. */
+  let stale = false;
   const learn = (loaded: Loaded) => {
     known = loaded;
     tell(loaded);
@@ -30,10 +32,23 @@ export function overviewLoader(
   const request = (take: (answer: Loaded) => void) => {
     const ticket = tickets.next();
     asking = true;
+    stale = false;
     ask().then((answer) => {
       if (!tickets.isLatest(ticket)) return;
       asking = false;
       take(answer);
+      if (stale) again();
+    });
+  };
+  const again = () => {
+    if (asking) return;
+    request((answer) => {
+      const lost =
+        known.state === "ready" &&
+        answer.state === "failed" &&
+        !barred(answer.error);
+      const same = JSON.stringify(answer) === JSON.stringify(known);
+      if (!lost && !same) learn(answer);
     });
   };
   return {
@@ -43,16 +58,12 @@ export function overviewLoader(
     },
     /** Asks again for someone who comes back to the screens, which show what was read until
      * there is something else to show: memories come in while the user is in an AI app. */
-    again: () => {
-      if (asking) return;
-      request((answer) => {
-        const lost =
-          known.state === "ready" &&
-          answer.state === "failed" &&
-          !barred(answer.error);
-        const same = JSON.stringify(answer) === JSON.stringify(known);
-        if (!lost && !same) learn(answer);
-      });
+    again,
+    /** Asks again since the store was changed here: an answer that is on its way can be from
+     * before that. */
+    changed: () => {
+      if (asking) stale = true;
+      else again();
     },
     /** Forgets what was read, and drops an answer that is still to come. */
     drop: () => {

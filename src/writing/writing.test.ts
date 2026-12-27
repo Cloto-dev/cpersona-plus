@@ -1,6 +1,6 @@
 // The memory list with the field a memory is written in, and the locks on its rows.
 import { invoke } from "@tauri-apps/api/core";
-import { act, createElement } from "react";
+import { act, createElement, Fragment } from "react";
 import { createRoot } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { apiGet, type MemoryRow } from "../api";
@@ -9,6 +9,7 @@ import { MemoryPage } from "../memoryPage/MemoryPage";
 import type { ListSearch } from "../search/useSearch";
 import { blankPage, Part } from "../testPage";
 import { W } from "../words";
+import { readSince, turnsNow } from "./turns";
 import { WriterProvider } from "./Writer";
 
 vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn() }));
@@ -31,6 +32,8 @@ const row = (id: number, locked = false): MemoryRow => ({
 });
 /** The memories of the store, the newest first; null when it cannot be read. */
 let kept: MemoryRow[] | null;
+/** What the list waits for. */
+let held: Promise<void> | null;
 let end = async () => {};
 beforeEach(() => {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
@@ -51,6 +54,7 @@ beforeEach(() => {
     querySelector: () => null,
   });
   kept = [row(2, true), row(1)];
+  held = null;
   vi.mocked(apiGet).mockImplementation((async (
     route: string,
     q: Record<string, string>,
@@ -60,6 +64,7 @@ beforeEach(() => {
     if (route === "episode")
       return { ...row(+q.id), summary: "", keywords: "" };
     if (route === "graph") return { links: [], has_vector: true };
+    await held;
     if (!kept) throw { kind: "unreachable", message: "" };
     const rows = kept.slice(+q.offset, +q.offset + +q.limit);
     return { total: kept.length, rows };
@@ -111,7 +116,7 @@ async function drawn(first: Partial<Around> = {}) {
           agents,
           onWritten,
           // biome-ignore lint/correctness/noChildrenProp: the props need it
-          children: [list, over],
+          children: createElement(Fragment, null, list, over),
         }),
       ),
     );
@@ -134,7 +139,16 @@ async function drawn(first: Partial<Around> = {}) {
   const tell = (id: string, name: string, event: object = {}) =>
     act(async () => (given(id)[name] as (e: object) => void)(event));
   return {
-    text: () => place.textContent,
+    /** What is seen, without what is there to be read out alone. */
+    text: () => {
+      const seen = (p: Part): string =>
+        p.attributes.class === "vh"
+          ? ""
+          : p.own + p.children.map(seen).join("");
+      return seen(place);
+    },
+    /** What is read out. */
+    told: () => place.find((p) => p.attributes.role === "status")?.textContent,
     at,
     given,
     opened,
@@ -203,8 +217,14 @@ it("writes a memory from the line over the list, and lists it first", async () =
     ),
   );
   expect(s.text().split(WORDS.saved)).toHaveLength(2);
+  expect(s.told()).toBe(WORDS.saved);
   await s.press("b-wr-undo");
   expect(s.text()).not.toMatch(/text 3|保存/);
+  expect(s.told()).toBe("");
+  // The button that was pressed is gone, and what was beside it has the keyboard.
+  expect(s.focused()).not.toBeNull();
+  // What was written is there to be written on.
+  expect(s.at("b-wr-open")?.textContent).toBe("new");
   expect(s.text()).toMatch(/text 2.*text 1/);
   expect(s.onWritten).toHaveBeenCalledTimes(2);
 });
@@ -219,11 +239,53 @@ it("says that it is saved also where the list cannot be read again", async () =>
   expect(s.text()).toMatch(new RegExp(`${WORDS.saved}${WORDS.undo}text 2`));
 });
 
+it("says so in one place, once the list was read again", async () => {
+  const s = await drawn();
+  await s.press("b-wr-open");
+  await s.type("new");
+  takes();
+  let come = () => {};
+  held = new Promise((go) => {
+    come = go;
+  });
+  await s.press("b-wr-save");
+  expect(s.text()).not.toContain(WORDS.saved);
+  await act(async () => come());
+  expect(s.text()).toMatch(new RegExp(`text 3.*${WORDS.saved}`));
+});
+
+it("keeps the pages that were read when a memory comes before them", async () => {
+  kept = Array.from({ length: 60 }, (_, i) => row(100 - i));
+  let seen = () => {};
+  vi.stubGlobal(
+    "IntersectionObserver",
+    class {
+      constructor(tell: (e: object[]) => void) {
+        seen = () => tell([{ isIntersecting: true }]);
+      }
+      observe() {}
+      disconnect() {}
+    },
+  );
+  const s = await drawn();
+  await act(async () => seen());
+  const rows = () => (s.at("ml") as Part).children.length;
+  expect(rows()).toBe(60);
+  await s.press("b-wr-open");
+  await s.type("new");
+  takes();
+  await s.press("b-wr-save");
+  await s.press("b-wr-undo");
+  expect(rows()).toBe(60);
+});
+
 it("keeps what was written when it is closed, and when another screen is opened", async () => {
   const s = await drawn();
   await s.press("b-wr-open");
   await s.type(" kept ");
   expect(await s.key("Escape", { isComposing: true })).toBe(false);
+  // The last key of a word can come once the word is ended.
+  expect(await s.key("Escape", { keyCode: 229 })).toBe(false);
   expect(s.at("wr-text")).toBeDefined();
   expect(await s.key("Escape")).toBe(true);
   expect(s.at("wr-text")).toBeUndefined();
@@ -266,6 +328,82 @@ it("stays open with the reason where nothing was saved, until it is closed", asy
   await s.press("b-wr-leave");
   await s.press("b-wr-open");
   expect(s.text()).not.toContain(WORDS.same);
+});
+
+it("can be left only once what is being saved is saved, and leaves the keyboard where it went", async () => {
+  const s = await drawn();
+  await s.press("b-wr-open");
+  await s.type("new");
+  let answer = (_: unknown) => {};
+  vi.mocked(invoke).mockReturnValueOnce(
+    new Promise((r) => {
+      answer = r;
+    }),
+  );
+  await s.press("b-wr-save");
+  await s.press("b-wr-leave");
+  await s.key("Escape");
+  expect(s.at("wr-text")).toBeDefined();
+  expect(s.given("wr-lock").disabled).toBe(true);
+  (s.at("b-lock-2") as Part).focus();
+  await act(async () =>
+    answer({ is: "saved", id: 3, locked: false, shortened: false }),
+  );
+  expect(s.at("wr-text")).toBeUndefined();
+  expect(s.focused()).toBe("b-lock-2");
+});
+
+it("says what is not as it was asked for, and why the service did not do it", async () => {
+  const s = await drawn();
+  await s.press("b-wr-open");
+  await s.type("new");
+  await s.lock(true);
+  vi.mocked(invoke).mockRejectedValueOnce({ kind: "refused", message: "why" });
+  await s.press("b-wr-save");
+  expect(s.text()).toContain(`${WORDS.failed.save}why`);
+  const but = { is: "saved", id: 3, locked: false, shortened: true };
+  vi.mocked(invoke).mockResolvedValueOnce(but);
+  await s.press("b-wr-save");
+  const says = [WORDS.savedUnlocked, WORDS.savedShortened];
+  expect(s.text()).toContain(says.join(""));
+  expect(s.told()).toBe(says.join(" "));
+  vi.mocked(invoke).mockRejectedValueOnce({ kind: "old" });
+  await s.press("b-wr-undo");
+  expect(s.text()).toContain(WORDS.failed.undo + WORDS.old);
+});
+
+it("goes on with the pages after a memory was written", async () => {
+  kept = Array.from({ length: 120 }, (_, i) => row(200 - i));
+  let seen = () => {};
+  vi.stubGlobal(
+    "IntersectionObserver",
+    class {
+      constructor(tell: (e: object[]) => void) {
+        seen = () => tell([{ isIntersecting: true }]);
+      }
+      observe() {}
+      disconnect() {}
+    },
+  );
+  const s = await drawn();
+  await s.press("b-wr-open");
+  await s.type("new");
+  takes();
+  await s.press("b-wr-save");
+  await act(async () => seen());
+  // The row that says that it was saved, and those of two pages.
+  expect(s.text()).toMatch(/text 102\D/);
+});
+
+it("says nothing under a memory of another store that has the number", async () => {
+  const s = await drawn();
+  await s.press("b-wr-open");
+  await s.type("new");
+  takes();
+  await s.press("b-wr-save");
+  expect(s.at("b-wr-undo")).toBeDefined();
+  await s.draw({ store: "/b.db" });
+  expect(s.at("b-wr-undo")).toBeUndefined();
 });
 
 it("does not say again that a memory was saved once the list was left", async () => {
@@ -317,14 +455,20 @@ it("has no field over the results of a search, whose rows have their locks", asy
   const s = await drawn({
     search: {
       query: "q",
-      ranked: { query: "q", rows: [row(1)] },
+      ranked: readSince({ query: "q", rows: [row(1)] }, turnsNow()),
       hit: null,
       clear() {},
       retry() {},
     },
   });
   expect(s.at("b-wr-open")).toBeUndefined();
-  expect(s.at("b-lock-1")).toBeDefined();
+  await s.press("b-lock-1");
+  // The list's own row was read before that.
+  await s.draw({ search: null });
+  expect(s.given("b-lock-1")["aria-label"]).toBe(WORDS.unlock);
+  expect(s.at(s.given("b-lock-1")["aria-describedby"] as string)).toMatchObject(
+    { textContent: "text 1" },
+  );
 });
 
 it("turns the lock on the memory's page, and with it that of the row under it", async () => {

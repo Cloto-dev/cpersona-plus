@@ -110,6 +110,7 @@ function Row(props: {
   const { of } = props;
   const writer = useWriter();
   const lock = useLock(writer?.store ?? null, of);
+  const about = `tx-${of.id}`;
   const fresh = writer?.saved === of.id;
   const is = [
     "lr",
@@ -124,11 +125,16 @@ function Row(props: {
         data-k={`rl-${of.id}`}
         ref={props.last}
       >
-        <OpenRow of={of} text={of.snippet} onOpen={props.onOpen}>
+        <OpenRow of={of} text={of.snippet} textId={about} onOpen={props.onOpen}>
           <span>{W.memory.recalls(of.recall_count)}</span>
         </OpenRow>
         {writer ? (
-          <LockButton id={`b-lock-${of.id}`} className="wr-rowlock" of={lock} />
+          <LockButton
+            id={`b-lock-${of.id}`}
+            className="wr-rowlock"
+            of={lock}
+            about={about}
+          />
         ) : (
           <LockMark of={lock} />
         )}

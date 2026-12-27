@@ -16,7 +16,7 @@ const ready = (memories: number): Loaded => ({
 function loader() {
   const told: Loaded[] = [];
   const requests: ((answer: Loaded) => void)[] = [];
-  const { load, again, drop } = overviewLoader(
+  const { load, again, changed, drop } = overviewLoader(
     () => new Promise((answer) => requests.push(answer)),
     (loaded) => told.push(loaded),
   );
@@ -25,7 +25,7 @@ function loader() {
     await Promise.resolve();
   };
   const last = () => told[told.length - 1];
-  return { load, again, drop, answer, told, last, requests };
+  return { load, again, changed, drop, answer, told, last, requests };
 }
 
 describe("overviewLoader", () => {
@@ -115,5 +115,26 @@ describe("overviewLoader", () => {
     expect(l.requests).toHaveLength(2);
     await l.answer(1, ready(2));
     expect(l.last()).toEqual(ready(2));
+  });
+
+  it("asks once more where the store was changed while it was asked for", async () => {
+    const l = loader();
+    l.load();
+    l.changed();
+    l.changed();
+    expect(l.requests).toHaveLength(1);
+    await l.answer(0, ready(1));
+    expect(l.requests).toHaveLength(2);
+    await l.answer(1, ready(2));
+    expect(l.last()).toEqual(ready(2));
+    expect(l.requests).toHaveLength(2);
+    l.changed();
+    expect(l.requests).toHaveLength(3);
+    // The window was closed: nothing is asked for it.
+    l.changed();
+    l.drop();
+    l.load();
+    await l.answer(3, ready(3));
+    expect(l.requests).toHaveLength(4);
   });
 });

@@ -41,7 +41,8 @@ it("saves what was written, and begins anew with the same agent", async () => {
   expect(w.now().said).toEqual({
     ...SAVED,
     locked: true,
-    agent: "codex",
+    store: "/a.db",
+    of: { text: " a\n", agent: "codex", lock: true },
     unlocked: false,
   });
   expect(w.now().draft).toEqual({ text: "", agent: "codex", lock: false });
@@ -66,7 +67,7 @@ it("asks for nothing without a text or an agent", async () => {
   expect(invoke).not.toHaveBeenCalled();
 });
 
-it("asks once for two presses, and keeps what is written meanwhile", async () => {
+it("asks once for two presses, and leaves what is being saved as it is", async () => {
   const w = await writing();
   await act(async () => w.now().write({ text: "a" }));
   let answer = (_: unknown) => {};
@@ -80,11 +81,12 @@ it("asks once for two presses, and keeps what is written meanwhile", async () =>
     w.now().save();
   });
   expect(w.now().busy).toBe(true);
-  await act(async () => w.now().write({ text: "ab" }));
+  await act(async () => w.now().write({ text: "ab", agent: "codex" }));
+  expect(w.now().draft).toEqual({ text: "a", agent: "claude", lock: false });
   await act(async () => answer(SAVED));
   expect(invoke).toHaveBeenCalledTimes(1);
   expect(w.now().busy).toBe(false);
-  expect(w.now().draft.text).toBe("ab");
+  expect(w.now().draft.text).toBe("");
 });
 
 it("keeps the draft where nothing was saved, and says why until it is changed", async () => {
@@ -123,11 +125,73 @@ it("takes back the memory it saved, from the agent it was saved for", async () =
     is: "saved",
     notUndone: { kind: "refused", message: "no" },
   });
-  expect(written).toHaveBeenCalledTimes(1);
-  // It can be tried again, and there is nothing to take back after that.
+  // It can have been unlocked, so the list is read again after a failure too.
+  expect(written).toHaveBeenCalledTimes(2);
+  expect(w.now().draft.text).toBe("");
+  // It can be tried again. What was written is there to be written on after that, and there
+  // is nothing more to take back.
   await act(async () => w.now().undo());
   expect(w.now().said).toBeNull();
-  expect(written).toHaveBeenCalledTimes(2);
+  expect(w.now().draft).toEqual({ text: "a", agent: "codex", lock: false });
+  expect(written).toHaveBeenCalledTimes(3);
   await act(async () => w.now().undo());
   expect(invoke).toHaveBeenCalledTimes(3);
+});
+
+it("takes a memory back from the store it was saved in, and leaves what was begun since", async () => {
+  let store = "/a.db";
+  const w = await drawn(() => useWriting(store, ["claude"], written));
+  await act(async () => w.now().write({ text: "a" }));
+  vi.mocked(invoke).mockResolvedValue(SAVED);
+  await act(async () => w.now().save());
+  store = "/b.db";
+  await w.draw();
+  let gone = (_: unknown) => {};
+  vi.mocked(invoke).mockReturnValueOnce(
+    new Promise((r) => {
+      gone = r;
+    }),
+  );
+  await act(async () => void w.now().undo());
+  expect(invoke).toHaveBeenLastCalledWith(
+    "memory_take_back",
+    expect.objectContaining({ store: "/a.db" }),
+  );
+  await act(async () => gone(null));
+  await act(async () => w.now().write({ text: "next" }));
+  await act(async () => w.now().undo());
+  expect(w.now().draft.text).toBe("next");
+});
+
+it("keeps a text whose end was not saved", async () => {
+  const w = await writing();
+  await act(async () => w.now().write({ text: "long" }));
+  vi.mocked(invoke).mockResolvedValue({ ...SAVED, shortened: true });
+  await act(async () => w.now().save());
+  expect(w.now().said).toMatchObject({ is: "saved", shortened: true });
+  expect(w.now().draft.text).toBe("long");
+});
+
+it("has what was being written after the window was loaded again, once", async () => {
+  const kept = new Map<string, string>();
+  const sessionStorage = {
+    getItem: (key: string) => kept.get(key) ?? null,
+    setItem: (key: string, value: string) => kept.set(key, value),
+    removeItem: (key: string) => kept.delete(key),
+  };
+  // Each window that is drawn is one of its own.
+  const next = async () => {
+    vi.stubGlobal("sessionStorage", sessionStorage);
+    return writing();
+  };
+  const first = await next();
+  window.dispatchEvent(new Event("pagehide"));
+  expect(kept.size).toBe(0);
+  await act(async () => first.now().write({ text: "a", agent: "codex" }));
+  window.dispatchEvent(new Event("pagehide"));
+  expect((await next()).now().draft).toMatchObject({
+    text: "a",
+    agent: "codex",
+  });
+  expect((await next()).now().draft.text).toBe("");
 });

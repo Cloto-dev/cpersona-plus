@@ -9,7 +9,13 @@ import "./writing.css";
 const WORDS = W.writing;
 type Its = ReturnType<typeof useLock>;
 
-export function LockButton(props: { id: string; className: string; of: Its }) {
+export function LockButton(props: {
+  id: string;
+  className: string;
+  of: Its;
+  /** The id of what tells which memory it is, where there are several. */
+  about?: string;
+}) {
   const { locked, turn } = props.of;
   const does = locked ? WORDS.unlock : WORDS.lock;
   return (
@@ -18,6 +24,7 @@ export function LockButton(props: { id: string; className: string; of: Its }) {
       className={locked ? `${props.className} on` : props.className}
       id={props.id}
       aria-label={does}
+      aria-describedby={props.about}
       title={does}
       onClick={turn}
     >
