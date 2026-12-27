@@ -842,6 +842,34 @@ it("updates the app by the button and by the icon's menu, and shows how far that
   }
 });
 
+it("leaves the setup's screens for the update asked for in the icon's menu, and agrees to nothing unseen", async () => {
+  const run = begun({ apps: [], agreed: false });
+  const rows = Object.fromEntries(
+    Object.keys(run.rows).map((row) => [row, { at: "done" }]),
+  );
+  for (const [state, type] of [
+    [{ step: 2 }, "leave"],
+    [{ step: 4, run }, "leave"],
+    // Its last screen was seen.
+    [{ step: 4, run: { ...run, rows } }, "finish"],
+  ] as const) {
+    instead.update_state = offers();
+    setup.instead = { open: true, ...state };
+    const a = await app("answers");
+    sent.length = 0;
+    await act(async () => heard["update-press"]({ payload: null }));
+    expect(sent).toEqual([{ type }]);
+    expect(asked).not.toContain("update_press");
+    setup.instead = {};
+    await a.draw();
+    expect([a.heading(), a.has("b-upd-set")]).toEqual(["アップデート", true]);
+    await a.open("b-upd-set");
+    expect(asked).toContain("update_press");
+    await end();
+    asked.length = 0;
+  }
+});
+
 it("goes on with CPersona's update only after one of the app went in", async () => {
   const updated = { type: "updated" };
   for (const [after, goesOn] of [
@@ -891,6 +919,42 @@ const toldOf = (what: "draft" | "setup") =>
     .mock.calls.filter(([command]) => command === `update_${what}`)
     .map(([, said]) => (said as { held: boolean }).held);
 
+it("keeps saying so while the app looks by itself, until the user has seen it", async () => {
+  instead.update_after = { to: "2.7.1", went_in: false };
+  instead.update_state = at({ kind: "checking" });
+  const a = await app("answers");
+  expect(a.has("b-upd-open")).toBe(true);
+  instead.update_state = offers();
+  await tellUpdate(offers());
+  expect(a.has("b-upd-open")).toBe(true);
+  await a.open("b-upd-open");
+  const said = W.update.notDone("2.7.1");
+  expect(a.says()).toContain(said);
+  // The next press is another update.
+  instead.update_press = offers();
+  await a.open("b-upd-set");
+  expect(a.says()).not.toContain(said);
+});
+
+it("leaves the screen as it is when that comes over it or goes", async () => {
+  const after = byHand<unknown>();
+  instead.update_after = after.promise;
+  const a = await app("answers");
+  await a.open("msub-list", "b-wr-open");
+  await a.write("wr-text", "begun");
+  const field = a.find("wr-text");
+  const same = () => a.find("wr-text") === field && a.focused() === field;
+  field.focus();
+  after.answer({ to: "2.7.1", went_in: false });
+  await a.settle();
+  expect([a.has("b-upd-open"), same()]).toEqual([true, true]);
+  // The user asks for it anew from elsewhere, and it is told of no more.
+  instead.update_press = offers();
+  await tellUpdate(offers());
+  await a.open("nv-update", "nv-mem", "msub-list");
+  expect(a.has("b-upd-open")).toBe(false);
+});
+
 it("tells the app's process of the setup while the user chooses at its steps", async () => {
   vi.mocked(invoke).mockClear();
   const a = await app("answers");
@@ -933,6 +997,39 @@ it("tells the app's process of a memory that is begun, until it is saved or its 
   instead.memory_make = { is: "saved", id: 2, locked: false, shortened: false };
   await a.open("b-wr-save");
   expect(told()).toEqual([true, false, true, false]);
+});
+
+it("shows what was begun where its field is not, so that an update can go on without it", async () => {
+  const a = await app("answers");
+  await a.open("msub-list", "b-wr-open");
+  await a.write("wr-text", "begun");
+  const waits = (what: UpdateState["stage"]["kind"]) =>
+    at({ kind: what, version: "2.7.1", waits: ["draft"] } as never);
+  instead.update_state = waits("available");
+  await a.open("nv-set", "sec-update");
+  // The user can go to the field, and save it there.
+  expect(a.has("b-upd-draft")).toBe(false);
+  // Then the memories cannot be read any more, and the field is gone with them.
+  const gone = Promise.reject(refusal);
+  gone.catch(() => {});
+  instead.overview = gone;
+  page.shown = false;
+  await a.draw();
+  page.shown = true;
+  await a.draw();
+  await a.open("nv-mem");
+  expect([a.has("b-wr-open"), a.has("b-retry")]).toEqual([false, true]);
+  await a.open("nv-set");
+  expect(a.says()).toContain(`${W.update.draft}begun${W.update.clearDraft}`);
+  await tellUpdate(waits("waiting"));
+  expect(a.has("b-upd-draft")).toBe(true);
+  // It is nobody's concern while the update waits for something else, or for nothing.
+  await tellUpdate(offers());
+  expect(a.has("b-upd-draft")).toBe(false);
+  await tellUpdate(waits("available"));
+  vi.mocked(invoke).mockClear();
+  await a.open("b-upd-draft");
+  expect([toldOf("draft"), a.has("b-upd-draft")]).toEqual([[false], false]);
 });
 
 it("says at its start that no memory is begun, as a page before it can have had one", async () => {

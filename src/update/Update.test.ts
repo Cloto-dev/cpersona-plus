@@ -9,6 +9,13 @@ import { at, idle, offers } from "./testState";
 import { UpdateSection } from "./Update";
 import { type Update, UpdateOf } from "./useUpdate";
 
+/** What a screen reader is told of, once that changes. */
+function told(s: { at: (id: string) => Part | undefined }): Part {
+  let page = s.at("sw-auto") as Part;
+  while (page.parentNode) page = page.parentNode;
+  return page.find((p) => p.attributes.role === "status") as Part;
+}
+
 vi.mock("../platform", () => ({ inApp: true, onMac: true }));
 vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn() }));
 afterEach(() => {
@@ -46,7 +53,7 @@ async function drawn(first: UpdateState | null, more: Partial<Update> = {}) {
 it("has the switch, the version with how it stands, and what CPersona's update does", async () => {
   const s = await drawn(idle());
   expect(s.text()).toBe(
-    `${SAYS.auto}${SAYS.autoMeans}CPersona+ 2.7.0${SAYS.never}${SAYS.check}${SAYS.inner}`,
+    `${SAYS.auto}${SAYS.autoMeans}CPersona+ 2.7.0${SAYS.never}${SAYS.check}${SAYS.inner}${SAYS.never}`,
   );
   expect([s.ids(), s.on("sw-auto")]).toEqual([
     ["sw-auto", "b-upd-check"],
@@ -111,6 +118,30 @@ it("announces a failure, and only warns of looks that fail by themselves", async
   expect(s.ids()).toEqual(["sw-auto", "b-upd-check"]);
   await s.becomes(idle({ stale_days: 3 }));
   expect(s.warned()).toEqual([{ said: SAYS.stale(3, null), alert: false }]);
+});
+
+it("has a screen reader told how it goes on, but not how far a download is", async () => {
+  const version = "2.7.1";
+  const s = await drawn(offers());
+  // What tells of a change has to be there before it, and only once.
+  const place = told(s);
+  const says = async (stage: UpdateState["stage"]) => {
+    await s.becomes(at(stage));
+    expect(told(s)).toBe(place);
+    return place.textContent;
+  };
+  const loads = (done: number) =>
+    says({ kind: "downloading", version, done, total: 20e6 });
+  expect(await loads(5e6)).toBe("ダウンロード中…");
+  expect(await loads(9e6)).toBe("ダウンロード中…");
+  expect(s.text()).toContain("ダウンロード中(9 / 20 MB)");
+  expect(await says({ kind: "waiting", version, waits: ["model"] })).toBe(
+    SAYS.waiting(["model"]),
+  );
+  expect(await says({ kind: "installing", version })).toBe(SAYS.installing);
+  // A failure is announced where it is said.
+  expect(await says({ kind: "failed", version, reason: "write" })).toBe("");
+  expect(s.warned()).toEqual([{ said: SAYS.failed.write, alert: true }]);
 });
 
 it("opens the download page where the app cannot replace itself", async () => {

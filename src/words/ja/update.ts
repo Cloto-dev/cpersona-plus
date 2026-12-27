@@ -52,7 +52,9 @@ export const update = {
   checking: "確認中…",
   available: "新しいバージョンがあります。アップデート中も記憶を使用できます。",
   blocked: (waits: Work[]) => `${once(waits)}アップデートできます`,
-  downloading: (amount: string) => `ダウンロード中(${amount})`,
+  /** Null: as it is read out, without how far it is. */
+  downloading: (amount: string | null) =>
+    amount === null ? "ダウンロード中…" : `ダウンロード中(${amount})`,
   waiting: (waits: Work[]) =>
     `ダウンロード済みです。${once(waits)}自動でインストールします。`,
   installing: "インストール中です。完了後にCPersona+が再起動します。",
@@ -76,6 +78,11 @@ export const update = {
   notDone: (version: string) =>
     `${version}へのアップデートを完了できませんでした。現在のバージョンのまま使用できます。`,
   open: "「アップデート」を開く",
+
+  /** A third row, while an update waits for the text of a memory that no screen shows, as the
+   *  store cannot be read: over that text, and the button that takes it away. */
+  draft: "作成中の記憶",
+  clearDraft: "入力内容を消去",
 
   /** Under the two rows. */
   inner:

@@ -37,6 +37,10 @@
   display: flex;
   flex-direction: column;
 }
+/* Without a band it is as if it was not there. */
+.src-pane:not(:has(> .note1)) {
+  display: contents;
+}
 .src-pane > .note1 {
   flex: none;
   margin: 16px 36px 0;

@@ -148,15 +148,26 @@ describe("the row of the app's own version", () => {
     expect(failed("other", "2.7.1")[0]).toBe("アップデートに失敗しました");
   });
 
-  it("says that the last update did not go in, until something else is known", () => {
+  it("says that the last update did not go in, whatever the app has found since", () => {
     const after = { to: "2.7.1", went_in: false };
+    const said =
+      "2.7.1へのアップデートを完了できませんでした。現在のバージョンのまま使用できます。";
     const now = idle({ checked_at: TODAY, stale_days: 4 });
-    expect(view(now, after)).toEqual([
-      "2.7.1へのアップデートを完了できませんでした。現在のバージョンのまま使用できます。",
+    expect(view(now, after)).toEqual([said, "failed", CHECK]);
+    // It is offered again beside that, as at each start.
+    expect(view(offers(), after)).toEqual([said, "failed", TO]);
+    expect(view(at({ kind: "checking" }), after)).toEqual([
+      said,
       "failed",
-      CHECK,
+      { is: "check", busy: true },
     ]);
-    expect(view(offers(), after)).toEqual(view(offers()));
+    const others: Stage[] = [
+      { kind: "downloading", version: "2.7.1", done: 0, total: null },
+      { kind: "installing", version: "2.7.1" },
+      { kind: "failed", version: "2.7.1", reason: "offline" },
+    ];
+    for (const stage of others)
+      expect(view(at(stage), after)).toEqual(view(at(stage)));
     expect(
       view(idle({ checked_at: TODAY }), { ...after, went_in: true }),
     ).toEqual(view(idle({ checked_at: TODAY })));

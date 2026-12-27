@@ -56,7 +56,9 @@ export const update: Words["update"] = {
   available:
     "A new version is available. You can use memories during the update.",
   blocked: (waits) => `You can update ${once(waits)}`,
-  downloading: (amount) => `Downloading (${amount})`,
+  /** Null: as it is read out, without how far it is. */
+  downloading: (amount) =>
+    amount === null ? "Downloading…" : `Downloading (${amount})`,
   waiting: (waits) => `Downloaded. Installs automatically ${once(waits)}`,
   installing: "Installing. CPersona+ restarts when this is done.",
   readOnly: (version) =>
@@ -79,6 +81,11 @@ export const update: Words["update"] = {
   notDone: (version) =>
     `The update to ${version} could not be completed. You can keep using the current version.`,
   open: "Open Updates",
+
+  /** A third row, while an update waits for the text of a memory that no screen shows, as the
+   *  store cannot be read: over that text, and the button that takes it away. */
+  draft: "Memory you are writing",
+  clearDraft: "Clear text",
 
   /** Under the two rows. */
   inner:

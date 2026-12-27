@@ -308,11 +308,12 @@ is sent for it.
 - **AI apps can use memory meanwhile.** CPersona and its services are not in the app's own folder, so
   they keep running while the app is replaced. An AI app that is connected to a server on another
   computer gets its sign-in from the app, and may have to wait or fail at that moment.
-- **The update waits for what must not be cut off**: a setup, a download of the embedding model,
-  embeddings being added, a change of an AI app's settings, a sign-in, the start or stop of a service,
-  and a memory that is being saved or that you have begun to write. If one of these goes on when you
-  start the update, the app names it, and you start again once it is over. If it began during the
-  download, the update goes in by itself afterwards.
+- **The update waits for what must not be cut off**: a setup, also while you are at its steps, a download
+  of the embedding model, embeddings being added, a change of an AI app's settings, a sign-in, the start
+  or stop of a service, and a memory that is being saved or that you have begun to write. If one of these
+  goes on when you start the update, the app names it, and you start again once it is over. If it began
+  during the download, the update goes in by itself afterwards. Where the memory you began cannot be
+  shown, as its store cannot be read, the section shows its text, to be copied or cleared.
 - **The app then starts again and opens its window**, also when it was started at login. When the new
   version did not go in, the one you had goes on, and says so.
 - **CPersona is updated next**, when the new app comes with a newer one than you have. This is

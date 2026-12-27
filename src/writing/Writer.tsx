@@ -20,14 +20,21 @@ interface Writer {
   saved: number | null;
 }
 type Writing = ReturnType<typeof useWriting> & { agents: readonly string[] };
+interface LostDraft {
+  text: string;
+  clear: () => void;
+}
 
 const WriterOf = createContext<Writer | null>(null);
 const WritingOf = createContext<Writing | null>(null);
+const LostDraftOf = createContext<LostDraft | null>(null);
 
 /** Null where nothing can be written: in a browser, to a server, or without a store. */
 export const useWriter = () => useContext(WriterOf);
 /** The memory the user is writing. */
 export const useDraft = () => useContext(WritingOf);
+/** One that was begun and that no screen shows now, as nothing can be written. */
+export const useLostDraft = () => useContext(LostDraftOf);
 
 /** What is written is kept here while the screens come and go. */
 export function WriterProvider(props: {
@@ -59,10 +66,19 @@ export function WriterProvider(props: {
     () => (store === null ? null : { store, wrote, saved }),
     [store, wrote, saved],
   );
+  const lost =
+    begun && store === null
+      ? {
+          text: writing.draft.text,
+          clear: () => writing.write({ text: "" }),
+        }
+      : null;
   return (
     <WriterOf.Provider value={writer}>
       <WritingOf.Provider value={writer && { ...writing, agents }}>
-        {props.children}
+        <LostDraftOf.Provider value={lost}>
+          {props.children}
+        </LostDraftOf.Provider>
       </WritingOf.Provider>
     </WriterOf.Provider>
   );

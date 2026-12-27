@@ -66,6 +66,7 @@ import { Settings } from "./settings/Settings";
 import {
   damaged,
   due,
+  finished,
   holds,
   offered,
   stage,
@@ -191,9 +192,13 @@ export default function App({ first = "mem" }: { first?: View }) {
     setView("set");
     setSection(to);
   };
-  /** Agrees to the newer version of the app where one is offered, and shows what comes of it. */
+  /** Agrees to the newer version of the app where one is offered, and shows what comes of it.
+   *  Nothing of that would show behind the setup's screens. So those are left first, as by
+   *  their own button, and the user agrees at the offer. */
   const toUpdate = () => {
-    update?.press();
+    const { open, run } = setup.state;
+    if (open) setup.send({ type: run && finished(run) ? "finish" : "leave" });
+    else update?.press();
     showSettings("update");
   };
   const update = useUpdates(toUpdate);
@@ -404,15 +409,16 @@ export default function App({ first = "mem" }: { first?: View }) {
     </MemoryPages>
   );
 
-  /** The same for the memory screens, with what holds for all of them over it. */
-  const memoryPane = () => {
-    const all = remote ? <FromServer>{pane()}</FromServer> : pane();
-    return notDone && !told ? (
-      <NotDone version={notDone} onOpen={() => showSettings("update")}>
-        {all}
+  /** The same, under what holds for all the memory screens. */
+  const shownPane = () => {
+    const ofMemory = view === "mem";
+    return (
+      <NotDone
+        version={ofMemory && notDone && !told ? notDone : null}
+        onOpen={() => showSettings("update")}
+      >
+        {ofMemory && remote ? <FromServer>{pane()}</FromServer> : pane()}
       </NotDone>
-    ) : (
-      all
     );
   };
 
@@ -559,7 +565,7 @@ export default function App({ first = "mem" }: { first?: View }) {
                   onWritten={overview.changed}
                 >
                   {/* The process screen is the one that brings its own main pane. */}
-                  {view === "mem" ? memoryPane() : view !== "proc" && pane()}
+                  {view !== "proc" && shownPane()}
                 </WriterProvider>
               </UpdateOf>
             </Ways>

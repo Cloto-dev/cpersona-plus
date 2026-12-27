@@ -117,18 +117,22 @@ export function SourceFrame({
   );
 }
 
-/** The memory screens under a line that holds for all of them. */
+/** The memory screens under a line that holds for all of them. They stay as they are when the
+ *  line comes or goes. */
 export const Under = (props: {
+  /** Null for none. */
   line: ReactNode;
   /** What can be done about it. */
   button: ReactNode;
   children: ReactNode;
 }) => (
   <div className="src-pane">
-    <div className="box note1">
-      {props.line}
-      {props.button}
-    </div>
+    {props.line && (
+      <div className="box note1">
+        {props.line}
+        {props.button}
+      </div>
+    )}
     {props.children}
   </div>
 );

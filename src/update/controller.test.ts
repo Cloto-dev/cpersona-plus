@@ -108,22 +108,32 @@ it("says that it could not be read only while nothing is known, and asks again",
   expect(updates.get()).toMatchObject({ now: idle(), lost: false });
 });
 
-it("keeps that an update did not go in until something else is told of it", async () => {
+it("keeps that an update did not go in until the user asks for something else", async () => {
   const after: After = { to: "2.7.1", went_in: false };
-  const { updates, event } = app({ after: async () => after });
-  updates.start(() => {});
-  await settle();
-  event(idle({ auto: false }));
-  expect(updates.get().after).toEqual(after);
-  event(at({ kind: "checking" }));
-  event(idle());
-  expect(updates.get().after).toBeNull();
+  for (const asks of ["check", "press"] as const) {
+    const { updates, event } = app({ after: async () => after });
+    updates.start(() => {});
+    await settle();
+    // The app looks by itself as it starts, before anyone has seen the window.
+    for (const now of [at({ kind: "checking" }), offers(), idle()]) {
+      event(now);
+      expect(updates.get().after).toEqual(after);
+    }
+    await updates.auto(false);
+    await updates.look();
+    expect(updates.get().after).toEqual(after);
+    const asked = updates[asks]();
+    // Before the answer, which can take long.
+    expect(updates.get().after).toBeNull();
+    await asked;
+    expect(updates.get().after).toBeNull();
+  }
   // That one went in is no news of another.
   const went: After = { to: "2.7.1", went_in: true };
-  const { updates: other, event: tell } = app({ after: async () => went });
+  const { updates: other } = app({ after: async () => went });
   other.start(() => {});
   await settle();
-  tell(offers());
+  await other.press();
   expect(other.get().after).toEqual(went);
 });
 

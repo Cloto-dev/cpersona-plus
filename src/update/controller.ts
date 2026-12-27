@@ -7,7 +7,7 @@ export interface Known {
   /** It could not be read, or is being read again after that. */
   lost: boolean | "asking";
   /** The last press led to a new start of the app. One that did not go in is forgotten once
-   *  something else is told of the update. */
+   *  the user asks for something else. */
   after: After | null;
 }
 
@@ -24,10 +24,7 @@ export function controller(c: Commands) {
     for (const listener of listeners) listener();
   }
 
-  function take(now: UpdateState) {
-    const isOver = known.after?.went_in === false && now.stage.kind !== "idle";
-    set({ now, lost: false, ...(isOver && { after: null }) });
-  }
+  const take = (now: UpdateState) => set({ now, lost: false });
 
   /** An answer can come after an event that is newer, which then holds. */
   async function ask(question: () => Promise<UpdateState>) {
@@ -42,6 +39,13 @@ export function controller(c: Commands) {
     }
   }
   const look = () => ask(c.state);
+
+  /** What comes of it is then the news. The app's own looks are none: one can go on before the
+   *  user has seen the window. */
+  function askAnew(question: () => Promise<UpdateState>) {
+    if (known.after?.went_in === false) set({ after: null });
+    return ask(question);
+  }
 
   return {
     get: () => known,
@@ -72,10 +76,10 @@ export function controller(c: Commands) {
       set({ lost: "asking" });
       look();
     },
-    check: () => ask(c.check),
+    check: () => askAnew(c.check),
     /** Agrees to the version that is offered. Where there is none, or it cannot go in, nothing
      *  comes of it. */
-    press: () => ask(c.press),
+    press: () => askAnew(c.press),
     /** Gives whether it is so now. */
     auto: async (on: boolean) => (await ask(() => c.auto(on)))?.auto === on,
   };

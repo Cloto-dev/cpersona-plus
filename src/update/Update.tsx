@@ -8,6 +8,7 @@ import { DOWNLOAD_URL } from "../settings/appInfo";
 import { Row, Switch } from "../settings/Row";
 import { useSlow } from "../useSlow";
 import { W } from "../words";
+import { useLostDraft } from "../writing/Writer";
 import { type Update, useUpdate } from "./useUpdate";
 import { type Control, rowView } from "./view";
 
@@ -15,6 +16,7 @@ const SAYS = W.update;
 
 export function UpdateSection() {
   const update = useUpdate();
+  const draft = useLostDraft();
   // Without an answer the section would be only its heading.
   const slow = useSlow();
   // The last change of the switch did not take hold.
@@ -41,8 +43,9 @@ export function UpdateSection() {
   const { now, after } = update;
   const { line, warn, control } = rowView(now, after, new Date());
   const failed = warn === "failed";
-  // How far a download is changes many times a second, which is not read out.
-  const told = now.stage.kind === "downloading" ? undefined : "status";
+  const waits = "waits" in now.stage ? now.stage.waits : [];
+  // A failure is read out where it stands. How far a download is changes many times a second.
+  const told = now.stage.kind === "downloading" ? SAYS.downloading(null) : line;
   return (
     <>
       <div className="box">
@@ -60,14 +63,28 @@ export function UpdateSection() {
         </Row>
         <Row
           name={`CPersona+ ${now.own}`}
-          line={<span role={told}>{line}</span>}
+          line={line}
           warn={warn === true}
           failed={failed && line}
         >
           {control && <Does control={control} update={update} />}
         </Row>
+        {draft && waits.includes("draft") && (
+          <Row
+            name={SAYS.draft}
+            line={<span className="upd-draft">{draft.text}</span>}
+          >
+            <Button id="b-upd-draft" onPress={draft.clear}>
+              {SAYS.clearDraft}
+            </Button>
+          </Row>
+        )}
       </div>
       <p className="d">{SAYS.inner}</p>
+      {/* It is there before it says something, or that is not read out. */}
+      <span className="vh" role="status">
+        {failed ? null : told}
+      </span>
     </>
   );
 }
@@ -75,12 +92,15 @@ export function UpdateSection() {
 /** Says over the memory screens, which a new start of the app shows, that it is not of the
  *  version it was to be. */
 export const NotDone = (props: {
-  version: string;
+  /** Null where there is nothing to say. */
+  version: string | null;
   onOpen: () => void;
   children: ReactNode;
 }) => (
   <Under
-    line={<span role="alert">{SAYS.notDone(props.version)}</span>}
+    line={
+      props.version && <span role="alert">{SAYS.notDone(props.version)}</span>
+    }
     button={
       <Button id="b-upd-open" onPress={props.onOpen}>
         {SAYS.open}

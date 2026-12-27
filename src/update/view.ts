@@ -35,10 +35,22 @@ function timeOf(seconds: number, now: Date): string {
   return ymd(at) === ymd(now) ? SAYS.today(hm(at)) : when(at);
 }
 
-/** `after`: what became of the update before the app's last start. */
+/** `after`: what became of the update before the app's last start. It holds beside what the
+ *  app has found since by itself. */
 export function rowView(
-  { place, stage, auto, checked_at, unfit, stale_days }: UpdateState,
+  state: UpdateState,
   after: After | null,
+  now: Date,
+): RowView {
+  const view = stageView(state, now);
+  const isTold = ["idle", "checking", "available"].includes(state.stage.kind);
+  return after && !after.went_in && isTold
+    ? { ...view, line: SAYS.notDone(after.to), warn: "failed" }
+    : view;
+}
+
+function stageView(
+  { place, stage, auto, checked_at, unfit, stale_days }: UpdateState,
   now: Date,
 ): RowView {
   if (place === "development") return { line: SAYS.development, control: null };
@@ -47,12 +59,6 @@ export function rowView(
     place === "ok" ? { is: "press", version } : { is: "page" };
   switch (stage.kind) {
     case "idle": {
-      if (after && !after.went_in)
-        return {
-          line: SAYS.notDone(after.to),
-          warn: "failed",
-          control: check,
-        };
       const at = checked_at === null ? null : timeOf(checked_at, now);
       if (stale_days >= STALE_DAYS)
         return {
