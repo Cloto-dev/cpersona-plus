@@ -93,6 +93,35 @@ The installers are not signed.
 A plain `tauri build` makes no installer, so that none is made without uv. `cargo build`, `cargo test`
 and `tauri dev` need no uv.
 
+### The files of an update
+
+The app is updated with the setup program on Windows, the AppImage on Linux, and on a Mac an archive of
+the app, `CPersona-plus_<version>_aarch64.app.tar.gz` or `_x64.app.tar.gz`. Each needs a signature that
+names the version:
+
+```sh
+npx tauri signer sign --app-version <version> <file>
+```
+
+With the files and their signatures (`.sig`) in one folder, this checks them as the app will. The key is
+the public one of the app that people have.
+
+```sh
+node scripts/update-feed.mjs check <folder> --version <version> --key <public key>
+```
+
+And this makes the `latest.json` that tells the app of the version, after the same check. It stops when
+the folder has nothing for a system that the `latest.json` before had. For the first one, `--first`
+stands in place of `--previous`.
+
+```sh
+node scripts/update-feed.mjs make <folder> --version <version> --key <public key> \
+  --url <https address the files are downloaded from> --previous <latest.json> --output <file>
+```
+
+The file also names the oldest systems the app runs on, which are in
+[`scripts/update-feed.mjs`](../scripts/update-feed.mjs).
+
 ### Trying a real setup
 
 This runs one real setup in a temporary folder that is removed afterwards. It downloads Python and
