@@ -52,10 +52,21 @@ at the Mac's files.
 5. **The release that has `latest.json`.** Publish one by hand with the tag `update-feed`, marked as a
    pre-release and with no file: no workflow makes it.
 6. **The address the app asks**, `https://updates.cloto.dev/cpersona-plus/latest.json`. It is built into
-   every copy, so the domain must never be given up. In Cloudflare, a redirect rule sends it on to
-   `https://github.com/Cloto-dev/cpersona-plus/releases/download/update-feed/latest.json`, with the
-   status 302, as a permanent one could be remembered. Turn off Browser Integrity Check and bot
-   protection for this host: the app says only `cpersona-plus` of itself.
+   every copy, so the domain must never be given up. In Cloudflare:
+
+   - Make a DNS record for `updates` that is **proxied**: of the type `AAAA`, with the address `100::`,
+     which leads nowhere. Without it the name is not found, and no rule applies.
+   - Make a redirect rule that sends the address on to
+     `https://github.com/Cloto-dev/cpersona-plus/releases/download/update-feed/latest.json`, with the
+     status 302, as a permanent one could be remembered.
+   - Turn off Browser Integrity Check and bot protection for this host: the app says only
+     `cpersona-plus` of itself.
+
+   This has to show the status 302 and that `location`:
+
+   ```sh
+   curl -sI -A cpersona-plus https://updates.cloto.dev/cpersona-plus/latest.json
+   ```
 7. **Immutable releases**, under **Settings** → **General** → **Releases**, and only after 5. The setting
    keeps the files of a release as they were published, and holds for the releases that are published
    after it was turned on. Turned on first, it would hold for `update-feed` too, and `latest.json` could
@@ -137,10 +148,10 @@ passes every check, and is no use for trying an update.
 | The draft is there, but the step after it fails | Delete the artifact `release` on the page of the run |
 | Notarization is refused | The run shows the submission's ID. `xcrun notarytool log <id>` with Apple's key tells why |
 | The draft does not work | [Give the version up](#giving-a-version-up) |
-| A published version does not work | [Go back](#going-back) if it was offered, and release a higher version with the fix. A copy that has the bad version is never taken back to a lower one |
+| A published version does not work | [Go back](#going-back) if it was offered, delete its release, and release a higher version with the fix. A copy that has the bad version is never taken back to a lower one |
 | Update feed stops before `put` | Nothing was changed |
 | `put` was cut off | Run the failed jobs again: it goes on from there |
-| `put` is done, but the address does not give the new document | The step says what it gives. The one before for ten minutes: run the job again later. Another status: look at the redirect and the bot protection. Another document: somebody else changed it |
+| `put` is done, but the address does not give the new document | The step says what it gives. The one before for ten minutes: run the job again later. Another status: look at the DNS record, the redirect and the bot protection. Another document: somebody else changed it |
 | The key for updates is lost | No copy can be updated. A new key means that everybody installs the app again by hand |
 | The key for updates is in other hands | It is of use only to who can also change `latest.json` or the redirect, so make sure of the accounts first. Then move to a new key |
 
@@ -167,5 +178,17 @@ Start Update feed with the earlier version and **back**. The document that is re
 as `latest-<version>.json` in the release `update-feed`, and with the run for 90 days. The workflow checks
 that version's files again and puts its document out as it was. Without **back** a lower version is refused.
 
-Going back keeps the update from those who do not have it yet. By hand, the same is done by uploading the
-kept file to that release as `latest.json` in place of the one there.
+By hand, the same is done by uploading the kept file to that release as `latest.json` in place of the one
+there.
+
+**Then delete the release of the bad version**, and keep its tag:
+
+```sh
+gh release delete v<version> --repo Cloto-dev/cpersona-plus
+```
+
+Going back alone does not stop the update. A copy that has found the bad version offers it until it looks
+again, which can be a day later, and with automatic checks off only when its user chooses **Check now**.
+It downloads the file without asking for `latest.json` first. With the release gone that download fails,
+and the copy stays as it is. An immutable release can be deleted too. Its tag shows that the number is
+used.
