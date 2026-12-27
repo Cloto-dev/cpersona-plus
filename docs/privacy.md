@@ -8,7 +8,7 @@ crash report is sent.
 
 ## What communicates with the outside
 
-**Settings** → **External communication** lists the first five of these. The others are not in that
+**Settings** → **External communication** lists the first seven of these. The last two are not in that
 list.
 
 | What | When | With whom | What is sent |
@@ -17,7 +17,7 @@ list.
 | The embedding model | Only after you agreed to it | The host the app names before you agree, `huggingface.co`, and the file servers under `hf.co` it sends the download on to | The requests for the files, about 0.6 GB in all |
 | An embedding server elsewhere | Only when a store's settings name one | That server | The text of records and of searches |
 | A CPersona server on another computer | Only when you registered it: as you sign in, while you look at [its memories](using.md#memories-on-another-computer), and as an AI app you connected to it uses it | That server, and the sign-in server it names | Your sign-in, which records are asked for, and the text of searches; from an AI app also what it stores |
-| The links to the source code and to the page to report a problem on | When you press one | GitHub, in your browser | Nothing by the app itself |
+| The links to the source code and to the pages to report a problem on and to download the app from | When you press one | GitHub, or `cpersona.cloto.dev` for the download page, in your browser | Nothing by the app itself |
 | Looking for a newer version of CPersona+ | Once a day while that is on, and when you ask for it | `updates.cloto.dev`, and GitHub, which it sends the request on to | The same request for everyone. It names `cpersona-plus`, and neither the version you have nor your system. As with any request, they see your IP address |
 | Downloading that version | Only after you agreed to it | GitHub | The request for the file, whose name tells the version and the system it is for |
 | CPersona's check for updates | As a CPersona from another install starts, or one whose settings turn the check on, at most once a day | PyPI (`pypi.org`) | The request for the list of CPersona's versions |
@@ -105,7 +105,7 @@ These are in your home folder on every system. `~` is `%USERPROFILE%` on Windows
 | `bin/cpersona` (`bin\cpersona.exe` on Windows) | The launcher the AI apps start CPersona with |
 | `runtime/<version>-<number>/` | An installed CPersona with its own Python |
 | `runtime/cache/`, `runtime/checks/`, `runtime/setup.lock` | What a setup downloads and uses while it runs |
-| `settings.json` | The store and the language you chose, whether the icon is hidden, which copy of the app starts at login, whether the app looks for newer versions of itself, when it last did, and since when that has failed |
+| `settings.json` | The store and the language you chose, whether the icon is hidden, which copy of the app starts at login, whether the app looks for newer versions of itself, when it last did and which one it found, and since when that has failed |
 | `update.json` | Only while the app is being updated: from which version to which. The next start reads and deletes it |
 | `settings-copies/` | Copies of the AI apps' settings files from before each change. **They can hold other servers' tokens.** Only you can open the folder |
 | `marketplace/` | [CPersona's plugin](connecting.md#cpersonas-plugin), from which Claude Code and Codex install it |

@@ -300,9 +300,10 @@ at login too.
 ## Updating the app
 
 The app looks for a newer version of itself once a day and tells you when there is one. It downloads
-and installs that only when you say so, in the window or in the icon's menu. You can turn the daily look
-off in the settings, and ask for one there at any time. [Privacy and files](privacy.md) says what is sent
-for it.
+and installs that only when you say so: with **Update** in the side bar, in the icon's menu, or under
+**Settings** → **Updates**. That section shows how far an update is and why one failed. It also has the
+switch for the daily look, and **Check now** asks at any time. [Privacy and files](privacy.md) says what
+is sent for it.
 
 - **AI apps can use memory meanwhile.** CPersona and its services are not in the app's own folder, so
   they keep running while the app is replaced. An AI app that is connected to a server on another
@@ -314,10 +315,14 @@ for it.
   download, the update goes in by itself afterwards.
 - **The app then starts again and opens its window**, also when it was started at login. When the new
   version did not go in, the one you had goes on, and says so.
+- **CPersona is updated next**, when the new app comes with a newer one than you have. This is
+  [the same update](setup.md#updating-cpersona) as with the button. It begins by itself this once, as you
+  agreed to it with the app's.
 - **The daily look begins once CPersona is set up.** When it fails, the app tries again about an hour
-  later.
+  later. After three days of that the section says so.
 - **A version that needs a newer system than yours is not offered.**
 
 The app cannot replace itself everywhere: not on the disk image it was downloaded as, nor where macOS
 runs an app that was not moved out of the downloads yet. Move it to **Applications** first. On Linux the
-AppImage has to be in a folder you can write to.
+AppImage has to be in a folder you can write to. Where it cannot, it still tells you of a newer version,
+and has a button for the download page instead.
