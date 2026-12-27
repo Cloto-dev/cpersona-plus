@@ -71,7 +71,7 @@ export const remotes: Words["remotes"] = {
     loading: "Loading remote servers…",
 
     state: "Status",
-    checkedAt: (at) => `last checked ${at}`,
+    checkedAt: (at) => `checked ${at}`,
     auth: "Authentication",
     byBrowser: "Browser (OAuth)",
     byToken: "Access token",
