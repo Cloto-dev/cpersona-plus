@@ -3,10 +3,13 @@ import {
   createContext,
   type ReactNode,
   useContext,
+  useEffect,
   useMemo,
   useState,
 } from "react";
-import { useWriting } from "./useWriting";
+import { inApp } from "../platform";
+import { tellDraft } from "../update/commands";
+import { hasText, useWriting } from "./useWriting";
 
 /** What every row of a list looks at, and so changes only as the store does. */
 interface Writer {
@@ -42,6 +45,12 @@ export function WriterProvider(props: {
     setWrote((n) => n + 1);
     props.onWritten();
   });
+  // An update of the app would lose the text. What a page that was here before had said of its
+  // own holds until this one says it.
+  const begun = hasText(writing.draft);
+  useEffect(() => {
+    if (inApp) tellDraft(begun);
+  }, [begun]);
   const saved =
     writing.said?.is === "saved" && writing.said.store === store
       ? writing.said.id

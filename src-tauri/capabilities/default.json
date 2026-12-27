@@ -13,6 +13,9 @@
       "allow": [
         {
           "url": "https://github.com/Cloto-dev/*"
+        },
+        {
+          "url": "https://cpersona.cloto.dev/*"
         }
       ]
     }

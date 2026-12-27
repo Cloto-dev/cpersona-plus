@@ -1,7 +1,14 @@
 import { describe, expect, it } from "vitest";
 import pkg from "../../package.json";
 import cargo from "../../src-tauri/Cargo.toml?raw";
-import { ISSUES_URL, LICENSE, SOURCE_LABEL, SOURCE_URL } from "./appInfo";
+import capability from "../../src-tauri/capabilities/default.json";
+import {
+  DOWNLOAD_URL,
+  ISSUES_URL,
+  LICENSE,
+  SOURCE_LABEL,
+  SOURCE_URL,
+} from "./appInfo";
 
 /** A `key = "value"` line of Cargo.toml's [package] table. */
 function cargoPackage(key: string): string | undefined {
@@ -23,6 +30,11 @@ describe("app info", () => {
     expect(ISSUES_URL).toBe(
       "https://github.com/Cloto-dev/cpersona-plus/issues",
     );
+  });
+
+  // One that is not allowed does nothing when it is pressed.
+  it("leads to a download page the app may open", () => {
+    expect(JSON.stringify(capability)).toContain(`"${DOWNLOAD_URL}*"`);
   });
 
   it("shows the address without its scheme", () => {

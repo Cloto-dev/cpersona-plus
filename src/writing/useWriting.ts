@@ -30,8 +30,8 @@ export type Said =
   | Extract<Made, { is: "same" }>
   | { is: "failed"; why: Unwritten };
 
-const isBlank = ({ text }: Draft) => text.trim() === "";
-export const isReady = (draft: Draft) => !isBlank(draft) && draft.agent !== "";
+export const hasText = ({ text }: Draft) => text.trim() !== "";
+export const isReady = (draft: Draft) => hasText(draft) && draft.agent !== "";
 
 const NOTHING: Draft = { text: "", agent: "", lock: false };
 const KEY = "cpp-draft";
@@ -71,7 +71,7 @@ export function useWriting(
     () =>
       onReload(() => {
         try {
-          if (!isBlank(kept)) sessionStorage.setItem(KEY, JSON.stringify(kept));
+          if (hasText(kept)) sessionStorage.setItem(KEY, JSON.stringify(kept));
         } catch {
           // It is lost then.
         }

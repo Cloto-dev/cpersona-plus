@@ -6,6 +6,7 @@ import { APP_ONLY, Nothing } from "../Nothing";
 import { never } from "../never";
 import { inApp } from "../platform";
 import { labelOf, SETTINGS_SECTIONS, type SettingsSection } from "../screens";
+import { UpdateSection } from "../update/Update";
 import { About } from "./About";
 import { useCommandLine } from "./CommandLine";
 import { EmbeddingModel } from "./EmbeddingModel";
@@ -60,6 +61,8 @@ export function Settings({
         return <EmbeddingModel />;
       case "network":
         return <Network />;
+      case "update":
+        return inApp ? <UpdateSection /> : <AppOnly />;
       case "report":
         return <Report />;
       case "about":

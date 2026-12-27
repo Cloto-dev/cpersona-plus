@@ -11,5 +11,8 @@ export const SOURCE_URL = "https://github.com/Cloto-dev/cpersona-plus";
  *  (src-tauri/tests/opener_scope.rs). */
 export const ISSUES_URL = `${SOURCE_URL}/issues`;
 
+/** Where the app is downloaded from by hand. The capability lets it open this too. */
+export const DOWNLOAD_URL = "https://cpersona.cloto.dev/";
+
 /** The source address as the section shows it: without the scheme. */
 export const SOURCE_LABEL = SOURCE_URL.replace(/^https:\/\//, "");

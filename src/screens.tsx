@@ -18,7 +18,14 @@ export type MemoryScreen =
   | "history";
 
 export type SettingsSection =
-  "general" | "graph" | "network" | "cpersona" | "model" | "report" | "about";
+  | "general"
+  | "graph"
+  | "network"
+  | "cpersona"
+  | "model"
+  | "update"
+  | "report"
+  | "about";
 
 /** What the connections view shows: the AI apps of a filter, a registered server by its id,
  * or the way to add one. */
@@ -156,6 +163,16 @@ export const SETTINGS_SECTIONS: SideEntries<SettingsSection> = [
     ),
   },
   { heading: sectionGroups.support },
+  {
+    id: "update",
+    label: sections.update,
+    icon: (
+      <>
+        <circle cx="10" cy="10" r="7" />
+        <path d="M10 13.5v-7M7 9.3l3-3 3 3" />
+      </>
+    ),
+  },
   {
     id: "report",
     label: sections.report,

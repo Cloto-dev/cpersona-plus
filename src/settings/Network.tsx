@@ -15,6 +15,8 @@ const REASONS = [
   // Only the app has servers registered.
   ...(inApp ? [{ name: VIEWING.network, means: VIEWING.networkMeans }] : []),
   SAYS.links,
+  // And only the app is replaced by a newer one.
+  ...(inApp ? [W.update.network.check, W.update.network.download] : []),
 ];
 
 export function Network() {

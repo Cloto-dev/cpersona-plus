@@ -7,8 +7,11 @@ import { APPS } from "./connections/apps";
 import { APP_ONLY } from "./Nothing";
 import { byHand, given, HOME, listed, WORK } from "./remotes/testScreen";
 import { MEMORY_SCREENS, SETTINGS_SECTIONS } from "./screens";
+import { begun } from "./setup/machine";
 import { pickSource, sourceNow } from "./source";
 import { blankPage, Part } from "./testPage";
+import type { UpdateState } from "./update/commands";
+import { at, idle, offers } from "./update/testState";
 import { W } from "./words";
 
 const PAGE = W.memory.page;
@@ -26,7 +29,16 @@ vi.mock("./useShown", () => ({ useShown: () => page.shown }));
 vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn() }));
 vi.mock("@tauri-apps/api/app", () => ({ getVersion: async () => "0.1.0" }));
 vi.mock("@tauri-apps/api/path", () => ({ homeDir: async () => "/h" }));
-vi.mock("@tauri-apps/api/event", () => ({ listen: async () => () => {} }));
+/** What hears the events of the app's process, by their names. */
+const heard = vi.hoisted(
+  (): Record<string, (e: { payload: unknown }) => void> => ({}),
+);
+vi.mock("@tauri-apps/api/event", () => ({
+  listen: async (name: string, hear: (typeof heard)[string]) => {
+    heard[name] = hear;
+    return () => {};
+  },
+}));
 /** What the screens ask of the setup. */
 const sent = vi.hoisted((): object[] => []);
 /** What takes the place of the setup's state, where a test needs it to be open. */
@@ -216,6 +228,9 @@ const commands = (count: number): Record<string, unknown> => ({
     failure: null,
   },
   terminal_command: { finds: "ours", at: null, added: false, set_up: true },
+  update_state: idle(),
+  update_after: null,
+  update_draft: null,
 });
 
 /** What the app's process finds before the first setup, where an AI app has a CPersona of
@@ -379,6 +394,7 @@ async function app(world: World) {
       place.find((p) => p.attributes.class?.split(" ").includes(name)),
     text: (id: string) => place.find((p) => p.id === id)?.textContent,
     has: (id: string) => !!place.find((p) => p.id === id),
+    find: (id: string) => place.find((p) => p.id === id) as Part,
     /** The side list's headings and items. */
     side: () => place.find((p) => p.attributes.class === "sd")?.children ?? [],
     /** What has the keyboard, if that is still in the page. */
@@ -439,7 +455,7 @@ it.each<[World, boolean]>([
   async (world, inApp) => {
     platform.inApp = inApp;
     const a = await app(world);
-    expect(PLACES.length).toBe(17);
+    expect(PLACES.length).toBe(18);
     // The world is the one it says.
     expect(!!a.text("nv-setup")).toBe(world === "is not set up");
     const blank: string[] = [];
@@ -532,7 +548,7 @@ it("says in a browser which of the settings are the app's alone", async () => {
     await a.open(nav, section);
     if (a.says() === APP_ONLY) only.push(section);
   }
-  expect(only).toEqual(["sec-general", "sec-cpersona"]);
+  expect(only).toEqual(["sec-general", "sec-cpersona", "sec-update"]);
 });
 
 it("goes from a store without a model to the settings of the model", async () => {
@@ -741,7 +757,7 @@ it("shows each side list's screens under their headings", async () => {
     "記憶",
     ...["CPersona", "埋め込みモデル"],
     "サポート",
-    ...["不具合報告", "このアプリについて"],
+    ...["アップデート", "不具合報告", "このアプリについて"],
   ]);
   await a.open("nv-conn");
   expect(side()).toEqual([
@@ -770,6 +786,154 @@ it("marks the settings' section that is shown, which is the first one at first",
   expect([a.heading(), marked()]).toEqual(["一般", ["sec-general"]]);
   await a.open("sec-model");
   expect([a.heading(), marked()]).toEqual(["埋め込みモデル", ["sec-model"]]);
+});
+
+const tellUpdate = (now: UpdateState) =>
+  act(async () => heard.update({ payload: now }));
+
+it("has one button for what can be updated, the app before CPersona", async () => {
+  setup.instead = { outdated: true, works: true };
+  const a = await app("answers");
+  const buttons = () => [a.has("nv-update"), a.has("nv-setup")];
+  expect(buttons()).toEqual([false, true]);
+  await tellUpdate(offers());
+  expect(buttons()).toEqual([true, false]);
+  expect(a.text("nv-update")).toBe("アップデート");
+  // While a setup is at work the update waits for it, and the button is the way back to it.
+  const run = begun({ apps: [], agreed: false, update: true });
+  setup.instead = { outdated: true, works: true, run };
+  await a.draw();
+  expect(buttons()).toEqual([false, true]);
+  // One that stopped keeps nobody from the version that may mend it.
+  const problem = { reason: "network", detail: "" };
+  const rows = { ...run.rows, python: { at: "failed", problem } };
+  setup.instead = { outdated: true, works: true, run: { ...run, rows } };
+  await a.draw();
+  expect(buttons()).toEqual([true, false]);
+  setup.instead = {};
+  await tellUpdate(idle());
+  expect(buttons()).toEqual([false, false]);
+});
+
+it("updates the app by the button and by the icon's menu, and shows how far that is", async () => {
+  const going = at({
+    kind: "downloading",
+    version: "2.7.1",
+    done: 5e6,
+    total: 20e6,
+  });
+  for (const from of ["the button", "the menu"]) {
+    instead.update_state = offers();
+    instead.update_press = offers();
+    const a = await app("answers");
+    expect(asked).not.toContain("update_press");
+    if (from === "the button") await a.open("nv-update");
+    else await act(async () => heard["update-press"]({ payload: null }));
+    await a.settle();
+    expect(asked.filter((what) => what === "update_press")).toHaveLength(1);
+    expect(a.heading()).toBe("アップデート");
+    await tellUpdate(going);
+    expect(a.says()).toContain("ダウンロード中(5 / 20 MB)");
+    // The button stays, for who went elsewhere.
+    expect(a.has("nv-update")).toBe(true);
+    await end();
+    asked.length = 0;
+  }
+});
+
+it("goes on with CPersona's update only after one of the app went in", async () => {
+  const updated = { type: "updated" };
+  for (const [after, goesOn] of [
+    [null, false],
+    [{ to: "2.7.0", went_in: true }, true],
+    [{ to: "2.7.1", went_in: false }, false],
+  ] as const) {
+    instead.update_after = after;
+    sent.length = 0;
+    const a = await app("answers");
+    expect(sent.some((e) => (e as typeof updated).type === "updated")).toBe(
+      goesOn,
+    );
+    expect(asked.filter((what) => what === "update_after")).toHaveLength(1);
+    expect(a.has("b-upd-open")).toBe(after?.went_in === false);
+    await end();
+    asked.length = 0;
+  }
+});
+
+it("says once over the memories that the app could not be updated, and in the settings", async () => {
+  instead.update_after = { to: "2.7.1", went_in: false };
+  const a = await app("answers");
+  const said = W.update.notDone("2.7.1");
+  expect(a.part("note1")?.textContent).toBe(said + W.update.open);
+  await a.open("msub-list");
+  expect(a.has("b-upd-open")).toBe(true);
+  await a.open("b-upd-open");
+  expect([a.heading(), a.says().includes(said)]).toEqual([
+    "アップデート",
+    true,
+  ]);
+  a.keepsKeyboard();
+  await a.open("nv-mem");
+  expect(a.has("b-upd-open")).toBe(false);
+  await end();
+  // Whoever went elsewhere has seen it as well.
+  const b = await app("answers");
+  await b.open("nv-proc", "nv-mem");
+  expect(b.has("b-upd-open")).toBe(false);
+});
+
+it("tells the app's process of a memory that is begun, until it is saved or its text is gone", async () => {
+  const a = await app("answers");
+  const told = () =>
+    vi
+      .mocked(invoke)
+      .mock.calls.filter(([command]) => command === "update_draft")
+      .map(([, said]) => (said as { held: boolean }).held);
+  vi.mocked(invoke).mockClear();
+  await a.open("msub-list", "b-wr-open");
+  await a.write("wr-text", " ");
+  expect(told()).toEqual([]);
+  await a.write("wr-text", "new");
+  await a.write("wr-text", "newer");
+  expect(told()).toEqual([true]);
+  // It is kept when its field is closed, and when another screen is shown.
+  await a.open("b-wr-leave", "nv-set");
+  expect(told()).toEqual([true]);
+  await a.open("nv-mem", "b-wr-open");
+  await a.write("wr-text", "");
+  expect(told()).toEqual([true, false]);
+  await a.write("wr-text", "new");
+  instead.memory_make = { is: "saved", id: 2, locked: false, shortened: false };
+  await a.open("b-wr-save");
+  expect(told()).toEqual([true, false, true, false]);
+});
+
+it("says at its start that no memory is begun, as a page before it can have had one", async () => {
+  vi.mocked(invoke).mockClear();
+  await app("answers");
+  expect(invoke).toHaveBeenCalledWith("update_draft", { held: false });
+  await end();
+  platform.inApp = false;
+  vi.mocked(invoke).mockClear();
+  await app("answers");
+  expect(invoke).not.toHaveBeenCalled();
+});
+
+it("has no memory begun while the app is being replaced", async () => {
+  const a = await app("answers");
+  await a.open("msub-list");
+  await tellUpdate(at({ kind: "installing", version: "2.7.1" }));
+  await a.open("b-wr-open");
+  expect(a.has("wr-text")).toBe(false);
+  // One that did not go in leaves the app as it was.
+  const failed = { kind: "failed", version: "2.7.1", reason: "write" } as const;
+  await tellUpdate(at(failed));
+  await a.open("b-wr-open");
+  const field = () => given(a.find("wr-text")).readOnly;
+  expect(field()).toBe(false);
+  await tellUpdate(at({ kind: "installing", version: "2.7.1" }));
+  expect(field()).toBe(true);
 });
 
 it("goes from the history to the setting that has recalls recorded", async () => {

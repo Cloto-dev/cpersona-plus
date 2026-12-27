@@ -12,6 +12,7 @@ import "../history/history.css";
 import { Line } from "../icons";
 import type { OpenRecord } from "../memoryPage/useMemoryPages";
 import { usePassedFocus } from "../passFocus";
+import { useUpdate } from "../update/useUpdate";
 import { W } from "../words";
 import type { Unwritten } from "./commands";
 import { isReady, type Said } from "./useWriting";
@@ -34,6 +35,9 @@ export function Failed({ what, why }: { what: string; why: Unwritten }) {
   );
 }
 
+/** Whether the app is being replaced now: it then starts again, and what is begun is lost. */
+const useReplaced = () => useUpdate()?.now?.stage.kind === "installing";
+
 /** What is said of the memory that was just saved. */
 function says({ unlocked, shortened }: Extract<Said, { is: "saved" }>) {
   const but = [
@@ -45,6 +49,7 @@ function says({ unlocked, shortened }: Extract<Said, { is: "saved" }>) {
 
 export function Compose({ onOpen }: { onOpen: OpenRecord }) {
   const w = useDraft();
+  const replaced = useReplaced();
   const [open, setOpen] = useState(false);
   const line = useRef<HTMLButtonElement>(null);
   const field = useRef<HTMLElement>(null);
@@ -76,7 +81,9 @@ export function Compose({ onOpen }: { onOpen: OpenRecord }) {
           className={begun ? "box wr-line begun" : "box wr-line"}
           id="b-wr-open"
           ref={line}
-          onClick={() => setOpen(true)}
+          aria-disabled={replaced || undefined}
+          title={replaced ? W.update.installing : undefined}
+          onClick={() => replaced || setOpen(true)}
         >
           <Line d="M8 3v10M3 8h10" px={14} />
           <span>{begun || WORDS.placeholder}</span>
@@ -96,6 +103,7 @@ function Field(props: {
   onOpen: OpenRecord;
 }) {
   const w = useDraft();
+  const replaced = useReplaced();
   const text = useRef<HTMLTextAreaElement>(null);
   useEffect(() => {
     const at = text.current;
@@ -125,7 +133,7 @@ function Field(props: {
         aria-keyshortcuts="Meta+Enter Control+Enter"
         placeholder={WORDS.placeholder}
         value={draft.text}
-        readOnly={busy}
+        readOnly={busy || replaced}
         onChange={(e) => write({ text: e.target.value })}
         onKeyDown={(e) => {
           // The keys that end a word being put in are not meant for the field.

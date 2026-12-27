@@ -117,15 +117,27 @@ export function SourceFrame({
   );
 }
 
-/** The memory screens of a server, under the band. */
-export const FromServer = ({ children }: { children: ReactNode }) => (
+/** The memory screens under a line that holds for all of them. */
+export const Under = (props: {
+  line: ReactNode;
+  /** What can be done about it. */
+  button: ReactNode;
+  children: ReactNode;
+}) => (
   <div className="src-pane">
     <div className="box note1">
-      <span>{VIEWING.band}</span>
-      <Back />
+      {props.line}
+      {props.button}
     </div>
-    {children}
+    {props.children}
   </div>
+);
+
+/** The memory screens of a server, under the band. */
+export const FromServer = ({ children }: { children: ReactNode }) => (
+  <Under line={<span>{VIEWING.band}</span>} button={<Back />}>
+    {children}
+  </Under>
 );
 
 /** It goes with its press. */
