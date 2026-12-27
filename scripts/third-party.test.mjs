@@ -1,9 +1,12 @@
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
+import { fileURLToPath } from "node:url";
 import { afterEach, describe, expect, it } from "vitest";
-import { crates, fits, notices, npmPackages } from "./third-party.mjs";
+import { UV_VERSION } from "./fetch-uv.mjs";
+import { crates, fits, notices, npmPackages, write } from "./third-party.mjs";
 
+const repo = path.join(path.dirname(fileURLToPath(import.meta.url)), "..");
 const made = [];
 afterEach(async () => {
   await Promise.all(
@@ -101,6 +104,31 @@ describe("the text", () => {
     );
   });
 
+  it("takes neither a part's license nor a notice for the package's own", async () => {
+    const files = [
+      "vendor/x/LICENSE",
+      "LICENSE-THIRD-PARTY",
+      "NOTICE",
+      "COPYRIGHT",
+    ];
+    for (const file of files) {
+      const holds = { [file]: "What is not its own" };
+      await expect(
+        notices([await pack("bare", "ISC", holds)]),
+        file,
+      ).rejects.toThrow(/bare 1\.0\.0 comes without the text of ISC/);
+      const text = await notices([await pack("bare", "MIT", holds)]);
+      expect(text).toContain("For bare 1.0.0:\n\nWhat is not its own\n");
+      expect(text).toContain("Copyright (c) the authors of bare");
+    }
+    for (const file of ["LICENCE.md", "license-isc", "COPYING", "UNLICENSE"]) {
+      const text = await notices([
+        await pack("whole", "ISC", { [file]: "Its own" }),
+      ]);
+      expect(text, file).toContain("For whole 1.0.0:\n\nIts own\n");
+    }
+  });
+
   it("has Microsoft's license with the crate that brings its library", async () => {
     // It comes without the text of its own.
     const text = await notices([await pack("webview2-com-sys", "MIT")]);
@@ -168,6 +196,50 @@ describe("the packages", () => {
     const text = await notices(packages);
     expect(text).toContain(
       "Copyright (c) Meta Platforms, Inc. and affiliates.",
+    );
+  });
+});
+
+describe("the files", () => {
+  it("are made of the packages and the compiler, and go into the installer beside uv's license", async () => {
+    const sysroot = (
+      await pack("compiler", "MIT", {
+        "share/doc/rust/COPYRIGHT-library.html": "<h1>Of the library</h1>",
+      })
+    ).dir;
+    const { dir } = await pack("licenses", "MIT");
+    const names = await write([await pack("one", "MIT")], sysroot, dir);
+    const [list, library] = await Promise.all(
+      names.map((name) => readFile(path.join(dir, name), "utf8")),
+    );
+    expect(list).toContain("one 1.0.0 (MIT)");
+    expect(library).toBe("<h1>Of the library</h1>");
+
+    const read = (file) => readFile(path.join(repo, file), "utf8");
+    const { bundle } = JSON.parse(
+      await read("src-tauri/tauri.bundle.conf.json"),
+    );
+    const inInstaller = [...names, "uv/LICENSE-MIT"].map(
+      (n) => `licenses/${n}`,
+    );
+    expect(bundle.resources).toEqual(
+      Object.fromEntries(inInstaller.map((file) => [file, file])),
+    );
+    // Those that are made are not kept, and the list says where the others are.
+    const ignored = (await read(".gitignore")).split("\n");
+    for (const name of names)
+      expect(ignored).toContain(`src-tauri/licenses/${name}`);
+    for (const name of [names[1], "uv/LICENSE-MIT"])
+      expect(list).toContain(` ${name},`);
+    expect(list).toContain(`uv ${UV_VERSION}`);
+    expect(list).toMatch(/In the AppImage .*WebKitGTK, GTK and GLib/s);
+  });
+
+  it("are not made with a compiler that comes without the notices", async () => {
+    const { dir } = await pack("compiler", "MIT");
+    const folder = (await pack("licenses", "MIT")).dir;
+    await expect(write([], dir, folder)).rejects.toThrow(
+      /there is no .*COPYRIGHT-library\.html/,
     );
   });
 });

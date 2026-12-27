@@ -16,6 +16,7 @@ import { createHash } from "node:crypto";
 import { chmod, mkdir, rename, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { parseArgs } from "node:util";
 import { gunzipSync, inflateRawSync } from "node:zlib";
 
 export const UV_VERSION = "0.14.0";
@@ -191,9 +192,9 @@ export async function download(url) {
 }
 
 async function main(args) {
-  const at = args.indexOf("--target");
-  const target = at === -1 ? hostTarget() : args[at + 1];
-  if (!target || !ARCHIVES[target]) {
+  const options = { target: { type: "string" } };
+  const { target = hostTarget() } = parseArgs({ args, options }).values;
+  if (!ARCHIVES[target]) {
     const known = Object.keys(ARCHIVES).join(", ");
     throw new Error(`pass --target with one of: ${known}`);
   }

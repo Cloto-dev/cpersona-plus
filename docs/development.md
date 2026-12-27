@@ -77,10 +77,12 @@ The installers are not signed.
 
 1. It fetches uv into `src-tauri/binaries/`, which is not kept in git, and refuses it unless its SHA-256
    matches the one pinned in [`scripts/fetch-uv.mjs`](../scripts/fetch-uv.mjs).
-2. It writes `src-tauri/licenses/third-party.txt`, which is not kept in git either: the Rust crates and
-   npm packages in the app, with their licenses. It stops at one that has no license, or one that is not
-   known to fit AGPL-3.0-only. [`scripts/third-party.mjs`](../scripts/third-party.mjs) has the list of
-   those that are, and CI checks every change against it.
+2. It writes two files into `src-tauri/licenses/`, which are not kept in git either. `third-party.txt`
+   lists the Rust crates and npm packages in the app, with their licenses. It stops at one that has no
+   license, or one that is not known to fit AGPL-3.0-only.
+   [`scripts/third-party.mjs`](../scripts/third-party.mjs) has the list of those that are, and CI checks
+   every change against it. `rust/COPYRIGHT-library.html` has the notices of Rust's standard library, and
+   is copied from the compiler, as rustup installs it.
 3. On Linux it fetches the tools that make an AppImage, which Tauri would download without a check, and
    refuses any whose SHA-256 is not the one pinned in
    [`scripts/fetch-appimage-tools.mjs`](../scripts/fetch-appimage-tools.mjs). After the build it checks

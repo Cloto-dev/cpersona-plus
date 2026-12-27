@@ -5,6 +5,7 @@
     "externalBin": ["binaries/cpersona-plus-uv"],
     "resources": {
       "licenses/third-party.txt": "licenses/third-party.txt",
+      "licenses/rust/COPYRIGHT-library.html": "licenses/rust/COPYRIGHT-library.html",
       "licenses/uv/LICENSE-MIT": "licenses/uv/LICENSE-MIT"
     }
   }
