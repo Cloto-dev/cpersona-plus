@@ -147,4 +147,5 @@ The app is licensed under the GNU Affero General Public License, version 3 only 
 [LICENSE](LICENSE). If you change it and let others use your version over a network, you must offer them
 its source. CPersona itself is MIT-licensed, and this app does not change that. The installers include
 [uv](https://github.com/astral-sh/uv), offered under the MIT or the Apache 2.0 license, with its
-[MIT license text](src-tauri/licenses/uv/LICENSE-MIT).
+[MIT license text](src-tauri/licenses/uv/LICENSE-MIT), and a list of the other software the app is
+built with, `third-party.txt`, with its licenses.

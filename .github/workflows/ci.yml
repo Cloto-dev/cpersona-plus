@@ -48,6 +48,9 @@ jobs:
       # tauri::generate_context! embeds the built screens, so they must exist
       # before the Rust crate compiles.
       - run: npm ci && npm run build
+      # A package that is new in a lock file can have a license the app cannot be given out
+      # with. This looks at those of every system the app is built for.
+      - run: node scripts/third-party.mjs --check
       - working-directory: src-tauri
         run: cargo fmt --check
       - working-directory: src-tauri

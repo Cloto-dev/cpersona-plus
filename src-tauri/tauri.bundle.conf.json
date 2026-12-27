@@ -4,6 +4,7 @@
     "active": true,
     "externalBin": ["binaries/cpersona-plus-uv"],
     "resources": {
+      "licenses/third-party.txt": "licenses/third-party.txt",
       "licenses/uv/LICENSE-MIT": "licenses/uv/LICENSE-MIT"
     }
   }

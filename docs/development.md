@@ -54,12 +54,16 @@ does a real setup on Windows, Linux and an Intel Mac, and connects AI apps there
 npm run bundle
 ```
 
-This does two things:
+This does three things:
 
 1. It fetches uv for your computer into `src-tauri/binaries/`, which is not kept in git, and refuses it
    unless its SHA-256 matches the one pinned in [`scripts/fetch-uv.mjs`](../scripts/fetch-uv.mjs).
-2. It builds with [`src-tauri/tauri.bundle.conf.json`](../src-tauri/tauri.bundle.conf.json), which adds
-   uv and its license to the installer.
+2. It writes `src-tauri/licenses/third-party.txt`, which is not kept in git either: the Rust crates and
+   npm packages in the app, with their licenses. It stops at one that has no license, or one that is not
+   known to fit AGPL-3.0-only. [`scripts/third-party.mjs`](../scripts/third-party.mjs) has the list of
+   those that are, and CI checks every change against it.
+3. It builds with [`src-tauri/tauri.bundle.conf.json`](../src-tauri/tauri.bundle.conf.json), which adds
+   uv and the licenses to the installer.
 
 A plain `tauri build` makes no installer, so that none is made without uv. `cargo build`, `cargo test`
 and `tauri dev` need no uv.

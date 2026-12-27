@@ -15,3 +15,6 @@ CLAUDE.md
 
 # The uv binary the app bundles, fetched by scripts/fetch-uv.mjs
 src-tauri/binaries/
+
+# What the app is built of that others wrote, listed by scripts/third-party.mjs
+src-tauri/licenses/third-party.txt
