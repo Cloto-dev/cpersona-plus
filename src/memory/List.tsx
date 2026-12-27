@@ -1,6 +1,7 @@
 // The memory list: every memory, newest first, as the design prototype lists them.
 // While a search is applied it lists the search's results instead, best first.
 
+import { useEffect, useRef } from "react";
 import type { MemoryRow } from "../api";
 import { fmt } from "../format";
 import { Loading } from "../Loading";
@@ -10,6 +11,10 @@ import { SearchHead } from "../search/SearchHead";
 import { useHitScroll } from "../search/useHitScroll";
 import type { ListSearch } from "../search/useSearch";
 import { W } from "../words";
+import { Compose, Saved } from "../writing/Compose";
+import { LockButton, LockFailed, LockMark } from "../writing/Lock";
+import { useLock } from "../writing/useLock";
+import { useWriter } from "../writing/Writer";
 import { OpenRow } from "./OpenRow";
 import { Unavailable } from "./Unavailable";
 import { usePaged } from "./usePaged";
@@ -24,7 +29,15 @@ export function List({
   search?: ListSearch<MemoryRow> | null;
   onOpen: OpenRecord;
 }) {
-  const { shown, retry, last, more } = usePaged<MemoryRow>("memories");
+  const paged = usePaged<MemoryRow>("memories");
+  const { shown, retry, last, more, renew } = paged;
+  const writer = useWriter();
+  const wrote = writer?.wrote ?? 0;
+  const read = useRef(wrote);
+  useEffect(() => {
+    if (read.current !== wrote) renew();
+    read.current = wrote;
+  }, [wrote, renew]);
   const box = useHitScroll("rl", search?.hit);
   const ranked = search?.ranked;
   if (ranked && "error" in ranked)
@@ -58,20 +71,22 @@ export function List({
           onClear={search.clear}
         />
       )}
+      {!search && writer && <Compose onOpen={onOpen} />}
+      {!search &&
+        writer?.saved &&
+        !paged.renewing &&
+        !shown.rows.some((r) => r.id === writer.saved) && <Saved alone />}
       {rows && (
         <div className="box" id="ml" ref={box}>
           {rows.length ? (
             rows.map((r, i) => (
-              <div
-                className={search?.hit?.id === r.id ? "lr hit" : "lr"}
-                data-k={`rl-${r.id}`}
+              <Row
                 key={r.id}
-                ref={!search && i === rows.length - 1 ? last : undefined}
-              >
-                <OpenRow of={r} text={r.snippet} onOpen={onOpen}>
-                  <span>{W.memory.recalls(r.recall_count)}</span>
-                </OpenRow>
-              </div>
+                of={r}
+                hit={search?.hit?.id === r.id}
+                last={!search && i === rows.length - 1 ? last : undefined}
+                onOpen={onOpen}
+              />
             ))
           ) : (
             // The search's own line above has the button that clears it.
@@ -83,5 +98,47 @@ export function List({
         </div>
       )}
     </main>
+  );
+}
+
+function Row(props: {
+  of: MemoryRow;
+  hit: boolean;
+  last?: (el: HTMLDivElement | null) => void;
+  onOpen: OpenRecord;
+}) {
+  const { of } = props;
+  const writer = useWriter();
+  const lock = useLock(writer?.store ?? null, of);
+  const fresh = writer?.saved === of.id;
+  const is = [
+    "lr",
+    (writer || lock.locked) && "locks",
+    fresh && "fresh",
+    props.hit && "hit",
+  ];
+  return (
+    <>
+      <div
+        className={is.filter(Boolean).join(" ")}
+        data-k={`rl-${of.id}`}
+        ref={props.last}
+      >
+        <OpenRow of={of} text={of.snippet} onOpen={props.onOpen}>
+          <span>{W.memory.recalls(of.recall_count)}</span>
+        </OpenRow>
+        {writer ? (
+          <LockButton id={`b-lock-${of.id}`} className="wr-rowlock" of={lock} />
+        ) : (
+          <LockMark of={lock} />
+        )}
+      </div>
+      {fresh && <Saved />}
+      {lock.failed && (
+        <div className="wr-note">
+          <LockFailed of={lock} />
+        </div>
+      )}
+    </>
   );
 }

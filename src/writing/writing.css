@@ -1,0 +1,166 @@
+/* Writing a memory, which begins as one line over the list. */
+.wr-line {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  min-height: 44px;
+  padding: 0 16px;
+  color: var(--muted);
+  font-size: 14px;
+  text-align: left;
+}
+.wr-line > * + * {
+  border: 0;
+}
+.wr-line > svg {
+  flex: none;
+}
+.wr-line > span {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.wr-line.begun {
+  color: var(--text);
+}
+.wr-line:hover {
+  border-color: var(--off);
+}
+.wr-field {
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 12px 16px;
+}
+.wr-field:focus-within {
+  border-color: var(--accent);
+}
+.wr-field > * + * {
+  border: 0;
+}
+.wr-text {
+  display: block;
+  width: 100%;
+  max-height: 40vh;
+  padding: 0;
+  border: 0;
+  outline: none;
+  resize: none;
+  field-sizing: content;
+  min-height: 101px;
+  background: none;
+  color: var(--text);
+  font: 14px / 1.8 var(--sans);
+}
+.wr-text::placeholder {
+  color: var(--muted);
+}
+.wr-foot {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 16px;
+}
+.wr-btns {
+  display: flex;
+  gap: 8px;
+  margin-left: auto;
+}
+.wr-lock {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 13px;
+  cursor: pointer;
+}
+.wr-lock > input {
+  margin: 0;
+  accent-color: var(--accent);
+}
+.wr-problem {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px 14px;
+  font-size: 13px;
+  color: var(--warn);
+}
+.wr-problem > .lnk,
+.wr-note .lnk {
+  font-size: 13px;
+  white-space: nowrap;
+}
+
+/* What is said under the row it is about. */
+.wr-note {
+  flex: none;
+  padding: 4px 16px 10px;
+  font-size: 13px;
+  color: var(--muted);
+}
+.box > .wr-note {
+  border-top: 0;
+}
+.box.wr-note {
+  padding: 10px 16px;
+}
+.box.wr-note > * + * {
+  border: 0;
+}
+.wr-note > [role="status"] {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 2px 12px;
+}
+.wr-note .hi-dot {
+  margin-right: -4px;
+}
+
+/* A lock at the end of its row, before the sign that the row opens. One that is not locked
+   shows as the row is pointed at or has the keyboard. */
+.lr > .wr-rowlock {
+  position: absolute;
+  right: 38px;
+  top: 50%;
+  width: 28px;
+  height: 28px;
+  margin-top: -14px;
+  display: grid;
+  place-items: center;
+  border: 0;
+  border-radius: 6px;
+  background: none;
+  color: var(--muted);
+}
+button.wr-rowlock:hover {
+  background: var(--line-soft);
+}
+.lr > button.wr-rowlock {
+  opacity: 0;
+}
+.lr:hover > button.wr-rowlock,
+.lr:focus-within > button.wr-rowlock,
+.lr > button.wr-rowlock.on {
+  opacity: 1;
+}
+.lr.locks > .or {
+  padding-right: 74px;
+}
+.btn.wr-lk {
+  width: 32px;
+  padding: 0;
+  justify-content: center;
+  color: var(--muted);
+}
+.btn.wr-lk.on {
+  color: var(--text);
+}
+@media (hover: none) {
+  .lr > button.wr-rowlock {
+    opacity: 1;
+  }
+}

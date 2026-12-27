@@ -1,11 +1,10 @@
 // The memory the user is writing, and what became of the last one. It lives with the app and
 // not with the screen that shows it, so a draft is there again after the screen was left.
-import { useEffect, useRef, useState } from "react";
+import { useRef, useState } from "react";
 import {
   asUnwritten,
   type Made,
   make,
-  setLock,
   takeBack,
   type Unwritten,
 } from "./commands";
@@ -49,13 +48,16 @@ export function useWriting(
     agent: agents.includes(kept.agent) ? kept.agent : (agents[0] ?? ""),
   };
 
+  /** Gives what is said then, and nothing where something else is being done. */
   async function alone(work: () => Promise<Said | null>) {
-    if (working.current) return;
+    if (working.current) return null;
     working.current = true;
     setBusy(true);
-    setSaid(await work());
+    const now = await work();
+    setSaid(now);
     working.current = false;
     setBusy(false);
+    return now;
   }
 
   return {
@@ -104,39 +106,5 @@ export function useWriting(
           return { ...said, notUndone: asUnwritten(error) };
         }
       }),
-  };
-}
-
-/** The lock of one memory. `locked` is how it was last read. */
-export function useLock(
-  of: { store: string; agent: string; id: number; locked: boolean },
-  written: () => void,
-) {
-  // How it is since a change here, until the memory is read again or another one is shown.
-  const [set, setSet] = useState<boolean | null>(null);
-  const [failed, setFailed] = useState<Unwritten | null>(null);
-  const working = useRef(false);
-  const locked = set ?? of.locked;
-  // biome-ignore lint/correctness/useExhaustiveDependencies: what was read tells of more
-  useEffect(() => {
-    setSet(null);
-    setFailed(null);
-  }, [of.store, of.agent, of.id, of.locked]);
-  return {
-    locked,
-    failed,
-    async turn() {
-      if (working.current) return;
-      working.current = true;
-      setFailed(null);
-      try {
-        await setLock(of.store, of.agent, of.id, !locked);
-        setSet(!locked);
-        written();
-      } catch (error) {
-        setFailed(asUnwritten(error));
-      }
-      working.current = false;
-    },
   };
 }

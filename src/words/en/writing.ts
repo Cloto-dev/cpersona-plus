@@ -4,8 +4,7 @@ export const writing: Words["writing"] = {
   create: "Create a memory",
   text: "Memory",
   placeholder: "Enter what to remember",
-  agent: "Agent that uses it",
-  lockToo: "Lock when created",
+  agent: "Agent",
   lockMeans: "A locked memory cannot be changed or deleted",
   save: "Save",
   saving: "Saving…",
@@ -15,7 +14,6 @@ export const writing: Words["writing"] = {
   savedUnlocked: "The memory was saved but could not be locked",
   savedShortened:
     "The memory was saved without the end of the text, which was over the limit",
-  open: "Show the memory",
   undo: "Undo saving",
   same: "Not saved: a memory with the same content exists",
   openSame: "Show the saved memory",

@@ -303,6 +303,8 @@ beforeEach(() => {
     querySelector: () => null,
     querySelectorAll: () => none,
     select() {},
+    value: "",
+    setSelectionRange() {},
   });
 });
 afterEach(async () => {
@@ -310,6 +312,8 @@ afterEach(async () => {
   Reflect.deleteProperty(Part.prototype, "querySelector");
   Reflect.deleteProperty(Part.prototype, "querySelectorAll");
   Reflect.deleteProperty(Part.prototype, "select");
+  Reflect.deleteProperty(Part.prototype, "value");
+  Reflect.deleteProperty(Part.prototype, "setSelectionRange");
   vi.unstubAllGlobals();
   vi.useRealTimers();
 });
@@ -361,6 +365,14 @@ async function app(world: World) {
       const field = place.find((p) => p.id === id);
       if (!field) throw new Error(`no ${id}`);
       Object.assign(field, { value });
+    },
+    /** As a user types it into a field that React keeps. */
+    write: (id: string, value: string) => {
+      const field = place.find((p) => p.id === id) as Part;
+      const key = Object.keys(field).find((k) => k.startsWith("__reactProps$"));
+      const given = (field as unknown as Record<string, object>)[key ?? ""];
+      const { onChange } = given as { onChange: (e: object) => void };
+      return act(async () => onChange({ target: { value } }));
     },
     /** The first element with the class `name`. */
     part: (name: string) =>
@@ -907,4 +919,48 @@ it("offers no server in a browser", async () => {
     "接続済み",
     "未接続",
   ]);
+});
+
+it("has a memory written, and its lock turned, on this computer in the app alone", async () => {
+  const writes = async (to: "here" | "in a browser" | "on a server") => {
+    platform.inApp = to !== "in a browser";
+    instead.remotes = to === "on a server" ? [HOME] : [];
+    const a = await app("answers");
+    if (to === "on a server")
+      await a.open("nv-conn", `cf-${HOME.id}`, "b-rs-open");
+    await a.open("msub-list");
+    expect(a.says()).toContain("a memory");
+    const has = [a.has("b-wr-open"), a.has("b-lock-1")];
+    await end();
+    pickSource({ kind: "local" });
+    return has;
+  };
+  expect(await writes("here")).toEqual([true, true]);
+  expect(await writes("in a browser")).toEqual([false, false]);
+  expect(await writes("on a server")).toEqual([false, false]);
+});
+
+it("turns a lock in the store that is shown, and counts what was written", async () => {
+  instead.memory_lock = null;
+  const a = await app("answers");
+  await a.open("msub-list", "b-lock-1");
+  expect(invoke).toHaveBeenCalledWith("memory_lock", {
+    store: DB,
+    agent: "a",
+    id: 1,
+    locked: true,
+  });
+  const reads = () => asked.filter((r) => r === "overview").length;
+  const before = reads();
+  instead.memory_make = { is: "saved", id: 2, locked: false, shortened: false };
+  await a.open("b-wr-open");
+  await a.write("wr-text", "new");
+  await a.open("b-wr-save");
+  expect(invoke).toHaveBeenCalledWith("memory_make", {
+    store: DB,
+    agent: "a",
+    text: "new",
+    lock: false,
+  });
+  expect(reads()).toBe(before + 1);
 });

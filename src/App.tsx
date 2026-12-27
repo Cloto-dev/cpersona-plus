@@ -6,6 +6,7 @@ import {
   useRef,
   useState,
 } from "react";
+import type { Overview as OverviewData } from "./api";
 import { mountFlutedGallery } from "./background/flutedGallery";
 import { Connections, filterCounts } from "./connections/Connections";
 import { useConnections } from "./connections/status";
@@ -68,6 +69,7 @@ import { setupName } from "./setup/view";
 import { sourceKey, useSource } from "./source";
 import { useShown } from "./useShown";
 import { W } from "./words";
+import { WriterProvider } from "./writing/Writer";
 
 const LOADING: Loaded = { state: "loading" };
 
@@ -92,6 +94,10 @@ function sideCount(id: MemoryScreen, loaded: Loaded): React.ReactNode {
           : null;
   return n === null ? null : <span className="c">{fmt(n)}</span>;
 }
+
+/** Those a memory can be written for, the one with the most memories first. */
+const agentsOf = (of: OverviewData | null) =>
+  (of?.agents ?? []).map((a) => a.id).filter(Boolean);
 
 /** `first` is where the window begins. */
 export default function App({ first = "mem" }: { first?: View }) {
@@ -328,6 +334,11 @@ export default function App({ first = "mem" }: { first?: View }) {
     }
   };
 
+  // A store without a memory has no agent to write one for; what is on a server is only read.
+  const mine =
+    inApp && !remote && loaded.state === "ready" && loaded.data.agents.length
+      ? loaded.data
+      : null;
   /** The main pane, with the pages opened from it. */
   const pane = () => (
     <MemoryPages
@@ -469,12 +480,18 @@ export default function App({ first = "mem" }: { first?: View }) {
           )}
           <Seen value={shown}>
             <Ways value={ways}>
-              {/* The process screen is the one that brings its own main pane. */}
-              {view === "mem" && remote ? (
-                <FromServer>{pane()}</FromServer>
-              ) : (
-                view !== "proc" && pane()
-              )}
+              <WriterProvider
+                store={mine?.db ?? null}
+                agents={agentsOf(mine)}
+                onWritten={overview.again}
+              >
+                {/* The process screen is the one that brings its own main pane. */}
+                {view === "mem" && remote ? (
+                  <FromServer>{pane()}</FromServer>
+                ) : (
+                  view !== "proc" && pane()
+                )}
+              </WriterProvider>
             </Ways>
           </Seen>
         </div>

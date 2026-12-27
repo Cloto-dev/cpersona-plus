@@ -2,7 +2,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { act } from "react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { drawRow } from "../settings/testRow";
-import { useLock, useWriting } from "./useWriting";
+import { useWriting } from "./useWriting";
 
 vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn() }));
 beforeEach(() => vi.mocked(invoke).mockReset());
@@ -130,39 +130,4 @@ it("takes back the memory it saved, from the agent it was saved for", async () =
   expect(written).toHaveBeenCalledTimes(2);
   await act(async () => w.now().undo());
   expect(invoke).toHaveBeenCalledTimes(3);
-});
-
-it("turns a lock over, and goes by the memory once it is read again", async () => {
-  const of = { store: "/a.db", agent: "codex", id: 7, locked: false };
-  const l = await drawn(() => useLock({ ...of }, written));
-  await act(async () => l.now().turn());
-  expect(invoke).toHaveBeenLastCalledWith("memory_lock", {
-    store: "/a.db",
-    agent: "codex",
-    id: 7,
-    locked: true,
-  });
-  expect(l.now().locked).toBe(true);
-  expect(written).toHaveBeenCalledTimes(1);
-
-  vi.mocked(invoke).mockRejectedValueOnce({ kind: "old" });
-  await act(async () => l.now().turn());
-  expect(invoke).toHaveBeenLastCalledWith(
-    "memory_lock",
-    expect.objectContaining({ locked: false }),
-  );
-  expect([l.now().locked, l.now().failed]).toEqual([true, { kind: "old" }]);
-
-  // Read again as locked, and later as unlocked by an AI app.
-  of.locked = true;
-  await l.draw();
-  expect([l.now().locked, l.now().failed]).toEqual([true, null]);
-  of.locked = false;
-  await l.draw();
-  expect(l.now().locked).toBe(false);
-  // Another memory has a lock of its own.
-  await act(async () => l.now().turn());
-  of.id = 8;
-  await l.draw();
-  expect(l.now().locked).toBe(false);
 });
