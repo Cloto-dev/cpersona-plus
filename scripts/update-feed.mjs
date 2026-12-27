@@ -64,6 +64,37 @@ export function readKey(packed) {
   };
 }
 
+/** Whether two public keys are one, in the form of Tauri's settings. */
+export function isSameKey(a, b) {
+  const [one, other] = [readKey(a), readKey(b)];
+  return one.id === other.id && one.key.equals(other.key);
+}
+
+/** The public key that `program`, the bytes of the app's main program, checks updates with: the
+ *  one that its copies go by, whatever the settings say that it was built from. */
+export function keyIn(program) {
+  // The app has it as it is in the settings: these words, the key's number, and the key.
+  const begins = Buffer.from("untrusted comment: ")
+    .toString("base64")
+    .slice(0, 24);
+  const found = new Set();
+  let at = program.indexOf(begins);
+  for (; at !== -1; at = program.indexOf(begins, at + 1)) {
+    // Another text can follow without a break, so it is read as far as a key goes.
+    const text = Buffer.from(
+      program.toString("latin1", at, at + 400),
+      "base64",
+    );
+    const key = /^[^\n]*\nRW[\w+/]{54}/.exec(text.toString("latin1"));
+    if (key) found.add(Buffer.from(`${key[0]}\n`).toString("base64"));
+  }
+  if (found.size !== 1)
+    throw new Error(
+      `the app has ${found.size || "no"} ${found.size > 1 ? "keys" : "key"} for updates, and needs one`,
+    );
+  return [...found][0];
+}
+
 /** Why the app would refuse `file` with this signature, as its updater does; undefined when it
  *  takes it. */
 export function refusal(file, packed, { id, key }, version) {

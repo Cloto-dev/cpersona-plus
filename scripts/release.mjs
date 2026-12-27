@@ -1,0 +1,583 @@
+#!/usr/bin/env node
+// The steps of .github/workflows/release.yml, which docs/releasing.md describes. Each is
+//
+//   node scripts/release.mjs <step>
+//
+// and takes what it needs from the environment. A trial makes every file of a release, with a key
+// that nothing else goes by, and can be told another version. Only a trial can: a release is what
+// the files of the repository say.
+
+import { execFileSync } from "node:child_process";
+import {
+  appendFile,
+  copyFile,
+  mkdir,
+  mkdtemp,
+  open,
+  readdir,
+  readFile,
+  rm,
+  writeFile,
+} from "node:fs/promises";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+import {
+  bundle,
+  bundlesOf,
+  cargoTarget,
+  INSTALLERS,
+  UPDATES,
+} from "./bundle.mjs";
+import { sha256 } from "./fetch-uv.mjs";
+import { objections } from "./mac-files.mjs";
+import { check, isSameKey, keyIn, REQUIRES, readKey } from "./update-feed.mjs";
+import {
+  compare,
+  isPrerelease,
+  isVersion,
+  ownVersion,
+  version as versionOf,
+} from "./versions.mjs";
+
+const REPO = path.join(path.dirname(fileURLToPath(import.meta.url)), "..");
+
+/** The public key that the first release went out with; empty before that. Every copy of the app
+ *  takes only updates signed with its other half, so a release with another key would leave its
+ *  users without any further update. docs/releasing.md says when this may change. */
+export const FIRST_KEY = "";
+
+/** The settings that a release is built with and a build from the source is not: where the app
+ *  looks for updates, and the key it checks them with. */
+const RELEASE_SETTINGS = path.join("src-tauri", "tauri.release.conf.json");
+
+/** The targets a release is built for, as the updater names them. */
+const SYSTEMS = {
+  "aarch64-apple-darwin": "darwin-aarch64",
+  "x86_64-apple-darwin": "darwin-x86_64",
+  "x86_64-unknown-linux-gnu": "linux-x86_64",
+  "x86_64-pc-windows-msvc": "windows-x86_64",
+};
+
+const SUMS = "SHA256SUMS.txt";
+/** The folder with the key of a trial, and the key in it. */
+const TRIAL_KEY = path.join("trial-key", "key");
+
+/** Every file of a release that is built, without the signatures and the sums. */
+export function builtFiles(version) {
+  const all = [INSTALLERS, UPDATES].flatMap((kind) => Object.values(kind));
+  return [...new Set(all.map((name) => name(version)))].sort();
+}
+
+/** Every file that people and the app download from a release. */
+export function releaseFiles(version) {
+  const signatures = Object.values(UPDATES).map(
+    (name) => `${name(version)}.sig`,
+  );
+  return [...builtFiles(version), ...signatures, SUMS].sort();
+}
+
+const text = (list) => `\n  ${list.join("\n  ")}`;
+
+/** The updater's settings for a release, or an error where one with them could not be updated. */
+export async function releaseUpdater(repo = REPO, first = FIRST_KEY) {
+  const settings = await readFile(path.join(repo, RELEASE_SETTINGS), "utf8");
+  const { updater } = JSON.parse(settings).plugins;
+  if (!updater.pubkey || !first)
+    throw new Error(
+      "there is no key for updates yet, and an app that is released without one can never be updated: see docs/releasing.md",
+    );
+  if (!isSameKey(updater.pubkey, first))
+    throw new Error(
+      `the key in ${RELEASE_SETTINGS} is not that of the first release, and no copy of the app would take this one`,
+    );
+  return updater;
+}
+
+/** Stops unless `version` can be the next: there is no release or tag of it, not even a draft,
+ *  and none of a later one. */
+export function isNext(version, { releases, tags }) {
+  const all = [...releases.map((r) => r.tag_name), ...tags.map((t) => t.name)];
+  if (all.includes(`v${version}`))
+    throw new Error(`there is a release or a tag v${version} already`);
+  const out = releases.filter((r) => !r.draft).map((r) => r.tag_name);
+  const later = [...out, ...tags.map((t) => t.name)]
+    .filter((name) => name.startsWith("v") && isVersion(name.slice(1)))
+    .filter((name) => compare(name.slice(1), version) > 0);
+  if (later.length > 0)
+    throw new Error(
+      `${version} is not higher than what is out: ${[...new Set(later)].join(", ")}`,
+    );
+}
+
+/** What is to be built: the version, and for a trial the settings that go over the
+ *  repository's. `isKeyMade` tells whether the run itself has the key of the trial. */
+export async function plan(
+  { isTrial, askedVersion = "", askedKey = "", ref },
+  { own = ownVersion, updater = releaseUpdater, published, makeKey },
+) {
+  const version = await own();
+  if (!isTrial) {
+    if (askedVersion || askedKey)
+      throw new Error(
+        "a release is built as the repository says: only a trial takes a version or a key",
+      );
+    if (ref !== "refs/heads/main")
+      throw new Error(`a release is made from main, not from ${ref}`);
+    await updater();
+    isNext(version, await published());
+    return { version, settings: "", isKeyMade: false };
+  }
+  const as = askedVersion ? versionOf(askedVersion) : version;
+  if (askedKey) readKey(askedKey);
+  const pubkey = askedKey || (await makeKey());
+  const settings = { version: as, plugins: { updater: { pubkey } } };
+  return {
+    version: as,
+    settings: JSON.stringify(settings),
+    isKeyMade: !askedKey,
+  };
+}
+
+/** The settings of a trial, or an error where a release has any or a trial has none. */
+function trialSettings({ isTrial, settings }) {
+  if (isTrial !== Boolean(settings))
+    throw new Error("a trial has settings of its own, and a release none");
+  return settings ? JSON.parse(settings) : undefined;
+}
+
+/** Takes the `part` of building the app that is named, `compile` or `pack`. */
+export async function build(part, asked, make = bundle) {
+  trialSettings(asked);
+  const { target, settings } = asked;
+  const more = settings ? ["--config", settings] : [];
+  const args = ["--target", target, "--config", RELEASE_SETTINGS, ...more];
+  return make(args, undefined, part);
+}
+
+/** Every file in `dir`, also in the folders there. */
+async function walk(dir) {
+  const all = await readdir(dir, { recursive: true, withFileTypes: true });
+  return all
+    .filter((entry) => entry.isFile())
+    .map((entry) => path.join(entry.parentPath, entry.name));
+}
+
+/** The newest glibc that one of `files` asks for, as `objdump` tells it. */
+export async function neededGlibc(files, run) {
+  const needed = [];
+  for (const file of files) {
+    const opened = await open(file);
+    const { buffer } = await opened.read(Buffer.alloc(4), 0, 4, 0);
+    await opened.close();
+    if (buffer.toString("latin1") !== "\x7fELF") continue;
+    const told = run("objdump", ["-p", file], { encoding: "utf8" });
+    for (const [, version] of told.matchAll(/\bGLIBC_(\d+(?:\.\d+)+)/g))
+      needed.push(version);
+  }
+  if (needed.length === 0) throw new Error("no program there asks for a glibc");
+  const isNewer = (a, b) => a.localeCompare(b, "en", { numeric: true });
+  return needed.sort(isNewer).at(-1);
+}
+
+/** The app that was packed for a system: the bytes of its program, and what is wrong with it. */
+const LOOKS = {
+  async darwin({ update, target, version, away, run }) {
+    run("/usr/bin/tar", ["-xzf", update, "-C", away]);
+    const [name] = await readdir(away);
+    const app = path.join(away, name);
+    const contents = path.join(app, "Contents");
+    const plist = ["-convert", "json", "-o", "-"];
+    const about = JSON.parse(
+      run("plutil", [...plist, path.join(contents, "Info.plist")], {
+        encoding: "utf8",
+      }),
+    );
+    const program = path.join(contents, "MacOS", about.CFBundleExecutable);
+    const problems = [];
+    const least = about.LSMinimumSystemVersion;
+    if (least !== REQUIRES.macos)
+      problems.push(
+        `the app opens from macOS ${least} on, and updates are for ${REQUIRES.macos}`,
+      );
+    if (about.CFBundleShortVersionString !== version)
+      problems.push(`the app is ${about.CFBundleShortVersionString}`);
+    // Both kinds of Mac have theirs built on one.
+    const kind = target.startsWith("aarch64") ? "arm64" : "x86_64";
+    for (const file of await walk(path.dirname(program))) {
+      const is = run("lipo", ["-archs", file], { encoding: "utf8" }).trim();
+      if (is !== kind)
+        problems.push(`${path.basename(file)} is for ${is}, not ${kind}`);
+    }
+    return { program: await readFile(program), problems, app };
+  },
+
+  async linux({ update, away, run }) {
+    run(update, ["--appimage-extract"], { cwd: away, stdio: "pipe" });
+    const root = path.join(away, "squashfs-root");
+    const needed = await neededGlibc(await walk(root), run);
+    const least = REQUIRES.linux_glibc;
+    const isMore = needed.localeCompare(least, "en", { numeric: true }) > 0;
+    const program = path.join(root, "usr", "bin", "cpersona-plus");
+    return {
+      program: await readFile(program),
+      problems: isMore
+        ? [`the app needs glibc ${needed}, and updates are for ${least}`]
+        : [],
+    };
+  },
+
+  // The installer is packed in a way that nothing here reads. This is the file that it is made of.
+  async windows({ built }) {
+    const program = path.join(built, "cpersona-plus.exe");
+    return { program: await readFile(program), problems: [] };
+  },
+};
+
+/** Looks at what was built for `target`, copies its files to `folder`, and leaves there what the
+ *  signing job has to know of the app. An error names all that is wrong. */
+export async function inspect(
+  { target, folder, ...asked },
+  {
+    run = execFileSync,
+    targetDir = cargoTarget(),
+    own = ownVersion,
+    updater = releaseUpdater,
+    warn = console.log,
+  } = {},
+) {
+  const trial = trialSettings(asked);
+  const version = trial?.version ?? (await own());
+  const system = SYSTEMS[target];
+  const [os] = system.split("-");
+  const expected = trial?.plugins.updater ?? (await updater());
+  const bundles = bundlesOf(targetDir, target);
+  const there = await walk(bundles);
+  const find = (name) => {
+    const file = there.find((file) => path.basename(file) === name);
+    if (!file) throw new Error(`there is no ${name} in ${bundles}`);
+    return file;
+  };
+  const update = find(UPDATES[system](version));
+  const installer = find(INSTALLERS[system](version));
+  const away = await mkdtemp(path.join(tmpdir(), "cpersona-plus-look-"));
+  try {
+    const built = path.dirname(bundles);
+    const looked = { update, target, version, away, built, run };
+    const { program, problems, app } = await LOOKS[os](looked);
+    const key = keyIn(program);
+    if (!isSameKey(key, expected.pubkey))
+      problems.push("the app has another key for updates than it was given");
+    const release = await readFile(path.join(REPO, RELEASE_SETTINGS), "utf8");
+    for (const at of JSON.parse(release).plugins.updater.endpoints)
+      if (!program.includes(at))
+        problems.push(`the app does not look for updates at ${at}`);
+    const missing = app
+      ? [app, installer].flatMap((file) => objections(file, run))
+      : [];
+    if (asked.isTrial)
+      for (const objection of missing)
+        warn(`::warning::${objection}, which a release has to be`);
+    else problems.push(...missing);
+    if (problems.length > 0)
+      throw new Error(
+        `what was built for ${system} cannot be released:${text(problems)}`,
+      );
+    await mkdir(folder, { recursive: true });
+    for (const file of new Set([update, installer]))
+      await copyFile(file, path.join(folder, path.basename(file)));
+    const about = { version, key, isNotarized: missing.length === 0 };
+    const file = path.join(folder, `about-${system}.json`);
+    await writeFile(file, `${JSON.stringify(about)}\n`);
+    return about;
+  } finally {
+    await rm(away, { recursive: true, force: true });
+  }
+}
+
+/** Stops unless `folder` has every file of every system and no other, all of one version and
+ *  with one key in the apps. Takes away what `inspect` left, and gives that key. */
+export async function gather(
+  { folder, version, isTrial },
+  { own = ownVersion, updater = releaseUpdater } = {},
+) {
+  const abouts = Object.values(SYSTEMS).map((s) => `about-${s}.json`);
+  const expected = [...builtFiles(version), ...abouts];
+  const there = await readdir(folder);
+  const problems = [
+    ...expected.filter((f) => !there.includes(f)).map((f) => `${f} is missing`),
+    ...there
+      .filter((f) => !expected.includes(f))
+      .map((f) => `${f} is no file of version ${version}`),
+  ];
+  const stop = () => {
+    if (problems.length > 0)
+      throw new Error(`this is no whole release:${text(problems)}`);
+  };
+  stop();
+  const read = async (name) =>
+    JSON.parse(await readFile(path.join(folder, name), "utf8"));
+  const said = await Promise.all(abouts.map(read));
+  const [{ key }] = said;
+  for (const [i, about] of said.entries()) {
+    if (about.version !== version)
+      problems.push(`${abouts[i]} is of version ${about.version}`);
+    if (!isSameKey(about.key, key))
+      problems.push(`${abouts[i]} has another key than ${abouts[0]}`);
+    if (!isTrial && !about.isNotarized)
+      problems.push(`${abouts[i]} says that the app is not notarized`);
+  }
+  if (!isTrial) {
+    if (version !== (await own()))
+      problems.push(`the repository is of version ${await own()}`);
+    if (!isSameKey(key, (await updater()).pubkey))
+      problems.push("the apps have another key than the repository");
+  }
+  stop();
+  await Promise.all(abouts.map((name) => rm(path.join(folder, name))));
+  return key;
+}
+
+/** Signs what the app is updated with. The key is in the environment, or for a trial in a file,
+ *  and only Tauri reads it. */
+export function sign(
+  { folder, version, isTrial },
+  { env = process.env, keyFile = TRIAL_KEY, run = execFileSync } = {},
+) {
+  const { TAURI_SIGNING_PRIVATE_KEY: key, ...given } = env;
+  // Tauri takes one or the other.
+  if (isTrial) given.TAURI_SIGNING_PRIVATE_KEY_PATH = path.resolve(keyFile);
+  else if (key) given.TAURI_SIGNING_PRIVATE_KEY = key;
+  else
+    throw new Error(
+      "the environment `release` has no secret TAURI_SIGNING_PRIVATE_KEY: see docs/releasing.md",
+    );
+  for (const name of Object.values(UPDATES)) {
+    const file = path.resolve(folder, name(version));
+    const args = tauri("signer", "sign", "--app-version", version, file);
+    // What it says is the signature, which is in a file too.
+    run(process.execPath, args, {
+      env: given,
+      stdio: ["ignore", "ignore", "inherit"],
+    });
+  }
+}
+
+function tauri(...args) {
+  const cli = path.join("node_modules", "@tauri-apps", "cli", "tauri.js");
+  return [path.join(REPO, cli), ...args];
+}
+
+/** Checks the signatures as the app with this `key` will, and writes the sums. A trial that was
+ *  given its key has nothing signed. */
+export async function seal({ folder, version, key, isSigned }) {
+  if (isSigned) {
+    const systems = Object.keys(await check({ folder, version, key }));
+    const gone = Object.keys(UPDATES).filter((s) => !systems.includes(s));
+    if (gone.length > 0) throw new Error(`nothing is for ${gone.join(", ")}`);
+  }
+  const names = (await readdir(folder)).filter((name) => name !== SUMS).sort();
+  const sum = async (name) =>
+    `${sha256(await readFile(path.join(folder, name)))}  ${name}\n`;
+  const sums = await Promise.all(names.map(sum));
+  await writeFile(path.join(folder, SUMS), sums.join(""));
+}
+
+/** The sums in `folder` by the names of the files, after a look that they are right and that no
+ *  file of version `version` is missing. */
+export async function sumsIn(folder, version) {
+  const expected = releaseFiles(version);
+  const there = (await readdir(folder)).sort();
+  if (there.join() !== expected.join())
+    throw new Error(
+      `${folder} has not the files of a release, but:${text(there)}`,
+    );
+  const written = await readFile(path.join(folder, SUMS), "utf8");
+  const sums = {};
+  for (const name of there) {
+    sums[name] = sha256(await readFile(path.join(folder, name)));
+    if (name !== SUMS && !written.includes(`${sums[name]}  ${name}\n`))
+      throw new Error(`${name} is not the file that ${SUMS} is of`);
+  }
+  return sums;
+}
+
+/** The text that the draft begins with. A person writes the rest before it is published. */
+export function frame(version, cpersona) {
+  const rows = [
+    ["Windows 10 or 11, x64", INSTALLERS["windows-x86_64"]],
+    [
+      `macOS ${parseInt(REQUIRES.macos, 10)} or later, Apple silicon`,
+      INSTALLERS["darwin-aarch64"],
+    ],
+    [
+      `macOS ${parseInt(REQUIRES.macos, 10)} or later, Intel`,
+      INSTALLERS["darwin-x86_64"],
+    ],
+    [
+      `Linux, x64, with glibc ${REQUIRES.linux_glibc} or later`,
+      INSTALLERS["linux-x86_64"],
+    ],
+  ];
+  return `<!-- Write here what is new for the people who use the app. -->
+
+## Files
+
+| For | File |
+| --- | --- |
+${rows.map(([system, name]) => `| ${system} | \`${name(version)}\` |`).join("\n")}
+
+The app updates itself with the other files. \`${SUMS}\` has the SHA-256 of each.
+
+This version installs CPersona ${cpersona}.
+`;
+}
+
+/** The version of CPersona that the app installs. */
+export async function cpersonaVersion() {
+  const project = path.join(REPO, "src-tauri", "runtime", "pyproject.toml");
+  const found = /"cpersona\[embedding\]==([^"]+)"/.exec(
+    await readFile(project, "utf8"),
+  );
+  if (!found) throw new Error(`${project} names no version of CPersona`);
+  return found[1];
+}
+
+/** Makes the draft of the release, at the commit that was built, and gives its address. Nothing
+ *  here publishes it: a person does, and GitHub makes the tag then. */
+export async function draft(
+  { folder, version, sha, repo },
+  run = execFileSync,
+) {
+  const sums = await sumsIn(folder, version);
+  // Here the drafts are seen too, which the plan could not.
+  isNext(version, published(repo, run));
+  const tag = `v${version}`;
+  const files = Object.keys(sums).map((name) => path.join(folder, name));
+  const about = [
+    ...["--draft", "--target", sha, "--title", `CPersona+ ${version}`],
+    ...(isPrerelease(version) ? ["--prerelease"] : []),
+    ...["--notes", frame(version, await cpersonaVersion())],
+  ];
+  const how = { stdio: "inherit" };
+  run(
+    "gh",
+    ["release", "create", tag, "--repo", repo, ...about, ...files],
+    how,
+  );
+  const made = list(`repos/${repo}/releases`, run).filter(
+    (release) => release.tag_name === tag,
+  );
+  if (made.length !== 1) throw new Error(`there are ${made.length} of ${tag}`);
+  const [release] = made;
+  const problems = release.draft ? [] : ["it is published"];
+  if (release.target_commitish !== sha)
+    problems.push(`it is of ${release.target_commitish}, not of ${sha}`);
+  const digests = new Map(release.assets.map((a) => [a.name, a.digest]));
+  for (const [name, sum] of Object.entries(sums))
+    if (digests.get(name) !== `sha256:${sum}`)
+      problems.push(`${name} is not there as it was built`);
+  if (digests.size !== files.length)
+    problems.push(`it has ${digests.size} files, not ${files.length}`);
+  if (problems.length > 0)
+    throw new Error(`delete the draft of ${tag}:${text(problems)}`);
+  return release.html_url;
+}
+
+/** All of what GitHub lists at `at`. */
+export function list(at, run = execFileSync) {
+  const args = ["api", "--paginate", "--slurp", `${at}?per_page=100`];
+  const told = run("gh", args, { encoding: "utf8", maxBuffer: 2 ** 28 });
+  return JSON.parse(told).flat();
+}
+
+/** The releases and tags of `repo`; the drafts only for who can write there. */
+export function published(repo, run = execFileSync) {
+  return {
+    releases: list(`repos/${repo}/releases`, run),
+    tags: list(`repos/${repo}/tags`, run),
+  };
+}
+
+/** Makes a key for one trial, leaves it for the job that signs, and gives its public half. */
+async function makeTrialKey() {
+  await mkdir(path.dirname(TRIAL_KEY), { recursive: true });
+  const args = tauri("signer", "generate", "--ci", "-p", "", "-w", TRIAL_KEY);
+  execFileSync(process.execPath, args, { stdio: "ignore" });
+  return readFile(`${TRIAL_KEY}.pub`, "utf8");
+}
+
+/** Whether this is a trial. Nothing is taken for one that does not say so. */
+export function isTrial(env) {
+  const { TRIAL: said } = env;
+  if (said !== "true" && said !== "false")
+    throw new Error("TRIAL has to be true or false");
+  return said === "true";
+}
+
+/** Tells the next steps and jobs of the workflow. */
+async function tell(outputs) {
+  const lines = Object.entries(outputs).map(
+    ([name, says]) => `${name}=${says}`,
+  );
+  console.log(lines.join("\n"));
+  if (process.env.GITHUB_OUTPUT)
+    await appendFile(process.env.GITHUB_OUTPUT, `${lines.join("\n")}\n`);
+}
+
+async function main([step]) {
+  const { env } = process;
+  const trial = isTrial(env);
+  const folder = "release";
+  const of = { folder, version: env.VERSION, isTrial: trial };
+  const toBuild = {
+    isTrial: trial,
+    settings: env.SETTINGS,
+    target: env.TARGET,
+  };
+  const steps = {
+    async plan() {
+      const asked = {
+        isTrial: trial,
+        askedVersion: env.ASKED_VERSION,
+        askedKey: env.ASKED_KEY,
+        ref: env.GITHUB_REF,
+      };
+      const planned = await plan(asked, {
+        published: () => published(env.GITHUB_REPOSITORY),
+        makeKey: makeTrialKey,
+      });
+      const { version, settings, isKeyMade } = planned;
+      await tell({ version, settings, is_key_made: isKeyMade });
+    },
+    compile: () => build("compile", toBuild),
+    pack: () => build("pack", toBuild),
+    inspect: () => inspect({ ...toBuild, folder }),
+    gather: async () => tell({ key: await gather(of) }),
+    sign: () => sign(of),
+    seal: () =>
+      seal({
+        ...of,
+        key: env.KEY,
+        isSigned: !trial || env.IS_KEY_MADE === "true",
+      }),
+    async draft() {
+      if (trial) throw new Error("a trial makes no release");
+      const { GITHUB_SHA: sha, GITHUB_REPOSITORY: repo } = env;
+      console.log(`The draft: ${await draft({ ...of, sha, repo })}`);
+    },
+  };
+  if (!steps[step])
+    throw new Error(`name one of ${Object.keys(steps).join(", ")}`);
+  await steps[step]();
+}
+
+if (
+  process.argv[1] &&
+  path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)
+) {
+  main(process.argv.slice(2)).catch((error) => {
+    console.error(`release: ${error.message}`);
+    process.exit(1);
+  });
+}
