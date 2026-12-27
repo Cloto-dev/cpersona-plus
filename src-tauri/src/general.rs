@@ -3,11 +3,16 @@
 //!
 //! - Starting at login is an entry of the system's own (a launch agent on macOS, the
 //!   user's `Run` key on Windows, an autostart file on Linux). The entry itself is the
-//!   setting: there is none until the user turns it on, and one the user removes in the
-//!   system's settings reads as off. It starts the app with [`AT_LOGIN`], and the app then
-//!   stays without its window (`tray::begin`).
+//!   setting: there is none until the user turns it on, and one the user removes or turns off
+//!   in the system's settings reads as off. It starts the app with [`AT_LOGIN`], and the app
+//!   then stays without its window (`tray::begin`).
 //! - The icon is kept in `settings.json` in the app's data folder, and is shown unless
 //!   that says otherwise.
+//!
+//! On Windows an entry can go without the user: a newer version's installer, run by hand, has
+//! the older one's uninstaller take it away. The app writes it again as it starts, for the copy
+//! that `settings.json` says had it. That does not touch one the user turned off in Windows'
+//! own settings, which leave the entry there and note beside it that it is off.
 //!
 //! The same file keeps the store the user chose in the setup and the language of the app
 //! (`language`), which no switch here shows. A later version of the app can have written it
@@ -62,8 +67,9 @@ pub enum Setting {
 struct Kept {
     #[serde(deserialize_with = "shown")]
     icon: bool,
-    /// The copy of the app the login entry was last written for. An app that is moved, or
-    /// whose file has another name with each version, leaves an entry that starts nothing.
+    /// The copy of the app the login entry was last written for, None once the user turned that
+    /// off here. An app that is moved, or whose file has another name with each version, leaves
+    /// an entry that starts nothing.
     #[serde(deserialize_with = "known")]
     login: Option<PathBuf>,
     /// The path of the store the user chose in the setup, None until they had a choice.
@@ -149,6 +155,9 @@ impl Kept {
 trait System {
     fn login(&self) -> Result<bool, String>;
     fn set_login(&self, on: bool) -> Result<(), String>;
+    /// Whether an entry that is not there now can have gone without the user, and is to be
+    /// written again: on Windows alone, unless it was turned off in the system's settings.
+    fn login_can_be_lost(&self) -> bool;
     /// This copy of the app, as the login entry would start it.
     fn this_copy(&self) -> Option<PathBuf>;
     /// Whether the desktop shows icons at all.
@@ -168,8 +177,7 @@ fn read(system: &impl System, file: &Path) -> General {
 
 fn set(system: &impl System, file: &Path, setting: Setting, on: bool) -> Result<(), String> {
     match setting {
-        Setting::Login if on => write_login(system, file),
-        Setting::Login => system.set_login(false),
+        Setting::Login => write_login(system, file, on),
         Setting::Icon => {
             let before = said(file).remove("icon").unwrap_or_default();
             change(file, [("icon", on.into())]).map_err(|e| e.to_string())?;
@@ -180,19 +188,26 @@ fn set(system: &impl System, file: &Path, setting: Setting, on: bool) -> Result<
     }
 }
 
-/// Write the login entry for this copy of the app.
-fn write_login(system: &impl System, file: &Path) -> Result<(), String> {
-    let copy = serde_json::to_value(system.this_copy()).map_err(|e| e.to_string())?;
+/// Write the login entry for this copy of the app, or take it away. The file is changed first:
+/// an entry the user turned off and the file still told of would be taken for a lost one.
+fn write_login(system: &impl System, file: &Path, on: bool) -> Result<(), String> {
+    let before = said(file).remove("login").unwrap_or_default();
+    let copy = system.this_copy().filter(|_| on);
+    let copy = serde_json::to_value(copy).map_err(|e| e.to_string())?;
     change(file, [("login", copy)]).map_err(|e| e.to_string())?;
-    system.set_login(true).inspect_err(|_| {
-        // Half an entry reads as one, and starts nothing.
-        let _ = system.set_login(false);
+    system.set_login(on).inspect_err(|_| {
+        if on {
+            // Half an entry reads as one, and starts nothing.
+            let _ = system.set_login(false);
+        }
+        let _ = change(file, [("login", before)]);
     })
 }
 
 /// As the app starts: put the icon up if it is wanted, and have the login entry, if there
 /// is one, start this copy when the one it was written for is gone. A copy that is still
-/// there keeps the entry: this one can be on a disk image that is soon ejected.
+/// there keeps the entry: this one can be on a disk image that is soon ejected. One of this
+/// copy that was lost is written again.
 fn begin(system: &impl System, file: &Path) {
     let kept = Kept::read(file);
     if kept.icon
@@ -201,13 +216,41 @@ fn begin(system: &impl System, file: &Path) {
         // Without its icon the app still works, and ends when its window closes.
         eprintln!("no icon in the menu bar or the tray: {e}");
     }
-    if system.login() == Ok(true)
-        && system.this_copy() != kept.login
-        && !kept.login.is_some_and(|copy| copy.exists())
-        && let Err(e) = write_login(system, file)
-    {
+    let this = system.this_copy();
+    let is_due = match system.login() {
+        Ok(true) => this != kept.login && !kept.login.is_some_and(|copy| copy.exists()),
+        Ok(false) => kept.login.is_some() && this == kept.login && system.login_can_be_lost(),
+        Err(_) => false,
+    };
+    if is_due && let Err(e) = write_login(system, file, true) {
         eprintln!("the app will not start at login: {e}");
     }
+}
+
+/// Where Windows notes, under the name of an entry of the `Run` key, whether that is on. The
+/// Task Manager and the settings turn an entry off here alone, and the note outlives it.
+#[cfg(windows)]
+const NOTES: &str = r"Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\Run";
+
+/// Whether no note in `keys` says that the entry `name` is off. One that cannot be read could.
+#[cfg(windows)]
+fn no_note_says_off(keys: &[(winreg::HKEY, &str)], name: &str) -> bool {
+    use winreg::RegKey;
+    keys.iter().all(|(root, key)| {
+        let key = RegKey::predef(*root).open_subkey(key);
+        match key.and_then(|key| key.get_raw_value(name)) {
+            Ok(note) => is_on(&note.bytes),
+            Err(e) => e.kind() == io::ErrorKind::NotFound,
+        }
+    })
+}
+
+/// Whether Windows' `note` of an entry says for sure that it is on: its first byte is even, and
+/// the others, which have the time it was turned off at, are zero. Microsoft does not document
+/// this, so whatever else is there counts as off.
+#[cfg(any(windows, test))]
+fn is_on(note: &[u8]) -> bool {
+    note.len() == 12 && note[0].is_multiple_of(2) && note[1..].iter().all(|byte| *byte == 0)
 }
 
 /// This copy of the app, as another program would start it.
@@ -230,6 +273,22 @@ impl System for AppHandle {
     fn set_login(&self, on: bool) -> Result<(), String> {
         let entry = self.autolaunch();
         if on { entry.enable() } else { entry.disable() }.map_err(|e| e.to_string())
+    }
+
+    #[cfg(windows)]
+    fn login_can_be_lost(&self) -> bool {
+        use winreg::enums::{HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE};
+        // The login plugin writes the entry under this name, for the computer where it may.
+        let name = &self.package_info().name;
+        no_note_says_off(
+            &[(HKEY_CURRENT_USER, NOTES), (HKEY_LOCAL_MACHINE, NOTES)],
+            name,
+        )
+    }
+
+    #[cfg(not(windows))]
+    fn login_can_be_lost(&self) -> bool {
+        false
     }
 
     fn this_copy(&self) -> Option<PathBuf> {
@@ -340,10 +399,14 @@ mod tests {
         folder: PathBuf,
         copy: RefCell<PathBuf>,
         entry: RefCell<Option<PathBuf>>,
+        /// What Windows notes of the entry; none is Windows without it.
+        note: RefCell<Option<Vec<u8>>>,
+        windows: bool,
         written: Cell<u32>,
         icon: Cell<bool>,
         shows_icons: bool,
         entry_fails: Cell<bool>,
+        entry_stays: Cell<bool>,
         icon_fails: Cell<bool>,
         unanswered: Cell<bool>,
     }
@@ -357,10 +420,13 @@ mod tests {
                 folder,
                 copy: RefCell::new("/apps/one".into()),
                 entry: RefCell::default(),
+                note: RefCell::default(),
+                windows: false,
                 written: Cell::new(0),
                 icon: Cell::new(false),
                 shows_icons: true,
                 entry_fails: Cell::new(false),
+                entry_stays: Cell::new(false),
                 icon_fails: Cell::new(false),
                 unanswered: Cell::new(false),
             }
@@ -396,6 +462,10 @@ mod tests {
         fn held(&self) -> Value {
             serde_json::from_slice(&fs::read(self.file()).unwrap()).unwrap()
         }
+
+        fn is_noted_as_on(&self) -> bool {
+            self.note.borrow().as_deref().is_none_or(is_on)
+        }
     }
 
     impl Drop for Fake {
@@ -409,7 +479,7 @@ mod tests {
             if self.unanswered.get() {
                 return Err("no answer".into());
             }
-            Ok(self.entry.borrow().is_some())
+            Ok(self.entry.borrow().is_some() && self.is_noted_as_on())
         }
         fn set_login(&self, on: bool) -> Result<(), String> {
             if on {
@@ -418,10 +488,16 @@ mod tests {
                 if self.entry_fails.get() {
                     return Err("the disk is full".into());
                 }
+                *self.note.borrow_mut() = None;
+            } else if self.entry_stays.get() {
+                return Err("it is locked".into());
             } else {
                 *self.entry.borrow_mut() = None;
             }
             Ok(())
+        }
+        fn login_can_be_lost(&self) -> bool {
+            self.windows && self.is_noted_as_on()
         }
         fn this_copy(&self) -> Option<PathBuf> {
             Some(self.copy.borrow().clone())
@@ -521,6 +597,92 @@ mod tests {
         assert_eq!(starts(), Some(first));
     }
 
+    /// As Windows' Task Manager notes that an entry is off, and as it notes that it is on again.
+    const NOTED_OFF: [u8; 12] = [3, 0, 0, 0, 0x67, 0x70, 0xab, 0x0e, 0x61, 0x26, 0xdd, 1];
+    const NOTED_ON: [u8; 12] = [2, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
+
+    #[test]
+    fn only_a_note_that_is_known_to_say_so_has_an_entry_on() {
+        assert!(is_on(&NOTED_ON));
+        assert!(is_on(&[6, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]));
+        assert!(!is_on(&NOTED_OFF));
+        // Off without a time, a time alone, and none of the form.
+        for note in [
+            &[3, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0][..],
+            &[7, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
+            &[2, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1],
+            &[2, 0, 0, 0],
+            &[],
+        ] {
+            assert!(!is_on(note), "{note:?}");
+        }
+    }
+
+    /// A newer version's installer has the uninstaller of the older one take the entry away.
+    #[test]
+    fn an_entry_windows_uninstaller_took_is_written_again_for_the_copy_that_had_it() {
+        for note in [None, Some(NOTED_ON.to_vec())] {
+            let mut app = Fake::new("lost");
+            app.windows = true;
+            app.begin();
+            assert_eq!(app.written.get(), 0, "it never had one");
+            app.set(Setting::Login, true);
+            *app.note.borrow_mut() = note;
+            *app.entry.borrow_mut() = None;
+            // Not for another copy, which the user did not turn it on in.
+            *app.copy.borrow_mut() = "/apps/two".into();
+            assert_eq!(app.begin(), (OFF, ON));
+            *app.copy.borrow_mut() = "/apps/one".into();
+            for _ in 0..2 {
+                assert_eq!(app.begin(), (ON, ON));
+                assert_eq!(app.written.get(), 2);
+            }
+            assert_eq!(app.entry.borrow().as_deref(), Some(Path::new("/apps/one")));
+        }
+    }
+
+    #[test]
+    fn an_entry_the_user_turned_off_does_not_come_back() {
+        // In Windows' own settings: the entry is there still, until the uninstaller runs.
+        let mut app = Fake::new("off-there");
+        app.windows = true;
+        app.set(Setting::Login, true);
+        *app.note.borrow_mut() = Some(NOTED_OFF.to_vec());
+        assert_eq!(app.begin(), (OFF, ON));
+        *app.entry.borrow_mut() = None;
+        assert_eq!(app.begin(), (OFF, ON));
+        assert_eq!(app.written.get(), 1);
+        // Here.
+        assert_eq!(app.set(Setting::Login, true), (ON, ON));
+        assert_eq!(app.set(Setting::Login, false), (OFF, ON));
+        assert_eq!(app.begin(), (OFF, ON));
+        assert_eq!(app.written.get(), 2);
+        // Where the system does not say whether there is one.
+        app.set(Setting::Login, true);
+        *app.entry.borrow_mut() = None;
+        app.unanswered.set(true);
+        app.begin();
+        assert_eq!(app.written.get(), 3);
+    }
+
+    #[test]
+    fn an_entry_that_could_not_be_changed_is_told_of_as_before() {
+        let mut app = Fake::new("half");
+        app.windows = true;
+        app.begin();
+        // It did not come about, and is not taken for one that was lost.
+        app.entry_fails.set(true);
+        assert_eq!(app.set(Setting::Login, true), (OFF, ON));
+        app.entry_fails.set(false);
+        assert_eq!(app.begin(), (OFF, ON));
+        // It stayed, and is still one that can be lost.
+        app.set(Setting::Login, true);
+        app.entry_stays.set(true);
+        assert_eq!(app.set(Setting::Login, false), (ON, ON));
+        *app.entry.borrow_mut() = None;
+        assert_eq!(app.begin(), (ON, ON));
+    }
+
     #[test]
     fn a_change_that_fails_is_taken_back() {
         let app = Fake::new("fails");
@@ -547,6 +709,9 @@ mod tests {
         assert_eq!(app.set(Setting::Icon, false), (OFF, ON));
         assert_eq!(app.set(Setting::Login, true), (OFF, ON));
         assert_eq!(app.written.get(), 0);
+        // Nor is an entry taken away that the file goes on telling of.
+        *app.entry.borrow_mut() = Some("/apps/one".into());
+        assert_eq!(app.set(Setting::Login, false), (ON, ON));
     }
 
     #[test]
@@ -745,7 +910,7 @@ mod tests {
             new: None,
         };
         type Act<'a> = &'a dyn Fn();
-        let acts: [(Act, Value); 5] = [
+        let acts: [(Act, Value); 6] = [
             (&|| _ = app.begin(), json!({})),
             (
                 &|| _ = app.set(Setting::Icon, false),
@@ -754,6 +919,10 @@ mod tests {
             (
                 &|| _ = app.set(Setting::Login, true),
                 json!({"login": "/apps/one"}),
+            ),
+            (
+                &|| _ = app.set(Setting::Login, false),
+                json!({"login": null}),
             ),
             (
                 &|| choose(&app.file(), choice.clone()).unwrap(),
@@ -776,7 +945,9 @@ mod tests {
         // One that did not come about is as it was written too.
         app.holds(&later);
         app.icon_fails.set(true);
+        app.entry_fails.set(true);
         app.set(Setting::Icon, true);
+        app.set(Setting::Login, true);
         assert_eq!(app.held(), later);
     }
 
@@ -808,6 +979,30 @@ mod tests {
         fs::write(app.folder.join("data"), b"").unwrap();
         assert!(keep_language(&app.file(), Choice::Ja).is_err());
         assert_eq!(language(&app.file()), Choice::System);
+    }
+
+    /// The notes, in a registry key of the test's own.
+    #[cfg(windows)]
+    #[test]
+    fn a_note_in_the_registry_says_that_an_entry_is_off() {
+        use winreg::enums::{HKEY_CURRENT_USER, REG_BINARY};
+        use winreg::{RegKey, RegValue};
+
+        let name = format!(r"Software\cpersona-plus-test-notes-{}", std::process::id());
+        let none = format!("{name}-none");
+        let user = RegKey::predef(HKEY_CURRENT_USER);
+        let (key, _) = user.create_subkey(&name).unwrap();
+        for (entry, note) in [("on", NOTED_ON), ("off", NOTED_OFF)] {
+            let note = RegValue {
+                vtype: REG_BINARY,
+                bytes: note.to_vec().into(),
+            };
+            key.set_raw_value(entry, &note).unwrap();
+        }
+        let keys = [(HKEY_CURRENT_USER, &*none), (HKEY_CURRENT_USER, &*name)];
+        let told = ["on", "off", "neither"].map(|entry| no_note_says_off(&keys, entry));
+        user.delete_subkey_all(&name).unwrap();
+        assert_eq!(told, [true, false, true]);
     }
 
     #[test]
