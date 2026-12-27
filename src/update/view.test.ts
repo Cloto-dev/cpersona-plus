@@ -55,6 +55,16 @@ describe("the row of the app's own version", () => {
     );
   });
 
+  it("does not call the version the newest where this system cannot take a newer one", () => {
+    const now = idle({ checked_at: TODAY, unfit: "2.8.0" });
+    expect(view(now)).toEqual([
+      "新しいバージョン2.8.0は、このPCのOSに対応していません",
+      undefined,
+      CHECK,
+    ]);
+    expect(view({ ...now, stale_days: 3 })[1]).toBe(true);
+  });
+
   it("keeps its button while it checks", () => {
     expect(view(at({ kind: "checking" }))).toEqual([
       "確認中…",

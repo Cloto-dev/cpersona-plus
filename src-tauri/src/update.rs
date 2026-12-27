@@ -26,6 +26,7 @@ use std::thread;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use serde::{Deserialize, Serialize};
+use serde_json::Value;
 use tauri::{AppHandle, Emitter, Manager};
 use tauri_plugin_updater::Update;
 
@@ -135,10 +136,10 @@ pub struct State {
     own: String,
     /// Whether the app looks for a newer one by itself.
     auto: bool,
-    /// When a look last succeeded, in seconds. None also where that one found a newer version
-    /// that is not offered any more, as after a new start: with nothing on offer, the page would
-    /// take its time for that of a look that found none.
+    /// When a look last succeeded, in seconds.
     checked_at: Option<u64>,
+    /// A newer version that is not for this system, or needs a newer one.
+    unfit: Option<String>,
     /// For how many whole days those that it made by itself have failed.
     stale_days: u64,
     place: Place,
@@ -195,6 +196,13 @@ struct Offer<F> {
     by: F,
 }
 
+/// What a document that names a newer version says to this app.
+enum Newer<F> {
+    Fit(Offer<F>),
+    /// The version is not for this system, or needs a newer one.
+    Unfit(String),
+}
+
 /// Who asked for a look.
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum By {
@@ -208,10 +216,34 @@ struct Now<F> {
     /// The last that was found, for as long as nothing else was. There is one whenever a stage
     /// names a version.
     offer: Option<Offer<F>>,
+    unfit: Option<String>,
     /// Who waits for the look that goes on.
     look: Option<By>,
     /// When the app last looked by itself, in seconds.
     looked: Option<u64>,
+}
+
+impl<F> Now<F> {
+    /// Takes in what a document said, None where it named no newer version.
+    fn take(&mut self, newer: Option<Newer<F>>) {
+        (self.offer, self.unfit) = match newer {
+            Some(Newer::Fit(offer)) => (Some(offer), None),
+            Some(Newer::Unfit(version)) => (None, Some(version)),
+            None => (None, None),
+        };
+        let Some(Offer { version, .. }) = &self.offer else {
+            self.stage = Stage::Idle;
+            return;
+        };
+        // One that is offered already keeps what a press waits for.
+        let is_known = matches!(&self.stage, Stage::Available { version: of, .. } if of == version);
+        if !is_known {
+            self.stage = Stage::Available {
+                version: version.clone(),
+                waits: Vec::new(),
+            };
+        }
+    }
 }
 
 /// All that the app keeps of its update while it runs.
@@ -237,6 +269,7 @@ impl<F> Updates<F> {
             now: Mutex::new(Now {
                 stage: Stage::Idle,
                 offer: None,
+                unfit: None,
                 look: None,
                 looked: None,
             }),
@@ -267,8 +300,11 @@ trait System: Sized {
     fn is_set_up(&self) -> bool;
     fn under_way(&self) -> Vec<Work>;
 
-    /// The newer version there is for this computer.
-    fn look(&self) -> Result<Option<Offer<Self::Found>>, Reason>;
+    /// Asks for the document that names the newest version. None where that is not newer than
+    /// this one.
+    fn look(&self) -> Result<Option<Value>, Reason>;
+    /// What such a document says to this app. Nothing is asked for.
+    fn read(&self, document: &Value) -> Result<Option<Newer<Self::Found>>, Reason>;
     /// Downloads and checks it. `told` gets how much there is of it, and of how much.
     fn fetch(
         &self,
@@ -294,23 +330,20 @@ fn state<S: System>(system: &S) -> State {
     let checks = checks(system);
     let failing = checks.failing.filter(|_| checks.auto);
     let updates = system.updates();
-    let own = system.own();
-    let is_offered = updates.now().offer.is_some();
-    let is_left = !is_offered && checks.found.is_some_and(|found| is_newer(&found, &own));
+    let (stage, unfit) = {
+        let now = updates.now();
+        (now.stage.clone(), now.unfit.clone())
+    };
     State {
-        own,
+        own: system.own(),
         auto: checks.auto,
-        checked_at: checks.succeeded.filter(|_| !is_left),
+        checked_at: checks.succeeded,
+        unfit,
         // Nothing for a clock that was set back since.
         stale_days: failing.map_or(0, |since| system.time().saturating_sub(since) / DAY),
         place: updates.place,
-        stage: updates.now().stage.clone(),
+        stage,
     }
-}
-
-fn is_newer(version: &str, own: &str) -> bool {
-    let [version, own] = [version, own].map(semver::Version::parse);
-    matches!((version, own), (Ok(version), Ok(own)) if version.cmp_precedence(&own).is_gt())
 }
 
 /// What the settings say, and without them what they say at first.
@@ -399,11 +432,17 @@ fn look<S: System>(system: &S, by: By) {
     if !begins {
         return;
     }
-    let found = system.look();
+    let found = system.look().and_then(|document| {
+        let Some(document) = document else {
+            return Ok(None);
+        };
+        let newer = system.read(&document)?;
+        Ok(newer.map(|newer| (document, newer)))
+    });
     let time = system.time();
     match &found {
         Ok(found) => {
-            let found = found.as_ref().map(|offer| offer.version.as_str());
+            let found = found.as_ref().map(|(document, _)| document);
             keep(system, |file| general::check_succeeded(file, time, found));
         }
         Err(_) if by == By::App => {
@@ -420,24 +459,7 @@ fn look<S: System>(system: &S, by: By) {
             return true;
         }
         match found {
-            Ok(Some(offer)) => {
-                // One that is offered already keeps what a press waits for.
-                let is_known = match &now.stage {
-                    Stage::Available { version, .. } => *version == offer.version,
-                    _ => false,
-                };
-                if !is_known {
-                    now.stage = Stage::Available {
-                        version: offer.version.clone(),
-                        waits: Vec::new(),
-                    };
-                }
-                now.offer = Some(offer);
-            }
-            Ok(None) => {
-                now.stage = Stage::Idle;
-                now.offer = None;
-            }
+            Ok(found) => now.take(found.map(|(_, newer)| newer)),
             Err(reason) if by == Some(By::User) => {
                 let version = now.offer.as_ref().map(|offer| offer.version.clone());
                 now.stage = Stage::Failed { version, reason };
@@ -449,6 +471,23 @@ fn look<S: System>(system: &S, by: By) {
         // Also when it is the same: the times are others.
         true
     });
+}
+
+/// As the app starts: what the last look found holds until the next, which can be a day away.
+fn recall(system: &impl System) {
+    let Some(document) = checks(system).found else {
+        return;
+    };
+    match system.read(&document) {
+        Ok(newer) => {
+            change(system, |now| {
+                now.take(newer);
+                true
+            });
+        }
+        // Another version of the app has kept it, in a form this one does not know.
+        Err(_) => keep(system, general::forget_check),
+    }
 }
 
 /// The user agrees to the version that is offered.
@@ -655,11 +694,12 @@ impl System for AppHandle {
         crate::under_way(self)
     }
 
-    fn look(&self) -> Result<Option<Offer<Update>>, Reason> {
-        let app = self.clone();
-        plugin::look(self, plugin::reaching(net::system_proxy), move || {
-            leave(&app)
-        })
+    fn look(&self) -> Result<Option<Value>, Reason> {
+        reader(self)?.look()
+    }
+
+    fn read(&self, document: &Value) -> Result<Option<Newer<Update>>, Reason> {
+        reader(self)?.read(document)
     }
 
     fn fetch(
@@ -709,20 +749,23 @@ impl System for AppHandle {
     }
 }
 
+fn reader(app: &AppHandle) -> Result<plugin::Reader, Reason> {
+    let ended = app.clone();
+    let reaching = plugin::reaching(net::system_proxy);
+    plugin::Reader::new(app, reaching, move || leave(&ended))
+}
+
 /// As the app starts, before its window is there to ask. Returns whether the window is to open
 /// whatever started the app: the user has pressed a button in the one before.
 pub fn start(app: &AppHandle) -> bool {
-    let place = match plugin::add(app) {
-        false => Place::Development,
-        true if place::can_be_replaced(app) => Place::Ok,
-        true => Place::ReadOnly,
-    };
+    let place = Place::of(plugin::add(app), place::can_be_replaced(app));
     let settings = general::settings_file(app);
     let left = settings.map(|file| HandOver::take(&HandOver::beside(&file), &app.own()));
     let after = left.ok().flatten();
     let opens = after.is_some();
     app.manage(Updates::<Update>::new(place, after));
     if place != Place::Development {
+        recall(app);
         let app = app.clone();
         thread::spawn(move || {
             loop {

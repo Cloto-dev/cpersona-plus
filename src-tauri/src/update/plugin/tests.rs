@@ -86,8 +86,27 @@ fn trusting(
     move |client| reaching(client).tls_certs_only([by.clone()])
 }
 
+/// What `app` finds, and what that says to it.
+fn look(
+    app: &App<MockRuntime>,
+    reaching: impl Fn(ClientBuilder) -> ClientBuilder + Send + Sync + 'static,
+) -> Result<Option<Newer<Update>>, Reason> {
+    let reader = Reader::new(app.handle(), reaching, || {})?;
+    match reader.look()? {
+        Some(document) => reader.read(&document),
+        None => Ok(None),
+    }
+}
+
+fn offer(newer: Option<Newer<Update>>) -> Option<Offer<Update>> {
+    match newer {
+        Some(Newer::Fit(offer)) => Some(offer),
+        Some(Newer::Unfit(_)) | None => None,
+    }
+}
+
 fn look_from(app: &App<MockRuntime>, by: &Authority) -> Result<Option<Offer<Update>>, Reason> {
-    look(app.handle(), trusting(by, None), || {})
+    look(app, trusting(by, None)).map(offer)
 }
 
 /// A server that answers for the document with what `says` makes of its own address, and with
@@ -95,12 +114,14 @@ fn look_from(app: &App<MockRuntime>, by: &Authority) -> Result<Option<Offer<Upda
 fn site(by: &Authority, says: impl Fn(&str) -> Reply + Send + Sync + 'static) -> Site {
     by.site(move |seen| match seen.path() {
         "/latest.json" => says(&format!("https://{}", seen.headers["host"])),
-        _ => Reply::text(200, "application/octet-stream", FILE),
+        // In several pieces, as one of a real size comes.
+        _ => Reply::text(200, "application/octet-stream", FILE).slowly(Duration::from_millis(3)),
     })
 }
 
-/// The version an app of the version `own` finds, where the document names `version` and `more`.
-fn finds(own: &str, version: &str, more: Value) -> Result<Option<String>, Reason> {
+/// The version an app of the version `own` finds, where the document names `version` and `more`,
+/// and whether it is for this system.
+fn finds(own: &str, version: &str, more: Value) -> Result<Option<(String, bool)>, Reason> {
     let (by, key) = (Authority::new(), Key::new());
     let signature = key.sign(FILE.as_bytes(), &format!("version:{version}"));
     let version = version.to_owned();
@@ -110,8 +131,11 @@ fn finds(own: &str, version: &str, more: Value) -> Result<Option<String>, Reason
             document(&version, &format!("{at}/app"), &signature, &more),
         )
     });
-    let found = look_from(&app(own, &site, &key), &by);
-    found.map(|found| found.map(|offer| offer.version))
+    let found = look(&app(own, &site, &key), trusting(&by, None))?;
+    Ok(found.map(|newer| match newer {
+        Newer::Fit(offer) => (offer.version, true),
+        Newer::Unfit(version) => (version, false),
+    }))
 }
 
 /// What comes of the file, where the document names 1.0.1 and has the signature `sign` makes.
@@ -144,6 +168,8 @@ fn a_newer_version_is_found_fetched_and_checked_and_little_is_told_for_it() {
     let file = fetch(&offer.by, &mut |done, total| told.push((done, total)));
     assert_eq!(file.unwrap(), FILE.as_bytes());
     let all = FILE.len() as u64;
+    assert!(told.len() > 1, "it came at once");
+    assert!(told.is_sorted_by(|(before, _), (after, _)| before < after));
     assert_eq!(told.last(), Some(&(all, Some(all))));
 
     let seen = [first.seen(), files.seen()].concat();
@@ -171,7 +197,7 @@ fn only_a_newer_version_is_found() {
         ("1.0.0+1", "1.0.0+2", false),
     ] {
         let found = finds(own, version, json!({}));
-        let expected = is_newer.then(|| version.to_owned());
+        let expected = is_newer.then(|| (version.to_owned(), true));
         assert_eq!(found, Ok(expected), "{own} {version}");
     }
 }
@@ -378,23 +404,103 @@ fn nothing_is_asked_for_without_https() {
 }
 
 #[test]
-fn a_version_for_other_systems_alone_is_no_newer_one() {
+fn a_version_for_other_systems_alone_is_told_as_one_that_does_not_fit() {
     let platforms = |name: &str| {
         let file = json!({"url": "https://127.0.0.1/app", "signature": "x"});
         json!({"platforms": {name: file, "beos-x86": file}, "more": {"a": [1]}})
     };
     let here = tauri_plugin_updater::target().unwrap();
-    let new = Some("1.0.1".to_owned());
-    assert_eq!(finds("1.0.0", "1.0.1", platforms(&here)), Ok(new));
-    assert_eq!(finds("1.0.0", "1.0.1", platforms("beos-ppc")), Ok(None));
+    let new = |fits| Ok(Some(("1.0.1".to_owned(), fits)));
+    assert_eq!(finds("1.0.0", "1.0.1", platforms(&here)), new(true));
+    assert_eq!(finds("1.0.0", "1.0.1", platforms("beos-ppc")), new(false));
+    // It is no newer one all the same.
+    assert_eq!(finds("1.0.1", "1.0.1", platforms("beos-ppc")), Ok(None));
 }
 
 #[test]
-fn a_version_this_system_is_too_old_for_is_none() {
-    for (least, is_told) in [("0.1", true), ("9999.0", false)] {
-        let requires = json!({"requires": {SYSTEM: least, "beos": "9999"}});
-        let found = finds("1.0.0", "1.0.1", requires);
-        assert_eq!(found, Ok(is_told.then(|| "1.0.1".into())), "{least}");
+fn a_version_this_system_is_too_old_for_is_told_as_one_that_does_not_fit() {
+    // By the names that the documents have, of which this system is one.
+    let names = ["macos", "windows", "linux_glibc"];
+    let here = match () {
+        () if cfg!(target_os = "macos") => 0,
+        () if cfg!(windows) => 1,
+        () => 2,
+    };
+    for (own, others) in [("0.1", "9999.0"), ("9999.0", "0.1")] {
+        let mut requires = json!({"beos": "9999"});
+        for (at, name) in names.into_iter().enumerate() {
+            requires[name] = json!(if at == here { own } else { others });
+        }
+        let found = finds("1.0.0", "1.0.1", json!({"requires": requires}));
+        assert_eq!(found, Ok(Some(("1.0.1".into(), own == "0.1"))), "{own}");
+    }
+}
+
+/// As the settings keep it, for the next start of the app.
+#[test]
+fn a_document_of_an_earlier_look_is_read_without_asking() {
+    let (by, key) = (Authority::new(), Key::new());
+    let of = |told: &str, more: Value| {
+        let signature = key.sign(FILE.as_bytes(), told);
+        let site = site(&by, move |at| {
+            Reply::json(
+                200,
+                document("1.0.1", &format!("{at}/app"), &signature, &more),
+            )
+        });
+        let reader = Reader::new(
+            app("1.0.0", &site, &key).handle(),
+            trusting(&by, None),
+            || {},
+        );
+        let kept = reader.unwrap().look().unwrap().unwrap();
+        assert_eq!(site.touched(), 1);
+        (
+            site,
+            serde_json::from_str::<Value>(&kept.to_string()).unwrap(),
+        )
+    };
+    let read = |own: &str, site: &Site, kept: &Value| {
+        let reader = Reader::new(app(own, site, &key).handle(), trusting(&by, None), || {});
+        reader.unwrap().read(kept)
+    };
+    let (site, kept) = of("version:1.0.1", json!({"notes": "What is new"}));
+    let new = offer(read("1.0.0", &site, &kept).unwrap()).unwrap();
+    assert_eq!((new.version.as_str(), site.touched()), ("1.0.1", 1));
+    // It is fetched from where it is, and checked.
+    let fetched = fetch(&new.by, &mut |_, _| {});
+    assert_eq!(fetched.unwrap(), FILE.as_bytes());
+    assert!(read("1.0.1", &site, &kept).unwrap().is_none());
+    let mut plain = kept.clone();
+    plain["url"] = json!("http://127.0.0.1/app");
+    for unread in [plain, json!({"version": "1.0.1"}), json!("1.0.1")] {
+        assert_eq!(read("1.0.0", &site, &unread).err(), Some(Reason::Answer));
+    }
+    // One without a file for this system.
+    let platforms = json!({"platforms": {"beos-x86": {"url": "https://a", "signature": "x"}}});
+    let (site, kept) = of("version:1.0.1", platforms);
+    let newer = read("1.0.0", &site, &kept).unwrap();
+    assert!(matches!(newer, Some(Newer::Unfit(version)) if version == "1.0.1"));
+}
+
+/// The app does not use any of this, but the plugin reads it.
+#[test]
+fn a_document_is_taken_only_where_all_that_the_plugin_knows_of_it_is_in_order() {
+    let file = json!({"url": "https://127.0.0.1/app", "signature": "x"});
+    let here = tauri_plugin_updater::target().unwrap();
+    let with = |other: Value| json!({"platforms": {here.as_str(): file, "beos-x86": other}});
+    let whole = json!({"notes": "", "pub_date": "2027-01-10T00:00:00Z"});
+    for more in [whole, with(file.clone())] {
+        assert!(finds("1.0.0", "1.0.1", more).unwrap().is_some());
+    }
+    for more in [
+        json!({"pub_date": "2027-01-10"}),
+        json!({"notes": ["new"]}),
+        with(json!({"url": "https://127.0.0.1/app"})),
+        with(json!({"url": "/app", "signature": "x"})),
+    ] {
+        let found = finds("1.0.0", "1.0.1", more.clone());
+        assert_eq!(found, Err(Reason::Answer), "{more}");
     }
 }
 
@@ -518,7 +624,7 @@ fn each_kind_of_proxy_is_gone_through() {
             None => format!("{kind}://{at}"),
         };
         let proxy = Proxy::new(&address).unwrap();
-        let found = look(app.handle(), trusting(&by, Some(proxy)), || {});
+        let found = look(&app, trusting(&by, Some(proxy)));
         assert_eq!(found.err(), Some(Reason::Offline), "{address}");
         let first = first.recv_timeout(Duration::from_secs(5));
         let first = first.unwrap_or_else(|_| panic!("{address}: it was not asked"));
@@ -532,7 +638,7 @@ fn a_host_that_goes_without_the_proxy_is_asked_without_it_and_no_other() {
     let (by, key) = (Authority::new(), Key::new());
     let site = by.site(|_| Reply::text(404, "text/plain", "no"));
     let app = app("1.0.0", &site, &key);
-    let ask = |proxy| look(app.handle(), trusting(&by, Some(proxy)), || {}).err();
+    let ask = |proxy| look(&app, trusting(&by, Some(proxy))).err();
     // Nothing answers at that port.
     let proxy = || {
         Proxy::builder(ProxyProtocol::Http)
@@ -560,7 +666,7 @@ fn one_that_asks_as_this_computer_does() {
         return;
     };
     let app = app_of("1.0.0", json!({"endpoints": [at], "pubkey": "k"}));
-    let found = look(app.handle(), reaching(net::system_proxy), || {});
+    let found = look(&app, reaching(net::system_proxy));
     assert_eq!(found.err(), Some(Reason::Offline));
 }
 

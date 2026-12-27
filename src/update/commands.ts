@@ -42,6 +42,8 @@ export interface UpdateState {
   auto: boolean;
   /** When a look last succeeded, in seconds since 1970. */
   checked_at: number | null;
+  /** A newer version that is not for this system, or needs a newer one. */
+  unfit: string | null;
   /** For how many whole days the app's own looks have failed. */
   stale_days: number;
   place: "ok" | "read_only" | "development";

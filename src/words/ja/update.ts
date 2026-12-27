@@ -58,6 +58,10 @@ export const update = {
   installing: "インストール中です。完了後にCPersona+が再起動します。",
   readOnly: (version: string) =>
     `新しいバージョン${version}がありますが、CPersona+の現在の場所ではアップデートできません。ダウンロードページから入手してください。`,
+  /** A newer version that needs a newer system, or that there is none of for this kind of
+   *  computer. */
+  unfit: (version: string) =>
+    `新しいバージョン${version}は、このPCのOSに対応していません`,
   development: "開発用のビルドのため、アップデートを確認できません",
   /** The app's own looks have failed for days. */
   stale: (days: number, at: string | null) =>

@@ -318,9 +318,11 @@ is sent for it.
 - **CPersona is updated next**, when the new app comes with a newer one than you have. This is
   [the same update](setup.md#updating-cpersona) as with the button. It begins by itself this once, as you
   agreed to it with the app's.
-- **The daily look begins once CPersona is set up.** When it fails, the app tries again about an hour
-  later. After three days of that the section says so.
-- **A version that needs a newer system than yours is not offered.**
+- **The daily look begins once CPersona is set up.** What it found is offered after a new start too,
+  without asking again. When it fails, the app tries again about an hour later. After three days of that
+  the section says so.
+- **A version that does not run on your system is not offered.** It may need a newer system, or not be
+  made for your kind of computer. The section then names that version and says so.
 
 The app cannot replace itself everywhere: not on the disk image it was downloaded as, nor where macOS
 runs an app that was not moved out of the downloads yet. Move it to **Applications** first. On Linux the

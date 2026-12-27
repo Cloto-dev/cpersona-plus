@@ -86,8 +86,9 @@ struct Kept {
     update_auto: bool,
     #[serde(deserialize_with = "known")]
     update_checked: Option<u64>,
+    /// Of any kind: whether a document can be read is for its reader to say.
     #[serde(deserialize_with = "known")]
-    update_found: Option<String>,
+    update_found: Option<Value>,
     #[serde(deserialize_with = "known")]
     update_failing: Option<u64>,
 }
@@ -394,8 +395,8 @@ pub struct Checks {
     pub auto: bool,
     /// When a look last succeeded.
     pub succeeded: Option<u64>,
-    /// The version that look found, None where there was no newer one.
-    pub found: Option<String>,
+    /// The document that look found, None where that named no newer version.
+    pub found: Option<Value>,
     /// When the first failed of those that it made by itself since, if any did.
     pub failing: Option<u64>,
 }
@@ -416,12 +417,21 @@ pub fn turn_checks(file: &Path, on: bool) -> io::Result<()> {
     change(file, settings)
 }
 
-/// A look succeeded `at` that time, and `found` this newer version or none.
-pub fn check_succeeded(file: &Path, at: u64, found: Option<&str>) -> io::Result<()> {
+/// A look succeeded `at` that time, and `found` the document of a newer version or none.
+pub fn check_succeeded(file: &Path, at: u64, found: Option<&Value>) -> io::Result<()> {
     let settings = [
         ("update_checked", at.into()),
-        ("update_found", found.into()),
+        ("update_found", found.cloned().unwrap_or_default()),
         ("update_failing", Value::Null),
+    ];
+    change(file, settings)
+}
+
+/// Nothing is known of the last look that succeeded, so that the next is due.
+pub fn forget_check(file: &Path) -> io::Result<()> {
+    let settings = [
+        ("update_checked", Value::Null),
+        ("update_found", Value::Null),
     ];
     change(file, settings)
 }
@@ -963,7 +973,7 @@ mod tests {
             "language": "ja",
             "update_auto": false,
             "update_checked": 1798000000,
-            "update_found": "1.2.0",
+            "update_found": {"version": "1.2.0", "url": "https://one"},
             "update_failing": 1798000100,
         })
     }
@@ -979,7 +989,7 @@ mod tests {
             language: Choice::Ja,
             update_auto: false,
             update_checked: Some(1_798_000_000),
-            update_found: Some("1.2.0".into()),
+            update_found: Some(json!({"version": "1.2.0", "url": "https://one"})),
             update_failing: Some(1_798_000_100),
         };
         app.holds(&all());
@@ -997,7 +1007,6 @@ mod tests {
             ("language", but(|kept| kept.language = Choice::System)),
             ("update_auto", but(|kept| kept.update_auto = true)),
             ("update_checked", but(|kept| kept.update_checked = None)),
-            ("update_found", but(|kept| kept.update_found = None)),
             ("update_failing", but(|kept| kept.update_failing = None)),
         ] {
             for value in [json!(-3), json!(null), json!([]), json!({"on": false})] {
@@ -1088,7 +1097,7 @@ mod tests {
             new: None,
         };
         type Act<'a> = &'a dyn Fn();
-        let acts: [(Act, Value); 9] = [
+        let acts: [(Act, Value); 11] = [
             (&|| _ = app.begin(), json!({})),
             (
                 &|| _ = app.set(Setting::Icon, false),
@@ -1119,6 +1128,14 @@ mod tests {
                 json!({"update_checked": 9, "update_found": null, "update_failing": null}),
             ),
             (
+                &|| check_succeeded(&app.file(), 9, Some(&json!({"version": "2"}))).unwrap(),
+                json!({"update_checked": 9, "update_found": {"version": "2"}, "update_failing": null}),
+            ),
+            (
+                &|| forget_check(&app.file()).unwrap(),
+                json!({"update_checked": null, "update_found": null}),
+            ),
+            (
                 &|| checks_fail(&app.file(), 9).unwrap(),
                 json!({"update_failing": 9}),
             ),
@@ -1147,14 +1164,14 @@ mod tests {
         let kept = |auto, succeeded: Option<u64>, failing| Checks {
             auto,
             succeeded,
-            found: succeeded.map(|_| "1.2.0".into()),
+            found: succeeded.map(|_| json!({"version": "1.2.0"})),
             failing,
         };
         let file = app.file();
         assert_eq!(checks(&file), kept(true, None, None));
         checks_fail(&file, 5).unwrap();
         assert_eq!(checks(&file), kept(true, None, Some(5)));
-        check_succeeded(&file, 7, Some("1.2.0")).unwrap();
+        check_succeeded(&file, 7, Some(&json!({"version": "1.2.0"}))).unwrap();
         assert_eq!(checks(&file), kept(true, Some(7), None));
         checks_fail(&file, 9).unwrap();
         turn_checks(&file, false).unwrap();
@@ -1166,6 +1183,13 @@ mod tests {
         // The next look finds none.
         check_succeeded(&file, 13, None).unwrap();
         assert_eq!(checks(&file).found, None);
+        // One that cannot be read is told of, so that it can be forgotten with its time.
+        for value in [json!(-3), json!([]), json!("1.2.0")] {
+            app.holds(&json!({"update_checked": 15, "update_found": value}));
+            assert_eq!(checks(&file).found, Some(value));
+            forget_check(&file).unwrap();
+            assert_eq!((checks(&file).found, checks(&file).succeeded), (None, None));
+        }
     }
 
     #[test]

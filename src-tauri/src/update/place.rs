@@ -14,6 +14,17 @@ pub enum Place {
     Development,
 }
 
+impl Place {
+    /// Of a build that names what to ask (`asks`) or not, where it `can_be_replaced` or not.
+    pub fn of(asks: bool, can_be_replaced: bool) -> Place {
+        match (asks, can_be_replaced) {
+            (false, _) => Place::Development,
+            (true, true) => Place::Ok,
+            (true, false) => Place::ReadOnly,
+        }
+    }
+}
+
 /// Not on a disk image, nor where macOS shows an app that was not moved since its download,
 /// which are volumes that nothing can be written to. A folder that only an administrator can
 /// write to is no hindrance, as the plugin asks for one then.
@@ -88,8 +99,22 @@ pub fn can_be_replaced(_: &AppHandle) -> bool {
     matches!(bundle_type(), Some(BundleType::Nsis))
 }
 
-#[cfg(all(test, unix))]
+#[cfg(test)]
 mod tests {
+    use super::Place;
+
+    #[test]
+    fn a_build_that_asks_can_be_updated_only_where_it_can_be_replaced() {
+        assert_eq!(Place::of(true, true), Place::Ok);
+        assert_eq!(Place::of(true, false), Place::ReadOnly);
+        for can_be_replaced in [true, false] {
+            assert_eq!(Place::of(false, can_be_replaced), Place::Development);
+        }
+    }
+}
+
+#[cfg(all(test, unix))]
+mod unix_tests {
     use std::fs;
     use std::os::unix::fs::PermissionsExt;
     use std::path::Path;

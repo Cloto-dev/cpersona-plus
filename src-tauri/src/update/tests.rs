@@ -34,6 +34,8 @@ struct Fake {
     work: RefCell<VecDeque<Vec<Work>>>,
     /// The version the next looks find, and what goes on beside them.
     finds: Cell<Result<Option<&'static str>, Reason>>,
+    /// Whether what is found is for this system.
+    fits: Cell<bool>,
     looks: RefCell<Option<Meanwhile>>,
     /// What goes on beside the next wait.
     waits: RefCell<Option<Meanwhile>>,
@@ -60,6 +62,7 @@ impl Fake {
             is_set_up: Cell::new(true),
             work: RefCell::new([vec![]].into()),
             finds: Cell::new(Ok(None)),
+            fits: Cell::new(true),
             looks: RefCell::default(),
             waits: RefCell::default(),
             comes: RefCell::new(vec![(3, Duration::ZERO)]),
@@ -91,6 +94,7 @@ impl Fake {
         self.own.set(own);
         self.did.take();
         self.updates = Updates::new(Place::Ok, None);
+        recall(self);
         HandOver::take(&self.left(), own)
     }
 
@@ -171,15 +175,24 @@ impl System for Fake {
     fn under_way(&self) -> Vec<Work> {
         self.work.borrow()[0].clone()
     }
-    fn look(&self) -> Result<Option<Offer<String>>, Reason> {
+    fn look(&self) -> Result<Option<Value>, Reason> {
         self.note("look");
         if let Some(meanwhile) = self.looks.take() {
             meanwhile(self);
         }
         let found = self.finds.get()?;
-        Ok(found.map(|version| Offer {
-            version: version.into(),
-            by: format!("the file of {version}"),
+        Ok(found.map(|version| json!({"version": version})))
+    }
+    fn read(&self, document: &Value) -> Result<Option<Newer<String>>, Reason> {
+        let version = document["version"].as_str().ok_or(Reason::Answer)?;
+        let [new, own] = [version, self.own.get()].map(|v| semver::Version::parse(v).unwrap());
+        let version = version.to_owned();
+        Ok((new > own).then(|| match self.fits.get() {
+            true => Newer::Fit(Offer {
+                by: format!("the file of {version}"),
+                version,
+            }),
+            false => Newer::Unfit(version),
         }))
     }
     fn fetch(
@@ -318,6 +331,8 @@ fn the_app_looks_by_itself_only_where_that_is_on_and_cpersona_is_set_up() {
 fn a_look_that_failed_is_made_again_an_hour_later() {
     let app = Fake::new("again");
     app.finds.set(Err(Reason::Offline));
+    // One the user asked for takes nothing from the app's own.
+    look(&app, By::User);
     assert!(app.looks_by_itself());
     app.passes(HOUR - 1);
     assert!(!app.looks_by_itself());
@@ -421,23 +436,68 @@ fn a_look_tells_what_it_found() {
 }
 
 #[test]
-fn an_app_that_is_started_again_is_not_told_to_be_the_newest_where_a_look_found_a_newer_one() {
+fn what_a_look_found_is_offered_after_a_new_start_too_without_another_look() {
     let mut app = Fake::offering("left");
-    assert_eq!(state(&app).checked_at, Some(START));
     app.starts(OWN);
-    let now = state(&app);
-    assert_eq!((now.stage, now.checked_at), (Stage::Idle, None));
-    // It has not looked more often for that.
+    assert_eq!(app.told().last(), Some(&available(NEW, &[])));
+    assert_eq!(app.did(), ["draw the menu"]);
+    assert_eq!(state(&app).checked_at, Some(START));
     assert!(!app.looks_by_itself());
-    // Once it has gone in, or a later one by hand, the look says that there is none.
+    press(&app);
+    app.go_on();
+    assert_eq!(app.did().last().unwrap(), "restart");
+    // Once it has gone in, or a later one by hand, there is none.
     for own in [NEW, "1.0.2"] {
         app.starts(own);
-        assert_eq!(state(&app).checked_at, Some(START));
+        let now = state(&app);
+        assert_eq!((now.stage, now.checked_at), (Stage::Idle, Some(START)));
     }
+    // Nor once a look has found that there is none.
     app.starts(OWN);
     app.finds.set(Ok(None));
     look(&app, By::User);
-    assert_eq!(state(&app).checked_at, Some(START));
+    app.starts(OWN);
+    assert_eq!(app.stage(), Stage::Idle);
+}
+
+/// It would else be told to be the newest for as long as the next look is not due.
+#[test]
+fn what_was_found_and_cannot_be_read_any_more_is_looked_for_again() {
+    let mut app = Fake::new("unread");
+    let file = app.settings().unwrap();
+    let found = json!({"newest": NEW});
+    general::check_succeeded(&file, START, Some(&found)).unwrap();
+    app.starts(OWN);
+    let now = state(&app);
+    assert_eq!((now.stage, now.checked_at), (Stage::Idle, None));
+    assert!(app.looks_by_itself());
+}
+
+#[test]
+fn a_version_that_this_system_cannot_take_is_told_and_not_offered() {
+    let mut app = Fake::offering("unfit");
+    app.fits.set(false);
+    app.finds.set(Ok(Some("1.1.0")));
+    let told = |app: &Fake| {
+        let now = state(app);
+        (now.stage, now.unfit)
+    };
+    let unfit = (Stage::Idle, Some("1.1.0".to_owned()));
+    look(&app, By::User);
+    assert_eq!(told(&app), unfit);
+    press(&app);
+    assert_eq!(told(&app), unfit);
+    app.starts(OWN);
+    assert_eq!(told(&app), unfit);
+    // The system was updated since.
+    app.fits.set(true);
+    app.starts(OWN);
+    assert_eq!(told(&app), (available("1.1.0", &[]), None));
+    app.fits.set(false);
+    look(&app, By::User);
+    app.finds.set(Ok(None));
+    look(&app, By::User);
+    assert_eq!(told(&app), (Stage::Idle, None));
 }
 
 /// It goes on failing for as long as the computer is not on a network.
@@ -652,8 +712,17 @@ fn a_look_does_not_disturb_an_update_that_goes_on() {
     app.did();
     look(&app, By::User);
     look(&app, By::App);
+    // Nor while it waits for other work, with the file there.
+    app.passes(DAY);
+    app.works(&[&[Work::Model], &[]]);
+    *app.waits.borrow_mut() = Some(Box::new(|app| {
+        look(app, By::User);
+        look(app, By::App);
+        assert_eq!(app.stage(), waiting(&[Work::Model]));
+        press(app);
+    }));
     app.go_on();
-    assert_eq!(app.did()[..2], ["fetch the file of 1.0.1", SWAP]);
+    assert_eq!(app.did(), ["fetch the file of 1.0.1", SWAP, "restart"]);
 }
 
 #[test]
@@ -801,7 +870,13 @@ fn the_app_does_its_part_by_these_lines() {
         .collect();
     for does in [
         // Through the proxy that all else takes.
-        "plugin::look(self,plugin::reaching(net::system_proxy),move||{leave(&app)})",
+        "letreaching=plugin::reaching(net::system_proxy);\
+         plugin::Reader::new(app,reaching,move||leave(&ended))",
+        "fnlook(&self)->Result<Option<Value>,Reason>{reader(self)?.look()}",
+        "->Result<Option<Newer<Update>>,Reason>{reader(self)?.read(document)}",
+        // What the user asks for is told them, also where it fails.
+        "with(app,|app|look(app,By::User)).await",
+        "letplace=Place::of(plugin::add(app),place::can_be_replaced(app));",
         // Only Windows' plugin does this, and only a server that is silent from the first on
         // has a connection take long.
         ".configure_client(reaching).on_before_exit(leave).build()",
@@ -820,7 +895,7 @@ fn the_app_does_its_part_by_these_lines() {
         "app.updates().after.lock().unwrap().take()",
         "app.state::<AtWork>().set_draft(held);",
         "let_=self.emit(EVENT,state);",
-        "ifplace!=Place::Development{letapp=app.clone();thread::spawn(move||{\
+        "ifplace!=Place::Development{recall(app);letapp=app.clone();thread::spawn(move||{\
          loop{look_if_due(&app);thread::sleep(LOOK_EVERY);}});}",
     ] {
         assert_eq!(code.matches(does).count(), 1, "{does}");
@@ -836,8 +911,8 @@ fn what_the_page_is_told_has_the_form_it_knows() {
     assert_eq!(
         told,
         json!({
-            "own": "1.0.0", "auto": true, "checked_at": null, "stale_days": 0, "place": "ok",
-            "stage": {"kind": "idle"},
+            "own": "1.0.0", "auto": true, "checked_at": null, "unfit": null, "stale_days": 0,
+            "place": "ok", "stage": {"kind": "idle"},
         })
     );
     look(&app, By::User);

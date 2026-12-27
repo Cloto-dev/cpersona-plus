@@ -3,21 +3,25 @@
 //!
 //! - Of the document the app uses the version, and the address and the signature of the file for
 //!   this system. It can also say what the system has to be at least (`requires`), and is then
-//!   no offer to an older one. All else in it is passed over.
+//!   no offer to an older one. What the plugin does not know is passed over. The rest it knows is
+//!   not used, and yet no system takes the document unless all of it is in order: `notes` a text,
+//!   `pub_date` with its time (RFC 3339), and each entry of `platforms` with an address and a
+//!   signature, those for other systems too.
 //! - What is asked is the same for everyone: neither the app's version nor the system is told.
 //! - The document is not signed, the file is, with the version it is of. So an answer that was
 //!   made up can keep an update from the user, and cannot bring them another file, or an older.
 
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use reqwest::{ClientBuilder, Url};
-use serde_json::Value;
+use serde_json::{Value, json};
 use tauri::utils::config::Config;
 use tauri::{AppHandle, Runtime};
-use tauri_plugin_updater::{Error, Update, UpdaterExt};
+use tauri_plugin_updater::{Error, Update, Updater, UpdaterExt};
 use ureq::Proxy;
 
-use super::{Offer, Reason};
+use super::{Newer, Offer, Reason};
 
 /// How long the document may take in all. The tests do not wait as long as the app.
 const LOOK_LIMIT: Duration = Duration::from_secs(if cfg!(test) { 4 } else { 30 });
@@ -89,44 +93,77 @@ fn through(proxy: Proxy) -> reqwest::Proxy {
     })
 }
 
-/// The newer version there is for this computer. `reaching` readies each request, and `leave` is
-/// what the plugin does before it ends the process for Windows' installer.
-pub fn look<R: Runtime>(
-    app: &AppHandle<R>,
-    reaching: impl Fn(ClientBuilder) -> ClientBuilder + Send + Sync + 'static,
-    leave: impl Fn() + Send + Sync + 'static,
-) -> Result<Option<Offer<Update>>, Reason> {
-    let updater = app.updater_builder();
-    let updater = updater
-        // In place of the plugin's own, which can be configured to take an older one, and takes
-        // the same one built again for a newer.
-        .version_comparator(|own, newest| newest.version.cmp_precedence(&own).is_gt())
-        .timeout(LOOK_LIMIT)
-        .configure_client(reaching)
-        .on_before_exit(leave)
-        .build()
-        .map_err(reason)?;
-    let found = tauri::async_runtime::block_on(updater.check());
-    // Read once more: whatever the configuration says, the signature of one that is restored has
-    // to name the version it is of.
-    let found = found.and_then(|found| match found {
-        Some(found) => updater.restore_update(found.raw_json),
-        None => Ok(None),
-    });
-    let update = match found {
-        Ok(Some(update)) => update,
-        // Also one that is for other systems alone.
-        Ok(None) | Err(Error::TargetNotFound(_) | Error::TargetsNotFound(_)) => return Ok(None),
-        Err(e) => return Err(reason(e)),
-    };
-    if update.download_url.scheme() != "https" {
-        return Err(Reason::Answer);
+/// Asks for the document, and reads it.
+pub struct Reader {
+    updater: Updater,
+    /// The newer version that the last document named. The plugin gives a document away only
+    /// where it has a file for this system.
+    newer: Arc<Mutex<String>>,
+}
+
+impl Reader {
+    /// `reaching` readies each request, and `leave` is what the plugin does before it ends the
+    /// process for Windows' installer.
+    pub fn new<R: Runtime>(
+        app: &AppHandle<R>,
+        reaching: impl Fn(ClientBuilder) -> ClientBuilder + Send + Sync + 'static,
+        leave: impl Fn() + Send + Sync + 'static,
+    ) -> Result<Reader, Reason> {
+        let newer = Arc::<Mutex<String>>::default();
+        let named = newer.clone();
+        let updater = app.updater_builder();
+        let updater = updater
+            // In place of the plugin's own, which can be configured to take an older one, and
+            // takes the same one built again for a newer.
+            .version_comparator(move |own, newest| {
+                *named.lock().unwrap() = newest.version.to_string();
+                newest.version.cmp_precedence(&own).is_gt()
+            })
+            .timeout(LOOK_LIMIT)
+            .configure_client(reaching)
+            .on_before_exit(leave)
+            .build()
+            .map_err(reason)?;
+        Ok(Reader { updater, newer })
     }
-    let is_met = is_met(update.raw_json.get("requires"), SYSTEM, system_version);
-    Ok(is_met.then(|| Offer {
-        version: update.version.clone(),
-        by: update,
-    }))
+
+    /// The document there is now, None where it names no newer version.
+    pub fn look(&self) -> Result<Option<Value>, Reason> {
+        match tauri::async_runtime::block_on(self.updater.check()) {
+            Ok(found) => Ok(found.map(|found| found.raw_json)),
+            // One that says the same.
+            Err(Error::TargetNotFound(_) | Error::TargetsNotFound(_)) => {
+                let version = self.newer.lock().unwrap();
+                Ok(Some(json!({"version": *version, "platforms": {}})))
+            }
+            Err(e) => Err(reason(e)),
+        }
+    }
+
+    /// What `document` says to this app, also one of an earlier look. Whatever the configuration
+    /// says, the signature of a version that is read here has to name that version.
+    pub fn read(&self, document: &Value) -> Result<Option<Newer<Update>>, Reason> {
+        let update = match self.updater.restore_update(document.clone()) {
+            Ok(Some(update)) => update,
+            Ok(None) => return Ok(None),
+            Err(Error::TargetNotFound(_) | Error::TargetsNotFound(_)) => {
+                return Ok(Some(Newer::Unfit(self.newer.lock().unwrap().clone())));
+            }
+            Err(e) => return Err(reason(e)),
+        };
+        if update.download_url.scheme() != "https" {
+            return Err(Reason::Answer);
+        }
+        let version = update.version.clone();
+        let is_met = is_met(document.get("requires"), SYSTEM, system_version);
+        Ok(Some(match is_met {
+            true => Newer::Fit(Offer {
+                version,
+                by: update,
+            }),
+            false => Newer::Unfit(version),
+        }))
+    }
 }
 
 pub fn fetch(update: &Update, told: &mut dyn FnMut(u64, Option<u64>)) -> Result<Vec<u8>, Reason> {

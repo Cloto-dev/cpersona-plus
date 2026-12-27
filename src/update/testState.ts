@@ -8,6 +8,7 @@ export const at = (
   own: "2.7.0",
   auto: true,
   checked_at: null,
+  unfit: null,
   stale_days: 0,
   place: "ok",
   stage,

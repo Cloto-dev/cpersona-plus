@@ -61,6 +61,10 @@ export const update: Words["update"] = {
   installing: "Installing. CPersona+ restarts when this is done.",
   readOnly: (version) =>
     `Version ${version} is available, but CPersona+ cannot be updated in its current location. Get it from the download page.`,
+  /** A newer version that needs a newer system, or that there is none of for this kind of
+   *  computer. */
+  unfit: (version) =>
+    `Version ${version} is available, but it does not support this computer's system`,
   development: "Cannot check for updates because this is a development build",
   /** The app's own looks have failed for days. */
   stale: (days, at) =>

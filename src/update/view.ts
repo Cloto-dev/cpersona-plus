@@ -37,7 +37,7 @@ function timeOf(seconds: number, now: Date): string {
 
 /** `after`: what became of the update before the app's last start. */
 export function rowView(
-  { place, stage, auto, checked_at, stale_days }: UpdateState,
+  { place, stage, auto, checked_at, unfit, stale_days }: UpdateState,
   after: After | null,
   now: Date,
 ): RowView {
@@ -60,6 +60,7 @@ export function rowView(
           warn: true,
           control: check,
         };
+      if (unfit !== null) return { line: SAYS.unfit(unfit), control: check };
       if (at !== null) return { line: SAYS.newest(at), control: check };
       return { line: auto ? SAYS.never : SAYS.off, control: check };
     }

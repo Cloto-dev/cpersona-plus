@@ -105,7 +105,7 @@ These are in your home folder on every system. `~` is `%USERPROFILE%` on Windows
 | `bin/cpersona` (`bin\cpersona.exe` on Windows) | The launcher the AI apps start CPersona with |
 | `runtime/<version>-<number>/` | An installed CPersona with its own Python |
 | `runtime/cache/`, `runtime/checks/`, `runtime/setup.lock` | What a setup downloads and uses while it runs |
-| `settings.json` | The store and the language you chose, whether the icon is hidden, which copy of the app starts at login, whether the app looks for newer versions of itself, when it last did and which one it found, and since when that has failed |
+| `settings.json` | The store and the language you chose, whether the icon is hidden, which copy of the app starts at login, whether the app looks for newer versions of itself, when it last did and what the answer was where that named a newer one, and since when that has failed |
 | `update.json` | Only while the app is being updated: from which version to which. The next start reads and deletes it |
 | `settings-copies/` | Copies of the AI apps' settings files from before each change. **They can hold other servers' tokens.** Only you can open the folder |
 | `marketplace/` | [CPersona's plugin](connecting.md#cpersonas-plugin), from which Claude Code and Codex install it |
