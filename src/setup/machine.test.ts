@@ -320,6 +320,62 @@ describe("when the setup shows", () => {
     expect(act(broken, { type: "enter" }).step).toBe(1);
   });
 
+  it("goes on with an update of the app where that comes with a newer CPersona", () => {
+    const updated: SetupEvent = { type: "updated" };
+    const old = looked({ outdated: true });
+    const plan = { apps: [], agreed: false, update: true };
+    // Whichever is known first.
+    for (const events of [
+      [updated, old],
+      [old, updated],
+    ]) {
+      const s = act(initial(null), ...events);
+      expect([s.open, s.step, s.run?.plan]).toEqual([true, 4, plan]);
+      // It fetches no model.
+      expect(due(act(s, ...does("runtime")).run)).toBe("service");
+    }
+    // Without an update of the app it waits for the user.
+    expect(act(initial(null), old).run).toBeNull();
+    // It does nothing for a CPersona that is missing, damaged or new enough, then or later.
+    for (const event of [
+      looked({ missing: true }),
+      looked({ missing: true, elsewhere: true }),
+      looked({ damaged: true }),
+      looked({}),
+    ])
+      for (const s of [
+        act(initial(null), updated, event),
+        act(initial(null), event, updated),
+      ]) {
+        expect(s.run).toBeNull();
+        expect(s.open).toBe(act(initial(null), event).open);
+        expect(act(s, old).run).toBeNull();
+      }
+  });
+
+  it("leaves a setup that is remembered to the user after an update of the app", () => {
+    const old = act(initial(null), looked({ outdated: true }));
+    const failed = act(
+      old,
+      { type: "enter" },
+      {
+        type: "failed",
+        job: "runtime",
+        row: "cpersona",
+        problem,
+      },
+    );
+    const away = act(failed, { type: "leave" });
+    for (const state of [failed, away]) {
+      const later = initial(readKept(JSON.stringify(kept(state))));
+      const s = act(later, { type: "updated" });
+      expect(s).toBe(later);
+      // Nor is it begun as soon as the user leaves the steps for another store.
+      const steps = act(s, { type: "again" }, looked({ outdated: true }));
+      expect(act(steps, { type: "leave" }).run).toBeNull();
+    }
+  });
+
   it("can be gone through again to choose another store, and harms nothing", () => {
     const done = act(initial(null), looked({}));
     const s = act(done, { type: "again" });

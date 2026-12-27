@@ -323,6 +323,9 @@ export interface Setup {
   was: string | null;
   /** The steps close as soon as that is done. */
   leaving: boolean;
+  /** The app was just updated because the user asked for it, which was to update CPersona too:
+   *  that is done by itself where the first look finds an older one. */
+  follows: boolean;
 }
 
 export type SetupEvent =
@@ -338,6 +341,8 @@ export type SetupEvent =
       outdated: boolean;
       elsewhere: boolean;
     }
+  /** The app was just updated, as the user had asked. */
+  | { type: "updated" }
   | { type: "versions"; python: string; cpersona: string }
   | { type: "store"; found: Asked<StoreInUse> }
   | { type: "pick-store"; store: StoreChoice }
@@ -438,6 +443,7 @@ export function initial(kept: Kept | null): Setup {
     left,
     was: null,
     leaving: false,
+    follows: false,
   };
 }
 
@@ -640,14 +646,24 @@ const closed = (state: Setup): Setup => ({
   pickedStore: null,
 });
 
+/** Goes on with the update of the app, once it is known what CPersona there is. */
+function follow(state: Setup): Setup {
+  if (!state.follows || !(state.works || state.needed)) return state;
+  const known = { ...state, follows: false };
+  return updates(known) ? reduce(known, { type: "enter" }) : known;
+}
+
 export function reduce(state: Setup, event: SetupEvent): Setup {
   switch (event.type) {
     case "shown":
       return state.run && !finished(state.run) && !state.left
         ? { ...state, open: true }
         : state;
+    case "updated":
+      // What is remembered of a setup waits for the user or goes on by itself, as ever.
+      return state.run ? state : follow({ ...state, follows: true });
     case "looked":
-      return {
+      return follow({
         ...state,
         needed: event.missing || event.damaged,
         damaged: event.damaged,
@@ -657,7 +673,7 @@ export function reduce(state: Setup, event: SetupEvent): Setup {
         // working until now, is not taken away from it: the app's screens offer the
         // setup instead.
         open: state.open || (event.missing && !event.elsewhere && !state.left),
-      };
+      });
     case "versions":
       return {
         ...state,
