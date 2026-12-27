@@ -54,16 +54,41 @@ does a real setup on Windows, Linux and an Intel Mac, and connects AI apps there
 npm run bundle
 ```
 
-This does three things:
+An installer is made on the system it is for, and is left in Cargo's target folder under
+`release/bundle/`, which is `src-tauri/target/release/bundle/` unless you moved it:
 
-1. It fetches uv for your computer into `src-tauri/binaries/`, which is not kept in git, and refuses it
-   unless its SHA-256 matches the one pinned in [`scripts/fetch-uv.mjs`](../scripts/fetch-uv.mjs).
+| System | What is made |
+| --- | --- |
+| macOS | `dmg/CPersona-plus_<version>_aarch64.dmg`, or `_x64.dmg` on an Intel Mac, and the app in `macos/` |
+| Windows | `nsis/CPersona-plus_<version>_x64-setup.exe`. It installs for one user, without an administrator |
+| Linux | `appimage/CPersona-plus_<version>_amd64.AppImage` |
+
+- **Linux**: build on Ubuntu 24.04. An AppImage needs a glibc at least as new as the one it was built
+  with, and brings along the build system's WebKitGTK, so install that system's updates first.
+- **macOS**: Finder opens for a moment to arrange the window of the disk image. With `CI=true` before
+  the command it stays closed, and the window is left as it is.
+- An Apple silicon Mac can build for Intel Macs, after `rustup target add x86_64-apple-darwin`:
+  `npm run bundle -- --target x86_64-apple-darwin`. The files are in `x86_64-apple-darwin/release/bundle/`
+  then.
+
+The installers are not signed.
+
+[`scripts/bundle.mjs`](../scripts/bundle.mjs) takes these steps:
+
+1. It fetches uv into `src-tauri/binaries/`, which is not kept in git, and refuses it unless its SHA-256
+   matches the one pinned in [`scripts/fetch-uv.mjs`](../scripts/fetch-uv.mjs).
 2. It writes `src-tauri/licenses/third-party.txt`, which is not kept in git either: the Rust crates and
    npm packages in the app, with their licenses. It stops at one that has no license, or one that is not
    known to fit AGPL-3.0-only. [`scripts/third-party.mjs`](../scripts/third-party.mjs) has the list of
    those that are, and CI checks every change against it.
-3. It builds with [`src-tauri/tauri.bundle.conf.json`](../src-tauri/tauri.bundle.conf.json), which adds
-   uv and the licenses to the installer.
+3. On Linux it fetches the tools that make an AppImage, which Tauri would download without a check, and
+   refuses any whose SHA-256 is not the one pinned in
+   [`scripts/fetch-appimage-tools.mjs`](../scripts/fetch-appimage-tools.mjs).
+4. It runs Tauri with [`src-tauri/tauri.bundle.conf.json`](../src-tauri/tauri.bundle.conf.json), which
+   adds uv and the licenses to the installer. What differs between the systems is in
+   `src-tauri/tauri.windows.conf.json`, `tauri.macos.conf.json` and `tauri.linux.conf.json`, which Tauri
+   reads by itself.
+5. It names the files, which Tauri would begin with `CPersona+`, without the plus sign.
 
 A plain `tauri build` makes no installer, so that none is made without uv. `cargo build`, `cargo test`
 and `tauri dev` need no uv.
@@ -106,6 +131,21 @@ cd src-tauri && cargo test --locked provision::runner::tests::live -- --ignored 
 2. Copy the release's `LICENSE-MIT` to `src-tauri/licenses/uv/`.
 3. Run [the real setup](#trying-a-real-setup). The progress the app shows is read from uv's messages and
    cache, and shows no amount when those change.
+
+### Tauri's command line
+
+A test fails when another version of `@tauri-apps/cli` is installed, as parts of the installers are taken
+from [the bundler in it](https://github.com/tauri-apps/tauri/tree/dev/crates/tauri-bundler/src/bundle).
+Compare these files of the bundler with those of the version before, and change `TAURI_CLI` in
+`scripts/fetch-appimage-tools.mjs` last:
+
+- `linux/appimage/linuxdeploy.rs` has the names and addresses of the tools in
+  `scripts/fetch-appimage-tools.mjs`.
+- `windows/nsis/languages/English.nsh` and `Japanese.nsh` are in `src-tauri/installer/windows/` too, with
+  another text for the box of the uninstaller, `deleteAppData`. A changed one needs its new SHA-256 in
+  `scripts/bundle.test.mjs`.
+- `windows/nsis/includes/pages/uninstall-confirm.nsh` has the size of that box, which has room for two
+  lines.
 
 ## How the installed CPersona differs
 

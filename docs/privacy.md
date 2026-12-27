@@ -165,7 +165,8 @@ in the data folder.
 3. In the settings, turn off **Start at login** and remove the `cpersona` command, if you use them.
 4. Quit the AI apps and pause the services and CEmbedding on the screen **Processes**, then quit
    CPersona+.
-5. Delete the app and [its data folder](#the-apps-data-folder). On macOS, also delete the three places
+5. Delete the app and [its data folder](#the-apps-data-folder). On Windows, uninstalling the app does
+   both when you tick the box about the application data. On macOS, also delete the three places
    in `~/Library/WebKit`, `~/Library/Caches` and `~/Library/Preferences` that the table under [Other
    places](#other-places) names. Leave the AI apps' own settings files: step 1 took the app's entries
    out of them.
