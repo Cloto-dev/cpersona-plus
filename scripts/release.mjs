@@ -16,6 +16,7 @@ import {
   open,
   readdir,
   readFile,
+  rename,
   rm,
   writeFile,
 } from "node:fs/promises";
@@ -283,7 +284,8 @@ export async function inspect(
       throw new Error(
         `what was built for ${system} cannot be released:${text(problems)}`,
       );
-    await mkdir(folder, { recursive: true });
+    // All that is in it is handed on, so it is not to be there before.
+    await mkdir(folder);
     for (const file of new Set([update, installer]))
       await copyFile(file, path.join(folder, path.basename(file)));
     const about = { version, key, isNotarized: missing.length === 0 };
@@ -295,37 +297,46 @@ export async function inspect(
   }
 }
 
-/** Stops unless `folder` has every file of every system and no other, all of one version and
- *  with one key in the apps. Takes away what `inspect` left, and gives that key. */
+/** Puts the files of every system into `folder`, out of what `inspect` left, which is in a folder
+ *  in `from` for each build. Stops unless each build has the files of its own system and no
+ *  other, all of one version and with one key in the apps, and gives that key. */
 export async function gather(
-  { folder, version, isTrial },
+  { from, folder, version, isTrial },
   { own = ownVersion, updater = releaseUpdater } = {},
 ) {
-  const abouts = Object.values(SYSTEMS).map((s) => `about-${s}.json`);
-  const expected = [...builtFiles(version), ...abouts];
-  const there = await readdir(folder);
-  const problems = [
-    ...expected.filter((f) => !there.includes(f)).map((f) => `${f} is missing`),
-    ...there
-      .filter((f) => !expected.includes(f))
-      .map((f) => `${f} is no file of version ${version}`),
-  ];
+  const abouts = [];
+  const files = [];
+  const problems = [];
+  for (const [target, system] of Object.entries(SYSTEMS)) {
+    const dir = path.join(from, `built-${target}`);
+    const there = await readdir(dir).catch(() => []);
+    const about = `about-${system}.json`;
+    const its = [UPDATES, INSTALLERS].map((kind) => kind[system](version));
+    const expected = [...new Set(its), about];
+    for (const name of expected.filter((name) => !there.includes(name)))
+      problems.push(`${name} is missing`);
+    // It could be another system's, whose build is not the one that made it.
+    for (const name of there.filter((name) => !expected.includes(name)))
+      problems.push(`${name} is no file for ${target} of version ${version}`);
+    abouts.push(path.join(dir, about));
+    files.push(...expected.slice(0, -1).map((name) => path.join(dir, name)));
+  }
   const stop = () => {
     if (problems.length > 0)
       throw new Error(`this is no whole release:${text(problems)}`);
   };
   stop();
-  const read = async (name) =>
-    JSON.parse(await readFile(path.join(folder, name), "utf8"));
+  const read = async (file) => JSON.parse(await readFile(file, "utf8"));
   const said = await Promise.all(abouts.map(read));
   const [{ key }] = said;
   for (const [i, about] of said.entries()) {
+    const name = path.basename(abouts[i]);
     if (about.version !== version)
-      problems.push(`${abouts[i]} is of version ${about.version}`);
+      problems.push(`${name} is of version ${about.version}`);
     if (!isSameKey(about.key, key))
-      problems.push(`${abouts[i]} has another key than ${abouts[0]}`);
+      problems.push(`${name} has another key than ${path.basename(abouts[0])}`);
     if (!isTrial && !about.isNotarized)
-      problems.push(`${abouts[i]} says that the app is not notarized`);
+      problems.push(`${name} says that the app is not notarized`);
   }
   if (!isTrial) {
     if (version !== (await own()))
@@ -334,7 +345,9 @@ export async function gather(
       problems.push("the apps have another key than the repository");
   }
   stop();
-  await Promise.all(abouts.map((name) => rm(path.join(folder, name))));
+  await mkdir(folder);
+  for (const file of files)
+    await rename(file, path.join(folder, path.basename(file)));
   return key;
 }
 
@@ -553,7 +566,7 @@ async function main([step]) {
     compile: () => build("compile", toBuild),
     pack: () => build("pack", toBuild),
     inspect: () => inspect({ ...toBuild, folder }),
-    gather: async () => tell({ key: await gather(of) }),
+    gather: async () => tell({ key: await gather({ ...of, from: "built" }) }),
     sign: () => sign(of),
     seal: () =>
       seal({

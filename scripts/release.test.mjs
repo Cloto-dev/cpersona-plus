@@ -321,9 +321,9 @@ describe("the look at what was built", () => {
   const LINUX = "x86_64-unknown-linux-gnu";
   const WINDOWS = "x86_64-pc-windows-msvc";
 
-  async function look(target, { isTrial = true, ...is } = {}) {
+  async function look(target, { isTrial = true, to, ...is } = {}) {
     const { targetDir, run, asked } = await built(target, is);
-    const to = path.join(await folder(), "release");
+    to ??= path.join(await folder(), "release");
     const warned = [];
     const settings = isTrial ? trialSettings() : "";
     const about = await inspect(
@@ -341,14 +341,8 @@ describe("the look at what was built", () => {
   }
 
   it("hands on the files of the system, and what the app in them is", async () => {
-    const names = {
-      [MAC]: ["darwin-aarch64", "aarch64.app.tar.gz", "aarch64.dmg"],
-      [INTEL]: ["darwin-x86_64", "x64.app.tar.gz", "x64.dmg"],
-      [LINUX]: ["linux-x86_64", "amd64.AppImage"],
-      [WINDOWS]: ["windows-x86_64", "x64-setup.exe"],
-    };
     for (const isTrial of [true, false])
-      for (const [target, [system, ...ends]] of Object.entries(names)) {
+      for (const [target, [system, ...ends]] of Object.entries(HANDED_ON)) {
         const { there, about, warned } = await look(target, { isTrial });
         expect(there).toEqual([
           ...ends.map((end) => `CPersona-plus_${VERSION}_${end}`),
@@ -357,6 +351,12 @@ describe("the look at what was built", () => {
         expect(about).toMatchObject({ version: VERSION, isNotarized: true });
         expect(warned).toEqual([]);
       }
+  });
+
+  it("hands on nothing that was there before", async () => {
+    const to = await folder();
+    for (const target of [MAC, WINDOWS])
+      await expect(look(target, { to })).rejects.toThrow(/EEXIST/);
   });
 
   it("stops at an app with another key, another address, or none", async () => {
@@ -441,20 +441,33 @@ describe("the look at what was built", () => {
   });
 });
 
-/** A folder with all that the build jobs hand on, changed by `change`. */
+/** What the build for each system hands on. */
+const HANDED_ON = {
+  "aarch64-apple-darwin": [
+    "darwin-aarch64",
+    "aarch64.app.tar.gz",
+    "aarch64.dmg",
+  ],
+  "x86_64-apple-darwin": ["darwin-x86_64", "x64.app.tar.gz", "x64.dmg"],
+  "x86_64-unknown-linux-gnu": ["linux-x86_64", "amd64.AppImage"],
+  "x86_64-pc-windows-msvc": ["windows-x86_64", "x64-setup.exe"],
+};
+
+/** A folder with one for each build and what that hands on, changed by `change`. */
 async function handedOn(change = () => {}) {
   const at = await folder();
-  for (const name of builtFiles(VERSION))
-    await writeFile(path.join(at, name), `the content of ${name}`);
   const abouts = {};
   for (const system of Object.keys(UPDATES))
     abouts[system] = { version: VERSION, key: keys.ours, isNotarized: true };
   change(abouts);
-  for (const [system, about] of Object.entries(abouts))
-    await writeFile(
-      path.join(at, `about-${system}.json`),
-      JSON.stringify(about),
-    );
+  for (const [target, [system, ...ends]] of Object.entries(HANDED_ON)) {
+    const dir = path.join(at, `built-${target}`);
+    await mkdir(dir);
+    for (const name of ends.map((end) => `CPersona-plus_${VERSION}_${end}`))
+      await writeFile(path.join(dir, name), `the content of ${name}`);
+    const about = path.join(dir, `about-${system}.json`);
+    await writeFile(about, JSON.stringify(abouts[system]));
+  }
   return at;
 }
 
@@ -463,32 +476,64 @@ describe("the files of all systems together", () => {
     own: async () => VERSION,
     updater: async () => ({ pubkey: keys.ours }),
   };
-  const gathered = (folder, isTrial = false, more = {}) =>
-    gather({ folder, version: VERSION, isTrial }, { ...steps, ...more });
+  const gathered = (from, isTrial = false, more = {}) => {
+    const of = { from, folder: path.join(from, "release") };
+    return gather({ ...of, version: VERSION, isTrial }, { ...steps, ...more });
+  };
 
   it("are taken when they are all there, and give the key in the apps", async () => {
     const at = await handedOn();
     expect(await gathered(at)).toBe(keys.ours);
-    expect((await readdir(at)).sort()).toEqual(builtFiles(VERSION));
+    const release = path.join(at, "release");
+    expect((await readdir(release)).sort()).toEqual(builtFiles(VERSION));
+    for (const name of builtFiles(VERSION))
+      expect(await readFile(path.join(release, name), "utf8")).toBe(
+        `the content of ${name}`,
+      );
   });
 
   it("are not taken with one missing or one too many", async () => {
     for (const isTrial of [true, false]) {
-      const all = await readdir(await handedOn());
-      for (const name of all) {
+      const all = await readdir(await handedOn(), { recursive: true });
+      const files = all.filter((name) => name.includes(path.sep));
+      expect(files).toHaveLength(10);
+      for (const name of files) {
         const at = await handedOn();
         await rm(path.join(at, name));
         await expect(gathered(at, isTrial), name).rejects.toThrow(
-          `${name} is missing`,
+          `${path.basename(name)} is missing`,
         );
       }
       const at = await handedOn();
       const more = "CPersona+_1.0.0-beta.1_x64.dmg";
-      await writeFile(path.join(at, more), "");
+      await writeFile(path.join(at, "built-x86_64-apple-darwin", more), "");
       await expect(gathered(at, isTrial)).rejects.toThrow(
-        `${more} is no file of version ${VERSION}`,
+        `${more} is no file for x86_64-apple-darwin of version ${VERSION}`,
       );
     }
+  });
+
+  it("are not taken from the build of another system", async () => {
+    const windows = "built-x86_64-pc-windows-msvc";
+    const mac = "built-aarch64-apple-darwin";
+    const all = await readdir(path.join(await handedOn(), mac));
+    expect(all).toHaveLength(3);
+    for (const isTrial of [true, false])
+      for (const name of all) {
+        const beside = await handedOn();
+        await writeFile(path.join(beside, windows, name), "false");
+        const instead = await handedOn();
+        await cp(
+          path.join(instead, mac, name),
+          path.join(instead, windows, name),
+        );
+        await rm(path.join(instead, mac, name));
+        for (const at of [beside, instead])
+          await expect(gathered(at, isTrial)).rejects.toThrow(
+            `${name} is no file for x86_64-pc-windows-msvc`,
+          );
+        expect(await readdir(beside)).not.toContain("release");
+      }
   });
 
   it("are not taken where one app is of another version or has another key", async () => {

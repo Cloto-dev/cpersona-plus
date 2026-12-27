@@ -22,6 +22,7 @@ src-tauri/licenses/rust/COPYRIGHT-library.html
 
 # What the steps of the release workflows leave, scripts/release.mjs and scripts/publish-feed.mjs
 /release/
+/built/
 /trial-key/
 /feed/
 /files/
