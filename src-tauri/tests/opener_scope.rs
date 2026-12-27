@@ -71,6 +71,16 @@ fn grants_only_the_scoped_permission_to_open_addresses() {
     assert_eq!(names, ["opener:allow-open-url"]);
 }
 
+/// The updater's own commands would fetch and install a version without what the app looks at
+/// before it does.
+#[test]
+fn grants_the_page_nothing_of_the_updater() {
+    let all = permissions();
+    assert!(!all.is_empty());
+    let updater = all.iter().map(identifier).filter(|p| p.contains("updater"));
+    assert_eq!(updater.count(), 0);
+}
+
 #[test]
 fn opens_the_apps_own_pages() {
     for url in [

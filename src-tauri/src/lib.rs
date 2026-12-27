@@ -12,6 +12,7 @@ mod remotes;
 mod service;
 mod tool_surface;
 mod tray;
+mod update;
 mod vectors;
 mod window;
 mod words;
@@ -22,6 +23,7 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use remotes::Target;
+use serde::Serialize;
 use service::{ApiError, Record};
 use tauri::Manager;
 
@@ -64,7 +66,8 @@ fn running_services(app: &tauri::AppHandle) -> Vec<Record> {
 }
 
 /// What the app can be in the middle of, and is not to be cut off from.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
 enum Work {
     /// A setup or a repair of CPersona.
     Setup,
@@ -80,6 +83,8 @@ enum Work {
     Service,
     /// A memory that is saved, taken back, locked or unlocked.
     Memory,
+    /// The text of a memory that the user has begun to write on the page.
+    Draft,
 }
 
 /// The work under way that no state of its own tells of.
@@ -103,6 +108,13 @@ impl AtWork {
 
     fn has(&self, work: Work) -> bool {
         self.0.lock().unwrap().contains(&work)
+    }
+
+    /// Whether the page holds a draft, which it alone knows, and can say more than once.
+    fn set_draft(&self, held: bool) {
+        let mut all = self.0.lock().unwrap();
+        all.retain(|work| *work != Work::Draft);
+        all.extend(held.then_some(Work::Draft));
     }
 }
 
@@ -134,6 +146,7 @@ fn under_way(app: &tauri::AppHandle) -> Vec<Work> {
         (Work::SignIn, remotes::commands::signs_in(app)),
         (Work::Service, acts || at_work.has(Work::Service)),
         (Work::Memory, at_work.has(Work::Memory)),
+        (Work::Draft, at_work.has(Work::Draft)),
     ];
     let all = all.into_iter().filter(|(_, goes_on)| *goes_on);
     all.map(|(work, _)| work).collect()
@@ -145,7 +158,7 @@ fn under_way(app: &tauri::AppHandle) -> Vec<Work> {
 const LAST: Duration = Duration::from_secs(5);
 
 /// Ends the app's own work, so that nothing of it goes on without the app or is left half done.
-/// What ends the process without [`tauri::RunEvent::Exit`], as an update of the app does on
+/// What ends the process without [`tauri::RunEvent::Exit`], as an [`update`] of the app does on
 /// Windows, calls it first. It takes a few seconds at most, and a second call waits for the
 /// first and does nothing more.
 fn end(app: &tauri::AppHandle) {
@@ -157,6 +170,7 @@ fn end(app: &tauri::AppHandle) {
             scope.spawn(|| remotes::commands::end(app));
             // A download of the embedding model ends with the app.
             scope.spawn(|| embedding::stop(app, until));
+            scope.spawn(|| update::end(app, until));
             app.state::<provision::Running>().end(until);
         });
     });
@@ -264,13 +278,15 @@ pub fn run() {
         .manage(writing::MadeHere::default())
         .manage(connections::write::Changing::default())
         .setup(|app| {
-            // Before the window, whose screens ask for the servers.
+            // Before the window, whose screens ask for the servers and for a newer version.
             remotes::commands::start(app.handle());
+            let was_updated = update::start(app.handle());
             window::open(app)?;
             general::start(app.handle());
             tray::start(app.handle());
             // The window is made hidden (tauri.conf.json), so none flashes up at login.
-            tray::begin(app.handle(), general::at_login(std::env::args()));
+            let at_login = general::at_login(std::env::args());
+            tray::begin(app.handle(), at_login && !was_updated);
             Ok(())
         })
         .on_window_event(tray::on_window_event)
@@ -311,6 +327,12 @@ pub fn run() {
             tool_surface::store_choose,
             tool_surface::store_clear_recalls,
             tool_surface::tool_surface_instructions,
+            update::update_state,
+            update::update_auto,
+            update::update_check,
+            update::update_press,
+            update::update_draft,
+            update::update_after,
             vectors::vectors,
             vectors::vectors_add,
             writing::memory_make,
@@ -363,6 +385,19 @@ mod tests {
         });
         assert!(fails.is_err());
         assert!(!at_work.has(Work::Memory) && !at_work.has(Work::Service));
+    }
+
+    #[test]
+    fn a_draft_is_held_until_the_page_says_it_is_not_however_often_it_was_said() {
+        let at_work = AtWork::default();
+        let saves = at_work.begin(Work::Memory);
+        at_work.set_draft(true);
+        at_work.set_draft(true);
+        assert!(at_work.has(Work::Draft));
+        at_work.set_draft(false);
+        assert!(!at_work.has(Work::Draft) && at_work.has(Work::Memory));
+        drop(saves);
+        assert!(!at_work.has(Work::Memory));
     }
 
     /// Whether an app of the version `own`, with nothing under way, ends for one started with

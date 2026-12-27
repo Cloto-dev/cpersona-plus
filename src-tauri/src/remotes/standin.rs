@@ -60,6 +60,8 @@ pub struct Reply {
     pub status: u16,
     pub headers: Vec<(&'static str, String)>,
     pub body: String,
+    /// The pause before each byte of the body.
+    pause: Option<Duration>,
 }
 
 impl Reply {
@@ -72,12 +74,24 @@ impl Reply {
             status,
             headers: vec![("Content-Type", kind.into())],
             body: body.into(),
+            pause: None,
         }
+    }
+
+    /// The body comes byte by byte.
+    pub fn slowly(self, pause: Duration) -> Reply {
+        let pause = Some(pause);
+        Reply { pause, ..self }
     }
 
     /// The connection ends without one.
     pub fn none() -> Reply {
         Reply::text(0, "", "")
+    }
+
+    /// It is somewhere else.
+    pub fn none_but_to(url: &str) -> Reply {
+        Reply::text(302, "text/plain", "").with("Location", url)
     }
 
     pub fn with(mut self, name: &'static str, value: impl Into<String>) -> Reply {
@@ -245,11 +259,22 @@ fn answer(stream: TcpStream, config: Arc<ServerConfig>, says: &Says, seen: &Mute
     let headers: String = headers.map(|(n, v)| format!("{n}: {v}\r\n")).collect();
     let _ = write!(
         stream,
-        "HTTP/1.1 {} X\r\n{headers}Content-Length: {}\r\nConnection: close\r\n\r\n{}",
+        "HTTP/1.1 {} X\r\n{headers}Content-Length: {}\r\nConnection: close\r\n\r\n",
         reply.status,
         reply.body.len(),
-        reply.body,
     );
+    let at_once = reply.pause.map_or(reply.body.len().max(1), |_| 1);
+    for part in reply.body.as_bytes().chunks(at_once) {
+        reply.pause.inspect(|pause| thread::sleep(*pause));
+        // Until the client has gone.
+        if stream
+            .write_all(part)
+            .and_then(|()| stream.flush())
+            .is_err()
+        {
+            break;
+        }
+    }
     stream.conn.send_close_notify();
     let _ = stream.flush();
     // Until the client has closed its end: what it still sent would else have the system take

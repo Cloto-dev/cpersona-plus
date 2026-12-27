@@ -1510,7 +1510,8 @@ mod tests {
             // The icon is put up first, as what is shown depends on it.
             "general::start(app.handle());\
              tray::start(app.handle());\
-             tray::begin(app.handle(),general::at_login(std::env::args()));",
+             letat_login=general::at_login(std::env::args());\
+             tray::begin(app.handle(),at_login&&!was_updated);",
             "tauri_plugin_single_instance::init(|app,args,_|{\
              letown=&app.package_info().version;\
              ifmakes_way(&args,own,||!under_way(app).is_empty()){app.exit(0);}\

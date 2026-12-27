@@ -176,6 +176,7 @@ fn the_app_ends_what_it_does_by_itself() {
             "ENDED.call_once(||{letuntil=Instant::now()+LAST;thread::scope(|scope|{\
              scope.spawn(||remotes::commands::end(app));\
              scope.spawn(||embedding::stop(app,until));\
+             scope.spawn(||update::end(app,until));\
              app.state::<provision::Running>().end(until);});});",
         ),
         (
@@ -226,7 +227,8 @@ fn all_that_must_not_be_cut_off_is_told() {
              (Work::Settings,app.state::<connections::write::Changing>().any(),),\
              (Work::SignIn,remotes::commands::signs_in(app)),\
              (Work::Service,acts||at_work.has(Work::Service)),\
-             (Work::Memory,at_work.has(Work::Memory)),];",
+             (Work::Memory,at_work.has(Work::Memory)),\
+             (Work::Draft,at_work.has(Work::Draft)),];",
         ),
         (
             include_str!("../../writing.rs"),

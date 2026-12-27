@@ -14,8 +14,9 @@
 //! that `settings.json` says had it. That does not touch one the user turned off in Windows'
 //! own settings, which leave the entry there and note beside it that it is off.
 //!
-//! The same file keeps the store the user chose in the setup and the language of the app
-//! (`language`), which no switch here shows. A later version of the app can have written it
+//! The same file keeps the store the user chose in the setup, the language of the app
+//! (`language`) and the looks for a newer version of it (`update`), which no switch here shows.
+//! A later version of the app can have written it
 //! and an older one be opened after that, so a change writes the setting it is of, and leaves
 //! all the rest as it was written.
 //!
@@ -65,7 +66,7 @@ pub enum Setting {
 #[derive(Clone, Debug, PartialEq, Deserialize)]
 #[serde(default)]
 struct Kept {
-    #[serde(deserialize_with = "shown")]
+    #[serde(deserialize_with = "or_on")]
     icon: bool,
     /// The copy of the app the login entry was last written for, None once the user turned that
     /// off here. An app that is moved, or whose file has another name with each version, leaves
@@ -80,6 +81,13 @@ struct Kept {
     new_store: Option<String>,
     #[serde(deserialize_with = "known")]
     language: Choice,
+    /// What [`Checks`] has.
+    #[serde(deserialize_with = "or_on")]
+    update_auto: bool,
+    #[serde(deserialize_with = "known")]
+    update_checked: Option<u64>,
+    #[serde(deserialize_with = "known")]
+    update_failing: Option<u64>,
 }
 
 /// A value this version does not know, as a later one can have kept, is that setting's default,
@@ -88,9 +96,9 @@ fn known<'de, D: Deserializer<'de>, T: DeserializeOwned + Default>(from: D) -> R
     Ok(if_known(from)?.unwrap_or_default())
 }
 
-/// The same for the icon, which is shown.
-fn shown<'de, D: Deserializer<'de>>(from: D) -> Result<bool, D::Error> {
-    Ok(if_known(from)?.unwrap_or(Kept::default().icon))
+/// The same for what is on unless it was turned off.
+fn or_on<'de, D: Deserializer<'de>>(from: D) -> Result<bool, D::Error> {
+    Ok(if_known(from)?.unwrap_or(true))
 }
 
 fn if_known<'de, D: Deserializer<'de>, T: DeserializeOwned>(
@@ -149,6 +157,9 @@ impl Default for Kept {
             store: None,
             new_store: None,
             language: Choice::System,
+            update_auto: true,
+            update_checked: None,
+            update_failing: None,
         }
     }
 }
@@ -371,6 +382,46 @@ pub fn language(file: &Path) -> Choice {
 
 pub fn keep_language(file: &Path, language: Choice) -> io::Result<()> {
     change(file, [("language", serde_json::to_value(language)?)])
+}
+
+/// What is kept of the looks for a newer version of the app. The times are in seconds.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Checks {
+    /// Whether the app looks by itself.
+    pub auto: bool,
+    /// When a look last succeeded.
+    pub succeeded: Option<u64>,
+    /// When the first failed of those that it made by itself since, if any did.
+    pub failing: Option<u64>,
+}
+
+pub fn checks(file: &Path) -> Checks {
+    let kept = Kept::read(file);
+    Checks {
+        auto: kept.update_auto,
+        succeeded: kept.update_checked,
+        failing: kept.update_failing,
+    }
+}
+
+/// Have the app look by itself or not. Failures from before say nothing of the looks to come.
+pub fn turn_checks(file: &Path, on: bool) -> io::Result<()> {
+    let settings = [("update_auto", on.into()), ("update_failing", Value::Null)];
+    change(file, settings)
+}
+
+/// A look succeeded `at` that time.
+pub fn check_succeeded(file: &Path, at: u64) -> io::Result<()> {
+    let settings = [
+        ("update_checked", at.into()),
+        ("update_failing", Value::Null),
+    ];
+    change(file, settings)
+}
+
+/// The looks the app makes by itself have failed `since` that time.
+pub fn checks_fail(file: &Path, since: u64) -> io::Result<()> {
+    change(file, [("update_failing", since.into())])
 }
 
 pub fn start(app: &AppHandle) {
@@ -903,6 +954,9 @@ mod tests {
             "store": "/s/one.db",
             "new_store": "/s/two.db",
             "language": "ja",
+            "update_auto": false,
+            "update_checked": 1798000000,
+            "update_failing": 1798000100,
         })
     }
 
@@ -915,6 +969,9 @@ mod tests {
             store: Some("/s/one.db".into()),
             new_store: Some("/s/two.db".into()),
             language: Choice::Ja,
+            update_auto: false,
+            update_checked: Some(1_798_000_000),
+            update_failing: Some(1_798_000_100),
         };
         app.holds(&all());
         assert_eq!(Kept::read(&app.file()), kept);
@@ -929,8 +986,11 @@ mod tests {
             ("store", but(|kept| kept.store = None)),
             ("new_store", but(|kept| kept.new_store = None)),
             ("language", but(|kept| kept.language = Choice::System)),
+            ("update_auto", but(|kept| kept.update_auto = true)),
+            ("update_checked", but(|kept| kept.update_checked = None)),
+            ("update_failing", but(|kept| kept.update_failing = None)),
         ] {
-            for value in [json!(3), json!(null), json!([]), json!({"on": false})] {
+            for value in [json!(-3), json!(null), json!([]), json!({"on": false})] {
                 let mut settings = all();
                 settings[name] = value;
                 app.holds(&settings);
@@ -1007,6 +1067,9 @@ mod tests {
             "store": ["/s/one.db", "/s/two.db"],
             "new_store": 7,
             "language": "fr",
+            "update_auto": "weekly",
+            "update_checked": {"at": 1798000000.25},
+            "update_failing": [],
             "updates": {"check": true, "last": 1798000000.25, "skipped": ["1.2.0", null]},
         });
         let choice = Chosen {
@@ -1014,7 +1077,7 @@ mod tests {
             new: None,
         };
         type Act<'a> = &'a dyn Fn();
-        let acts: [(Act, Value); 6] = [
+        let acts: [(Act, Value); 9] = [
             (&|| _ = app.begin(), json!({})),
             (
                 &|| _ = app.set(Setting::Icon, false),
@@ -1036,6 +1099,18 @@ mod tests {
                 &|| keep_language(&app.file(), Choice::System).unwrap(),
                 json!({"language": "system"}),
             ),
+            (
+                &|| turn_checks(&app.file(), false).unwrap(),
+                json!({"update_auto": false, "update_failing": null}),
+            ),
+            (
+                &|| check_succeeded(&app.file(), 9).unwrap(),
+                json!({"update_checked": 9, "update_failing": null}),
+            ),
+            (
+                &|| checks_fail(&app.file(), 9).unwrap(),
+                json!({"update_failing": 9}),
+            ),
         ];
         for (act, changed) in acts {
             app.holds(&later);
@@ -1053,6 +1128,29 @@ mod tests {
         app.set(Setting::Icon, true);
         app.set(Setting::Login, true);
         assert_eq!(app.held(), later);
+    }
+
+    #[test]
+    fn the_looks_for_a_newer_version_are_kept_and_made_until_that_is_turned_off() {
+        let app = Fake::new("looks");
+        let kept = |auto, succeeded, failing| Checks {
+            auto,
+            succeeded,
+            failing,
+        };
+        let file = app.file();
+        assert_eq!(checks(&file), kept(true, None, None));
+        checks_fail(&file, 5).unwrap();
+        assert_eq!(checks(&file), kept(true, None, Some(5)));
+        check_succeeded(&file, 7).unwrap();
+        assert_eq!(checks(&file), kept(true, Some(7), None));
+        checks_fail(&file, 9).unwrap();
+        turn_checks(&file, false).unwrap();
+        assert_eq!(checks(&file), kept(false, Some(7), None));
+        // One that failed as it was turned off is of the time before.
+        checks_fail(&file, 11).unwrap();
+        turn_checks(&file, true).unwrap();
+        assert_eq!(checks(&file), kept(true, Some(7), None));
     }
 
     #[test]

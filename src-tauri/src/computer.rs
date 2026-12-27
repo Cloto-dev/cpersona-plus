@@ -21,7 +21,7 @@ pub async fn computer() -> Result<Computer, String> {
 }
 
 #[cfg(target_os = "linux")]
-fn this_computer() -> Computer {
+pub fn this_computer() -> Computer {
     let text = std::fs::read_to_string("/etc/os-release").unwrap_or_default();
     let (system, version) = distribution(&text);
     Computer {
@@ -32,7 +32,7 @@ fn this_computer() -> Computer {
 }
 
 #[cfg(not(target_os = "linux"))]
-fn this_computer() -> Computer {
+pub fn this_computer() -> Computer {
     let info = os_info::get();
     Computer {
         system: if cfg!(windows) { "Windows" } else { "macOS" }.into(),
