@@ -25,6 +25,7 @@ use serde_json::{Map, Value as Json};
 
 use super::address::Address;
 use crate::connections::write::{make_folder, rename_when, write_new};
+use crate::general::takes_over;
 
 /// The one form of the file there is. One that says another is of a later version of the
 /// app, and is not written over.
@@ -178,7 +179,7 @@ pub struct Unusable(pub String);
 
 pub struct List {
     file: PathBuf,
-    /// This copy of the app, which CPersona runs for a token.
+    /// This copy of the app, which CPersona runs for a token where the list names it.
     helper: PathBuf,
     /// One change at a time.
     changing: Mutex<()>,
@@ -330,26 +331,31 @@ impl List {
         })
     }
 
-    /// As the app starts: has the list name this copy of it, and puts right a file that
-    /// CPersona would not read, as one that was copied back from a backup can be. Where nothing
-    /// is registered nothing is written.
+    /// As the app starts: has the list name this copy of it where the one it names is gone, and
+    /// puts right a file that CPersona would not read, as one that was copied back from a backup
+    /// can be. Where nothing is registered nothing is written.
     pub fn name_the_helper(&self) -> Result<(), Unusable> {
         let _turn = self.changing.lock().unwrap();
         match self.read()? {
-            Some(file)
-                if !file.remotes.is_empty()
-                    && (file.helper != self.helper || !is_private(&self.file)) =>
-            {
+            Some(file) if !file.remotes.is_empty() && self.is_to_be_named(&file) => {
                 self.write(file)
             }
             _ => Ok(()),
         }
     }
 
+    /// Whether `file` is to name this copy of the app and not the one it does. That one stays
+    /// while it can be run, but in a file others could open: they could have put it there.
+    fn is_to_be_named(&self, file: &File) -> bool {
+        !is_private(&self.file) || takes_over(Some(&self.helper), Some(&file.helper))
+    }
+
     /// Through a file beside it, so that a reader has the old list or the new one.
     fn write(&self, mut file: File) -> Result<(), Unusable> {
         file.version = VERSION;
-        file.helper = self.helper.clone();
+        if self.is_to_be_named(&file) {
+            file.helper = self.helper.clone();
+        }
         let new = self.file.with_extension("json.tmp");
         let write = || -> io::Result<()> {
             let bytes = serde_json::to_vec_pretty(&file)?;
@@ -627,6 +633,62 @@ mod tests {
         assert_eq!(one.find("r_00000002"), Ok(None));
         write(&home, &[unread, &read]);
         assert_eq!(one.find("r_00000001"), Ok(Some(remote("r_00000001"))));
+    }
+
+    /// One that was opened from a disk image is gone with that.
+    #[test]
+    fn the_list_goes_on_naming_a_copy_of_the_app_that_is_still_there() {
+        let home = Home::new("list-copies");
+        let [first, second] = ["first", "second"].map(|name| home.0.join(name));
+        for copy in [&first, &second] {
+            fs::write(copy, "").unwrap();
+        }
+        let named = || {
+            let text = fs::read_to_string(home.list()).unwrap();
+            let said: Json = serde_json::from_str(&text).unwrap();
+            PathBuf::from(said["helper"].as_str().unwrap())
+        };
+        let add = |list: &List| list.change(|all| all.push(remote("r_00000001"))).unwrap();
+        add(&List::new(&home.0, first.clone()));
+        let other = List::new(&home.0, second.clone());
+        let before = fs::metadata(home.list()).unwrap().modified().unwrap();
+        other.name_the_helper().unwrap();
+        let after = fs::metadata(home.list()).unwrap().modified().unwrap();
+        assert_eq!((named(), after), (first.clone(), before));
+        // Nor does it name itself with a change of the servers.
+        add(&other);
+        assert_eq!(named(), first);
+        fs::remove_file(&first).unwrap();
+        other.name_the_helper().unwrap();
+        assert_eq!(named(), second);
+    }
+
+    /// CPersona runs what the list names, and another user of the computer could have put it
+    /// there.
+    #[cfg(unix)]
+    #[test]
+    fn a_program_named_in_a_file_others_could_open_does_not_stay() {
+        use std::os::unix::fs::PermissionsExt;
+        let home = Home::new("list-theirs");
+        let theirs = home.0.join("theirs");
+        fs::write(&theirs, "").unwrap();
+        let one = list(&home, "/app");
+        for change in [false, true] {
+            List::new(&home.0, theirs.clone())
+                .change_anew(|all| *all = vec![remote("r_00000001")])
+                .unwrap();
+            fs::set_permissions(home.list(), fs::Permissions::from_mode(0o666)).unwrap();
+            match change {
+                true => one.change_anew(|_| ()).unwrap(),
+                false => one.name_the_helper().unwrap(),
+            }
+            let text = fs::read_to_string(home.list()).unwrap();
+            assert!(
+                text.contains("\"/app\"") && !text.contains("theirs"),
+                "{text}"
+            );
+            fs::remove_file(home.list()).unwrap();
+        }
     }
 
     #[test]

@@ -435,8 +435,8 @@ impl Remotes {
         }
     }
 
-    /// As the app starts: has the list name this copy of the app, and the system's store of
-    /// secrets be given what it does not take from now on.
+    /// As the app starts: has the list name a copy of the app that is there, and the system's
+    /// store of secrets be given what it does not take from now on.
     pub fn start(&self) {
         if let Err(Unusable(why)) = self.list.name_the_helper() {
             eprintln!("the list of remote servers was not renewed: {why}");

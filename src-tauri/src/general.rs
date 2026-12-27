@@ -204,10 +204,16 @@ fn write_login(system: &impl System, file: &Path, on: bool) -> Result<(), String
     })
 }
 
+/// Whether `this` copy of the app takes the place of the one that is `kept`, as what another
+/// program is to start. One that is still there stays: this one can be on a disk image that is
+/// soon ejected. An update in place leaves the same copy, by its path.
+pub fn takes_over(this: Option<&Path>, kept: Option<&Path>) -> bool {
+    this != kept && !kept.is_some_and(|kept| kept.is_absolute() && kept.is_file())
+}
+
 /// As the app starts: put the icon up if it is wanted, and have the login entry, if there
-/// is one, start this copy when the one it was written for is gone. A copy that is still
-/// there keeps the entry: this one can be on a disk image that is soon ejected. One of this
-/// copy that was lost is written again.
+/// is one, start this copy when the one it was written for is gone ([`takes_over`]). One of
+/// this copy that was lost is written again.
 fn begin(system: &impl System, file: &Path) {
     let kept = Kept::read(file);
     if kept.icon
@@ -218,7 +224,7 @@ fn begin(system: &impl System, file: &Path) {
     }
     let this = system.this_copy();
     let is_due = match system.login() {
-        Ok(true) => this != kept.login && !kept.login.is_some_and(|copy| copy.exists()),
+        Ok(true) => takes_over(this.as_deref(), kept.login.as_deref()),
         Ok(false) => kept.login.is_some() && this == kept.login && system.login_can_be_lost(),
         Err(_) => false,
     };
@@ -595,6 +601,30 @@ mod tests {
         app.set(Setting::Login, false);
         app.set(Setting::Login, true);
         assert_eq!(starts(), Some(first));
+    }
+
+    #[test]
+    fn the_copy_that_is_kept_gives_way_only_when_it_is_no_program_any_more() {
+        let app = Fake::new("place");
+        fs::create_dir_all(&app.folder).unwrap();
+        let there = app.folder.join("there");
+        fs::write(&there, b"").unwrap();
+        let gone = app.folder.join("gone");
+        let this = Some(Path::new("/apps/this"));
+        assert!(!takes_over(this, Some(&there)));
+        // This very copy, as after an update in place, be its file there just now or not.
+        assert!(!takes_over(this, this));
+        assert!(!takes_over(Some(&there), Some(&there)));
+        // A folder, or a path from wherever a program runs, starts nothing.
+        for kept in [
+            Some(&*gone),
+            Some(&*app.folder),
+            Some("Cargo.toml".as_ref()),
+            None,
+        ] {
+            assert!(takes_over(this, kept), "{kept:?}");
+        }
+        assert!(Path::new("Cargo.toml").is_file());
     }
 
     /// As Windows' Task Manager notes that an entry is off, and as it notes that it is on again.

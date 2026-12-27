@@ -26,7 +26,7 @@ async fn with<T: Send + 'static>(
 
 const NO_HOME: &str = "the home folder, or the app's own file, was not found";
 
-/// Makes what the commands use, and has the list name this copy of the app.
+/// Makes what the commands use, and has the list name a copy of the app that is there.
 pub fn start(app: &AppHandle) {
     let home = app.path().home_dir().ok();
     // CPersona runs it from another folder.
