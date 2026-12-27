@@ -131,8 +131,10 @@ export async function npmPackages(repo = REPO) {
   );
 }
 
-/** The texts of the licenses that a package comes with, those of its parts included. */
-async function textsOf({ name, dir }) {
+/** The texts of a package's licenses: those it comes with, of its parts too, or the standard
+ *  one of the license it names, and that of what it brings along. */
+async function textsOf(p) {
+  const { name, dir } = p;
   const isLicense = (file) =>
     /^(licen[cs]e|copying|copyright|notice|unlicense|third[-_]party)/i.test(
       file,
@@ -144,8 +146,11 @@ async function textsOf({ name, dir }) {
     .map((f) => path.join(f.parentPath, f.name))
     .filter((file) => !apart || !file.startsWith(apart + path.sep))
     .sort();
-  if (BROUGHT[name]) paths.push(path.join(LICENSES, BROUGHT[name]));
-  return Promise.all(paths.map((file) => readFile(file, "utf8")));
+  const read = (file) => readFile(file, "utf8");
+  const own = await Promise.all(paths.map(read));
+  if (own.length === 0) own.push(await standardText(p));
+  if (BROUGHT[name]) own.push(await read(path.join(LICENSES, BROUGHT[name])));
+  return own;
 }
 
 /** The standard text of the license a package names; undefined where there is none. */
@@ -176,9 +181,7 @@ export async function notices(packages) {
       problems.push(`${p.title} is under ${p.license}`);
       continue;
     }
-    let texts = await textsOf(p);
-    if (texts.length === 0) texts = [await standardText(p)];
-    for (const text of texts) {
+    for (const text of await textsOf(p)) {
       if (!text?.trim()) {
         problems.push(`${p.title} comes without the text of ${p.license}`);
         continue;

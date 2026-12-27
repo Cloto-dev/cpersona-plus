@@ -102,9 +102,9 @@ describe("the text", () => {
   });
 
   it("has Microsoft's license with the crate that brings its library", async () => {
-    const crate = await pack("webview2-com-sys", "MIT", { LICENSE: "Theirs" });
-    const text = await notices([crate]);
-    expect(text).toContain("Theirs");
+    // It comes without the text of its own.
+    const text = await notices([await pack("webview2-com-sys", "MIT")]);
+    expect(text).toContain("Copyright (c) the authors of webview2-com-sys");
     expect(text).toContain("Copyright (C) Microsoft Corporation");
   });
 });
