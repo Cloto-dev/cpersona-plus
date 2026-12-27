@@ -91,7 +91,9 @@ The installers are not signed, and the app in them never looks for updates: only
 4. It runs Tauri with [`src-tauri/tauri.bundle.conf.json`](../src-tauri/tauri.bundle.conf.json), which
    adds uv and the licenses to the installer. What differs between the systems is in
    `src-tauri/tauri.windows.conf.json`, `tauri.macos.conf.json` and `tauri.linux.conf.json`, which Tauri
-   reads by itself. A release is built with [`tauri.release.conf.json`](../src-tauri/tauri.release.conf.json)
+   reads by itself. The AppImage gets the licenses of Ubuntu's libraries: the tools add those of most
+   packages, and `tauri.linux.conf.json` names the others. A release stops where one is missing, and
+   says of which package. A release is built with [`tauri.release.conf.json`](../src-tauri/tauri.release.conf.json)
    too, which has the address to ask for updates and the key to check them with.
 5. On a Mac it packs the app into the archive that an app there is updated with. Tauri would do that only
    with the key that signs updates at hand.

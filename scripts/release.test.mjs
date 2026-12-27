@@ -1,11 +1,12 @@
 import { execFileSync } from "node:child_process";
-import { mkdirSync, writeFileSync } from "node:fs";
+import { mkdirSync, symlinkSync, writeFileSync } from "node:fs";
 import {
   cp,
   mkdir,
   mkdtemp,
   readdir,
   readFile,
+  realpath,
   rm,
   writeFile,
 } from "node:fs/promises";
@@ -15,6 +16,7 @@ import { fileURLToPath } from "node:url";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { UPDATES } from "./bundle.mjs";
 import { sha256 } from "./fetch-uv.mjs";
+import { neededGlibc, programsAmong } from "./linux-files.mjs";
 import {
   build,
   builtFiles,
@@ -26,7 +28,6 @@ import {
   inspect,
   isNext,
   isTrial,
-  neededGlibc,
   plan,
   releaseFiles,
   releaseUpdater,
@@ -319,6 +320,12 @@ async function built(target, { version = VERSION, ...is } = {}) {
         `\x7fELF${program}`,
         "latin1",
       );
+      is.more?.(path.join(how.cwd, "squashfs-root"));
+    }
+    if (what === "dpkg-query") {
+      const told = is.packages?.[args[1]];
+      if (!told) throw new Error("no path found matching pattern");
+      return told;
     }
     if (what === "objdump") return `GLIBC_${is.glibc ?? "2.39"} `;
   };
@@ -452,8 +459,49 @@ describe("the look at what was built", () => {
       b: "  0x00 02 GLIBC_2.2.5\n  0x00 03 GLIBCXX_3.4.32",
     };
     const run = (_, [, file]) => told[path.basename(file)];
-    expect(await neededGlibc(files, run)).toBe("2.34");
-    await expect(neededGlibc([files[2]], run)).rejects.toThrow(/no program/);
+    const programs = await programsAmong(files);
+    expect(programs).toEqual(files.slice(0, 2));
+    expect(neededGlibc(programs, run)).toBe("2.34");
+    expect(() => neededGlibc([], run)).toThrow(/no program/);
+  });
+
+  it("stops at an AppImage with a library whose license did not come along", async () => {
+    // The system: a package for developers, whose link leads to the library in another package.
+    const system = await realpath(await folder());
+    const [link, real] = ["libx.so", "libx.so.0.1"].map((name) =>
+      path.join(system, name),
+    );
+    writeFileSync(real, "");
+    symlinkSync(real, link);
+    const packages = {
+      "*/liba.so.1": `other:amd64, liba1:i386: ${system}/liba.so.1\n`,
+      "*/libx.so": `libx-dev:amd64: ${link}\n`,
+      [real]: `libx0:amd64: ${real}\n`,
+    };
+    const having = (licensed, files) => (root) => {
+      for (const name of licensed) {
+        const doc = path.join(root, "usr/share/doc", name);
+        mkdirSync(doc, { recursive: true });
+        writeFileSync(path.join(doc, "copyright"), "its license");
+      }
+      mkdirSync(path.join(root, "usr/lib"), { recursive: true });
+      for (const file of files)
+        writeFileSync(path.join(root, file), "\x7fELF", "latin1");
+    };
+    const libraries = ["usr/lib/liba.so.1", "usr/lib/libx.so"];
+    const ours = ["AppRun.wrapped", "usr/bin/cpersona-plus-uv"];
+    const lookWith = (licensed, files) =>
+      look(LINUX, { packages, more: having(licensed, files) });
+    await lookWith(["liba1", "libx0"], [...ours, ...libraries]);
+    await expect(lookWith(["liba1"], libraries)).rejects.toThrow(
+      /released:\n {2}there is no license with usr\/lib\/libx\.so, of libx-dev or libx0$/,
+    );
+    await expect(lookWith(["libx0"], libraries)).rejects.toThrow(
+      /released:\n {2}there is no license with usr\/lib\/liba\.so\.1, of other or liba1$/,
+    );
+    await expect(lookWith([], ["usr/lib/liby.so"])).rejects.toThrow(
+      /usr\/lib\/liby\.so, of nobody$/,
+    );
   });
 });
 

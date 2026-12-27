@@ -13,7 +13,6 @@ import {
   copyFile,
   mkdir,
   mkdtemp,
-  open,
   readdir,
   readFile,
   rename,
@@ -32,6 +31,7 @@ import {
   UPDATES,
 } from "./bundle.mjs";
 import { sha256 } from "./fetch-uv.mjs";
+import { neededGlibc, programsAmong, withoutLicense } from "./linux-files.mjs";
 import { objections } from "./mac-files.mjs";
 import { check, isSameKey, keyIn, REQUIRES, readKey } from "./update-feed.mjs";
 import {
@@ -167,23 +167,6 @@ async function walk(dir) {
     .map((entry) => path.join(entry.parentPath, entry.name));
 }
 
-/** The newest glibc that one of `files` asks for, as `objdump` tells it. */
-export async function neededGlibc(files, run) {
-  const needed = [];
-  for (const file of files) {
-    const opened = await open(file);
-    const { buffer } = await opened.read(Buffer.alloc(4), 0, 4, 0);
-    await opened.close();
-    if (buffer.toString("latin1") !== "\x7fELF") continue;
-    const told = run("objdump", ["-p", file], { encoding: "utf8" });
-    for (const [, version] of told.matchAll(/\bGLIBC_(\d+(?:\.\d+)+)/g))
-      needed.push(version);
-  }
-  if (needed.length === 0) throw new Error("no program there asks for a glibc");
-  const isNewer = (a, b) => a.localeCompare(b, "en", { numeric: true });
-  return needed.sort(isNewer).at(-1);
-}
-
 /** The app that was packed for a system: the bytes of its program, and what is wrong with it. */
 const LOOKS = {
   async darwin({ update, target, version, away, run }) {
@@ -221,16 +204,18 @@ const LOOKS = {
   async linux({ update, away, run }) {
     run(update, ["--appimage-extract"], { cwd: away, stdio: "pipe" });
     const root = path.join(away, "squashfs-root");
-    const needed = await neededGlibc(await walk(root), run);
+    const there = await walk(root);
+    const programs = await programsAmong(there);
+    const needed = neededGlibc(programs, run);
     const least = REQUIRES.linux_glibc;
-    const isMore = needed.localeCompare(least, "en", { numeric: true }) > 0;
+    const bare = await withoutLicense(root, programs, there, run);
+    const problems = bare.map((file) => `there is no license with ${file}`);
+    if (needed.localeCompare(least, "en", { numeric: true }) > 0)
+      problems.push(
+        `the app needs glibc ${needed}, and updates are for ${least}`,
+      );
     const program = path.join(root, "usr", "bin", "cpersona-plus");
-    return {
-      program: await readFile(program),
-      problems: isMore
-        ? [`the app needs glibc ${needed}, and updates are for ${least}`]
-        : [],
-    };
+    return { program: await readFile(program), problems };
   },
 
   // The installer is packed in a way that nothing here reads. This is the file that it is made of.

@@ -41,7 +41,9 @@ These are in it too, and are not named below:
 - In the AppImage for Linux, the program that starts it, whose licenses are named in
   https://github.com/AppImage/type2-runtime/blob/main/LICENSE, and libraries of the system it is
   built on, Ubuntu 24.04, among them WebKitGTK, GTK and GLib, under the LGPL and other licenses.
-  Ubuntu has the notices of each of its packages in /usr/share/doc.
+  The notices of each package are in usr/share/doc in the AppImage, and the licenses that they
+  name in usr/share/common-licenses. Started with --appimage-extract, the AppImage takes out all
+  that is in it. The source of the packages is at https://launchpad.net/ubuntu
 `;
 
 /** The licenses, by their SPDX names, of which the work can be part of a work under

@@ -583,9 +583,15 @@ exec /usr/bin/env
 
   it("goes into the AppImage where programs are looked for first, ready to run", async () => {
     const { linux } = (await settings("linux.")).bundle;
-    expect(linux.appimage.files).toEqual({
-      "/usr/bin/xdg-open": "installer/linux/xdg-open",
-    });
+    const { "/usr/bin/xdg-open": opener, ...licenses } = linux.appimage.files;
+    expect(opener).toBe("installer/linux/xdg-open");
+    // The others are licenses of the system's libraries, which stay where those name them.
+    for (const [to, from] of Object.entries(licenses)) {
+      expect(to).toBe(from);
+      expect(to).toMatch(
+        /^\/usr\/share\/(common-licenses|doc\/[^/]+\/copyright)$/,
+      );
+    }
     expect((await stat(ours)).mode & 0o111).toBe(0o111);
   });
 });
