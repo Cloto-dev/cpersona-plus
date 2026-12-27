@@ -27,6 +27,6 @@ export const writing = {
     unlock: "記憶のロック解除に失敗しました",
   },
   /** Why it failed. */
-  old: "実行中のCPersonaのバージョンが古く、この操作に非対応です。CPersonaを更新してください。",
+  old: "実行中のCPersonaのバージョンが古く、この操作に非対応です。CPersonaをアップデートしてください。",
   unreachable: "CPersonaサービスからの応答がありません。",
 };

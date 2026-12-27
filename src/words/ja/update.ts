@@ -3,29 +3,30 @@ import type { Reason, Work } from "../../update/commands";
 
 /** What an update waits for, inside the two sentences below. */
 const works: Record<Work, string> = {
-  setup: "セットアップ",
+  setup: "CPersonaのセットアップ",
   model: "埋め込みモデルのダウンロード",
   embeddings: "埋め込みの追加",
   settings: "AIアプリの設定変更",
-  sign_in: "リモートサーバーへのログイン",
+  sign_in: "サーバーへのログイン",
   service: "サービスの起動または停止",
   memory: "記憶の保存",
-  draft: "作成中の記憶の保存",
+  draft: "入力中の記憶の保存",
 };
 
 const once = (waits: Work[]) =>
   waits.length === 1 && waits[0] === "draft"
-    ? "作成中の記憶を保存するか入力内容を消去すると、"
+    ? "入力中の記憶を保存するか入力内容を消去すると、"
     : `${waits.map((work) => works[work]).join("、")}の完了後に`;
 
 /** Why it did not come to it, in place of the line under the app's version. */
 const failed: Record<Reason, string> = {
-  offline: "ネットワークの問題で、アップデートのサーバーに接続できませんでした",
+  offline: "アップデートのサーバーに接続できませんでした",
   answer: "アップデートのサーバーから正しい応答がありませんでした",
-  signature: "署名の検証に失敗したため、アップデートを中止しました",
-  space: "ディスクの空き容量が不足し、アップデートに失敗しました",
-  write: "CPersona+の保存先に書き込めず、アップデートに失敗しました",
-  other: "アップデートに失敗しました",
+  signature:
+    "ダウンロードしたファイルの検証に失敗したため、アップデートを中止しました",
+  space: "空き容量が不足しているため、アップデートできませんでした",
+  write: "CPersona+の保存場所に書き込めないため、アップデートできませんでした",
+  other: "アップデートに失敗しました。原因は不明です。",
 };
 
 export const update = {
@@ -35,9 +36,8 @@ export const update = {
   name: "アップデート",
 
   /** The first row: the switch, and the line under it. */
-  auto: "アップデートを自動確認",
-  autoMeans:
-    "1日1回、アップデートを確認します。バージョンやOSの情報は送信されません。",
+  auto: "アップデートの自動確認",
+  autoMeans: "1日1回確認します。バージョンやOSの情報は送信されません。",
 
   /** The second row's buttons. The second is also what a pointer over the button at the lower
    *  left is told. */
@@ -56,10 +56,11 @@ export const update = {
   downloading: (amount: string | null) =>
     amount === null ? "ダウンロード中…" : `ダウンロード中(${amount})`,
   waiting: (waits: Work[]) =>
-    `ダウンロード済みです。${once(waits)}自動でインストールします。`,
-  installing: "インストール中です。完了後にCPersona+が再起動します。",
+    `ダウンロード済みです。${once(waits)}自動で再起動します。`,
+  installing:
+    "新しいバージョンを適用中です。完了後にCPersona+が自動で再起動します。",
   readOnly: (version: string) =>
-    `新しいバージョン${version}がありますが、CPersona+の現在の場所ではアップデートできません。ダウンロードページから入手してください。`,
+    `CPersona+の保存場所に書き込めないため、${version}にアップデートできません`,
   /** A newer version that needs a newer system, or that there is none of for this kind of
    *  computer. */
   unfit: (version: string) =>
@@ -67,7 +68,7 @@ export const update = {
   development: "開発用のビルドのため、アップデートを確認できません",
   /** The app's own looks have failed for days. */
   stale: (days: number, at: string | null) =>
-    `${days}日間、アップデートを確認できていません${at === null ? "" : `(最終確認: ${at})`}`,
+    `アップデートの自動確認が${days}日連続で失敗しました${at === null ? "" : `(最終確認: ${at})`}`,
   notChecked: "アップデートの確認に失敗しました",
   failed,
   /** Inside those lines: a time of the same day. */
@@ -76,17 +77,17 @@ export const update = {
   /** After a new start that was to be of another version: under the app's version, and once
    *  over the memory screens, with the button beside it there. */
   notDone: (version: string) =>
-    `${version}へのアップデートを完了できませんでした。現在のバージョンのまま使用できます。`,
+    `${version}へのアップデートに失敗しました。現在のバージョンは引き続き使用できます。`,
   open: "「アップデート」を開く",
 
   /** A third row, while an update waits for the text of a memory that no screen shows, as the
    *  store cannot be read: over that text, and the button that takes it away. */
-  draft: "作成中の記憶",
+  draft: "入力中の記憶",
   clearDraft: "入力内容を消去",
 
   /** Under the two rows. */
   inner:
-    "内蔵CPersonaの新しいバージョンは、別の場所に準備して動作を確認してから切り替えます。",
+    "内蔵CPersonaも続けてアップデートされます。内蔵CPersonaは別の場所で動作を確認してから切り替え、確認できないときは現在のバージョンのまま使用できます。",
 
   /** In place of the rows, where the state could not be read. */
   lost: "アップデートの状態の取得に失敗しました",
@@ -96,12 +97,12 @@ export const update = {
     check: {
       name: "アップデートの確認",
       means:
-        "1日1回、CPersona+のアップデートを確認します(「アップデート」で無効にできます)",
+        "1日1回、アップデートの有無を確認します(「アップデート」で無効にできます)",
     },
     download: {
       name: "アップデートのダウンロード",
       means:
-        "アップデートを開始した場合だけGitHubからCPersona+をダウンロードします",
+        "アップデートのボタンを押したときのみ、GitHubからダウンロードします",
     },
   },
 };

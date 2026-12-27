@@ -95,8 +95,8 @@ export const viewing = {
     /** A later version of the app registered it in a way this one cannot read. */
     unread_remote: {
       title: "このサーバーを表示できません",
-      text: "新しいバージョンのCPersona+で登録されたサーバーです。表示するにはCPersona+を更新してください。",
-      line: "表示するにはCPersona+の更新が必要です",
+      text: "新しいバージョンのCPersona+で登録されたサーバーです。表示するにはCPersona+をアップデートしてください。",
+      line: "表示するにはCPersona+のアップデートが必要です",
     },
     keychain_unavailable: {
       title: "ログイン情報を取得できません",

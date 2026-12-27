@@ -46,12 +46,12 @@ describe("the row of the app's own version", () => {
   it("tells of looks that fail from the third day on", () => {
     expect(view(idle({ checked_at: TODAY, stale_days: 2 }))[0]).toBe(NEWEST);
     expect(view(idle({ checked_at: EARLIER, stale_days: 3 }))).toEqual([
-      "3日間、アップデートを確認できていません(最終確認: 12-20 09:12)",
+      "アップデートの自動確認が3日連続で失敗しました(最終確認: 12-20 09:12)",
       true,
       CHECK,
     ]);
     expect(view(idle({ stale_days: 12 }))[0]).toBe(
-      "12日間、アップデートを確認できていません",
+      "アップデートの自動確認が12日連続で失敗しました",
     );
   });
 
@@ -90,11 +90,11 @@ describe("the row of the app's own version", () => {
       TO,
     ]);
     expect(blocked("sign_in", "draft")[0]).toBe(
-      "リモートサーバーへのログイン、作成中の記憶の保存の完了後にアップデートできます",
+      "サーバーへのログイン、入力中の記憶の保存の完了後にアップデートできます",
     );
     // Only the user can end this one.
     expect(blocked("draft")[0]).toBe(
-      "作成中の記憶を保存するか入力内容を消去すると、アップデートできます",
+      "入力中の記憶を保存するか入力内容を消去すると、アップデートできます",
     );
   });
 
@@ -116,12 +116,12 @@ describe("the row of the app's own version", () => {
   it("has nothing to press once the version is there", () => {
     const there = { version: "2.7.1" };
     expect(view(at({ kind: "waiting", ...there, waits: ["setup"] }))).toEqual([
-      "ダウンロード済みです。セットアップの完了後に自動でインストールします。",
+      "ダウンロード済みです。CPersonaのセットアップの完了後に自動で再起動します。",
       undefined,
       null,
     ]);
     expect(view(at({ kind: "installing", ...there }))).toEqual([
-      "インストール中です。完了後にCPersona+が再起動します。",
+      "新しいバージョンを適用中です。完了後にCPersona+が自動で再起動します。",
       undefined,
       null,
     ]);
@@ -145,13 +145,15 @@ describe("the row of the app's own version", () => {
     expect(failed("offline", null)).toEqual([lines[0][0], "failed", CHECK]);
     // Where there is no version, it was only looked for.
     expect(failed("other", null)[0]).toBe("アップデートの確認に失敗しました");
-    expect(failed("other", "2.7.1")[0]).toBe("アップデートに失敗しました");
+    expect(failed("other", "2.7.1")[0]).toBe(
+      "アップデートに失敗しました。原因は不明です。",
+    );
   });
 
   it("says that the last update did not go in, whatever the app has found since", () => {
     const after = { to: "2.7.1", went_in: false };
     const said =
-      "2.7.1へのアップデートを完了できませんでした。現在のバージョンのまま使用できます。";
+      "2.7.1へのアップデートに失敗しました。現在のバージョンは引き続き使用できます。";
     const now = idle({ checked_at: TODAY, stale_days: 4 });
     expect(view(now, after)).toEqual([said, "failed", CHECK]);
     // It is offered again beside that, as at each start.
@@ -176,7 +178,7 @@ describe("the row of the app's own version", () => {
   it("leads to the download page where the app cannot replace itself", () => {
     const here = { place: "read_only" } as const;
     expect(view(offers(here))).toEqual([
-      "新しいバージョン2.7.1がありますが、CPersona+の現在の場所ではアップデートできません。ダウンロードページから入手してください。",
+      "CPersona+の保存場所に書き込めないため、2.7.1にアップデートできません",
       undefined,
       { is: "page" },
     ]);

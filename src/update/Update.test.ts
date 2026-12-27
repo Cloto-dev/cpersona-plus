@@ -62,7 +62,7 @@ it("has the switch, the version with how it stands, and what CPersona's update d
   // For how long the looks fail is only told when it is asked for.
   expect(s.does.look).toHaveBeenCalledTimes(1);
   // The app's own files are replaced where they are, so this is said of CPersona alone.
-  expect(SAYS.inner).toMatch(/^内蔵CPersonaの/);
+  expect(SAYS.inner).toMatch(/内蔵CPersonaは別の場所で/);
 });
 
 it("turns the switch, and says where that did not take hold", async () => {

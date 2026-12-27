@@ -59,10 +59,11 @@ export const update: Words["update"] = {
   /** Null: as it is read out, without how far it is. */
   downloading: (amount) =>
     amount === null ? "Downloading…" : `Downloading (${amount})`,
-  waiting: (waits) => `Downloaded. Installs automatically ${once(waits)}`,
+  waiting: (waits) =>
+    `Downloaded. CPersona+ restarts automatically ${once(waits)}`,
   installing: "Installing. CPersona+ restarts when this is done.",
   readOnly: (version) =>
-    `Version ${version} is available, but CPersona+ cannot be updated in its current location. Get it from the download page.`,
+    `Cannot update to ${version} because the location of CPersona+ cannot be written to`,
   /** A newer version that needs a newer system, or that there is none of for this kind of
    *  computer. */
   unfit: (version) =>
@@ -89,7 +90,7 @@ export const update: Words["update"] = {
 
   /** Under the two rows. */
   inner:
-    "A new version of the built-in CPersona is prepared in a separate location and tested before it replaces the old one.",
+    "The built-in CPersona is updated right after CPersona+. Its new version is prepared in a separate location and tested before it replaces the old one. If the test fails, the current version stays in use.",
 
   /** In place of the rows, where the state could not be read. */
   lost: "Could not get the state of updates",

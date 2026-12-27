@@ -873,7 +873,7 @@ it("stays with a server only a later version of the app can read, and says so", 
   instead[`${HOME} *`] = fails(error);
   const a = await app(HOME);
   expect(a.heading()).toBe(whyNot(error).title);
-  expect(a.main()?.textContent).toContain("CPersona+を更新");
+  expect(a.main()?.textContent).toContain("CPersona+をアップデート");
   expect(JSON.parse(kept.get("cpp-source") ?? "")).toEqual({
     kind: "remote",
     id: HOME,
