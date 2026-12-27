@@ -319,7 +319,7 @@ is sent for it.
 - **CPersona is updated next**, when the new app comes with a newer one than you have. This is
   [the same update](setup.md#updating-cpersona) as with the button. It begins by itself this once, as you
   agreed to it with the app's.
-- **The daily look begins once CPersona is set up.** What it found is offered after a new start too,
+- **The daily look begins once CPersona is set up, or a server on another computer is added.** What it found is offered after a new start too,
   without asking again. When it fails, the app tries again about an hour later. After three days of that
   the section says so.
 - **A version that does not run on your system is not offered.** It may need a newer system, or not be

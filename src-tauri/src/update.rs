@@ -296,7 +296,8 @@ trait System: Sized {
     /// The time of the clock, in seconds.
     fn time(&self) -> u64;
     fn settings(&self) -> Result<PathBuf, String>;
-    /// Whether the first setup was finished.
+    /// Whether the user has begun to use the app: the first setup was finished, or a server on
+    /// another computer added, which needs none.
     fn is_set_up(&self) -> bool;
     fn under_way(&self) -> Vec<Work>;
 
@@ -687,7 +688,8 @@ impl System for AppHandle {
     fn is_set_up(&self) -> bool {
         // The last step of a setup writes it. What came of it since does not matter: a damaged
         // CPersona is one more reason for a newer app.
-        provision::launcher(self).is_ok_and(|(launcher, _)| launcher.exists())
+        let is_here = provision::launcher(self).is_ok_and(|(launcher, _)| launcher.exists());
+        is_here || !crate::remotes::commands::ids(self).is_empty()
     }
 
     fn under_way(&self) -> Vec<Work> {
