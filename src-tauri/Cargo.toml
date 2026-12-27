@@ -26,6 +26,8 @@ idna = "1.1"
 # ring: a remote server is reached over TLS, and the other choice builds a C library with
 # more tools.
 rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
+# The app's own version against the one of a newer copy that is started. Tauri has it already.
+semver = "1"
 serde = { version = "1.0.230", features = ["derive"] }
 # raw_value: an AI app's JSON settings are edited without rewriting the values that are
 # not CPersona's.

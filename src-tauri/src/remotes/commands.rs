@@ -162,6 +162,12 @@ pub async fn remote_remove(app: AppHandle, id: String, anyway: bool) -> Result<R
     with(app, move |_, remotes| remotes.remove(&id, anyway)).await
 }
 
+/// Whether the user is signing in to a server.
+pub fn signs_in(app: &AppHandle) -> bool {
+    let remotes = app.try_state::<Remotes>();
+    remotes.is_some_and(|remotes| remotes.signs_in())
+}
+
 /// Before the app ends.
 pub fn end(app: &AppHandle) {
     if let Some(remotes) = app.try_state::<Remotes>() {

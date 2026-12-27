@@ -359,9 +359,14 @@ fn one_press_runs_at_a_time_for_a_store_and_shows_until_it_is_over() {
         vectors.press(STORE, || panic!("a second press ran beside the first"));
         assert_eq!(shown(20), Some(Stage::Doing), "after a second press");
         vectors.press("/b.db", || Err(Stage::Busy));
+        assert!(vectors.any_press());
         Err(Stage::Failed)
     });
     assert_eq!(shown(20), Some(Stage::Failed));
+    assert!(
+        !vectors.any_press(),
+        "both are over, although they are shown"
+    );
     let theirs = vectors.hear("/b.db", counts(Fill::Idle, 20));
     assert_eq!(theirs.press, Some(Stage::Busy));
     // The next try takes its place.

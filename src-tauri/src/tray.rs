@@ -1512,7 +1512,9 @@ mod tests {
              tray::start(app.handle());\
              tray::begin(app.handle(),general::at_login(std::env::args()));",
             "tauri_plugin_single_instance::init(|app,args,_|{\
-             tray::launched_again(app,general::at_login(args));})",
+             letown=&app.package_info().version;\
+             ifmakes_way(&args,own,||!under_way(app).is_empty()){app.exit(0);}\
+             else{tray::launched_again(app,general::at_login(args));}})",
             "tauri_plugin_autostart::Builder::new().arg(general::AT_LOGIN).build()",
             ".on_window_event(tray::on_window_event)",
         ] {

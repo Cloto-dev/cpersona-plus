@@ -608,6 +608,7 @@ dependencies = [
  "rcgen",
  "rustls",
  "security-framework",
+ "semver",
  "serde",
  "serde_json",
  "sha2",

@@ -2334,13 +2334,17 @@ fn an_entry_spells_the_store_as_the_other_apps_settings_do() {
 #[test]
 fn one_change_of_an_apps_settings_runs_at_a_time() {
     let changing = Changing::default();
+    assert!(!changing.any());
     let turn = changing.turn("code").unwrap();
+    assert!(changing.any());
     assert!(changing.turn("code").is_none());
     let other = changing.turn("codex").expect("another app's settings");
     drop(turn);
     assert!(changing.turn("codex").is_none(), "that one is still held");
+    assert!(changing.any(), "as is that one's change");
     assert!(changing.turn("code").is_some());
     drop(other);
+    assert!(!changing.any());
 }
 
 #[test]

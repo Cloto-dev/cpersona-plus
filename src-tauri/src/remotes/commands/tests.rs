@@ -200,3 +200,36 @@ fn the_app_ends_what_it_does_by_itself() {
         ),
     ]);
 }
+
+/// And what is under way is told of each kind of work by what knows of it.
+#[test]
+fn all_that_must_not_be_cut_off_is_told() {
+    let app = include_str!("../../lib.rs");
+    each_does(&[
+        (
+            app,
+            "letat_work=app.state::<AtWork>();\
+             letacts=app.state::<controls::Acts>().any();\
+             letall=[\
+             (Work::Setup,app.state::<provision::Running>().runs()),\
+             (Work::Model,app.state::<embedding::Model>().downloads()),\
+             (Work::Embeddings,app.state::<vectors::Vectors>().any_press(),),\
+             (Work::Settings,app.state::<connections::write::Changing>().any(),),\
+             (Work::SignIn,remotes::commands::signs_in(app)),\
+             (Work::Service,acts||at_work.has(Work::Service)),\
+             (Work::Memory,at_work.has(Work::Memory)),];",
+        ),
+        (
+            include_str!("../../writing.rs"),
+            "letat_work=app.state::<AtWork>();\
+             let_writes=at_work.begin(Work::Memory);\
+             Ok(work(&records))",
+        ),
+        (
+            include_str!("../../provision/first_run.rs"),
+            "letat_work=app.state::<AtWork>();\
+             let_starts=at_work.begin(Work::Service);\
+             let(here,launcher)=Here::look(&app)?;",
+        ),
+    ]);
+}

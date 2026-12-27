@@ -436,6 +436,14 @@ impl Model {
         Some(Turn(self))
     }
 
+    /// Whether the model is being fetched. A check of the whole files, which has no amount to
+    /// report, only reads them, and can be made again.
+    pub fn downloads(&self) -> bool {
+        let known = self.known.lock().unwrap();
+        let checks = |of: &Progress| of.stage == Stage::Verify && of.total.is_none();
+        known.run.as_ref().is_some_and(|run| !checks(&run.progress))
+    }
+
     /// The answer while a run goes on.
     fn in_progress(&self) -> Option<Answer> {
         let known = self.known.lock().unwrap();
