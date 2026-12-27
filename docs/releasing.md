@@ -67,8 +67,9 @@ at the Mac's files.
    `src-tauri/tauri.conf.json`, have `npm install --package-lock-only` and `cargo check` write it into
    the two lock files, and get that into `main`.
 2. **Start Release on `main` with the trial turned off.** It asks for your approval twice: for packing
-   the Mac app, which signs it for Apple, and for signing the updates. It stops for a version that is not higher than all before, for one that
-   the five files do not agree on, and for Mac files that are not signed, notarized and stapled.
+   the Mac app, which signs it for Apple, and for signing the updates. It stops for a version that is
+   not higher than all before, for one that the five files do not agree on, and for Mac files that are
+   not signed, notarized and stapled.
 3. **Look at the draft.** It has eleven files, of which `SHA256SUMS.txt` has the sums of the others, and
    points at the commit that was built. Write what is new.
 4. **[Try the update](#trying-an-update)** from the version before to the draft, on each system.
@@ -131,9 +132,10 @@ passes every check, and is no use for trying an update.
 | What | What to do |
 | --- | --- |
 | A release stops before the draft | Nothing is out. Put it right in `main` and start again |
-| The step of the draft fails | Delete the draft, if there is one, and run the failed job again. If GitHub answers 404, `main` got a change of a workflow after the run began, which it lets no run release from before: start a new run |
+| The step of the draft fails | Delete the draft, if there is one, and run the failed job again. If GitHub answers 404, `main` got a change of a workflow after the run began, which it lets no run release from before: [give the version up](#giving-a-version-up) |
+| The draft is there, but the step after it fails | Delete the artifact `release` on the page of the run |
 | Notarization is refused | The run shows the submission's ID. `xcrun notarytool log <id>` with Apple's key tells why |
-| The draft does not work | Delete it. The version can be used again, as there is no tag yet |
+| The draft does not work | [Give the version up](#giving-a-version-up) |
 | A published version does not work | [Go back](#going-back) if it was offered, and release a higher version with the fix. A copy that has the bad version is never taken back to a lower one |
 | Update feed stops before `put` | Nothing was changed |
 | `put` was cut off | Run the failed jobs again: it goes on from there |
@@ -145,6 +147,18 @@ passes every check, and is no use for trying an update.
 old private one: copies before it take it, and take what the new key signs after it. The workflow refuses
 that, on purpose, as it wants the key in the app and the one that signs to be one. Change its checks for
 that one release, and never in passing.
+
+### Giving a version up
+
+Once the job `sign` of a release is done, its version is never used again, not even when nobody saw the
+draft. Every copy of the app takes a file that is signed as a higher version than its own, published or
+not. With two different files of one version, who has the one that was given up would never be offered the
+other.
+
+1. Delete the draft, if there is one.
+2. Delete the artifact `release` on the page of the run, if it is there. The run does that itself after it
+   has made the draft, as anybody who is signed in to GitHub can download it.
+3. Put it right in `main`, and release it as a higher version.
 
 ### Going back
 
