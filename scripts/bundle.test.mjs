@@ -309,32 +309,20 @@ describe("what is taken from Tauri's bundler", () => {
 
 describe.skipIf(process.platform === "win32")("the AppImage's xdg-open", () => {
   const ours = path.join(tauri, "installer", "linux", "xdg-open");
+  const address = "https://github.com/Cloto-dev/x?a=1&b=2";
 
-  /** Starts it as an AppImage mounted at `real` does, which is told of as `told`. */
-  async function open(real, told, more = {}) {
-    const away = await folder();
-    const bin = path.join(real, "usr", "bin");
-    await mkdir(bin, { recursive: true });
-    await writeFile(path.join(bin, "xdg-open"), await readFile(ours));
-    await chmod(path.join(bin, "xdg-open"), 0o755);
-    // The system's, which tells what it was given.
-    const system = path.join(away, "bin");
-    await mkdir(system);
-    await writeFile(
-      path.join(system, "xdg-open"),
-      '#!/bin/sh\npwd\necho "$#:$1"\nexec /usr/bin/env\n',
-    );
-    await chmod(path.join(system, "xdg-open"), 0o755);
-    const inside = (...dirs) => dirs.map((dir) => `${real}${dir}`).join(":");
-    const env = {
-      HOME: "/home/someone",
-      HTTPS_PROXY: "http://proxy:8080",
-      // The runtime.
+  /** `env` as the start of an AppImage leaves it, which is mounted at `real` and told of as
+   *  `told`: first what the runtime sets, then the GTK plugin, and AppRun last. */
+  function started(env, real, told, cwd) {
+    const inside = (name, ...dirs) =>
+      [...dirs.map((dir) => `${real}${dir}`), env[name] ?? ""].join(":");
+    const data = `${told}/usr/share:/usr/share:${env.XDG_DATA_DIRS ?? ""}`;
+    return {
+      ...env,
       APPIMAGE: "/home/someone/CPersona-plus.AppImage",
       APPDIR: told,
       ARGV0: "./CPersona-plus.AppImage",
-      OWD: away,
-      // The GTK plugin.
+      OWD: cwd,
       GTK_DATA_PREFIX: told,
       GTK_THEME: "Adwaita:light",
       GI_TYPELIB_PATH: `${told}//usr/lib/girepository-1.0`,
@@ -343,29 +331,75 @@ describe.skipIf(process.platform === "win32")("the AppImage's xdg-open", () => {
       GTK_PATH: `${told}//usr/lib/gtk-3.0`,
       GTK_IM_MODULE_FILE: `${told}//usr/lib/gtk-3.0/3.0.0/immodules.cache`,
       GDK_PIXBUF_MODULE_FILE: `${told}//usr/lib/gdk-pixbuf-2.0/2.10.0/loaders.cache`,
-      // AppRun, before what was there. The last folder has a name that a shell could take
-      // for a pattern.
-      PATH: `${inside("/usr/bin/", "/usr/sbin/", "/bin/")}:${system}:/usr/bin:/bin`,
-      LD_LIBRARY_PATH: `${inside("/usr/lib/", "/lib/x86_64-linux-gnu/")}:`,
-      XDG_DATA_DIRS: `${inside("/usr/share/")}:${told}/usr/share:/usr/share:${away}/b*`,
-      GSETTINGS_SCHEMA_DIR: `${inside("/usr/share/glib-2.0/schemas/")}:${told}//usr/share/glib-2.0/schemas`,
-      QT_PLUGIN_PATH: `${inside("/usr/lib/qt5/plugins/")}:`,
-      PERLLIB: `${inside("/usr/share/perl5/")}:`,
-      PYTHONPATH: `${inside("/usr/share/pyshared/")}:`,
+      PATH: inside("PATH", "/usr/bin/", "/usr/sbin/", "/bin/"),
+      LD_LIBRARY_PATH: inside("LD_LIBRARY_PATH", "/usr/lib/", "/lib64/"),
+      XDG_DATA_DIRS: `${real}/usr/share/:${data}`,
+      GSETTINGS_SCHEMA_DIR: `${real}/usr/share/glib-2.0/schemas/:${told}//usr/share/glib-2.0/schemas`,
+      QT_PLUGIN_PATH: inside("QT_PLUGIN_PATH", "/usr/lib/qt5/plugins/"),
+      PERLLIB: inside("PERLLIB", "/usr/share/perl5/"),
+      PYTHONPATH: inside("PYTHONPATH", "/usr/share/pyshared/"),
       PYTHONHOME: `${real}/usr/`,
       PYTHONDONTWRITEBYTECODE: "1",
-      GST_PLUGIN_SYSTEM_PATH: `${inside("/usr/lib/gstreamer")}:`,
-      GST_PLUGIN_SYSTEM_PATH_1_0: `${inside("/usr/lib/gstreamer-1.0")}:`,
+      GST_PLUGIN_SYSTEM_PATH: inside(
+        "GST_PLUGIN_SYSTEM_PATH",
+        "/usr/lib/gstreamer",
+      ),
+      GST_PLUGIN_SYSTEM_PATH_1_0: inside(
+        "GST_PLUGIN_SYSTEM_PATH_1_0",
+        "/usr/lib/gstreamer-1.0",
+      ),
+    };
+  }
+
+  /** The system's xdg-open, which tells what it was given, and what a user's programs have. */
+  async function computer(more = {}) {
+    const away = await realpath(await folder());
+    const system = path.join(away, "bin");
+    await mkdir(system);
+    await writeFile(
+      path.join(system, "xdg-open"),
+      `#!/bin/sh
+pwd
+echo "$#:$1"
+for n in 3 4 5 6 7 8 9; do (: <&$n) 2>/dev/null && printf "$n "; done
+echo open
+exec /usr/bin/env
+`,
+    );
+    await chmod(path.join(system, "xdg-open"), 0o755);
+    const users = {
+      HOME: "/home/someone",
+      HTTPS_PROXY: "http://proxy:8080",
+      PATH: `${system}:/usr/bin:/bin`,
       ...more,
     };
-    const address = "https://github.com/Cloto-dev/x?a=1&b=2";
+    return { away, users };
+  }
+
+  /** Has the AppImage that is mounted at `real` open an address, and gives what the system's
+   *  xdg-open was given. */
+  async function open(real, env) {
+    const bin = path.join(real, "usr", "bin");
+    await mkdir(bin, { recursive: true });
+    await writeFile(path.join(bin, "xdg-open"), await readFile(ours));
+    await chmod(path.join(bin, "xdg-open"), 0o755);
+    // The runtime leaves its pipe open for every program that is started: with a low number,
+    // and one more for each version that was started by the one before it.
     const { stdout } = await promisify(execFile)(
-      path.join(bin, "xdg-open"),
-      [address],
+      "/bin/sh",
+      [
+        "-c",
+        'exec 3<"$1" 4<"$1" 9<"$1"; shift; exec "$@"',
+        "sh",
+        real,
+        path.join(bin, "xdg-open"),
+        address,
+      ],
       { env, cwd: path.join(real, "usr"), timeout: 10_000 },
     );
-    const [cwd, args, ...given] = stdout.trim().split("\n");
+    const [cwd, args, left, ...given] = stdout.trim().split("\n");
     expect(args).toBe(`1:${address}`);
+    expect(left).toBe("open");
     const split = (line) => [
       line.slice(0, line.indexOf("=")),
       line.slice(line.indexOf("=") + 1),
@@ -380,42 +414,64 @@ describe.skipIf(process.platform === "win32")("the AppImage's xdg-open", () => {
       "__CF_USER_TEXT_ENCODING",
     ])
       delete has[own];
-    return { cwd, has, away, system };
+    return { cwd, has };
   }
 
-  it("starts the system's with nothing that is the AppImage's", async () => {
+  it("starts the system's with what the user has, and nothing that is the AppImage's", async () => {
     const mount = await realpath(await folder());
-    const { cwd, has, away, system } = await open(mount, mount);
-    expect(await realpath(cwd)).toBe(await realpath(away));
-    expect(has).toEqual({
-      HOME: "/home/someone",
-      HTTPS_PROXY: "http://proxy:8080",
-      PATH: `${system}:/usr/bin:/bin`,
-      XDG_DATA_DIRS: `/usr/share:${away}/b*`,
-    });
+    // The last folder has a name that a shell could take for a pattern.
+    for (const more of [
+      {},
+      { XDG_DATA_DIRS: "/usr/local/share:/usr/share:/x/b*" },
+      { XDG_DATA_DIRS: "/usr/share", LD_LIBRARY_PATH: "/opt/theirs/lib" },
+    ]) {
+      const { away, users } = await computer(more);
+      const { cwd, has } = await open(
+        mount,
+        started(users, mount, mount, away),
+      );
+      expect(cwd).toBe(away);
+      expect(has).toEqual(users);
+    }
   });
 
   it("knows the AppImage's folder by its two names when a link leads to it", async () => {
     const real = await realpath(await folder());
     const link = path.join(await folder(), "mount");
     await symlink(real, link);
-    const { cwd, has, away } = await open(real, link);
-    expect(await realpath(cwd)).toBe(await realpath(away));
-    expect(Object.keys(has).sort()).toEqual([
-      "HOME",
-      "HTTPS_PROXY",
-      "PATH",
-      "XDG_DATA_DIRS",
-    ]);
-    expect(has.XDG_DATA_DIRS).toBe(`/usr/share:${away}/b*`);
+    const { away, users } = await computer();
+    const { cwd, has } = await open(real, started(users, real, link, away));
+    expect(cwd).toBe(away);
+    expect(has).toEqual(users);
   });
 
-  it("leaves the user's own libraries", async () => {
-    const mount = await realpath(await folder());
-    const { has } = await open(mount, mount, {
-      LD_LIBRARY_PATH: `${mount}/usr/lib/:/opt/theirs/lib`,
+  it("starts it without what is left of the version that the app was updated from", async () => {
+    const { away, users } = await computer({
+      XDG_DATA_DIRS: "/usr/local/share",
     });
-    expect(has.LD_LIBRARY_PATH).toBe("/opt/theirs/lib");
+    for (const before of [
+      ".mount_CPersoAAAAAA",
+      "appimage_extracted_0123456789abcdef",
+    ]) {
+      const old = path.join(await realpath(await folder()), before);
+      // It is still mounted, and has an xdg-open too.
+      await mkdir(path.join(old, "usr", "bin"), { recursive: true });
+      await writeFile(
+        path.join(old, "usr", "bin", "xdg-open"),
+        "#!/bin/sh\necho the old one\n",
+      );
+      await chmod(path.join(old, "usr", "bin", "xdg-open"), 0o755);
+      const mount = await realpath(await folder());
+      const env = started(
+        started(users, old, old, away),
+        mount,
+        mount,
+        path.join(old, "usr"),
+      );
+      const { cwd, has } = await open(mount, env);
+      expect(cwd).toBe("/");
+      expect(has).toEqual(users);
+    }
   });
 
   it("goes into the AppImage where programs are looked for first, ready to run", async () => {
