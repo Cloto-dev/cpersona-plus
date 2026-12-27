@@ -174,7 +174,8 @@ Compare these files of the bundler with those of the version before, and change 
 - `linux/appimage/linuxdeploy.rs` has the names and addresses of the tools in
   `scripts/fetch-appimage-tools.mjs`, and what it leaves of them beside the AppImage.
 - `linux/appimage/linuxdeploy-plugin-gtk.sh` sets the variables that
-  [`xdg-open`](../src-tauri/installer/linux/xdg-open) keeps from a browser.
+  [`xdg-open`](../src-tauri/installer/linux/xdg-open) keeps from a browser, and `outside_appimage` in
+  `src-tauri/src/provision.rs` from every other program the app starts.
 - `windows/nsis/languages/English.nsh` and `Japanese.nsh` are in `src-tauri/installer/windows/` too, with
   another text for the box of the uninstaller, `deleteAppData`. A changed one needs its new SHA-256 in
   `scripts/bundle.test.mjs`.

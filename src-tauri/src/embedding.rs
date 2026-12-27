@@ -306,10 +306,9 @@ struct Cpersona {
 impl Cpersona {
     fn installed(app: &tauri::AppHandle) -> Result<Option<Cpersona>, Failure> {
         let python = provision::installed_python(app).map_err(Failure::other)?;
-        let env: Vec<_> = std::env::vars_os().collect();
         Ok(python.map(|python| Cpersona {
             python,
-            env: provision::command_env(&env),
+            env: provision::command_env(&provision::inherited()),
         }))
     }
 

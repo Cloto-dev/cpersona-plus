@@ -357,6 +357,8 @@ impl System for Host {
             let listed = ["/bin/ps", "ps"].iter().find_map(|ps| {
                 Command::new(ps)
                     .args(["-A", "-ww", "-o", "args="])
+                    // An AppImage's own libraries, with which the system's program can fail.
+                    .env_remove("LD_LIBRARY_PATH")
                     .stdin(Stdio::null())
                     .stderr(Stdio::null())
                     .output()

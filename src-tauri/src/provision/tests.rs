@@ -749,6 +749,112 @@ fn uv_runs_in_an_environment_of_the_apps_own_with_the_users_proxy() {
     }
 }
 
+#[cfg(unix)]
+type Variables = std::collections::BTreeMap<OsString, OsString>;
+
+/// `env` as the start of an AppImage leaves it, whose folder is `real` and which is told of it
+/// as `told`: the runtime, then linuxdeploy-plugin-gtk.sh, which Tauri's bundler has, and last
+/// AppRun.
+#[cfg(unix)]
+fn in_an_appimage(mut env: Variables, real: &Path, told: &Path) -> Variables {
+    let (real, told) = (real.to_str().unwrap(), told.to_str().unwrap());
+    for (name, value) in [
+        ("APPIMAGE", "/home/someone/CPersona-plus.AppImage"),
+        ("APPDIR", "TOLD"),
+        ("ARGV0", "./CPersona-plus.AppImage"),
+        ("OWD", "/home/someone"),
+        ("GTK_DATA_PREFIX", "TOLD"),
+        ("GTK_THEME", "Adwaita:light"),
+        ("XDG_DATA_DIRS", "TOLD/usr/share:/usr/share:BEFORE"),
+        ("GSETTINGS_SCHEMA_DIR", "TOLD//usr/share/glib-2.0/schemas"),
+        ("GI_TYPELIB_PATH", "TOLD//usr/lib/girepository-1.0"),
+        ("GIO_MODULE_DIR", "TOLD//usr/lib/gio/modules"),
+        ("GTK_EXE_PREFIX", "TOLD//usr"),
+        ("GTK_PATH", "TOLD//usr/lib/gtk-3.0"),
+        (
+            "GTK_IM_MODULE_FILE",
+            "TOLD//usr/lib/gtk-3.0/3.0.0/immodules.cache",
+        ),
+        (
+            "GDK_PIXBUF_MODULE_FILE",
+            "TOLD//usr/lib/gdk-pixbuf-2.0/2.10.0/loaders.cache",
+        ),
+        ("PATH", "REAL/usr/bin/:REAL/usr/sbin/:REAL/bin/:BEFORE"),
+        ("LD_LIBRARY_PATH", "REAL/usr/lib/:REAL/lib64/:BEFORE"),
+        ("XDG_DATA_DIRS", "REAL/usr/share/:BEFORE"),
+        (
+            "GSETTINGS_SCHEMA_DIR",
+            "REAL/usr/share/glib-2.0/schemas/:BEFORE",
+        ),
+        ("QT_PLUGIN_PATH", "REAL/usr/lib/qt5/plugins/:BEFORE"),
+        (
+            "PERLLIB",
+            "REAL/usr/share/perl5/:REAL/usr/lib/perl5/:BEFORE",
+        ),
+        ("PYTHONHOME", "REAL/usr/"),
+        ("PYTHONPATH", "REAL/usr/share/pyshared/:BEFORE"),
+        ("PYTHONDONTWRITEBYTECODE", "1"),
+        ("GST_PLUGIN_SYSTEM_PATH", "REAL/usr/lib/gstreamer:BEFORE"),
+        (
+            "GST_PLUGIN_SYSTEM_PATH_1_0",
+            "REAL/usr/lib/gstreamer-1.0:BEFORE",
+        ),
+    ] {
+        let before = env.get(OsStr::new(name)).cloned().unwrap_or_default();
+        let value = value.replace("REAL", real).replace("TOLD", told);
+        let value = value.replace("BEFORE", before.to_str().unwrap());
+        env.insert(name.into(), value.into());
+    }
+    env
+}
+
+#[cfg(unix)]
+#[test]
+fn a_program_gets_nothing_that_an_appimage_sets_for_the_app() {
+    let there = std::env::temp_dir().join(format!("cpersona-plus-appimage-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&there);
+    std::fs::create_dir_all(there.join("mounted/usr/bin")).unwrap();
+    // As where the folder for temporary files is a link.
+    std::os::unix::fs::symlink(there.join("mounted"), there.join("told")).unwrap();
+    let real = std::fs::canonicalize(there.join("mounted")).unwrap();
+    let app = real.join("usr/bin/cpersona-plus");
+    let set = |set: &[(&str, &str)]| {
+        let env = set.iter().map(|(n, v)| (n.into(), v.into()));
+        env.collect::<Variables>()
+    };
+    let same = [
+        ("HOME", "/home/someone"),
+        ("HTTPS_PROXY", "http://proxy:8080"),
+        ("PATH", "/home/someone/bin:/usr/bin"),
+    ];
+    let data = |dirs| [&same[..], &[("XDG_DATA_DIRS", dirs)]].concat();
+    for users in [
+        set(&same),
+        set(&data("/usr/local/share:/usr/share")),
+        set(&data("/usr/share")),
+        set(&[&same[..], &[("LD_LIBRARY_PATH", "/opt/theirs")]].concat()),
+    ] {
+        // The version before is another AppImage, and still there when it starts the next.
+        let old = |name| there.join(name);
+        let updated = |name| in_an_appimage(users.clone(), &old(name), &old(name));
+        for before in [
+            users.clone(),
+            updated(".mount_CPersoAAAAAA"),
+            updated("appimage_extracted_0123456789abcdef"),
+        ] {
+            let env = in_an_appimage(before, &real, &there.join("told"));
+            let given = outside_appimage(env.clone().into_iter().collect(), &app);
+            assert_eq!(given.into_iter().collect::<Variables>(), users);
+            // Started by another program that is in an AppImage, whose settings are not this
+            // app's.
+            let env: Vec<_> = env.into_iter().collect();
+            let installed = Path::new("/usr/bin/cpersona-plus");
+            assert_eq!(outside_appimage(env.clone(), installed), env);
+        }
+    }
+    std::fs::remove_dir_all(&there).unwrap();
+}
+
 #[test]
 fn a_command_of_cpersona_gets_the_users_home_and_proxy_and_no_other_settings() {
     let env = command_env(&inherited());
