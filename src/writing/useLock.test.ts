@@ -112,6 +112,18 @@ it("says that it failed also where the memory was read again meanwhile", async (
   await draw();
   await act(async () => fail({ kind: "old" }));
   expect(now[0].failed).toMatchObject({ to: true, why: { kind: "old" } });
+  // Also where its lock was turned before that.
+  await act(async () => now[0].turn());
+  vi.mocked(invoke).mockReturnValueOnce(
+    new Promise((_, no) => {
+      fail = no;
+    }),
+  );
+  await act(async () => void now[0].turn());
+  of[0].memory = read(7, true);
+  await draw();
+  await act(async () => fail({ kind: "old" }));
+  expect(now[0].failed).toMatchObject({ to: false, why: { kind: "old" } });
 });
 
 it("asks once for two presses, and for nothing where nothing can be written", async () => {

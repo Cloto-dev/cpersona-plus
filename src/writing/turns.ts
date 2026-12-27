@@ -32,9 +32,13 @@ export function turned(store: string, id: number, locked: boolean) {
   for (const hear of heard) hear();
 }
 
+/** The last turn of the memory's lock, however long ago. */
+export const lastTurn = (store: string, id: number): Turn | undefined =>
+  turns.get(keyOf(store, id));
+
 /** The last turn of the memory's lock, where that is later than what `of` tells. */
 export function turnOf(store: string, of: { id: number }): Turn | undefined {
-  const turn = turns.get(keyOf(store, of.id));
+  const turn = lastTurn(store, of.id);
   return turn && turn.at > (readAt.get(of) ?? 0) ? turn : undefined;
 }
 

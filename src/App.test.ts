@@ -1020,4 +1020,24 @@ it("makes the memory screens anew when another store answers", async () => {
     "memory_lock",
     expect.objectContaining({ store: "/b.db" }),
   );
+  // The page of a memory goes with the store it is of.
+  await a.press(a.part("or"));
+  expect(a.has("b-mem-back")).toBe(true);
+  instead.overview = { ...overview, db: "/c.db" };
+  window.dispatchEvent(new Event("focus"));
+  await a.settle();
+  expect(a.has("b-mem-back")).toBe(false);
+});
+
+it("keeps the memory screens as they are once the first store is known", async () => {
+  const { overview } = routes(1);
+  instead.overview = Promise.reject(refusal);
+  const a = await app("answers");
+  await a.open("msub-health");
+  const reads = () => asked.filter((r) => r === "state").length;
+  const before = reads();
+  instead.overview = overview;
+  window.dispatchEvent(new Event("focus"));
+  await a.settle();
+  expect(reads()).toBe(before);
 });

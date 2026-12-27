@@ -136,9 +136,14 @@ export default function App({ first = "mem" }: { first?: View }) {
   // The store that answers can become another one, where none was chosen. The memory screens
   // are made anew for each store: what is on them is told by numbers that are its own, and
   // goes by them to the store that is shown when it is written to.
-  const [db, setDb] = useState<string | null>(null);
-  if (loaded.state === "ready" && loaded.data.db !== db) setDb(loaded.data.db);
-  const whose = `${sourceKey(source)} ${db}`;
+  // The first one takes no other's place.
+  const [stores, setStores] = useState<{ first: string; now: string }>();
+  if (loaded.state === "ready" && loaded.data.db !== stores?.now) {
+    const now = loaded.data.db;
+    setStores({ first: stores?.first ?? now, now });
+  }
+  const other = stores?.now === stores?.first ? "" : stores?.now;
+  const whose = `${sourceKey(source)} ${other}`;
   // The setup starts this computer's service, whose memories are then read again.
   const started = remote ? null : setupStage;
   // biome-ignore lint/correctness/useExhaustiveDependencies: `started` only has it read again

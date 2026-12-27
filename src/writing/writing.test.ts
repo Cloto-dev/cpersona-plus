@@ -390,9 +390,18 @@ it("goes on with the pages after a memory was written", async () => {
   await s.type("new");
   takes();
   await s.press("b-wr-save");
+  // A page that was asked for before the memory was there comes after it.
+  let come = () => {};
+  held = new Promise((go) => {
+    come = go;
+  });
   await act(async () => seen());
-  // The row that says that it was saved, and those of two pages.
-  expect(s.text()).toMatch(/text 102\D/);
+  held = null;
+  await s.press("b-wr-undo");
+  await act(async () => come());
+  expect(s.text()).not.toMatch(/text 150\D/);
+  await act(async () => seen());
+  expect(s.text()).toMatch(/text 150\D.*text 102\D/);
 });
 
 it("says nothing under a memory of another store that has the number", async () => {
