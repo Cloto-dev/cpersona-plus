@@ -17,7 +17,9 @@ mod window;
 mod words;
 mod writing;
 
-use std::sync::Mutex;
+use std::sync::{Mutex, Once};
+use std::thread;
+use std::time::Duration;
 
 use remotes::Target;
 use service::{ApiError, Record};
@@ -59,6 +61,27 @@ fn running_services(app: &tauri::AppHandle) -> Vec<Record> {
     let running = processes::running(&found);
     let told = found.into_iter().zip(running);
     told.filter_map(|(r, runs)| runs.then_some(r)).collect()
+}
+
+/// How long the setup is waited for as the app ends. It is over in a moment once its program
+/// was stopped, and the system may end an app that takes long to.
+const LAST: Duration = Duration::from_secs(5);
+
+/// Ends the app's own work, so that nothing of it goes on without the app or is left half done.
+/// What ends the process without [`tauri::RunEvent::Exit`], as an update of the app does on
+/// Windows, calls it first. It takes a few seconds at most, and a second call waits for the
+/// first and does nothing more.
+fn end(app: &tauri::AppHandle) {
+    static ENDED: Once = Once::new();
+    ENDED.call_once(|| {
+        // Side by side, as each can take the time there is.
+        thread::scope(|scope| {
+            scope.spawn(|| remotes::commands::end(app));
+            // A download of the embedding model ends with the app.
+            embedding::stop(app);
+            app.state::<provision::Running>().end(LAST);
+        });
+    });
 }
 
 /// GET `/api/v1/<route>` from the running service, the chosen store's where one was chosen,
@@ -201,9 +224,7 @@ pub fn run() {
         .expect("error while running tauri application")
         .run(|_app, _event| {
             if let tauri::RunEvent::Exit = _event {
-                // A download of the embedding model ends with the app.
-                embedding::stop(_app);
-                remotes::commands::end(_app);
+                end(_app);
             }
             // The Dock icon was clicked, or the app launched again from the Finder.
             #[cfg(target_os = "macos")]

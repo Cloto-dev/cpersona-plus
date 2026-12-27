@@ -582,21 +582,23 @@ pub fn in_place(app: &tauri::AppHandle) -> bool {
     installed.is_some_and(|cpersona| cpersona.look().is_ok_and(ready))
 }
 
-/// Stops the run in progress, as the app ends.
+/// Stops the run in progress, as the app ends, and has none begin after it.
 pub fn stop(app: &tauri::AppHandle) {
-    provision::stop(&app.state::<Model>().program);
+    app.state::<Model>().program.end();
 }
 
 /// The model's state as CPersona's command tells it, and how far a run in progress is.
 /// With `verify` the whole files are read, about 0.6 GB, unless a run goes on already.
 #[tauri::command]
 pub async fn embedding_status(app: tauri::AppHandle, verify: bool) -> Result<Answer, Failure> {
-    tauri::async_runtime::spawn_blocking(move || {
+    let asked = app.clone();
+    let answer = tauri::async_runtime::spawn_blocking(move || {
         let cpersona = Cpersona::installed(&app)?;
         app.state::<Model>().status(cpersona.as_ref(), verify)
     })
     .await
-    .unwrap_or_else(|e| Err(Failure::other(e)))
+    .unwrap_or_else(|e| Err(Failure::other(e)));
+    asked.state::<Model>().program.told(answer).await
 }
 
 /// Downloads the model, reporting on [`PROGRESS_EVENT`], and answers its state after.
@@ -604,7 +606,8 @@ pub async fn embedding_status(app: tauri::AppHandle, verify: bool) -> Result<Ans
 /// a download that was cut short, and can be called again after any failure.
 #[tauri::command]
 pub async fn embedding_install(app: tauri::AppHandle) -> Result<Answer, Failure> {
-    tauri::async_runtime::spawn_blocking(move || {
+    let asked = app.clone();
+    let answer = tauri::async_runtime::spawn_blocking(move || {
         let cpersona = Cpersona::installed(&app)?;
         app.state::<Model>()
             .install(cpersona.as_ref(), &mut |progress| {
@@ -612,7 +615,8 @@ pub async fn embedding_install(app: tauri::AppHandle) -> Result<Answer, Failure>
             })
     })
     .await
-    .unwrap_or_else(|e| Err(Failure::other(e)))
+    .unwrap_or_else(|e| Err(Failure::other(e)));
+    asked.state::<Model>().program.told(answer).await
 }
 
 #[cfg(test)]

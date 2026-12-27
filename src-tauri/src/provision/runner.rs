@@ -68,35 +68,100 @@ enum Said {
     Line(String),
 }
 
-/// Where a program is kept while it runs, so another thread can stop it ([`stop`]).
-pub(crate) type Slot = Mutex<Option<Child>>;
+/// Where a program is kept while it runs, so another thread can stop it. Only what this
+/// process started is ever in one.
+#[derive(Default)]
+pub(crate) struct Slot(Mutex<Kept>);
 
-/// Stops the program in `slot`, if one runs. Only what this process started is ever
-/// in one.
-pub(crate) fn stop(slot: &Slot) {
-    if let Some(child) = slot.lock().unwrap().as_mut() {
-        let _ = child.kill();
+#[derive(Default)]
+struct Kept {
+    program: Option<Child>,
+    /// What it started is stopped with it ([`is_whole`]).
+    whole: bool,
+    /// The app ends, and no program is started here any more.
+    over: bool,
+}
+
+impl Slot {
+    /// Stops the program, if one runs.
+    pub(crate) fn stop(&self) {
+        let mut kept = self.0.lock().unwrap();
+        let whole = kept.whole;
+        if let Some(child) = &mut kept.program {
+            if whole {
+                stop_what_it_started(child);
+            }
+            let _ = child.kill();
+        }
+    }
+
+    /// Stops the program as the app ends, and has none start after it: what ran it can go on
+    /// to its next one before the app is gone.
+    pub(crate) fn end(&self) {
+        self.0.lock().unwrap().over = true;
+        self.stop();
+    }
+
+    /// `result`, for a screen, of what runs its programs here. Once the app ends a failure is
+    /// not told: the setup's screen keeps one until the user tries again, and the next start
+    /// would wait for that instead of going on.
+    pub(crate) async fn told<T, E>(&self, result: Result<T, E>) -> Result<T, E> {
+        if result.is_err() && self.0.lock().unwrap().over {
+            std::future::pending::<()>().await;
+        }
+        result
     }
 }
 
-/// Ends what a batch file started. Windows runs one with a program of its own (`cmd`), the
-/// only one [`stop`] would end: an AI app's command installed by npm is such a file, and
-/// would go on and change the settings after its failure was told. Of no other program: a
-/// `cpersona` command can have started a service, which is never ended from here.
+/// Whether what `program` starts is a part of its work, and has to end with it. That is so
+/// of uv, and on Windows of a batch file, which a program of its own runs (`cmd`), the only
+/// one that would end: an AI app's command installed by npm is such a file, and would go on
+/// and change the settings after its failure was told. Of no other program: a `cpersona`
+/// command can have started a service, which is never ended from here.
+fn is_whole(program: &Path) -> bool {
+    let batch = |x: &OsStr| ["cmd", "bat"].iter().any(|b| x.eq_ignore_ascii_case(b));
+    program.file_stem() == Some(OsStr::new(SIDECAR))
+        || cfg!(windows) && program.extension().is_some_and(batch)
+}
+
+/// Ends what `child` started, which leads a group of processes of its own ([`Host::run_in`]).
+/// While it was not waited for, no other group can have its number.
+#[cfg(unix)]
+fn stop_what_it_started(child: &mut Child) {
+    if let (Ok(None), Ok(group)) = (child.try_wait(), i32::try_from(child.id())) {
+        // SAFETY: it takes two numbers and only sends a signal.
+        unsafe { libc::kill(-group, libc::SIGKILL) };
+    }
+}
+
+/// How long the system's program for that may take. It ends in a moment, and the app must not
+/// be kept from ending by one that hangs.
 #[cfg(windows)]
-fn stop_what_it_started(program: &Path, slot: &Slot) {
+const TASKKILL_LIMIT: Duration = Duration::from_secs(3);
+
+/// Ends what `child` started. Windows tells it by who started whom, so `child` goes last.
+#[cfg(windows)]
+fn stop_what_it_started(child: &mut Child) {
     use std::os::windows::process::CommandExt;
-    let batch = |x: &std::ffi::OsStr| ["cmd", "bat"].iter().any(|b| x.eq_ignore_ascii_case(b));
-    let pid = slot.lock().unwrap().as_ref().map(Child::id);
-    let system = std::env::var_os("SystemRoot").map(PathBuf::from);
-    if let (true, Some(pid), Some(system)) = (program.extension().is_some_and(batch), pid, system) {
-        let _ = Command::new(system.join("System32").join("taskkill.exe"))
-            .args(["/T", "/F", "/PID", &pid.to_string()])
-            .stdin(Stdio::null())
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .creation_flags(CREATE_NO_WINDOW)
-            .status();
+    let Some(system) = std::env::var_os("SystemRoot").map(PathBuf::from) else {
+        return;
+    };
+    let ends = Command::new(system.join("System32").join("taskkill.exe"))
+        .args(["/T", "/F", "/PID", &child.id().to_string()])
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .creation_flags(CREATE_NO_WINDOW)
+        .spawn();
+    if let Ok(mut ends) = ends {
+        let until = Instant::now() + TASKKILL_LIMIT;
+        while matches!(ends.try_wait(), Ok(None)) {
+            if Instant::now() >= until {
+                let _ = ends.kill();
+                break;
+            }
+            std::thread::sleep(CLOSED_CHECK);
+        }
     }
 }
 
@@ -129,10 +194,22 @@ impl Host {
             use std::os::windows::process::CommandExt;
             command.creation_flags(CREATE_NO_WINDOW);
         }
+        let whole = is_whole(&call.program);
+        #[cfg(unix)]
+        if whole {
+            use std::os::unix::process::CommandExt;
+            command.process_group(0);
+        }
+        // Held over the start, so that no program is missed that starts as the app ends.
+        let mut kept = slot.0.lock().unwrap();
+        if kept.over {
+            return Err(io::Error::other("the app ends"));
+        }
         let mut child = command.spawn()?;
         let mut out = child.stdout.take().expect("stdout is piped");
         let err = child.stderr.take().expect("stderr is piped");
-        *slot.lock().unwrap() = Some(child);
+        (kept.program, kept.whole) = (Some(child), whole);
+        drop(kept);
         // Each reader ends when its pipe closes, and lets go of `said` then.
         let (said, heard) = mpsc::channel();
         let to = said.clone();
@@ -192,8 +269,9 @@ impl Host {
                 ticked = Instant::now();
             }
             if status.is_none() {
-                let mut kept = slot.lock().unwrap();
-                status = kept.as_mut().expect("kept until the end").try_wait()?;
+                let mut kept = slot.0.lock().unwrap();
+                let program = kept.program.as_mut();
+                status = program.expect("kept until the end").try_wait()?;
             }
             if over.is_none() {
                 if status.is_some() {
@@ -201,9 +279,7 @@ impl Host {
                 } else if call.limit.is_some_and(|limit| started.elapsed() > limit) {
                     // A check and a `cpersona service` command have a limit, uv has none. A
                     // hold or a start that ends here has failed, whatever it did before.
-                    #[cfg(windows)]
-                    stop_what_it_started(&call.program, slot);
-                    stop(slot);
+                    slot.stop();
                     stopped = Some(started.elapsed());
                     over = Some(Instant::now());
                 }
@@ -212,7 +288,7 @@ impl Host {
                 break;
             }
         }
-        *slot.lock().unwrap() = None;
+        slot.0.lock().unwrap().program = None;
         if let Some(after) = stopped {
             tail.push_back(format!("stopped after {} seconds", after.as_secs()));
         }
@@ -270,6 +346,24 @@ impl System for Host {
     #[cfg(windows)]
     fn kept(&self, env: &Env) -> Option<terminal::Opened> {
         terminal::kept(terminal::USERS_ENVIRONMENT, env)
+    }
+}
+
+/// The computer, for a setup: its programs are kept where the app's end reaches them.
+pub(super) struct Reached<'a>(pub(super) &'a Slot);
+
+impl System for Reached<'_> {
+    fn run(
+        &self,
+        call: &Call,
+        line: &mut dyn FnMut(&str),
+        tick: &mut dyn FnMut(),
+    ) -> io::Result<Output> {
+        Host.run_in(self.0, call, line, tick)
+    }
+
+    fn in_use(&self, dir: &Path) -> bool {
+        Host.in_use(dir)
     }
 }
 

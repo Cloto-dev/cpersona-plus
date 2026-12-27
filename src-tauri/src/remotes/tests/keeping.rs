@@ -1194,6 +1194,8 @@ fn what_the_app_holds_is_given_to_the_store_as_it_ends() {
     });
     w.app.end();
     ends.join().unwrap();
+    // Again, with nothing left to give.
+    w.app.end();
     assert_eq!(w.kept()[0]["refresh_token"], "refresh-secret-2");
     assert!(get(&restarted(&w), &row.id).is_ok());
     // One that asks the user is not waited for longer than a renewal is.

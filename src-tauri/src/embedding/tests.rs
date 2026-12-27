@@ -365,7 +365,7 @@ esac
                 };
                 look(answer);
                 stopped.store(true, Ordering::SeqCst);
-                provision::stop(&self.model.program);
+                self.model.program.stop();
                 assert!(running.join().unwrap().is_err());
             });
             assert!(started.elapsed() < Duration::from_secs(25));
@@ -588,6 +588,11 @@ esac
         assert_eq!(i.status(false).received, 1000);
         i.fetches("true");
         i.install().0.unwrap();
+        // None can once the app ends, also where it was asked for before that.
+        i.asked();
+        i.model.program.end();
+        assert!(i.install().0.is_err());
+        assert_eq!(i.asked(), [QUICK, SAY]);
     }
 
     /// Needs a `python3`, as nothing else can tell what the guard does.

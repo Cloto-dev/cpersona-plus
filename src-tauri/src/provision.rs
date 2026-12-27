@@ -47,6 +47,7 @@ use std::ffi::{OsStr, OsString};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
+use std::time::{Duration, Instant};
 
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -54,8 +55,8 @@ use tauri::{Emitter, Manager};
 
 use crate::connections::write::switch::pinned;
 pub use runner::Output;
-use runner::Setup;
-pub(crate) use runner::{Host, Slot, System, stop};
+pub(crate) use runner::{Host, Slot, System};
+use runner::{Reached, Setup};
 
 /// The CPersona version and Python this app installs, and the lock that pins the
 /// rest. Both are compiled in, so a checkout needs no resource path to find them.
@@ -1207,9 +1208,80 @@ pub enum Damage {
     LauncherFails,
 }
 
-/// The setup running in this process, and what it last reported.
+/// The setup running in this process.
 #[derive(Default)]
-pub struct Running(Mutex<Option<Progress>>);
+pub struct Running {
+    /// What it last reported; None while none runs.
+    progress: Mutex<Option<Progress>>,
+    /// The program it runs, uv or a start check.
+    program: Slot,
+}
+
+/// The one setup there may be, until this is dropped.
+struct Turn<'a>(&'a Running);
+
+impl Drop for Turn<'_> {
+    fn drop(&mut self) {
+        *self.0.progress.lock().unwrap() = None;
+    }
+}
+
+/// How often it is looked whether the setup has ended.
+const ENDED_CHECK: Duration = Duration::from_millis(10);
+
+impl Running {
+    /// Whether a setup or a repair is at work. One that failed is not, whatever the screens
+    /// show of it.
+    pub fn runs(&self) -> bool {
+        self.progress.lock().unwrap().is_some()
+    }
+
+    /// Takes the one setup; None while another has it.
+    fn begin(&self) -> Option<Turn<'_>> {
+        let mut progress = self.progress.lock().unwrap();
+        if progress.is_some() {
+            return None;
+        }
+        *progress = Some(Progress::unknown(Stage::Python));
+        Some(Turn(self))
+    }
+
+    /// Runs `setup` on this computer, unless one runs already, with each program it starts kept
+    /// where [`Running::end`] reaches it.
+    fn run(
+        &self,
+        setup: &Setup,
+        move_back: bool,
+        report: &mut dyn FnMut(&Progress),
+    ) -> Result<State, Failure> {
+        let Some(_turn) = self.begin() else {
+            return Err(Failure::new(
+                Stage::Python,
+                Reason::Busy,
+                "a setup is already running",
+            ));
+        };
+        let setup = Setup {
+            sys: &Reached(&self.program),
+            ..*setup
+        };
+        setup.run(move_back, &mut |progress| {
+            *self.progress.lock().unwrap() = Some(progress.clone());
+            report(progress);
+        })
+    }
+
+    /// Before the app ends: stops the setup for good, and waits up to `most` until it is over.
+    /// uv would go on writing into a release that the next start takes for an unfinished one
+    /// and deletes, and Windows lets no installer replace uv's file while it runs.
+    pub fn end(&self, most: Duration) {
+        let until = Instant::now() + most;
+        self.program.end();
+        while self.runs() && Instant::now() < until {
+            std::thread::sleep(ENDED_CHECK);
+        }
+    }
+}
 
 /// The state, and the progress of a setup in flight in this app, so a screen that
 /// loads in the middle of one can catch up.
@@ -1300,7 +1372,7 @@ pub async fn provision_state(app: tauri::AppHandle) -> Result<StateAnswer, Strin
             env: &env,
         };
         let state = setup.state();
-        let running = app.state::<Running>().0.lock().unwrap().clone();
+        let running = app.state::<Running>().progress.lock().unwrap().clone();
         Ok(StateAnswer {
             state,
             running,
@@ -1320,21 +1392,10 @@ pub async fn provision_run(
     app: tauri::AppHandle,
     move_back: Option<bool>,
 ) -> Result<State, Failure> {
-    tauri::async_runtime::spawn_blocking(move || {
+    let asked = app.clone();
+    let result = tauri::async_runtime::spawn_blocking(move || {
         let (layout, uv) =
             this_app(&app).map_err(|e| Failure::new(Stage::Python, Reason::Other, e))?;
-        let running = app.state::<Running>();
-        {
-            let mut current = running.0.lock().unwrap();
-            if current.is_some() {
-                return Err(Failure::new(
-                    Stage::Python,
-                    Reason::Busy,
-                    "a setup is already running",
-                ));
-            }
-            *current = Some(Progress::unknown(Stage::Python));
-        }
         let env: Vec<_> = std::env::vars_os().collect();
         let wanted = Wanted::shipped();
         let setup = Setup {
@@ -1344,15 +1405,14 @@ pub async fn provision_run(
             uv: &uv,
             env: &env,
         };
-        let result = setup.run(move_back.unwrap_or(false), &mut |progress| {
-            *running.0.lock().unwrap() = Some(progress.clone());
+        let running = app.state::<Running>();
+        running.run(&setup, move_back.unwrap_or(false), &mut |progress| {
             let _ = app.emit(PROGRESS_EVENT, progress);
-        });
-        *running.0.lock().unwrap() = None;
-        result
+        })
     })
     .await
-    .unwrap_or_else(|e| Err(Failure::new(Stage::Python, Reason::Other, e.to_string())))
+    .unwrap_or_else(|e| Err(Failure::new(Stage::Python, Reason::Other, e.to_string())));
+    asked.state::<Running>().program.told(result).await
 }
 
 #[cfg(all(test, unix))]

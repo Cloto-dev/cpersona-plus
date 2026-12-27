@@ -116,16 +116,21 @@ fn what_the_screens_send_and_get_has_the_form_they_know() {
     assert_eq!(sent, Target::Remote { id });
 }
 
+/// Checks that each source does what is beside it, once.
+fn each_does(all: &[(&str, &str)]) {
+    for (source, does) in all {
+        let lines = source.lines();
+        let lines = lines.filter(|line| !line.trim_start().starts_with("//"));
+        let code: String = lines.flat_map(str::split_whitespace).collect();
+        assert_eq!(code.matches(does).count(), 1, "{does}");
+    }
+}
+
 /// What a command does cannot be run in a test. Each of these is asked for whatever the
 /// screens show, and what it does first is to look whose store that is.
 #[test]
 fn what_is_asked_of_a_store_looks_first_whose_it_is() {
-    let code = |source: &str| -> String {
-        let lines = source.lines();
-        let lines = lines.filter(|line| !line.trim_start().starts_with("//"));
-        lines.flat_map(str::split_whitespace).collect()
-    };
-    for (source, does) in [
+    each_does(&[
         (
             include_str!("../../lib.rs"),
             "asyncfnapi_get(app:tauri::AppHandle,route:String,query:Vec<(String,String)>,\
@@ -144,12 +149,6 @@ fn what_is_asked_of_a_store_looks_first_whose_it_is() {
             "asyncfnvectors_add(app:AppHandle,store:String)->Result<(),ApiError>{\
              on_this_computer(&store)?;",
         ),
-        // And the app does not end while a renewal is underway.
-        (
-            include_str!("../../lib.rs"),
-            "iflettauri::RunEvent::Exit=_event{embedding::stop(_app);\
-             remotes::commands::end(_app);}",
-        ),
         // Nor does the list go on naming a copy of the app that went while this one runs.
         (
             include_str!("../commands.rs"),
@@ -162,7 +161,42 @@ fn what_is_asked_of_a_store_looks_first_whose_it_is() {
             include_str!("../../tray.rs"),
             "app.emit_to(MAIN,SHOWN,true);",
         ),
-    ] {
-        assert_eq!(code(source).matches(does).count(), 1, "{does}");
-    }
+    ]);
+}
+
+/// Neither can the app's end. It leaves no program of a setup or a download running, and waits
+/// for a renewal that is underway.
+#[test]
+fn the_app_ends_what_it_does_by_itself() {
+    let app = include_str!("../../lib.rs");
+    each_does(&[
+        (app, "iflettauri::RunEvent::Exit=_event{end(_app);}"),
+        (
+            app,
+            "ENDED.call_once(||{thread::scope(|scope|{\
+             scope.spawn(||remotes::commands::end(app));\
+             embedding::stop(app);\
+             app.state::<provision::Running>().end(LAST);});});",
+        ),
+        (
+            include_str!("../../embedding.rs"),
+            "pubfnstop(app:&tauri::AppHandle){app.state::<Model>().program.end();}",
+        ),
+        // The screens are not told that what it cut short failed.
+        (
+            include_str!("../../embedding.rs"),
+            "status(cpersona.as_ref(),verify)}).await.unwrap_or_else(|e|Err(Failure::other(e)));\
+             asked.state::<Model>().program.told(answer).await}",
+        ),
+        (
+            include_str!("../../embedding.rs"),
+            "emit(PROGRESS_EVENT,progress);})})\
+             .await.unwrap_or_else(|e|Err(Failure::other(e)));\
+             asked.state::<Model>().program.told(answer).await}",
+        ),
+        (
+            include_str!("../../provision.rs"),
+            "asked.state::<Running>().program.told(result).await}",
+        ),
+    ]);
 }
