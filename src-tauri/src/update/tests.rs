@@ -414,6 +414,26 @@ fn a_look_tells_what_it_found() {
     }
 }
 
+#[test]
+fn an_app_that_is_started_again_is_not_told_to_be_the_newest_where_a_look_found_a_newer_one() {
+    let mut app = Fake::offering("left");
+    assert_eq!(state(&app).checked_at, Some(START));
+    app.starts(OWN);
+    let now = state(&app);
+    assert_eq!((now.stage, now.checked_at), (Stage::Idle, None));
+    // It has not looked more often for that.
+    assert!(!app.looks_by_itself());
+    // Once it has gone in, or a later one by hand, the look says that there is none.
+    for own in [NEW, "1.0.2"] {
+        app.starts(own);
+        assert_eq!(state(&app).checked_at, Some(START));
+    }
+    app.starts(OWN);
+    app.finds.set(Ok(None));
+    look(&app, By::User);
+    assert_eq!(state(&app).checked_at, Some(START));
+}
+
 /// It goes on failing for as long as the computer is not on a network.
 #[test]
 fn what_fails_unasked_is_told_only_by_how_long_it_goes_on() {

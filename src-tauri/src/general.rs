@@ -87,6 +87,8 @@ struct Kept {
     #[serde(deserialize_with = "known")]
     update_checked: Option<u64>,
     #[serde(deserialize_with = "known")]
+    update_found: Option<String>,
+    #[serde(deserialize_with = "known")]
     update_failing: Option<u64>,
 }
 
@@ -159,6 +161,7 @@ impl Default for Kept {
             language: Choice::System,
             update_auto: true,
             update_checked: None,
+            update_found: None,
             update_failing: None,
         }
     }
@@ -385,12 +388,14 @@ pub fn keep_language(file: &Path, language: Choice) -> io::Result<()> {
 }
 
 /// What is kept of the looks for a newer version of the app. The times are in seconds.
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct Checks {
     /// Whether the app looks by itself.
     pub auto: bool,
     /// When a look last succeeded.
     pub succeeded: Option<u64>,
+    /// The version that look found, None where there was no newer one.
+    pub found: Option<String>,
     /// When the first failed of those that it made by itself since, if any did.
     pub failing: Option<u64>,
 }
@@ -400,6 +405,7 @@ pub fn checks(file: &Path) -> Checks {
     Checks {
         auto: kept.update_auto,
         succeeded: kept.update_checked,
+        found: kept.update_found,
         failing: kept.update_failing,
     }
 }
@@ -410,10 +416,11 @@ pub fn turn_checks(file: &Path, on: bool) -> io::Result<()> {
     change(file, settings)
 }
 
-/// A look succeeded `at` that time.
-pub fn check_succeeded(file: &Path, at: u64) -> io::Result<()> {
+/// A look succeeded `at` that time, and `found` this newer version or none.
+pub fn check_succeeded(file: &Path, at: u64, found: Option<&str>) -> io::Result<()> {
     let settings = [
         ("update_checked", at.into()),
+        ("update_found", found.into()),
         ("update_failing", Value::Null),
     ];
     change(file, settings)
@@ -956,6 +963,7 @@ mod tests {
             "language": "ja",
             "update_auto": false,
             "update_checked": 1798000000,
+            "update_found": "1.2.0",
             "update_failing": 1798000100,
         })
     }
@@ -971,6 +979,7 @@ mod tests {
             language: Choice::Ja,
             update_auto: false,
             update_checked: Some(1_798_000_000),
+            update_found: Some("1.2.0".into()),
             update_failing: Some(1_798_000_100),
         };
         app.holds(&all());
@@ -988,6 +997,7 @@ mod tests {
             ("language", but(|kept| kept.language = Choice::System)),
             ("update_auto", but(|kept| kept.update_auto = true)),
             ("update_checked", but(|kept| kept.update_checked = None)),
+            ("update_found", but(|kept| kept.update_found = None)),
             ("update_failing", but(|kept| kept.update_failing = None)),
         ] {
             for value in [json!(-3), json!(null), json!([]), json!({"on": false})] {
@@ -1069,6 +1079,7 @@ mod tests {
             "language": "fr",
             "update_auto": "weekly",
             "update_checked": {"at": 1798000000.25},
+            "update_found": {"version": "1.2.0"},
             "update_failing": [],
             "updates": {"check": true, "last": 1798000000.25, "skipped": ["1.2.0", null]},
         });
@@ -1104,8 +1115,8 @@ mod tests {
                 json!({"update_auto": false, "update_failing": null}),
             ),
             (
-                &|| check_succeeded(&app.file(), 9).unwrap(),
-                json!({"update_checked": 9, "update_failing": null}),
+                &|| check_succeeded(&app.file(), 9, None).unwrap(),
+                json!({"update_checked": 9, "update_found": null, "update_failing": null}),
             ),
             (
                 &|| checks_fail(&app.file(), 9).unwrap(),
@@ -1133,16 +1144,17 @@ mod tests {
     #[test]
     fn the_looks_for_a_newer_version_are_kept_and_made_until_that_is_turned_off() {
         let app = Fake::new("looks");
-        let kept = |auto, succeeded, failing| Checks {
+        let kept = |auto, succeeded: Option<u64>, failing| Checks {
             auto,
             succeeded,
+            found: succeeded.map(|_| "1.2.0".into()),
             failing,
         };
         let file = app.file();
         assert_eq!(checks(&file), kept(true, None, None));
         checks_fail(&file, 5).unwrap();
         assert_eq!(checks(&file), kept(true, None, Some(5)));
-        check_succeeded(&file, 7).unwrap();
+        check_succeeded(&file, 7, Some("1.2.0")).unwrap();
         assert_eq!(checks(&file), kept(true, Some(7), None));
         checks_fail(&file, 9).unwrap();
         turn_checks(&file, false).unwrap();
@@ -1151,6 +1163,9 @@ mod tests {
         checks_fail(&file, 11).unwrap();
         turn_checks(&file, true).unwrap();
         assert_eq!(checks(&file), kept(true, Some(7), None));
+        // The next look finds none.
+        check_succeeded(&file, 13, None).unwrap();
+        assert_eq!(checks(&file).found, None);
     }
 
     #[test]

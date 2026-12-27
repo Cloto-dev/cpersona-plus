@@ -135,7 +135,9 @@ pub struct State {
     own: String,
     /// Whether the app looks for a newer one by itself.
     auto: bool,
-    /// When a look last succeeded, in seconds.
+    /// When a look last succeeded, in seconds. None also where that one found a newer version
+    /// that is not offered any more, as after a new start: with nothing on offer, the page would
+    /// take its time for that of a look that found none.
     checked_at: Option<u64>,
     /// For how many whole days those that it made by itself have failed.
     stale_days: u64,
@@ -289,15 +291,23 @@ fn state<S: System>(system: &S) -> State {
     let checks = checks(system);
     let failing = checks.failing.filter(|_| checks.auto);
     let updates = system.updates();
+    let own = system.own();
+    let is_offered = updates.now().offer.is_some();
+    let is_left = !is_offered && checks.found.is_some_and(|found| is_newer(&found, &own));
     State {
-        own: system.own(),
+        own,
         auto: checks.auto,
-        checked_at: checks.succeeded,
+        checked_at: checks.succeeded.filter(|_| !is_left),
         // Nothing for a clock that was set back since.
         stale_days: failing.map_or(0, |since| system.time().saturating_sub(since) / DAY),
         place: updates.place,
         stage: updates.now().stage.clone(),
     }
+}
+
+fn is_newer(version: &str, own: &str) -> bool {
+    let [version, own] = [version, own].map(semver::Version::parse);
+    matches!((version, own), (Ok(version), Ok(own)) if version.cmp_precedence(&own).is_gt())
 }
 
 /// What the settings say, and without them what they say at first.
@@ -389,7 +399,10 @@ fn look<S: System>(system: &S, by: By) {
     let found = system.look();
     let time = system.time();
     match &found {
-        Ok(_) => keep(system, |file| general::check_succeeded(file, time)),
+        Ok(found) => {
+            let found = found.as_ref().map(|offer| offer.version.as_str());
+            keep(system, |file| general::check_succeeded(file, time, found));
+        }
         Err(_) if by == By::App => {
             let failing = checks(system).failing.filter(|since| *since <= time);
             let since = failing.unwrap_or(time);
