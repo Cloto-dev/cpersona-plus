@@ -224,6 +224,8 @@ pub struct Updates<F> {
     after: Mutex<Option<After>>,
     /// Whether the app is being replaced just now.
     swaps: AtomicBool,
+    /// Whether the app ends, and is not to be replaced any more.
+    ends: AtomicBool,
     /// Whether the app has ended its own work, with its window and its icon, for an installer.
     left: AtomicBool,
 }
@@ -241,6 +243,7 @@ impl<F> Updates<F> {
             telling: Mutex::default(),
             after: Mutex::new(after),
             swaps: AtomicBool::default(),
+            ends: AtomicBool::default(),
             left: AtomicBool::default(),
         }
     }
@@ -560,12 +563,18 @@ fn install<S: System>(system: &S, version: &str, by: &S::Found, new: &[u8]) -> R
     let settings = system.settings().map_err(|_| Reason::Write)?;
     let file = HandOver::beside(&settings);
     let from = system.own();
-    let left = HandOver { from, to }.leave(&file);
-    left.map_err(|e| Reason::of_writing(&e))?;
 
     let updates = system.updates();
+    // Said before it is looked whether the app ends, which says so before it looks for a swap:
+    // so one of the two always sees the other.
     updates.swaps.store(true, Ordering::SeqCst);
-    let swapped = system.swap(by, new);
+    if updates.ends.load(Ordering::SeqCst) {
+        updates.swaps.store(false, Ordering::SeqCst);
+        return Ok(());
+    }
+    let left = HandOver { from, to }.leave(&file);
+    let left = left.map_err(|e| Reason::of_writing(&e));
+    let swapped = left.and_then(|()| system.swap(by, new));
     updates.swaps.store(false, Ordering::SeqCst);
     match swapped {
         // One that has no window and no icon any more is no use to the user. The next start
@@ -594,15 +603,16 @@ pub fn offered(app: &AppHandle) -> Option<String> {
     app.updates().now().stage.offers().cloned()
 }
 
-/// Before the app ends: waits up to `until` for a swap that is being made, which would leave
-/// half an app behind.
+/// Before the app ends: has no swap begin any more, as the work it waits for ends with the app,
+/// and waits up to `until` for one that is being made. Either would leave half an app behind.
 pub fn end(app: &AppHandle, until: Instant) {
     if let Some(updates) = app.try_state::<Updates<Update>>() {
-        wait_for_swap(&updates, until);
+        end_swaps(&updates, until);
     }
 }
 
-fn wait_for_swap<F>(updates: &Updates<F>, until: Instant) {
+fn end_swaps<F>(updates: &Updates<F>, until: Instant) {
+    updates.ends.store(true, Ordering::SeqCst);
     while updates.swaps.load(Ordering::SeqCst) && Instant::now() < until {
         thread::sleep(SWAPPED_CHECK);
     }

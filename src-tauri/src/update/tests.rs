@@ -35,6 +35,8 @@ struct Fake {
     /// The version the next looks find, and what goes on beside them.
     finds: Cell<Result<Option<&'static str>, Reason>>,
     looks: RefCell<Option<Meanwhile>>,
+    /// What goes on beside the next wait.
+    waits: RefCell<Option<Meanwhile>>,
     /// How much of a file there is in turn, each after a pause.
     comes: RefCell<Vec<(u64, Duration)>>,
     fetches: Cell<Result<(), Reason>>,
@@ -59,6 +61,7 @@ impl Fake {
             work: RefCell::new([vec![]].into()),
             finds: Cell::new(Ok(None)),
             looks: RefCell::default(),
+            waits: RefCell::default(),
             comes: RefCell::new(vec![(3, Duration::ZERO)]),
             fetches: Cell::new(Ok(())),
             swaps: Cell::new(Swap::Done),
@@ -216,6 +219,9 @@ impl System for Fake {
         self.begun.borrow_mut().push_back(work);
     }
     fn wait(&self) {
+        if let Some(meanwhile) = self.waits.take() {
+            meanwhile(self);
+        }
         let mut work = self.work.borrow_mut();
         if work.len() > 1 {
             work.pop_front();
@@ -734,7 +740,7 @@ fn the_end_of_the_app_waits_for_a_swap_but_not_for_good() {
     let updates = Updates::<()>::new(Place::Ok, None);
     let waits = |limit| {
         let began = Instant::now();
-        wait_for_swap(&updates, began + limit);
+        end_swaps(&updates, began + limit);
         began.elapsed()
     };
     let long = Duration::from_secs(20);
@@ -749,6 +755,23 @@ fn the_end_of_the_app_waits_for_a_swap_but_not_for_good() {
         });
         assert!((short / 2..long).contains(&waits(long)));
     });
+}
+
+/// The end of the app ends what the update waits for, and can take a while after that.
+#[test]
+fn an_app_that_ends_is_not_replaced_any_more() {
+    let app = Fake::offering("quits");
+    press(&app);
+    app.works(&[&[Work::Model], &[]]);
+    *app.waits.borrow_mut() = Some(Box::new(|app| {
+        assert_eq!(app.stage(), waiting(&[Work::Model]));
+        end_swaps(&app.updates, Instant::now());
+    }));
+    app.go_on();
+    assert_eq!(app.did()[1..], ["fetch the file of 1.0.1"]);
+    // The end does not wait for it, and the next start is told of none.
+    assert!(!app.updates.swaps.load(Ordering::SeqCst));
+    assert!(!app.left().exists());
 }
 
 #[test]
