@@ -232,12 +232,14 @@ describe("making the installers", () => {
     expect(await bundle(args, steps, "pack")).toEqual([
       path.join(made, `CPersona-plus_${version}_amd64.AppImage`),
     ]);
-    // Uv and the notices are there from the first, and the second compiles nothing.
+    // Each can be on a computer of its own, and the second compiles nothing.
     const words = taken.map((step) => step.args?.slice(1, 3) ?? step);
     expect(words).toEqual([
       `uv for ${LINUX}`,
       `notices for ${LINUX}`,
       ["build", "--no-bundle"],
+      `uv for ${LINUX}`,
+      `notices for ${LINUX}`,
       ["bundle", "--config"],
     ]);
     expect(taken.at(-1).args.slice(-2)).toEqual(["--target", LINUX]);

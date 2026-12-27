@@ -66,8 +66,8 @@ at the Mac's files.
 1. **The version.** Change it in `package.json`, `src-tauri/Cargo.toml` and
    `src-tauri/tauri.conf.json`, have `npm install --package-lock-only` and `cargo check` write it into
    the two lock files, and get that into `main`.
-2. **Start Release on `main` with the trial turned off.** It asks for your approval twice: for the Mac
-   builds, and for the signing. It stops for a version that is not higher than all before, for one that
+2. **Start Release on `main` with the trial turned off.** It asks for your approval twice: for packing
+   the Mac app, which signs it for Apple, and for signing the updates. It stops for a version that is not higher than all before, for one that
    the five files do not agree on, and for Mac files that are not signed, notarized and stapled.
 3. **Look at the draft.** It has eleven files, of which `SHA256SUMS.txt` has the sums of the others, and
    points at the commit that was built. Write what is new.

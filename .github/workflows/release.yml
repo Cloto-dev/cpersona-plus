@@ -66,8 +66,8 @@ jobs:
           if-no-files-found: error
           retention-days: 1
 
-  # Runs the code of every package that is in the app, so it has no key for updates and cannot
-  # write to the repository. Nothing comes from a cache, which other workflows could have filled.
+  # Runs the code of every package that is in the app, so it has no secret and cannot write to
+  # the repository. Nothing comes from a cache, which other workflows could have filled.
   build:
     needs: plan
     strategy:
@@ -86,18 +86,15 @@ jobs:
             os: macos-26
             is_mac: true
     runs-on: ${{ matrix.os }}
-    # What Apple's signature needs is in the environment. With an empty name a job has none.
-    environment: ${{ !inputs.trial && matrix.is_mac && 'release' || '' }}
-    # Apple can take long to look at the app.
-    timeout-minutes: 120
+    timeout-minutes: 90
     permissions:
       contents: read
     # The number of what each uploads. Any job of the run can put something else under a name.
     outputs:
       x86_64-pc-windows-msvc: ${{ matrix.target == 'x86_64-pc-windows-msvc' && steps.upload.outputs.artifact-id || '' }}
       x86_64-unknown-linux-gnu: ${{ matrix.target == 'x86_64-unknown-linux-gnu' && steps.upload.outputs.artifact-id || '' }}
-      aarch64-apple-darwin: ${{ matrix.target == 'aarch64-apple-darwin' && steps.upload.outputs.artifact-id || '' }}
-      x86_64-apple-darwin: ${{ matrix.target == 'x86_64-apple-darwin' && steps.upload.outputs.artifact-id || '' }}
+      aarch64-apple-darwin: ${{ matrix.target == 'aarch64-apple-darwin' && steps.program.outputs.artifact-id || '' }}
+      x86_64-apple-darwin: ${{ matrix.target == 'x86_64-apple-darwin' && steps.program.outputs.artifact-id || '' }}
     env:
       TARGET: ${{ matrix.target }}
       SETTINGS: ${{ needs.plan.outputs.settings }}
@@ -123,8 +120,77 @@ jobs:
           rustup target add "$TARGET"
       - run: npm ci --ignore-scripts
       - run: node scripts/release.mjs compile
-      # Only this has what signs the app for Macs: all code of other people has run by now but
-      # for Tauri's command line. A trial, and a system that is no Mac, has none of it.
+      # The job `mac` goes on with this.
+      - if: matrix.is_mac
+        id: program
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: compiled-${{ matrix.target }}
+          path: src-tauri/target/${{ matrix.target }}/release/cpersona-plus
+          if-no-files-found: error
+          retention-days: 5
+      - if: ${{ !matrix.is_mac }}
+        run: node scripts/release.mjs pack
+      - if: ${{ !matrix.is_mac }}
+        run: node scripts/release.mjs inspect
+      - if: ${{ !matrix.is_mac }}
+        id: upload
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: built-${{ matrix.target }}
+          path: release/
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 5
+
+  # Packs the app for Macs, with what signs it for Apple. The code of the packages has never run
+  # on this computer, as it could have changed what runs here: only the program that was compiled
+  # is taken from there, and is not started. Of other people's code only Tauri's command line runs
+  # here beside GitHub's own actions.
+  mac:
+    needs: [plan, build]
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - target: aarch64-apple-darwin
+            compiled: ${{ needs.build.outputs.aarch64-apple-darwin }}
+          - target: x86_64-apple-darwin
+            compiled: ${{ needs.build.outputs.x86_64-apple-darwin }}
+    runs-on: macos-26
+    # What Apple's signature needs is in the environment. With an empty name a job has none.
+    environment: ${{ !inputs.trial && 'release' || '' }}
+    # Apple can take long to look at the app.
+    timeout-minutes: 120
+    permissions:
+      contents: read
+    outputs:
+      aarch64-apple-darwin: ${{ matrix.target == 'aarch64-apple-darwin' && steps.upload.outputs.artifact-id || '' }}
+      x86_64-apple-darwin: ${{ matrix.target == 'x86_64-apple-darwin' && steps.upload.outputs.artifact-id || '' }}
+    env:
+      TARGET: ${{ matrix.target }}
+      SETTINGS: ${{ needs.plan.outputs.settings }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+          package-manager-cache: false
+      # Nothing is compiled, but the notices of Rust's library come with the compiler.
+      - run: |
+          rustup toolchain install stable --profile minimal --no-self-update
+          rustup default stable
+      - run: npm ci --ignore-scripts
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          artifact-ids: ${{ matrix.compiled }}
+          path: compiled
+      # An upload does not keep that a file is a program.
+      - run: |
+          mkdir -p "src-tauri/target/$TARGET/release"
+          install -m 755 compiled/cpersona-plus "src-tauri/target/$TARGET/release/"
       - env:
           APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
           APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
@@ -145,7 +211,7 @@ jobs:
   # The one job with the key for updates. Of other people's code only Tauri's command line runs
   # here beside GitHub's own actions: no package gets to run anything as it is installed.
   sign:
-    needs: [plan, build]
+    needs: [plan, build, mac]
     runs-on: ubuntu-24.04
     environment: ${{ !inputs.trial && 'release' || '' }}
     timeout-minutes: 15
@@ -168,8 +234,8 @@ jobs:
           artifact-ids: >-
             ${{ needs.build.outputs.x86_64-pc-windows-msvc }},
             ${{ needs.build.outputs.x86_64-unknown-linux-gnu }},
-            ${{ needs.build.outputs.aarch64-apple-darwin }},
-            ${{ needs.build.outputs.x86_64-apple-darwin }}
+            ${{ needs.mac.outputs.aarch64-apple-darwin }},
+            ${{ needs.mac.outputs.x86_64-apple-darwin }}
           path: built
       - id: gather
         run: node scripts/release.mjs gather

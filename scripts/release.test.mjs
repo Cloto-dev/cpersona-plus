@@ -289,8 +289,10 @@ async function built(target, { version = VERSION, ...is } = {}) {
     if (what === "/usr/bin/tar") {
       const bin = path.join(args.at(-1), "CPersona+.app/Contents/MacOS");
       mkdirSync(bin, { recursive: true });
-      writeFileSync(path.join(bin, "cpersona-plus"), program);
-      writeFileSync(path.join(bin, "cpersona-plus-uv"), "uv");
+      writeFileSync(path.join(bin, "cpersona-plus"), program, {
+        mode: is.mode ?? 0o755,
+      });
+      writeFileSync(path.join(bin, "cpersona-plus-uv"), "uv", { mode: 0o755 });
     }
     if (what === "plutil")
       return JSON.stringify({
@@ -391,6 +393,12 @@ describe("the look at what was built", () => {
     await expect(
       plist({ CFBundleShortVersionString: "0.1.0" }),
     ).rejects.toThrow(/the app is 0\.1\.0/);
+  });
+
+  it("stops at a Mac app that could not be opened", async () => {
+    await expect(look(MAC, { mode: 0o644 })).rejects.toThrow(
+      /released:\n {2}cpersona-plus is not marked as a program$/,
+    );
   });
 
   it("stops at a program for the other kind of Mac", async () => {

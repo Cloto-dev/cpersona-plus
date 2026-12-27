@@ -18,6 +18,7 @@ import {
   readFile,
   rename,
   rm,
+  stat,
   writeFile,
 } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -206,6 +207,8 @@ const LOOKS = {
     // Both kinds of Mac have theirs built on one.
     const kind = target.startsWith("aarch64") ? "arm64" : "x86_64";
     for (const file of await walk(path.dirname(program))) {
+      if (((await stat(file)).mode & 0o111) === 0)
+        problems.push(`${path.basename(file)} is not marked as a program`);
       const is = run("lipo", ["-archs", file], { encoding: "utf8" }).trim();
       if (is !== kind)
         problems.push(`${path.basename(file)} is for ${is}, not ${kind}`);

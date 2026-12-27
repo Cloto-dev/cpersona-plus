@@ -146,8 +146,9 @@ const STEPS = {
 /** Makes the installers as `args` say, which are for `tauri build`, and gives where they are.
  *
  *  A release has the two parts of it made one after the other: `compile` builds the app, which
- *  runs code of every package that is in it, and `pack` makes the installers of that. So what
- *  signs the app for Macs can be kept from all that code. */
+ *  runs code of every package that is in it, and `pack` makes the installers of that program.
+ *  For a Mac each part has a computer of its own, as what signs the app is to be kept from all
+ *  that code. So `pack` takes nothing but the program from the first. */
 export async function bundle(args, steps = STEPS, part = undefined) {
   // In every way that Tauri reads them. The rest is Tauri's own affair.
   const { target, debug, config } = parseArgs({
@@ -168,10 +169,8 @@ export async function bundle(args, steps = STEPS, part = undefined) {
   const targetDir = steps.cargoTarget();
   const bundles = bundlesOf(targetDir, target, debug);
   const isLinux = system.includes("linux");
-  if (part !== "pack") {
-    await steps.fetchUv({ target: system, outDir: BINARIES, download });
-    await steps.writeNotices(system);
-  }
+  await steps.fetchUv({ target: system, outDir: BINARIES, download });
+  await steps.writeNotices(system);
   const how = { compile: ["build", "--no-bundle"], pack: ["bundle"] };
   const command = [
     path.join(REPO, "node_modules", "@tauri-apps", "cli", "tauri.js"),
