@@ -656,6 +656,7 @@ impl Remotes {
             session_only: kept == Kept::Session,
             added_at: now,
             checked_at: now,
+            more: Default::default(),
         };
         // It can have been registered while the user signed in.
         let there = self.list.change(|all| {
@@ -824,11 +825,13 @@ impl Remotes {
         // What comes of it tells of the client of before only where it is that one.
         let known = known.filter(|known| known.oauth.client_id == client_id);
         let request = Request::new(port.back(), client_id.clone());
+        let more = known.as_ref().map(|known| known.oauth.more.clone());
         let oauth = Oauth {
             issuer: offer.issuer.clone(),
             client_id,
             port: port.number,
             registered,
+            more: more.unwrap_or_default(),
         };
         let page = request.page(&offer);
         with.underway.goes_on()?;
@@ -945,12 +948,13 @@ impl Remotes {
     }
 
     fn new_id(&self) -> Result<String, Failure> {
-        let all = self.list.all()?;
         loop {
             let mut bytes = [0u8; 4];
             getrandom::fill(&mut bytes).expect("the system gives random bytes");
             let id = format!("r_{:08x}", u32::from_be_bytes(bytes));
-            if all.iter().all(|remote| remote.id != id) {
+            // One that only an entry has that cannot be read ends this: its sign-in is kept by
+            // that id too.
+            if self.list.find(&id)?.is_none() {
                 return Ok(id);
             }
         }

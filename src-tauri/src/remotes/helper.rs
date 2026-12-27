@@ -78,12 +78,16 @@ enum Answer {
     Not { error: Error, message: String },
 }
 
-/// Why there is no token, in the words the relay knows.
+/// Why there is no token, in the words the relay knows. For any other it has the user bring this
+/// app up to date.
 #[derive(Clone, Copy, Debug, PartialEq, Serialize)]
 #[serde(rename_all = "snake_case")]
 enum Error {
     AuthExpired,
     UnknownRemote,
+    /// The server can well be registered, by a later version of the app. Told that it is not,
+    /// the user would choose another one for the AI app.
+    ListUnreadable,
     KeychainUnavailable,
     Offline,
 }
@@ -135,7 +139,8 @@ fn answer(remotes: &Remotes, asked: &Asked, begun: Instant) -> Answer {
         Ok(Some(remote)) => remote,
         Ok(None) => return not(Error::UnknownRemote, "No server is registered by this id."),
         Err(Unusable(_)) => {
-            return not(Error::UnknownRemote, "The list of servers cannot be read.");
+            let message = "This server, or the whole list, cannot be read by this version.";
+            return not(Error::ListUnreadable, message);
         }
     };
     let Some(address) = remote.address() else {

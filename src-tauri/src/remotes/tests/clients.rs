@@ -397,3 +397,29 @@ fn a_token_that_is_for_another_server_is_not_sent() {
         assert_eq!(w.signed_in().signed_in, SignedIn::Yes);
     }
 }
+
+/// What a later version of the app noted of a client is as good after another sign-in as it,
+/// and tells nothing of another client.
+#[test]
+fn what_is_noted_of_a_client_stays_with_it() {
+    let w = World::new("noted-client");
+    let row = w.signed_in();
+    w.write_list(|list| {
+        list["remotes"][0]["oauth"]["asked_for"] = json!(["memory"]);
+        list["remotes"][0]["color"] = "blue".into();
+    });
+    let held = || {
+        let text = fs::read_to_string(w.home.list()).unwrap();
+        let list: Json = serde_json::from_str(&text).unwrap();
+        let server = list["remotes"][0].clone();
+        assert_eq!(server["color"], "blue");
+        server["oauth"]["asked_for"].clone()
+    };
+    w.app.sign_in(&row.id, &AGAIN, &w.browser()).unwrap();
+    assert_eq!(held(), json!(["memory"]));
+    // With a token the client of before is kept, and this with it.
+    w.app.sign_in(&row.id, &token(TOKEN), &no_one).unwrap();
+    assert_eq!(held(), json!(["memory"]));
+    w.app.sign_in(&row.id, &ANEW, &w.browser()).unwrap();
+    assert_eq!(held(), Json::Null);
+}

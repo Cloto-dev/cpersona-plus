@@ -1161,3 +1161,41 @@ fn what_the_app_holds_is_given_to_the_store_as_it_ends() {
     let took = before.elapsed().as_secs();
     assert!((4..8).contains(&took), "{took}");
 }
+
+/// A later version of the app wrote the entry, and goes on using the sign-in when it is opened
+/// again.
+#[test]
+fn a_server_that_cannot_be_read_keeps_its_sign_in() {
+    let w = World::new("later");
+    let row = w.signed_in();
+    let later = || w.write_list(|list| list["remotes"][0]["api"] = "v2".into());
+    let known = || {
+        w.write_list(|list| list["remotes"][0]["api"] = "v1".into());
+        w.app.rows().unwrap()[0].signed_in
+    };
+    let (kept, lock) = (w.kept(), format!("remote-{}.lock", row.id));
+    let noted = || fs::read_to_string(w.app.credentials.folder.join(&lock)).unwrap();
+    let note = noted();
+    later();
+    assert_eq!(w.listed(), 0);
+    assert_eq!(kind(&get(&w.app, &row.id).unwrap_err()), "unknown_remote");
+    let told = |failed: Failure| assert_eq!(kind(&failed), "list_unusable");
+    told(w.app.remove(&row.id, true).unwrap_err());
+    told(w.app.sign_out(&row.id).unwrap_err());
+    told(w.app.sign_in(&row.id, &AGAIN, &no_one).unwrap_err());
+    // Another one comes and goes beside it.
+    let other = w.with_token();
+    assert_ne!(other.id, row.id);
+    assert!(w.app.remove(&other.id, true).unwrap().removed);
+    assert_eq!((w.kept(), noted()), (kept.clone(), note.clone()));
+    assert_eq!(known(), SignedIn::Yes);
+    // It was written while the user signed in, which the new sign-in then does not get through.
+    let opens = |page: &str| {
+        later();
+        w.browser()(page)
+    };
+    told(w.app.sign_in(&row.id, &AGAIN, &opens).unwrap_err());
+    assert_eq!((w.kept(), noted()), (kept, note));
+    assert_eq!(revoked(&w), [""; 0]);
+    assert_eq!(known(), SignedIn::Yes);
+}

@@ -114,8 +114,12 @@ fn each_failure_has_its_word() {
     w.idp.state.lock().unwrap().fails = Some((400, r#"{"error": "invalid_grant"}"#.into()));
     assert_eq!(told(&ask), "auth_expired");
     assert_eq!(told(&ask), "auth_expired", "there is none any more");
+    // It is there, for a later version of the app.
+    w.write_list(|list| list["remotes"][0]["auth"] = "passkey".into());
+    assert_eq!(told(&ask), "list_unreadable");
+    assert_eq!(told("--credential-for r_00000000"), "unknown_remote");
     std::fs::write(w.home.list(), "{").unwrap();
-    assert_eq!(told(&ask), "unknown_remote");
+    assert_eq!(told(&ask), "list_unreadable");
 }
 
 #[test]
