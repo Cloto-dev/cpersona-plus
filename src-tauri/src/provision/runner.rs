@@ -6,12 +6,13 @@ use std::collections::VecDeque;
 use std::fs::{self, File};
 use std::io::{self, BufRead, BufReader, Read};
 use std::path::{Path, PathBuf};
-use std::process::{Child, Command, Stdio};
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::process::{Child, ChildStderr, ChildStdout, Command, Stdio};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::mpsc::{self, RecvTimeoutError};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use super::*;
+use crate::memory;
 
 /// How a program ended.
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -33,8 +34,9 @@ pub trait System {
         tick: &mut dyn FnMut(),
     ) -> io::Result<Output>;
 
-    /// Whether a running program was started from inside `dir`. When this cannot
-    /// be told, the answer is yes, so a release in use is never deleted.
+    /// Whether a running program was started from inside `dir`, or is a uv that
+    /// works in it. When this cannot be told, the answer is yes, so a release in
+    /// use is never deleted.
     fn in_use(&self, dir: &Path) -> bool;
 
     /// What a terminal opened now has, where the system itself keeps it, as Windows does;
@@ -71,42 +73,85 @@ enum Said {
 /// Where a program is kept while it runs, so another thread can stop it. Only what this
 /// process started is ever in one.
 #[derive(Default)]
-pub(crate) struct Slot(Mutex<Kept>);
+pub(crate) struct Slot {
+    kept: Mutex<Kept>,
+    /// The app ends, and no program is started here any more. It is not under the lock, which
+    /// is held over the start of a program, for as long as the system takes for that.
+    over: AtomicBool,
+}
 
 #[derive(Default)]
 struct Kept {
     program: Option<Child>,
     /// What it started is stopped with it ([`is_whole`]).
     whole: bool,
-    /// The app ends, and no program is started here any more.
-    over: bool,
 }
 
-impl Slot {
-    /// Stops the program, if one runs.
-    pub(crate) fn stop(&self) {
-        let mut kept = self.0.lock().unwrap();
-        let whole = kept.whole;
-        if let Some(child) = &mut kept.program {
-            if whole {
+impl Kept {
+    fn stop(&mut self) {
+        if let Some(child) = &mut self.program {
+            if self.whole {
                 stop_what_it_started(child);
             }
             let _ = child.kill();
         }
     }
+}
+
+impl Slot {
+    /// Stops the program, if one runs.
+    pub(crate) fn stop(&self) {
+        self.kept.lock().unwrap().stop();
+    }
 
     /// Stops the program as the app ends, and has none start after it: what ran it can go on
-    /// to its next one before the app is gone.
-    pub(crate) fn end(&self) {
-        self.0.lock().unwrap().over = true;
-        self.stop();
+    /// to its next one before the app is gone. One whose start is not over by `until` is
+    /// stopped by [`Slot::start`], if the app is still there then.
+    pub(crate) fn end(&self, until: Instant) {
+        // First, for a start that waits for the lock now.
+        self.over.store(true, Ordering::SeqCst);
+        loop {
+            if let Ok(mut kept) = self.kept.try_lock() {
+                return kept.stop();
+            }
+            if Instant::now() >= until {
+                return;
+            }
+            std::thread::sleep(CLOSED_CHECK);
+        }
+    }
+
+    pub(super) fn is_over(&self) -> bool {
+        self.over.load(Ordering::SeqCst)
+    }
+
+    /// Keeps the program that `spawn` starts, and gives its output and its error output. The
+    /// lock is held over the start, so that no program is missed that starts as the app ends.
+    fn start(
+        &self,
+        whole: bool,
+        spawn: impl FnOnce() -> io::Result<Child>,
+    ) -> io::Result<(ChildStdout, ChildStderr)> {
+        let mut kept = self.kept.lock().unwrap();
+        if self.is_over() {
+            return Err(io::Error::other("the app ends"));
+        }
+        let mut child = spawn()?;
+        let out = child.stdout.take().expect("stdout is piped");
+        let err = child.stderr.take().expect("stderr is piped");
+        (kept.program, kept.whole) = (Some(child), whole);
+        // The end may have waited for this start for as long as it could.
+        if self.is_over() {
+            kept.stop();
+        }
+        Ok((out, err))
     }
 
     /// `result`, for a screen, of what runs its programs here. Once the app ends a failure is
     /// not told: the setup's screen keeps one until the user tries again, and the next start
     /// would wait for that instead of going on.
     pub(crate) async fn told<T, E>(&self, result: Result<T, E>) -> Result<T, E> {
-        if result.is_err() && self.0.lock().unwrap().over {
+        if result.is_err() && self.is_over() {
             std::future::pending::<()>().await;
         }
         result
@@ -198,18 +243,11 @@ impl Host {
         #[cfg(unix)]
         if whole {
             use std::os::unix::process::CommandExt;
+            // A terminal's Ctrl+C, which ends an app started there, does not reach a group of
+            // its own. A uv that is left behind so, or by a crash, is one `in_use` sees.
             command.process_group(0);
         }
-        // Held over the start, so that no program is missed that starts as the app ends.
-        let mut kept = slot.0.lock().unwrap();
-        if kept.over {
-            return Err(io::Error::other("the app ends"));
-        }
-        let mut child = command.spawn()?;
-        let mut out = child.stdout.take().expect("stdout is piped");
-        let err = child.stderr.take().expect("stderr is piped");
-        (kept.program, kept.whole) = (Some(child), whole);
-        drop(kept);
+        let (mut out, err) = slot.start(whole, || command.spawn())?;
         // Each reader ends when its pipe closes, and lets go of `said` then.
         let (said, heard) = mpsc::channel();
         let to = said.clone();
@@ -269,7 +307,7 @@ impl Host {
                 ticked = Instant::now();
             }
             if status.is_none() {
-                let mut kept = slot.0.lock().unwrap();
+                let mut kept = slot.kept.lock().unwrap();
                 let program = kept.program.as_mut();
                 status = program.expect("kept until the end").try_wait()?;
             }
@@ -288,7 +326,7 @@ impl Host {
                 break;
             }
         }
-        slot.0.lock().unwrap().program = None;
+        slot.kept.lock().unwrap().program = None;
         if let Some(after) = stopped {
             tail.push_back(format!("stopped after {} seconds", after.as_secs()));
         }
@@ -314,7 +352,8 @@ impl System for Host {
         #[cfg(unix)]
         {
             // Every running program's command line; CPersona's relay and service
-            // are started by the absolute path of the release's Python.
+            // are started by the absolute path of the release's Python, and uv is
+            // given a path in the release or the release itself.
             let listed = ["/bin/ps", "ps"].iter().find_map(|ps| {
                 Command::new(ps)
                     .args(["-A", "-ww", "-o", "args="])
@@ -327,12 +366,14 @@ impl System for Host {
             let Some(listed) = listed else {
                 return true;
             };
-            let mut needle = dir.as_os_str().as_encoded_bytes().to_vec();
-            needle.push(b'/');
-            listed
-                .stdout
-                .split(|&b| b == b'\n')
-                .any(|line| line.windows(needle.len()).any(|w| w == needle))
+            let dir = dir.as_os_str().as_encoded_bytes();
+            listed.stdout.split(|&b| b == b'\n').any(|line| {
+                let mut at = line.windows(dir.len()).enumerate();
+                // Not another folder, whose name begins with this one's.
+                at.any(|(at, found)| {
+                    found == dir && matches!(line.get(at + dir.len()), None | Some(b'/' | b' '))
+                })
+            })
         }
         #[cfg(not(unix))]
         {
@@ -349,7 +390,8 @@ impl System for Host {
     }
 }
 
-/// The computer, for a setup: its programs are kept where the app's end reaches them.
+/// The computer, for a setup or a check of one: its programs are kept where the app's end
+/// reaches them.
 pub(super) struct Reached<'a>(pub(super) &'a Slot);
 
 impl System for Reached<'_> {
@@ -850,11 +892,12 @@ impl Setup<'_> {
     }
 
     /// Removes what tries that stopped or failed left, before a setup builds
-    /// anything: deletions cut short, and releases never finished, so failing
-    /// again and again does not fill the disk. The release the launcher starts
-    /// and any a running program was started from stay.
+    /// anything: deletions cut short, the homes of checks, and releases never
+    /// finished, so failing again and again does not fill the disk. The release
+    /// the launcher starts and any a running program was started from stay.
     fn sweep(&self, before: &Active) {
         self.remove_trash();
+        self.remove_check_homes();
         for release in self.layout.releases() {
             let started =
                 matches!(before, Active::Release { release: r, .. } if r.name == release.name);
@@ -917,6 +960,23 @@ impl Setup<'_> {
         };
         for entry in entries.flatten() {
             if entry.file_name().to_string_lossy().starts_with(".trash-") {
+                self.sys.step("clean");
+                let _ = fs::remove_dir_all(entry.path());
+            }
+        }
+    }
+
+    /// Removes the homes of the checks that an app was running when it ended. A
+    /// check can be running now, in this app or another copy of it.
+    fn remove_check_homes(&self) {
+        let Ok(entries) = fs::read_dir(self.layout.checks()) else {
+            return;
+        };
+        for entry in entries.flatten() {
+            let name = entry.file_name();
+            let app = name.to_str().and_then(|name| name.split_once('-'));
+            let app = app.and_then(|(pid, _)| pid.parse().ok());
+            if app.is_some_and(|pid| memory::of(pid).is_none()) {
                 self.sys.step("clean");
                 let _ = fs::remove_dir_all(entry.path());
             }

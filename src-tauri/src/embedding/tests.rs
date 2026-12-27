@@ -260,7 +260,6 @@ mod with_programs {
     use std::os::unix::fs::PermissionsExt;
     use std::process::Command;
     use std::sync::{RwLockWriteGuard, atomic::AtomicBool, atomic::Ordering};
-    use std::time::Instant;
 
     /// Notes each question it was asked, and answers it from the file named for it, once
     /// that is there (for ten seconds at most). Says 1 MiB before it asks, and runs `fetch`
@@ -620,7 +619,7 @@ esac
         i.install().0.unwrap();
         // None can once the app ends, also where it was asked for before that.
         i.asked();
-        i.model.program.end();
+        i.model.program.end(Instant::now());
         assert!(i.install().0.is_err());
         assert_eq!(i.asked(), [QUICK, SAY]);
     }

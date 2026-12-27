@@ -173,14 +173,15 @@ fn the_app_ends_what_it_does_by_itself() {
         (app, "iflettauri::RunEvent::Exit=_event{end(_app);}"),
         (
             app,
-            "ENDED.call_once(||{thread::scope(|scope|{\
+            "ENDED.call_once(||{letuntil=Instant::now()+LAST;thread::scope(|scope|{\
              scope.spawn(||remotes::commands::end(app));\
-             embedding::stop(app);\
-             app.state::<provision::Running>().end(LAST);});});",
+             scope.spawn(||embedding::stop(app,until));\
+             app.state::<provision::Running>().end(until);});});",
         ),
         (
             include_str!("../../embedding.rs"),
-            "pubfnstop(app:&tauri::AppHandle){app.state::<Model>().program.end();}",
+            "pubfnstop(app:&tauri::AppHandle,until:Instant){\
+             app.state::<Model>().program.end(until);}",
         ),
         // The screens are not told that what it cut short failed.
         (
@@ -197,6 +198,14 @@ fn the_app_ends_what_it_does_by_itself() {
         (
             include_str!("../../provision.rs"),
             "asked.state::<Running>().program.told(result).await}",
+        ),
+        (
+            include_str!("../../provision.rs"),
+            "letstate=running.state(&setup)?;",
+        ),
+        (
+            include_str!("../../provision.rs"),
+            "asked.state::<Running>().check.told(answer).await}",
         ),
     ]);
 }

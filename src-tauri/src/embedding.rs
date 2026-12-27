@@ -27,7 +27,7 @@ use std::collections::BTreeMap;
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use serde::{Deserialize, Serialize};
 use tauri::{Emitter, Manager};
@@ -590,9 +590,10 @@ pub fn in_place(app: &tauri::AppHandle) -> bool {
     installed.is_some_and(|cpersona| cpersona.look().is_ok_and(ready))
 }
 
-/// Stops the run in progress, as the app ends, and has none begin after it.
-pub fn stop(app: &tauri::AppHandle) {
-    app.state::<Model>().program.end();
+/// Stops the run in progress, as the app ends, and has none begin after it. The start of its
+/// program is waited for up to `until`.
+pub fn stop(app: &tauri::AppHandle, until: Instant) {
+    app.state::<Model>().program.end(until);
 }
 
 /// The model's state as CPersona's command tells it, and how far a run in progress is.

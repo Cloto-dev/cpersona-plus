@@ -19,7 +19,7 @@ mod writing;
 
 use std::sync::{Mutex, Once};
 use std::thread;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use remotes::Target;
 use service::{ApiError, Record};
@@ -139,8 +139,9 @@ fn under_way(app: &tauri::AppHandle) -> Vec<Work> {
     all.map(|(work, _)| work).collect()
 }
 
-/// How long the setup is waited for as the app ends. It is over in a moment once its program
-/// was stopped, and the system may end an app that takes long to.
+/// How long the app's programs are waited for as it ends, one that is only being started too.
+/// Each is over in a moment once it was stopped, and the system may end an app that takes long
+/// to.
 const LAST: Duration = Duration::from_secs(5);
 
 /// Ends the app's own work, so that nothing of it goes on without the app or is left half done.
@@ -150,12 +151,13 @@ const LAST: Duration = Duration::from_secs(5);
 fn end(app: &tauri::AppHandle) {
     static ENDED: Once = Once::new();
     ENDED.call_once(|| {
+        let until = Instant::now() + LAST;
         // Side by side, as each can take the time there is.
         thread::scope(|scope| {
             scope.spawn(|| remotes::commands::end(app));
             // A download of the embedding model ends with the app.
-            embedding::stop(app);
-            app.state::<provision::Running>().end(LAST);
+            scope.spawn(|| embedding::stop(app, until));
+            app.state::<provision::Running>().end(until);
         });
     });
 }

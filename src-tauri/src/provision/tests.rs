@@ -772,6 +772,8 @@ fn each_uv_call_installs_exactly_what_the_lock_names_into_the_release() {
             "python",
             "install",
             "3.13.18",
+            "--install-dir",
+            "/data/app/runtime/2.7.0b1-1/python",
             "--no-bin",
             "--no-registry",
             "--color",

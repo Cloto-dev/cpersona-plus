@@ -14,7 +14,7 @@
 //! - `runtime/setup.lock`: held while a setup runs, in this process or another.
 //! - `runtime/cache/`: uv's downloads, removed once a setup succeeds.
 //! - `runtime/checks/`: a home folder for each start check, removed when the
-//!   check ends.
+//!   check ends, or by the next setup when the app was gone before that.
 //! - `runtime/<version>-<n>/`: a release, holding its own Python, the environment
 //!   CPersona runs in, and `ready.json`, written once the release has passed the
 //!   start check.
@@ -46,7 +46,7 @@ pub mod terminal;
 use std::ffi::{OsStr, OsString};
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::sync::Mutex;
+use std::sync::{Mutex, TryLockError};
 use std::time::{Duration, Instant};
 
 use serde::{Deserialize, Serialize};
@@ -696,6 +696,10 @@ fn python_install(
             "python".as_ref(),
             "install".as_ref(),
             wanted.python.as_ref(),
+            // As in the environment. On the command line it also tells a later setup that
+            // this uv works in the release, if the app is gone ([`System::in_use`]).
+            "--install-dir".as_ref(),
+            release.python_dir().as_ref(),
             "--no-bin".as_ref(),
             "--no-registry".as_ref(),
             "--color".as_ref(),
@@ -1208,13 +1212,17 @@ pub enum Damage {
     LauncherFails,
 }
 
-/// The setup running in this process.
+/// The setup running in this process, and the check of what one left.
 #[derive(Default)]
 pub struct Running {
     /// What it last reported; None while none runs.
     progress: Mutex<Option<Progress>>,
     /// The program it runs, uv or a start check.
     program: Slot,
+    /// Held while CPersona's state is looked at, as `check` keeps one program.
+    checking: Mutex<()>,
+    /// The program that does.
+    check: Slot,
 }
 
 /// The one setup there may be, until this is dropped.
@@ -1226,7 +1234,7 @@ impl Drop for Turn<'_> {
     }
 }
 
-/// How often it is looked whether the setup has ended.
+/// How often it is looked whether the setup and the check have ended.
 const ENDED_CHECK: Duration = Duration::from_millis(10);
 
 impl Running {
@@ -1271,13 +1279,35 @@ impl Running {
         })
     }
 
-    /// Before the app ends: stops the setup for good, and waits up to `most` until it is over.
-    /// uv would go on writing into a release that the next start takes for an unfinished one
-    /// and deletes, and Windows lets no installer replace uv's file while it runs.
-    pub fn end(&self, most: Duration) {
-        let until = Instant::now() + most;
-        self.program.end();
-        while self.runs() && Instant::now() < until {
+    /// The state `setup` tells, by starting what the launcher starts where [`Running::end`]
+    /// reaches it. Another that is asked for meanwhile waits for it.
+    fn state(&self, setup: &Setup) -> Result<State, String> {
+        let _checks = self.checking.lock().unwrap();
+        let setup = Setup {
+            sys: &Reached(&self.check),
+            ..*setup
+        };
+        let state = setup.state();
+        // A check that was cut short says nothing of CPersona.
+        match self.check.is_over() {
+            true => Err("the app ends".to_string()),
+            false => Ok(state),
+        }
+    }
+
+    /// Whether the state is looked at now.
+    fn checks(&self) -> bool {
+        matches!(self.checking.try_lock(), Err(TryLockError::WouldBlock))
+    }
+
+    /// Before the app ends: stops the setup and the check for good, and waits up to `until`
+    /// for them to be over. uv would go on writing into a release that the next start takes for
+    /// an unfinished one and deletes, and Windows lets no installer replace uv's file while it
+    /// runs. A check removes its home folder when it is over.
+    pub fn end(&self, until: Instant) {
+        self.program.end(until);
+        self.check.end(until);
+        while (self.runs() || self.checks()) && Instant::now() < until {
             std::thread::sleep(ENDED_CHECK);
         }
     }
@@ -1360,7 +1390,8 @@ pub fn package(app: &tauri::AppHandle) -> Option<(PathBuf, String)> {
 /// Whether CPersona is set up. Runs the start check, so it takes about a second.
 #[tauri::command]
 pub async fn provision_state(app: tauri::AppHandle) -> Result<StateAnswer, String> {
-    tauri::async_runtime::spawn_blocking(move || {
+    let asked = app.clone();
+    let answer = tauri::async_runtime::spawn_blocking(move || {
         let (layout, uv) = this_app(&app)?;
         let env: Vec<_> = std::env::vars_os().collect();
         let wanted = Wanted::shipped();
@@ -1371,8 +1402,9 @@ pub async fn provision_state(app: tauri::AppHandle) -> Result<StateAnswer, Strin
             uv: &uv,
             env: &env,
         };
-        let state = setup.state();
-        let running = app.state::<Running>().progress.lock().unwrap().clone();
+        let running = app.state::<Running>();
+        let state = running.state(&setup)?;
+        let running = running.progress.lock().unwrap().clone();
         Ok(StateAnswer {
             state,
             running,
@@ -1381,7 +1413,8 @@ pub async fn provision_state(app: tauri::AppHandle) -> Result<StateAnswer, Strin
         })
     })
     .await
-    .map_err(|e| e.to_string())?
+    .unwrap_or_else(|e| Err(e.to_string()));
+    asked.state::<Running>().check.told(answer).await
 }
 
 /// Installs what this app names, or repairs or replaces what is there, and
