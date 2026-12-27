@@ -82,6 +82,11 @@ export const viewing: Words["viewing"] = {
       text: "The server may have been removed, or it may not be possible to read the list of registered servers.",
       line: "The server is not registered",
     },
+    unread_remote: {
+      title: "This server cannot be shown",
+      text: "The server was registered with a newer version of CPersona+. Update CPersona+ to show it.",
+      line: "Cannot be shown until CPersona+ is updated",
+    },
     keychain_unavailable: {
       title: "Could not get the sign-in information",
       text: "You cannot sign in because the system's credential store cannot be used.",

@@ -51,7 +51,7 @@ use std::thread;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use serde::{Deserialize, Serialize};
-use serde_json::Value as Json;
+use serde_json::{Map, Value as Json};
 
 use super::address::Address;
 use super::list::List;
@@ -123,6 +123,9 @@ pub struct Credential {
     /// Which refresh token of this server it has, counted from one; zero until it is kept.
     pub number: u64,
     pub kind: Kind,
+    /// What a later version of the app keeps with it and this one does not know. It stays
+    /// through a renewal, which an older copy makes where the list names that as its helper.
+    pub more: Map<String, Json>,
 }
 
 /// The form a sign-in has in the system's store. It is made only to be stored.
@@ -133,6 +136,8 @@ enum Stored {
         bound_base_url: String,
         number: u64,
         access_token: String,
+        #[serde(flatten)]
+        more: Map<String, Json>,
     },
     Oauth {
         bound_base_url: String,
@@ -143,18 +148,23 @@ enum Stored {
         renewed_at: u64,
         #[serde(flatten)]
         client: Client,
+        // Last, as it takes what the others leave.
+        #[serde(flatten)]
+        more: Map<String, Json>,
     },
 }
 
 impl Credential {
     fn stored(&self) -> Secret {
         let (bound_base_url, number) = (self.bound.clone(), self.number);
+        let more = self.more.clone();
         let text = |secret: &Secret| secret.expose().to_owned();
         let stored = match &self.kind {
             Kind::Token(token) => Stored::Token {
                 bound_base_url,
                 number,
                 access_token: text(token),
+                more,
             },
             Kind::Oauth(tokens) => Stored::Oauth {
                 bound_base_url,
@@ -164,6 +174,7 @@ impl Credential {
                 refresh_token: tokens.refresh.as_ref().map(text),
                 renewed_at: tokens.renewed_at,
                 client: tokens.client.clone(),
+                more,
             },
         };
         Secret::new(serde_json::to_string(&stored).expect("texts and numbers are JSON"))
@@ -176,10 +187,12 @@ impl Credential {
                 bound_base_url,
                 number,
                 access_token,
+                more,
             } => Credential {
                 bound: bound_base_url,
                 number,
                 kind: Kind::Token(Secret::new(access_token)),
+                more,
             },
             Stored::Oauth {
                 bound_base_url,
@@ -189,6 +202,7 @@ impl Credential {
                 refresh_token,
                 renewed_at,
                 client,
+                more,
             } => Credential {
                 bound: bound_base_url,
                 number,
@@ -199,6 +213,7 @@ impl Credential {
                     renewed_at,
                     client,
                 }),
+                more,
             },
         })
     }
@@ -290,7 +305,10 @@ pub struct Turn {
     locked: File,
 }
 
-/// What the one who had the turn leaves for the next, in the lock's file. It has no secret.
+/// What the one who had the turn leaves for the next, in the lock's file. It has no secret. Unlike
+/// all else that is kept, it is written without what this version does not know: it can be gone
+/// at any time, so nothing that has to last may be noted here, nor by a later version. That has
+/// its place with the sign-in ([`Credential::more`]) or in the list ([`super::list::Remote::more`]).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Note {
@@ -706,6 +724,7 @@ impl Credentials {
                     bound: found.bound.clone(),
                     number: found.number + u64::from(is_another),
                     kind: Kind::Oauth(tokens),
+                    more: found.more.clone(),
                 };
                 // The sign-in server knows the client, whatever was noted of that.
                 let note = Note {

@@ -27,6 +27,8 @@ export type ApiError =
   | { kind: "local_only"; message: string }
   /** No server is registered by that id. */
   | { kind: "unknown_remote"; message: string }
+  /** It is registered, and this version of the app cannot read how: a later one did that. */
+  | { kind: "unread_remote"; message: string }
   /** The system's store of secrets, which has the sign-in, cannot be used. */
   | { kind: "keychain_unavailable"; message: string };
 

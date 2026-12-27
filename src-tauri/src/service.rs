@@ -210,6 +210,8 @@ pub enum ApiError {
     LocalOnly { message: String },
     /// No remote server is registered by that id.
     UnknownRemote { message: String },
+    /// It is registered, and this version of the app cannot read how: a later one did that.
+    UnreadRemote { message: String },
     /// The system's store of secrets, which has the sign-in, cannot be used.
     KeychainUnavailable { message: String },
 }

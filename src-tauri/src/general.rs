@@ -99,12 +99,20 @@ fn if_known<'de, D: Deserializer<'de>, T: DeserializeOwned>(
     Ok(serde_json::from_value(Value::deserialize(from)?).ok())
 }
 
-/// All that `file` says. One that cannot be read, or that is no JSON object, says nothing.
-fn said(file: &Path) -> Map<String, Value> {
-    fs::read(file)
-        .ok()
-        .and_then(|bytes| serde_json::from_slice(&bytes).ok())
-        .unwrap_or_default()
+/// All that `file` says: nothing where there is none, or where it is no JSON object. One that is
+/// there and cannot be read may be whole, and is not to be written over.
+fn said(file: &Path) -> io::Result<Map<String, Value>> {
+    match fs::read(file) {
+        Ok(bytes) => Ok(serde_json::from_slice(&bytes).unwrap_or_default()),
+        Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(Map::new()),
+        Err(e) => Err(e),
+    }
+}
+
+/// What `file` says of one setting, as it is written there.
+fn written(file: &Path, name: &str) -> Result<Value, String> {
+    let mut said = said(file).map_err(|e| e.to_string())?;
+    Ok(said.remove(name).unwrap_or_default())
 }
 
 /// Have `file` say this of `settings`, by their names in [`Kept`]. One change is made after the
@@ -113,7 +121,7 @@ fn said(file: &Path) -> Map<String, Value> {
 fn change<const N: usize>(file: &Path, settings: [(&str, Value); N]) -> io::Result<()> {
     static ONE: Mutex<()> = Mutex::new(());
     let _one = ONE.lock().unwrap_or_else(PoisonError::into_inner);
-    let mut all = said(file);
+    let mut all = said(file)?;
     all.extend(settings.map(|(name, value)| (name.to_owned(), value)));
     if let Some(folder) = file.parent() {
         fs::create_dir_all(folder)?;
@@ -147,7 +155,8 @@ impl Default for Kept {
 
 impl Kept {
     fn read(file: &Path) -> Kept {
-        serde_json::from_value(Value::Object(said(file))).unwrap_or_default()
+        let said = said(file).unwrap_or_default();
+        serde_json::from_value(Value::Object(said)).unwrap_or_default()
     }
 }
 
@@ -179,7 +188,7 @@ fn set(system: &impl System, file: &Path, setting: Setting, on: bool) -> Result<
     match setting {
         Setting::Login => write_login(system, file, on),
         Setting::Icon => {
-            let before = said(file).remove("icon").unwrap_or_default();
+            let before = written(file, "icon")?;
             change(file, [("icon", on.into())]).map_err(|e| e.to_string())?;
             system.show_icon(on).inspect_err(|_| {
                 let _ = change(file, [("icon", before)]);
@@ -191,7 +200,7 @@ fn set(system: &impl System, file: &Path, setting: Setting, on: bool) -> Result<
 /// Write the login entry for this copy of the app, or take it away. The file is changed first:
 /// an entry the user turned off and the file still told of would be taken for a lost one.
 fn write_login(system: &impl System, file: &Path, on: bool) -> Result<(), String> {
-    let before = said(file).remove("login").unwrap_or_default();
+    let before = written(file, "login")?;
     let copy = system.this_copy().filter(|_| on);
     let copy = serde_json::to_value(copy).map_err(|e| e.to_string())?;
     change(file, [("login", copy)]).map_err(|e| e.to_string())?;
@@ -213,7 +222,8 @@ pub fn takes_over(this: Option<&Path>, kept: Option<&Path>) -> bool {
 
 /// As the app starts: put the icon up if it is wanted, and have the login entry, if there
 /// is one, start this copy when the one it was written for is gone ([`takes_over`]). One of
-/// this copy that was lost is written again.
+/// this copy that was lost is written again. Where a later version noted in a form of its own
+/// which copy that is, the entry is left to it: this one can be on a disk image.
 fn begin(system: &impl System, file: &Path) {
     let kept = Kept::read(file);
     if kept.icon
@@ -223,8 +233,9 @@ fn begin(system: &impl System, file: &Path) {
         eprintln!("no icon in the menu bar or the tray: {e}");
     }
     let this = system.this_copy();
+    let is_told = kept.login.is_some() || written(file, "login") == Ok(Value::Null);
     let is_due = match system.login() {
-        Ok(true) => takes_over(this.as_deref(), kept.login.as_deref()),
+        Ok(true) => is_told && takes_over(this.as_deref(), kept.login.as_deref()),
         Ok(false) => kept.login.is_some() && this == kept.login && system.login_can_be_lost(),
         Err(_) => false,
     };
@@ -779,6 +790,11 @@ mod tests {
         }
     }
 
+    /// A path from the top, as each system has them.
+    fn top(path: &str) -> String {
+        format!("{}{path}", if cfg!(windows) { "C:" } else { "" })
+    }
+
     #[test]
     fn the_chosen_store_is_kept_beside_the_other_settings() {
         let app = Fake::new("store");
@@ -791,8 +807,8 @@ mod tests {
         };
         let there = app.folder.join("two.db");
         fs::write(&there, b"").unwrap();
-        for path in ["/s/one.db", there.to_str().unwrap()] {
-            let new = "/s/one.db";
+        let new = &*top("/s/one.db");
+        for path in [new, there.to_str().unwrap()] {
             choose(&app.file(), choice(path, Some(new))).unwrap();
             app.set(Setting::Login, true);
             assert_eq!(app.begin(), (ON, OFF));
@@ -805,7 +821,7 @@ mod tests {
         fs::write(&there, b"").unwrap();
         assert_eq!(chosen(&app.file()), two);
         // Which store another path is depends on the folder the app runs in.
-        choose(&app.file(), choice("two.db", Some("/s/one.db"))).unwrap();
+        choose(&app.file(), choice("two.db", Some(new))).unwrap();
         assert_eq!(chosen(&app.file()), None);
     }
 
@@ -823,9 +839,10 @@ mod tests {
         assert_eq!(language(&app.file()), Choice::System);
         app.set(Setting::Icon, false);
         app.set(Setting::Login, true);
+        let one = top("/s/one.db");
         let store = Chosen {
-            path: "/s/one.db".into(),
-            new: Some("/s/one.db".into()),
+            path: one.clone(),
+            new: Some(one.clone()),
         };
         choose(&app.file(), store).unwrap();
         let others = all_but_the_language(&app);
@@ -834,8 +851,8 @@ mod tests {
             json!({
                 "icon": false,
                 "login": "/apps/one",
-                "store": "/s/one.db",
-                "new_store": "/s/one.db",
+                "store": one,
+                "new_store": one,
             })
         );
         for choice in [Choice::En, Choice::Ja, Choice::System, Choice::En] {
@@ -920,6 +937,63 @@ mod tests {
                 assert_eq!(Kept::read(&app.file()), expected, "{settings}");
             }
         }
+    }
+
+    /// It does not know which copy that is, nor so whether it is still there.
+    #[test]
+    fn an_entry_a_later_version_noted_in_its_own_form_is_left_to_it() {
+        for login in [
+            json!({"copy": "/apps/new", "hidden": true}),
+            json!(["/apps/new"]),
+        ] {
+            let app = Fake::new("their-form");
+            let settings = json!({"login": login, "x": 1});
+            app.holds(&settings);
+            *app.entry.borrow_mut() = Some("/apps/new".into());
+            assert_eq!(app.begin(), (ON, ON));
+            assert_eq!(app.held(), settings);
+            assert_eq!(app.entry.borrow().as_deref(), Some(Path::new("/apps/new")));
+            // The user can still turn it off here, and on for this copy.
+            assert_eq!(app.set(Setting::Login, false), (OFF, ON));
+            assert_eq!(app.set(Setting::Login, true), (ON, ON));
+            assert_eq!(app.held(), json!({"login": "/apps/one", "x": 1}));
+        }
+        // One of which nothing is noted has a copy that is not known to be there.
+        for settings in [json!({}), json!({"login": null})] {
+            let app = Fake::new("no-form");
+            app.holds(&settings);
+            *app.entry.borrow_mut() = Some("/apps/old".into());
+            app.begin();
+            assert_eq!(app.entry.borrow().as_deref(), Some(Path::new("/apps/one")));
+        }
+    }
+
+    /// As one that was copied back from a backup can be another user's.
+    #[cfg(unix)]
+    #[test]
+    fn settings_that_are_there_and_cannot_be_read_are_not_written_over() {
+        use std::os::unix::fs::PermissionsExt;
+        let app = Fake::new("closed");
+        app.holds(&all());
+        *app.entry.borrow_mut() = Some("/apps/one".into());
+        *app.copy.borrow_mut() = "/apps/two".into();
+        let may = |mode| {
+            fs::set_permissions(app.file(), fs::Permissions::from_mode(mode)).unwrap();
+        };
+        may(0o000);
+        assert!(fs::read(app.file()).is_err(), "it can be read all the same");
+        assert_eq!(app.begin(), (ON, ON));
+        assert_eq!(app.set(Setting::Icon, false), (ON, ON));
+        assert_eq!(app.set(Setting::Login, false), (ON, ON));
+        assert!(keep_language(&app.file(), Choice::En).is_err());
+        let choice = Chosen {
+            path: "/s/three.db".into(),
+            new: None,
+        };
+        assert!(choose(&app.file(), choice).is_err());
+        assert_eq!(app.entry.borrow().as_deref(), Some(Path::new("/apps/one")));
+        may(0o600);
+        assert_eq!(app.held(), all());
     }
 
     /// An older copy of the app that is opened once, as from a disk image, takes nothing from

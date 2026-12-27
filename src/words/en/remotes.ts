@@ -140,6 +140,9 @@ export const remotes: Words["remotes"] = {
     lead: "You can choose what each AI app connects to.",
     here: "This computer",
     gone: "Removed server",
+    unread: "Server that cannot be shown",
+    // It comes after "Connected, ".
+    needsNewer: "but CPersona+ must be updated to show the server",
     apart: (label, address) => `${label} (${address})`,
     choose: (app) => `Connect ${app} to`,
     // It comes after "Connected, ".

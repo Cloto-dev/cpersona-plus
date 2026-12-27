@@ -17,7 +17,11 @@ beforeEach(() => {
   platform.inApp = true;
 });
 
-const ready = (...list: Remote[]): Known => ({ state: "ready", list });
+const ready = (...list: Remote[]): Known => ({
+  state: "ready",
+  list,
+  unread: [],
+});
 const drawn = (entries: SideEntries<ConnectionPlace>) =>
   entries.map((e) =>
     "heading" in e ? `# ${e.heading}` : `${e.id} ${e.label}`,

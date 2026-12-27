@@ -40,6 +40,7 @@ import { never } from "./never";
 import { inApp, onMac, overlaidTitleBar } from "./platform";
 import { Processes } from "./process/Process";
 import { Profiles } from "./profiles/Profiles";
+import { unreadOf } from "./remotes/known";
 import { isFilter, Remotes, shownPlace, useServers } from "./remotes/Remotes";
 import {
   connectionEntries,
@@ -235,6 +236,7 @@ export default function App({ first = "mem" }: { first?: View }) {
             onStore={() => setup.send({ type: "again" })}
             onSetup={ways.setup}
             servers={listOf(servers)}
+            unread={unreadOf(servers)}
             onServer={(id) => setConnection(serverPlace(id))}
           />
         ) : (

@@ -72,7 +72,7 @@ jobs:
       - working-directory: src-tauri
         run: cargo clippy --all-targets --locked -- -D warnings
       - working-directory: src-tauri
-        run: cargo test --locked -- provision connections instructions processes remotes
+        run: cargo test --locked -- provision connections instructions processes remotes general
       # Each of those below is chosen by its name, and cargo is content when no test has it.
       - working-directory: src-tauri
         shell: bash

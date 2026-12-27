@@ -139,16 +139,17 @@ impl<'de> Deserialize<'de> for Entry {
 }
 
 impl Entry {
-    /// Whether this is an entry of the server `id` that cannot be read.
-    fn is_unread(&self, id: &str) -> bool {
+    /// The id of the server that this is an entry of, where it cannot be read.
+    fn unread_id(&self) -> Option<String> {
         #[derive(Deserialize)]
         struct Named {
             id: String,
         }
         let Entry::Unread(text) = self else {
-            return false;
+            return None;
         };
-        serde_json::from_str::<Named>(text.get()).is_ok_and(|named| named.id == id)
+        let named = serde_json::from_str::<Named>(text.get()).ok()?;
+        Some(named.id)
     }
 }
 
@@ -275,17 +276,31 @@ impl List {
     pub fn find(&self, id: &str) -> Result<Option<Remote>, Unusable> {
         let file = self.read()?.unwrap_or_default();
         let mut remotes = self.servers(&file).into_iter();
+        let mut unread = file.remotes.iter().filter_map(Entry::unread_id);
         match remotes.find(|remote| remote.id == id) {
-            None if file.remotes.iter().any(|entry| entry.is_unread(id)) => {
+            None if unread.any(|one| one == id) => {
                 Err(Unusable("the server's entry cannot be read".into()))
             }
             found => Ok(found),
         }
     }
 
+    /// The ids of the servers whose entries cannot be read: they are registered, and what else
+    /// they are only a later version of the app knows.
+    pub fn unread(&self) -> Result<Vec<String>, Unusable> {
+        let file = self.read()?.unwrap_or_default();
+        let is_read = |id: &String| {
+            let mut all = file.remotes.iter();
+            all.any(|entry| matches!(entry, Entry::Read(remote) if remote.id == *id))
+        };
+        let ids = file.remotes.iter().filter_map(Entry::unread_id);
+        Ok(ids.filter(|id| !is_read(id)).collect())
+    }
+
     /// Changes the list. A file that cannot be read is left as it is, and so is one that says
     /// all of it already but when a server was looked at: that is written with the next change,
-    /// and lost if the app ends before.
+    /// and lost if the app ends before. One that names a copy of the app that is gone is
+    /// written all the same.
     pub fn change<T>(&self, change: impl FnOnce(&mut Vec<Remote>) -> T) -> Result<T, Unusable> {
         self.changed(false, change)
     }
@@ -311,7 +326,7 @@ impl List {
         for (before, now) in before.iter_mut().zip(&remotes) {
             before.checked_at = now.checked_at;
         }
-        if anew || before != remotes {
+        if anew || before != remotes || self.names_one_that_is_gone(&file) {
             file.set(remotes);
             self.write(file)?;
         } else {
@@ -331,17 +346,20 @@ impl List {
         })
     }
 
-    /// As the app starts: has the list name this copy of it where the one it names is gone, and
-    /// puts right a file that CPersona would not read, as one that was copied back from a backup
-    /// can be. Where nothing is registered nothing is written.
+    /// Has the list name this copy of the app where the one it names is gone, and puts right a
+    /// file that CPersona would not read, as one that was copied back from a backup can be. Where
+    /// nothing is registered nothing is written.
     pub fn name_the_helper(&self) -> Result<(), Unusable> {
         let _turn = self.changing.lock().unwrap();
         match self.read()? {
-            Some(file) if !file.remotes.is_empty() && self.is_to_be_named(&file) => {
-                self.write(file)
-            }
+            Some(file) if self.names_one_that_is_gone(&file) => self.write(file),
             _ => Ok(()),
         }
+    }
+
+    /// Whether `file` is to be written for its helper alone.
+    fn names_one_that_is_gone(&self, file: &File) -> bool {
+        !file.remotes.is_empty() && self.is_to_be_named(file)
     }
 
     /// Whether `file` is to name this copy of the app and not the one it does. That one stays
@@ -630,9 +648,11 @@ mod tests {
         let read = serde_json::to_string(&remote("r_00000001")).unwrap();
         write(&home, &["7", unread]);
         assert!(one.find("r_00000001").is_err());
+        assert_eq!(one.unread(), Ok(vec!["r_00000001".into()]));
         assert_eq!(one.find("r_00000002"), Ok(None));
         write(&home, &[unread, &read]);
         assert_eq!(one.find("r_00000001"), Ok(Some(remote("r_00000001"))));
+        assert_eq!(one.unread(), Ok(vec![]));
     }
 
     /// One that was opened from a disk image is gone with that.
@@ -658,9 +678,25 @@ mod tests {
         // Nor does it name itself with a change of the servers.
         add(&other);
         assert_eq!(named(), first);
-        fs::remove_file(&first).unwrap();
-        other.name_the_helper().unwrap();
-        assert_eq!(named(), second);
+        // That one can go while this one runs, and then whatever is done next names this one.
+        let looks = |all: &mut Vec<Remote>| all[0].checked_at += 1;
+        let acts: [&dyn Fn(); 3] = [
+            &|| other.name_the_helper().unwrap(),
+            &|| other.change(looks).unwrap(),
+            &|| other.mark("r_00000001", false).unwrap(),
+        ];
+        for act in acts {
+            fs::write(&first, "").unwrap();
+            let list = List::new(&home.0, first.clone());
+            fs::remove_file(&second).unwrap();
+            list.name_the_helper().unwrap();
+            fs::write(&second, "").unwrap();
+            act();
+            assert_eq!(named(), first);
+            fs::remove_file(&first).unwrap();
+            act();
+            assert_eq!(named(), second);
+        }
     }
 
     /// CPersona runs what the list names, and another user of the computer could have put it
@@ -696,6 +732,7 @@ mod tests {
         let home = Home::new("list-helper");
         let file = home.0.join(".cpersona/remotes.json");
         list(&home, "/old").name_the_helper().unwrap();
+        list(&home, "/old").change(|_| ()).unwrap();
         assert!(!home.0.join(".cpersona").exists());
         let old = list(&home, "/old");
         old.change(|all| all.push(remote("r_00000001"))).unwrap();

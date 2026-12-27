@@ -222,6 +222,8 @@ const COMMANDS: Record<string, unknown> = {
 const asked: string[] = [];
 /** The registered servers, or that they cannot be read. */
 let servers: Remote[] | "unreadable" = [];
+/** Those only a later version of the app can read. */
+let unread: string[] = [];
 /** What answers otherwise, by what is asked: a failure is thrown, a promise waited for. */
 let instead: Record<string, unknown> = {};
 const kept = new Map<string, string>();
@@ -244,7 +246,7 @@ async function answer(command: string, said?: unknown) {
   if (command === "remotes") {
     if (servers === "unreadable")
       throw { kind: "list_unusable", message: "no" };
-    return servers;
+    return { servers, unread };
   }
   const known = command === "api_get" ? routes(of)[route] : COMMANDS[command];
   if (known === undefined) throw { kind: "http", status: 500, message: "no" };
@@ -262,6 +264,7 @@ beforeEach(() => {
   layouts.length = 0;
   instead = {};
   servers = [server(HOME), server(WORK)];
+  unread = [];
   kept.clear();
   page.shown = true;
   platform.inApp = true;
@@ -651,6 +654,7 @@ const ERRORS: [ApiError, string[]][] = [
   [{ kind: "unreachable", message: "m" }, ["b-retry"]],
   [{ kind: "untrusted", message: "m" }, ["b-retry"]],
   [{ kind: "unknown_remote", message: "m" }, ["b-na-back", "b-retry"]],
+  [{ kind: "unread_remote", message: "m" }, ["b-na-back", "b-retry"]],
   [{ kind: "keychain_unavailable", message: "m" }, ["b-retry"]],
   [{ kind: "http", status: 500, message: "why" }, ["b-retry"]],
   [{ kind: "http", status: 403, message: "why" }, ["b-retry", "b-na-remote"]],
@@ -860,6 +864,23 @@ it("goes back to this computer when the server is no longer registered", async (
   const a = await app(HOME);
   expect(shown(a)).toEqual(["HERE"]);
   expect(JSON.parse(kept.get("cpp-source") ?? "")).toEqual({ kind: "local" });
+});
+
+it("stays with a server only a later version of the app can read, and says so", async () => {
+  servers = [server(WORK)];
+  unread = [HOME];
+  const error: ApiError = { kind: "unread_remote", message: "" };
+  instead[`${HOME} *`] = fails(error);
+  const a = await app(HOME);
+  expect(a.heading()).toBe(whyNot(error).title);
+  expect(a.main()?.textContent).toContain("CPersona+を更新");
+  expect(JSON.parse(kept.get("cpp-source") ?? "")).toEqual({
+    kind: "remote",
+    id: HOME,
+  });
+  await a.click("b-na-back");
+  await a.settle();
+  expect(shown(a)).toEqual(["HERE"]);
 });
 
 it("stays with the server while the list of them cannot be read", async () => {

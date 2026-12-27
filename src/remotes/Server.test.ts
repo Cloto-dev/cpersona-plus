@@ -6,7 +6,7 @@ import { Part } from "../testPage";
 import { W } from "../words";
 import type { Probed, Remote } from "./api";
 import { Server } from "./Server";
-import { byHand, drawScreen, HOME, WORK } from "./testScreen";
+import { byHand, drawScreen, HOME, listed, WORK } from "./testScreen";
 import { errorText, WORDS } from "./words";
 
 vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn() }));
@@ -25,7 +25,7 @@ const asked = () =>
 let leave = async () => {};
 beforeEach(() => {
   pickSource(LOCAL);
-  answers = { remotes: [HOME] };
+  answers = { remotes: listed(HOME) };
   vi.mocked(invoke).mockReset();
   vi.mocked(invoke).mockImplementation((async (command: string) => {
     const answer = await answers[command];

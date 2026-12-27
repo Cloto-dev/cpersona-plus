@@ -7,7 +7,7 @@ import { usePassedFocus } from "../passFocus";
 import { inApp } from "../platform";
 import { shortPath } from "../process/data";
 import type { Remote } from "../remotes/api";
-import { type Known, known } from "../remotes/known";
+import { type Known, known, unreadOf } from "../remotes/known";
 import { option, VIEWING } from "../remotes/viewingWords";
 import { askHome } from "../settings/store";
 import { pickSource } from "../source";
@@ -20,14 +20,18 @@ export const backHere = () => pickSource(HERE);
 export const serverOf = (servers: Known, id: string): Remote | undefined =>
   servers.state === "ready" ? servers.list.find((s) => s.id === id) : undefined;
 
-/** Goes back to this computer when the server that is shown is no longer registered. The
+/** Goes back to this computer when the server that is shown is no longer registered, which
+ * one that only a later version of the app can read still is. The
  * list at hand can be from before it was, so another is asked for first; one that cannot be
  * read tells nothing. */
 export function useRegistered(source: Target, servers: Known) {
   const asked = useRef<string | null>(null);
   const id = source.kind === "remote" ? source.id : null;
   const gone =
-    id !== null && servers.state === "ready" && !serverOf(servers, id);
+    id !== null &&
+    servers.state === "ready" &&
+    !serverOf(servers, id) &&
+    !unreadOf(servers).includes(id);
   // biome-ignore lint/correctness/useExhaustiveDependencies: looks again at each list
   useEffect(() => {
     if (!gone) asked.current = null;

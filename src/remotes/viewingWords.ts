@@ -27,6 +27,7 @@ export function whyNot(error: ApiError): {
     case "unreachable":
     case "untrusted":
     case "unknown_remote":
+    case "unread_remote":
     case "keychain_unavailable":
       return says[error.kind];
     case "not_open":

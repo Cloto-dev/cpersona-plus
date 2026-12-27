@@ -4,7 +4,7 @@ import { act, type ReactNode } from "react";
 import { createRoot } from "react-dom/client";
 import { vi } from "vitest";
 import { blankPage, Part } from "../testPage";
-import type { Remote } from "./api";
+import type { Listed, Remote } from "./api";
 
 export const HOME: Remote = {
   id: "r_00000001",
@@ -35,6 +35,12 @@ export const WORK: Remote = {
   issuer: null,
   client_id: null,
 };
+
+/** What the app says of the registered servers. */
+export const listed = (...servers: Remote[]): Listed => ({
+  servers,
+  unread: [],
+});
 
 /** A promise that is settled by hand. */
 export function byHand<T>() {
