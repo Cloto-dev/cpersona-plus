@@ -30,7 +30,7 @@ export const shell: Words["shell"] = {
   sections: {
     general: "General",
     graph: "Graph view",
-    network: "External communication",
+    network: "Network access",
     cpersona: "CPersona",
     model: "Embedding model",
     update: update.section,

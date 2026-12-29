@@ -37,6 +37,13 @@ it("says all in English that it says in Japanese", async () => {
   ]);
 });
 
+it("names each screen in one line of the side list, in the wide fonts of Linux too", async () => {
+  const { en } = await import("./words/en");
+  // There is room for 172 px. The bold of DejaVu Sans takes about 9 a letter at this size.
+  const names = Object.values({ ...en.shell.screens, ...en.shell.sections });
+  expect(names.filter((name) => name.length > 18)).toEqual([]);
+});
+
 it("has the screens' words in the language it was told before", async () => {
   const page = { documentElement: { lang: "" } };
   vi.stubGlobal("document", page);

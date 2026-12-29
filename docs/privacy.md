@@ -8,7 +8,7 @@ crash report is sent.
 
 ## What communicates with the outside
 
-**Settings** → **External communication** lists the first seven of these. The last two are not in that
+**Settings** → **Network access** lists the first seven of these. The last two are not in that
 list.
 
 | What | When | With whom | What is sent |
