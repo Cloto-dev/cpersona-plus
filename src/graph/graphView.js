@@ -178,11 +178,6 @@ import { W } from "../words";
   const SHARP_GEAR_SVG = `<svg aria-hidden="true" width="15" height="15" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="square"><path d="M3 6h8M15 6h2M3 14h2M9 14h8"/><rect x="11" y="4" width="4" height="4"/><rect x="5" y="12" width="4" height="4"/></svg>`;
   const CHEV_SVG = `<svg class="nd-v05-ch" width="6" height="9" viewBox="0 0 6 9" fill="none" stroke="currentColor" stroke-width="1.35" stroke-linecap="square" aria-hidden="true"><polyline points="1,1 5,4.5 1,8"/></svg>`;
 
-  function v05ButtonsHtml() {
-    return `<button type="button" class="nd-v05"><span class="nd-v05-l"><span class="nd-v05-n">01</span><span>${TXT.memory.open}</span></span>${CHEV_SVG}</button>
-      <button type="button" class="nd-v05"><span class="nd-v05-l"><span class="nd-v05-n">02</span><span>${TXT.memory.centre}</span></span>${CHEV_SVG}</button>`;
-  }
-
   let settingsUid = 0;
   function buildSettingsDrawerHtml(network, extraClass = "") {
     const gid = `lg-sim-nd-${++settingsUid}`;
@@ -258,9 +253,6 @@ import { W } from "../words";
         }
       }
       for (const n of nodes) {
-        n.deg = 0;
-        n.maxSim = 0;
-        n.simEdges = [];
         n.name = n.label || n.agent || "";
         n.degAll = adj.get(n.id).size || 1;
         n.r = hub(n) ? 5.5 : 2.4 + Math.min(2, Math.sqrt(adj.get(n.id).size) * 0.45);
@@ -279,19 +271,7 @@ import { W } from "../words";
         }
       }
       const counts = { declared: 0, similar: 0, structure: 0 };
-      for (const l of links) {
-        if (counts[l.kind] != null) counts[l.kind]++;
-        if (l.kind === "similar") {
-          l.a.deg++;
-          l.a.simEdges.push(l);
-          if (l.w > l.a.maxSim) l.a.maxSim = l.w;
-          if (l.b !== l.a) {
-            l.b.deg++;
-            l.b.simEdges.push(l);
-            if (l.w > l.b.maxSim) l.b.maxSim = l.w;
-          }
-        }
-      }
+      for (const l of links) if (counts[l.kind] != null) counts[l.kind]++;
       const memTotal = nodes.filter(n => n.kind === "memory").length;
       if (network.agentTotals) for (const e of agentOrder) if (network.agentTotals[e.agent] != null) e.count = network.agentTotals[e.agent];
 
@@ -703,7 +683,6 @@ import { W } from "../words";
           dragStart = { x, y };
           core.dragTime = performance.now() / 1000;
           /* the layout wakes only once the point is really dragged (see the move handler), so a click moves nothing */
-          if (hooks.onDrag) hooks.onDrag(n, true, core);
           wake();
         } else {
           core.autoFit = false;
@@ -763,7 +742,6 @@ import { W } from "../words";
           core.drag = null;
           dragStart = null;
           n.vx = n.vy = 0;
-          if (hooks.onDrag) hooks.onDrag(n, false, core);
           if (!n.moved) { select(n === core.sel ? null : n); grabCls(); }
           else { saveLayout(); wake(); }
         } else if (core.panning) {
@@ -1293,7 +1271,6 @@ import { W } from "../words";
       function renderAgentCard(n, s) {
         const v = "c";
         const st = agentStats(n.agent);
-        calloutEl.classList.remove("is-vio", "is-drag", "mn-2", "mn-3", "mn-bg-e", "mn-bg-h");
         calloutEl.classList.add("mn", "mn-1", "mn-bg", "mn-bg-s", "ag");
         const more = v === "a" ? cppIcons.pickerHtml(n.agent)
           : `<div class="mn-acts"><button type="button" class="mn-lk" data-agact="${v === "b" ? "win" : "prof"}">${v === "b" ? TXT.agent.changeIcon : TXT.agent.changeInProfile}${CHEV_SVG}</button></div>`;
@@ -1331,63 +1308,29 @@ import { W } from "../words";
         closeAgWin();
         calloutEl.classList.remove("ag");
         if (!n) {
-          calloutEl.classList.remove("open", "is-vio", "is-drag");
+          calloutEl.classList.remove("open");
           ui.lastSlot = -1;
           ui.placedRect = null;
           return;
         }
         /* the card is made anew, also as the text of its memory comes: the button that has the keyboard keeps it */
         const at = document.activeElement, act = at && calloutEl.contains(at) ? at.dataset.mnact : null;
-        const vio = isRecalled(n);
-        calloutEl.classList.toggle("is-vio", vio);
-        calloutEl.classList.toggle("is-drag", !!s.drag);
-        const mv = "M1s";
-        calloutEl.classList.remove("mn", "mn-1", "mn-2", "mn-3", "mn-bg", "mn-bg-e", "mn-bg-s", "mn-bg-h");
-        if (mv !== "now") {
-          const k = mv.slice(1, 2), bgv = mv.slice(2);
-          calloutEl.classList.add("mn", "mn-" + k);
-          if (bgv) calloutEl.classList.add("mn-bg", "mn-bg-" + bgv);
-          const dot = `<i class="agm mn-agm" data-ag="${esc(n.agent)}" data-px="14"></i>`;
-          calloutEl.innerHTML = `<div class="mn-in"><p class="mn-tx"></p>
-            <div class="mn-mt"><span>${dot}${esc(n.agent)}</span><span>${esc(day(n.timestamp))}</span>${n.recallCount == null ? "" : `<span>${esc(TXT.memory.recalled(n.recallCount))}</span>`}</div>
-            <div class="mn-acts"><button type="button" class="mn-lk" data-mnact="open">${TXT.memory.open}${CHEV_SVG}</button><button type="button" class="mn-lk" data-mnact="centre">${TXT.memory.centre}${CHEV_SVG}</button></div></div>`;
-          const ad = calloutEl.querySelector(".mn-adot");
-          if (ad) ad.style.background = s.pal.agentColor(n.agent);
-          const tx = calloutEl.querySelector(".mn-tx");
-          tx.textContent = n.recallCount == null ? (s.unread ? TXT.memory.unread : TXT.memory.reading) : clipContent(m ? m.content : "");
-          calloutEl.classList.add("open");
-          if (act) calloutEl.querySelector(`[data-mnact=${act}]`).focus({ preventScroll: true });
-          ui.boxW = calloutEl.offsetWidth || 276;
-          ui.boxH = calloutEl.offsetHeight || 130;
-          const lh = parseFloat(getComputedStyle(tx).lineHeight) || 22;
-          ui.attachY = k === "2" ? 0 : Math.round(tx.offsetTop + lh / 2);
-          ui.lastSlot = -1; ui.lastLeft = -999; ui.lastTop = -999;
-          return;
-        }
-        ui.attachY = 21;
-        calloutEl.innerHTML = `<div class="d1-chead">
-          <span class="d1-chleft">
-            <span class="d1-stamp">mem:${esc(n.mem)}</span>
-            <span class="d1-agent"><span class="nd-adot${s.byAgent ? " on" : ""}"></span>${esc(`${n.agentCode} ${n.agent}`)}</span>
-          </span>
-          <span class="d1-day">${esc(day(n.timestamp))}</span>
-        </div>
-        <div class="d1-datum" aria-hidden="true"></div>
-        <p class="d1-body"></p>
-        <div class="d1-meta">
-          <span>${esc(TXT.memory.similar(n.deg, n.maxSim))}</span>
-          <strong>${esc(TXT.memory.recalled(n.recallCount))}</strong>
-        </div>
-        <div class="d1-acts">${v05ButtonsHtml()}</div>`;
-        const adot = calloutEl.querySelector(".nd-adot");
-        if (adot) adot.style.background = s.pal.agentColor(n.agent);
-        calloutEl.querySelector(".d1-body").textContent = clipContent(m ? m.content : "");
+        calloutEl.classList.add("mn", "mn-1", "mn-bg", "mn-bg-s");
+        const dot = `<i class="agm mn-agm" data-ag="${esc(n.agent)}" data-px="14"></i>`;
+        calloutEl.innerHTML = `<div class="mn-in"><p class="mn-tx"></p>
+          <div class="mn-mt"><span>${dot}${esc(n.agent)}</span><span>${esc(day(n.timestamp))}</span>${n.recallCount == null ? "" : `<span>${esc(TXT.memory.recalled(n.recallCount))}</span>`}</div>
+          <div class="mn-acts"><button type="button" class="mn-lk" data-mnact="open">${TXT.memory.open}${CHEV_SVG}</button><button type="button" class="mn-lk" data-mnact="centre">${TXT.memory.centre}${CHEV_SVG}</button></div></div>`;
+        const ad = calloutEl.querySelector(".mn-adot");
+        if (ad) ad.style.background = s.pal.agentColor(n.agent);
+        const tx = calloutEl.querySelector(".mn-tx");
+        tx.textContent = n.recallCount == null ? (s.unread ? TXT.memory.unread : TXT.memory.reading) : clipContent(m ? m.content : "");
         calloutEl.classList.add("open");
+        if (act) calloutEl.querySelector(`[data-mnact=${act}]`).focus({ preventScroll: true });
         ui.boxW = calloutEl.offsetWidth || 276;
-        ui.boxH = calloutEl.offsetHeight || 142;
-        ui.lastSlot = -1;
-        ui.lastLeft = -999;
-        ui.lastTop = -999;
+        ui.boxH = calloutEl.offsetHeight || 130;
+        const lh = parseFloat(getComputedStyle(tx).lineHeight) || 22;
+        ui.attachY = Math.round(tx.offsetTop + lh / 2);
+        ui.lastSlot = -1; ui.lastLeft = -999; ui.lastTop = -999;
       }
 
       function solveCallout(s, hubRects) {
@@ -1473,26 +1416,12 @@ import { W } from "../words";
         onHover() {
           anim.hovT = performance.now() / 1000;
         },
-        onDrag(n, active) {
-          calloutEl.classList.toggle("is-drag", active);
-        },
         onLayerChange(s) {
           pane.dataset.byagent = s.byAgent ? "1" : "0";
           if (s.sel && s.sel.kind === "agent") renderCallout(s.sel, null, s);
-          if (s.sel && s.sel.kind === "memory") {
-            const adot = calloutEl.querySelector(".nd-adot");
-            if (adot) {
-              adot.classList.toggle("on", s.byAgent);
-              adot.style.background = s.pal.agentColor(s.sel.agent);
-            }
-          }
         },
         onThemeChange(s) {
           pic.refreshTokens();
-          if (s.sel && s.sel.kind === "memory") {
-            const adot = calloutEl.querySelector(".nd-adot");
-            if (adot) adot.style.background = s.pal.agentColor(s.sel.agent);
-          }
         },
         pickFirst(sx, sy, s) {
           /* a large store: the agent's name stands for its buried point */

@@ -35,11 +35,9 @@ export const graph = {
   display: {
     title: "表示",
     lead: "点は記憶(エージェントごとに配置)、線は内容が類似する記憶のつながりです。",
-    shown: (shown: number, total: number, pick?: "recall") =>
+    shown: (shown: number, total: number) =>
       shown < total
-        ? pick === "recall"
-          ? `${fmt(total)}件中${fmt(shown)}件を表示(よく想起される記憶を優先)`
-          : `${fmt(total)}件中${fmt(shown)}件を表示(新しい記憶から)`
+        ? `${fmt(total)}件中${fmt(shown)}件を表示(新しい記憶から)`
         : `${fmt(total)}件の記憶`,
     /** At most `n` at once, of the newest `given`. `prio`: the most recalled first. */
     limited: (total: number, given: number, n: number, prio: boolean) =>
@@ -58,11 +56,6 @@ export const graph = {
     reading: "記憶の本文を読み込み中…",
     unread: "記憶の本文を読み込めませんでした。",
     recalled: (n: number) => `想起${n}回`,
-    /** `max` is the similarity of the most similar one. */
-    similar: (n: number, max: number) =>
-      n > 0
-        ? `類似する記憶: ${n}件 · 最大${max.toFixed(2)}`
-        : `類似する記憶: ${n}件`,
     open: "詳細を開く",
     centre: "この記憶を中心にする",
   },
