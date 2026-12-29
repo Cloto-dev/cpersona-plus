@@ -38,7 +38,7 @@ export function List({
     if (read.current !== wrote) renew();
     read.current = wrote;
   }, [wrote, renew]);
-  const box = useHitScroll("rl", search?.hit);
+  const box = useHitScroll("rl", search?.hit, search?.ranked?.query);
   const ranked = search?.ranked;
   if (ranked && "error" in ranked)
     return (
