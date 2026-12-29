@@ -73,9 +73,10 @@ export function List({
       )}
       {!search && writer && <Compose onOpen={onOpen} />}
       {!search &&
-        writer?.saved &&
-        !paged.renewing &&
-        !shown.rows.some((r) => r.id === writer.saved) && <Saved alone />}
+        (writer?.elsewhere ||
+          (writer?.saved &&
+            !paged.renewing &&
+            !shown.rows.some((r) => r.id === writer.saved))) && <Saved alone />}
       {rows && (
         <div className="box" id="ml" ref={box}>
           {rows.length ? (

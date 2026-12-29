@@ -11,6 +11,7 @@ export const writing: Words["writing"] = {
   leave: "Close without saving",
 
   saved: "The memory was saved",
+  savedElsewhere: "The memory was saved in the store that was shown before",
   savedUnlocked: "The memory was saved but could not be locked",
   savedShortened:
     "The memory was saved without the end of the text, which was over the limit",

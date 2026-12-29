@@ -10,6 +10,8 @@ export const writing = {
   leave: "保存せず閉じる",
 
   saved: "記憶を保存しました",
+  savedElsewhere:
+    "保存の途中で記録先が切り替わったため、切り替え前に表示していた記録先に保存されました",
   savedUnlocked: "記憶を保存しましたが、ロックに失敗しました",
   savedShortened:
     "記憶を保存しましたが、上限を超えた末尾の文章は保存されませんでした",

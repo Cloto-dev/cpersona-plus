@@ -24,6 +24,8 @@ export type Said =
       of: Draft;
       /** The lock was asked for and is not there. */
       unlocked: boolean;
+      /** Another store was shown by the time it was saved, so no list came to have it. */
+      elsewhere?: boolean;
       /** Why it could not be taken back, when that was tried. It can be tried again. */
       notUndone?: Unwritten;
     })
@@ -60,6 +62,9 @@ export function useWriting(
   const [busy, setBusy] = useState(false);
   // Two presses can come before the screen is drawn again.
   const working = useRef(false);
+  // The store can become another one while a memory is saved.
+  const shown = useRef(store);
+  shown.current = store;
 
   const draft = {
     ...kept,
@@ -114,7 +119,10 @@ export function useWriting(
           if (!made.shortened) setKept({ ...NOTHING, agent: draft.agent });
           written();
           const unlocked = draft.lock && !made.locked;
-          return { ...made, store, of: draft, unlocked };
+          const saved = { ...made, store, of: draft, unlocked };
+          return shown.current === store
+            ? saved
+            : { ...saved, elsewhere: true };
         } catch (error) {
           return { is: "failed", why: asUnwritten(error) };
         }

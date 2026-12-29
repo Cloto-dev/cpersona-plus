@@ -18,6 +18,8 @@ interface Writer {
   wrote: number;
   /** The memory that was just made, for as long as that is said. */
   saved: number | null;
+  /** One was just made in the store that was shown before this one. */
+  elsewhere: boolean;
 }
 type Writing = ReturnType<typeof useWriting> & { agents: readonly string[] };
 interface LostDraft {
@@ -58,13 +60,13 @@ export function WriterProvider(props: {
   useEffect(() => {
     if (inApp) tellDraft(begun);
   }, [begun]);
-  const saved =
-    writing.said?.is === "saved" && writing.said.store === store
-      ? writing.said.id
-      : null;
+  const made = writing.said?.is === "saved" ? writing.said : null;
+  const here = made?.store === store;
+  const saved = made && here ? made.id : null;
+  const elsewhere = !here && !!made?.elsewhere;
   const writer = useMemo(
-    () => (store === null ? null : { store, wrote, saved }),
-    [store, wrote, saved],
+    () => (store === null ? null : { store, wrote, saved, elsewhere }),
+    [store, wrote, saved, elsewhere],
   );
   const lost =
     begun && store === null
