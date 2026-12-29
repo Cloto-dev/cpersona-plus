@@ -154,7 +154,8 @@ export function useToolList(unset = false): ReactNode {
           id="sw-tools"
           label={SAYS.name}
           on={short}
-          disabled={!mine || waits}
+          disabled={!mine}
+          busy={waits}
           onPress={() => pick(otherList(list))}
         />
       </Row>
