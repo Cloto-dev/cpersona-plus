@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { reloaded } from "../lang";
+import { reload, reloaded } from "../lang";
 import type {
   AppRow,
   Commands,
@@ -10,7 +10,15 @@ import type {
   StoreInUse,
 } from "./commands";
 import { controller } from "./controller";
-import { due, finished, type Kept, kept, type Plan } from "./machine";
+import {
+  due,
+  finished,
+  type Kept,
+  kept,
+  offered,
+  type Plan,
+  unfinished,
+} from "./machine";
 
 vi.mock("../lang", async (real) => ({
   ...(await real<typeof import("../lang")>()),
@@ -202,6 +210,47 @@ describe("the whole run", () => {
     };
     expect(opens(false)).toEqual([true, true]);
     expect(opens(true)).toEqual([false, true]);
+  });
+
+  it("still tells what is left to do where a language is chosen after it", async () => {
+    const storage = new Map<string, string>();
+    vi.stubGlobal("sessionStorage", {
+      getItem: (key: string) => storage.get(key) ?? null,
+      setItem: (key: string, value: string) => storage.set(key, value),
+      removeItem: (key: string) => storage.delete(key),
+    });
+    vi.stubGlobal("window", { location: { reload() {} } });
+    try {
+      const pc = computer();
+      pc.there.apps = [row("codex", { plugin: "absent" })];
+      vi.mocked(reloaded).mockReturnValueOnce(true);
+      const before = pc.start({ apps: ["codex"], agreed: true });
+      await settle();
+      expect(before.get()).toMatchObject({ open: false });
+      reload();
+      vi.mocked(reloaded).mockReturnValueOnce(true);
+      const setup = pc.start();
+      const { calls } = pc;
+      calls.length = 0;
+      setup.shown();
+      await settle();
+      const now = setup.get();
+      expect(now.run).toEqual(before.get().run);
+      expect(now.run?.still).toEqual([{ app: "codex", left: "unapproved" }]);
+      expect([now.open, offered(now), unfinished(now)]).toEqual([
+        ...[false, true, false],
+      ]);
+      setup.send({ type: "enter" });
+      await settle();
+      expect(setup.get()).toMatchObject({ open: true, step: 4, versions });
+      setup.send({ type: "finish" });
+      expect(offered(setup.get())).toBe(false);
+      expect(calls).toEqual([]);
+      // It was kept for that window alone.
+      expect(pc.start().get().run).toBeNull();
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 
   it("goes on from where it was after a restart, without a window", async () => {
