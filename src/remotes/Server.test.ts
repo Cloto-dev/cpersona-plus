@@ -234,6 +234,29 @@ it("names the AI apps that use a server, and removes it only once the user agree
   expect(sourceNow()).toEqual(LOCAL);
 });
 
+it("forgets how the graph of a server was laid out once it is removed", async () => {
+  const key = (id: string) => `cpp.layout:${id}:/its/store`;
+  // As in a browser: what is kept are its own properties.
+  const storage: Record<string, string> = Object.create({
+    getItem: (key: string) => storage[key] ?? null,
+    setItem: (key: string, value: string) => {
+      storage[key] = value;
+    },
+    removeItem: (key: string) => delete storage[key],
+  });
+  const others = [key(WORK.id), "cpp.layout:/a/store", "cpp-gcap"];
+  for (const kept of [key(HOME.id), `${key(HOME.id)}2`, ...others])
+    storage[kept] = "{}";
+  vi.stubGlobal("localStorage", storage);
+  answers.remote_remove = { removed: false, apps: ["codex"] };
+  const s = await screen();
+  await s.press("b-rs-remove");
+  expect(storage[key(HOME.id)]).toBe("{}");
+  answers.remote_remove = { removed: true, apps: ["codex"] };
+  await s.press("b-rs-remove-ok");
+  expect(Object.keys(storage)).toEqual(others);
+});
+
 it("leaves the memories of another server shown", async () => {
   answers.remote_remove = { removed: true, apps: [] };
   const other = { kind: "remote", id: WORK.id } as const;

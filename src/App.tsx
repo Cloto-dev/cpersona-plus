@@ -13,6 +13,7 @@ import { useConnections } from "./connections/status";
 import { Entities } from "./entities/Entities";
 import { fmt } from "./format";
 import { Graph } from "./graph/Graph";
+import { storeOf } from "./graph/layout";
 import { useHealth } from "./health/board";
 import { Health } from "./health/Health";
 import { History } from "./history/History";
@@ -354,8 +355,7 @@ export default function App({ first = "mem" }: { first?: View }) {
       case "network":
         return any ? (
           <Graph
-            // Two computers can have their stores at the same path.
-            store={remote ? `${source.id}:${data.db}` : data.db}
+            store={remote ? storeOf(source.id, data.db) : data.db}
             onProfile={(agent) => {
               setProfileFocus(agent);
               setMemoryScreen("profiles");

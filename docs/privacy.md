@@ -146,7 +146,7 @@ Nothing in the app deletes a store or a memory. An AI app can delete memories wi
 | Disconnect an AI app | Its entry for CPersona and the plugin; with the last of Claude Code and Codex, `marketplace/` | The stores, the installed CPersona, the copies of the settings |
 | **Delete the recall log** | Every recorded recall of the store | The memories and the history of what was written |
 | Sign out of a server you registered | The sign-in to it on this computer | The server in the list, and its memories |
-| Remove a server you registered | Its entry in `remotes.json`, its `remote-….lock` and the sign-in to it | The memories on it |
+| Remove a server you registered | Its entry in `remotes.json`, its `remote-….lock`, the sign-in to it, and where the points of its graph were | The memories on it |
 | Remove the `cpersona` command in the settings | The link, or the folder in `Path` | The installed CPersona |
 | Turn off **Start at login** | The entry in the system's place | |
 | `cpersona embedding remove` in a terminal | The embedding model and your agreement | The embeddings in the stores |

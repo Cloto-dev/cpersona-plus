@@ -5,6 +5,7 @@ import { createRoot } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import type { ApiError } from "./api";
 import { APPS } from "./connections/apps";
+import { forgetLayouts } from "./graph/layout";
 import { AGAIN } from "./Nothing";
 import type { Remote } from "./remotes/api";
 import { option, VIEWING, whyNot } from "./remotes/viewingWords";
@@ -624,6 +625,14 @@ it("keeps each store's graph as it was laid out, also those at the same path", a
   // As it was kept before there were servers.
   expect([here, again]).toEqual([`cpp.layout:${DB}`, `cpp.layout:${DB}`]);
   expect(new Set([here, home, work]).size).toBe(3);
+  // What a server's removal forgets goes by the key that the app gave its graph.
+  const stored = Object.fromEntries(layouts.map((key) => [key, "{}"]));
+  Object.defineProperty(stored, "removeItem", {
+    value: (key: string) => delete stored[key],
+  });
+  vi.stubGlobal("localStorage", stored);
+  forgetLayouts(HOME);
+  expect(Object.keys(stored)).toEqual([here, work]);
 });
 
 it("does not go back to this computer's memories for a service that made way late", async () => {
