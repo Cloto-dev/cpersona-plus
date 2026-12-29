@@ -174,7 +174,6 @@ main.em .vt{font-size:32px}
 .ll{position:relative;font-family:var(--mono)}
 .ll.fresh::before{inset:0 -6px}
 .tr{display:flex;gap:16px;padding:12px 18px}
-.tr .w{width:200px;flex:none}
 .kv3{display:grid;grid-template-columns:120px minmax(0,1fr);row-gap:8px;column-gap:16px}
 @keyframes fi{from{opacity:0}}
 @keyframes wr{from{clip-path:inset(0 0 100% 0)}to{clip-path:inset(0 0 0 0)}}
