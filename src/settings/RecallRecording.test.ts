@@ -144,12 +144,12 @@ it("sends a choice once, and keeps the keyboard on the switch", async () => {
   expect(row.focused()).toBe("");
 });
 
-it("cannot be changed where the service's environment decided", async () => {
+it("cannot be changed where the service's environment decided, and says what that keeps", async () => {
   for (const recalls of [true, false]) {
     recording = () => ({ ...by(!recalls), recalls, decided_by: "server" });
     const row = await drawRow(useRecallRecording);
     expect(row.text()).toBe(
-      `${NAME}環境変数CPERSONA_RECALL_LOGで指定済みのため変更できません`,
+      `${NAME}${recalls ? KEEPS(200) : ""}環境変数CPERSONA_RECALL_LOGで指定済みのため変更できません`,
     );
     expect([row.ids(), row.on("sw-recalls")]).toEqual([
       ["sw-recalls-"],
