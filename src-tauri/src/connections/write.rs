@@ -596,6 +596,7 @@ impl Connector<'_> {
             args: args.to_vec(),
             env: command.env.clone(),
             limit: Some(COMMAND_LIMIT),
+            whole: true,
         };
         let _ = self.sys.run(&call, &mut |_| {}, &mut || {});
     }

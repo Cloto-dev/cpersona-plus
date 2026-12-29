@@ -1499,6 +1499,7 @@ fn the_computer_runs_a_program_with_only_the_environment_it_is_given() {
             ("PATH".into(), "/bin:/usr/bin".into()),
         ],
         limit: None,
+        whole: false,
     };
     let out = Host
         .run(&call, &mut |l| lines.push(l.to_string()), &mut || {
@@ -1516,6 +1517,7 @@ fn the_computer_runs_a_program_with_only_the_environment_it_is_given() {
         args: ["-c", "sleep 30"].map(OsString::from).to_vec(),
         env: Vec::new(),
         limit: Some(Duration::from_millis(500)),
+        whole: false,
     };
     let started = Instant::now();
     let out = Host.run(&slow, &mut |_| {}, &mut || {}).unwrap();
@@ -1532,6 +1534,7 @@ fn sh(script: &str, limit: Duration) -> (Output, Duration) {
         args: ["-c", script].map(OsString::from).to_vec(),
         env: vec![("PATH".into(), "/bin:/usr/bin".into())],
         limit: Some(limit),
+        whole: false,
     };
     let started = Instant::now();
     let out = Host.run(&call, &mut |_| {}, &mut || {}).unwrap();
@@ -1877,6 +1880,7 @@ fn a_program_that_starts_just_as_the_app_ends_does_not_stay() {
         args: vec!["10".into()],
         env: Vec::new(),
         limit: None,
+        whole: false,
     };
     for after in 0..40 {
         let slot = Slot::default();
@@ -1974,6 +1978,7 @@ fn what_another_program_started_goes_on_when_that_is_stopped() {
             .to_vec(),
         env: vec![("PATH".into(), "/bin:/usr/bin".into())],
         limit: Some(Duration::from_secs(20)),
+        whole: false,
     };
     let out = Host.run_in(&slot, &call, &mut |_| slot.stop(), &mut || {});
     let out = out.unwrap();
@@ -1981,6 +1986,36 @@ fn what_another_program_started_goes_on_when_that_is_stopped() {
     // Only the program this test started.
     let left = Command::new("/bin/kill").arg(&out.stderr).status().unwrap();
     assert!(left.success(), "it was stopped too: {:?}", out.stderr);
+}
+
+/// An AI app's command can be a script, and what that started would write its settings later.
+#[cfg(unix)]
+#[test]
+fn what_an_ai_apps_command_started_is_stopped_with_it_at_its_limit() {
+    let _programs = starts_programs();
+    let call = Call {
+        program: "/bin/sh".into(),
+        args: ["-c", "sleep 30 >/dev/null 2>&1 & echo $!; wait"]
+            .map(OsString::from)
+            .to_vec(),
+        env: vec![("PATH".into(), "/bin:/usr/bin".into())],
+        limit: Some(Duration::from_millis(500)),
+        whole: true,
+    };
+    let out = Host.run(&call, &mut |_| {}, &mut || {}).unwrap();
+    assert!(!out.success && out.stderr.contains("stopped after"));
+    let started = String::from_utf8(out.stdout).unwrap();
+    // It is gone once the system has taken note of its end, as nobody here waits for it.
+    let until = Instant::now() + Duration::from_secs(5);
+    let is_there = || {
+        let mut asks = Command::new("/bin/kill");
+        let asked = asks.args(["-0", started.trim()]).stderr(Stdio::null());
+        asked.status().unwrap().success()
+    };
+    while is_there() {
+        assert!(Instant::now() < until, "it goes on: {started}");
+        std::thread::sleep(CLOSED_CHECK);
+    }
 }
 
 /// A copy of the system's `cmd` stands in for uv, as its name alone tells that it is that.
@@ -2005,6 +2040,7 @@ fn what_uv_started_is_stopped_with_it_as_the_app_ends() {
         args,
         env: env.to_vec(),
         limit: Some(Duration::from_secs(60)),
+        whole: false,
     };
     let slot = Slot::default();
     std::thread::scope(|scope| {
@@ -2064,6 +2100,7 @@ fn a_batch_file_is_given_the_arguments_as_they_are() {
         args: ["mcp", "add", set].map(OsString::from).to_vec(),
         env: env.to_vec(),
         limit: Some(Duration::from_secs(60)),
+        whole: false,
     };
     let out = Host.run(&call, &mut |_| {}, &mut || {}).unwrap();
     let said = String::from_utf8(out.stdout).unwrap();
@@ -2097,6 +2134,7 @@ fn what_a_batch_file_started_is_stopped_with_it_at_its_limit() {
             args: Vec::new(),
             env: env.to_vec(),
             limit: Some(Duration::from_secs(limit)),
+            whole: false,
         };
         Host.run(&call, &mut |_| {}, &mut || {}).unwrap()
     };

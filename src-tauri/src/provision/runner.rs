@@ -158,15 +158,17 @@ impl Slot {
     }
 }
 
-/// Whether what `program` starts is a part of its work, and has to end with it. That is so
-/// of uv, and on Windows of a batch file, which a program of its own runs (`cmd`), the only
-/// one that would end: an AI app's command installed by npm is such a file, and would go on
-/// and change the settings after its failure was told. Of no other program: a `cpersona`
-/// command can have started a service, which is never ended from here.
-fn is_whole(program: &Path) -> bool {
+/// Whether what the program of `call` starts is a part of its work, and has to end with it.
+/// That is so of an AI app's command, as the call says: one can be a script that has another
+/// program do the work, which would go on and change the settings after its failure was told.
+/// It is so of uv too, and on Windows of a batch file, which a program of its own runs
+/// (`cmd`), the only one that would end. Of no other program: a `cpersona` command can have
+/// started a service, which is never ended from here.
+fn is_whole(call: &Call) -> bool {
     let batch = |x: &OsStr| ["cmd", "bat"].iter().any(|b| x.eq_ignore_ascii_case(b));
-    program.file_stem() == Some(OsStr::new(SIDECAR))
-        || cfg!(windows) && program.extension().is_some_and(batch)
+    call.whole
+        || call.program.file_stem() == Some(OsStr::new(SIDECAR))
+        || cfg!(windows) && call.program.extension().is_some_and(batch)
 }
 
 /// Ends what `child` started, which leads a group of processes of its own ([`Host::run_in`]).
@@ -239,7 +241,7 @@ impl Host {
             use std::os::windows::process::CommandExt;
             command.creation_flags(CREATE_NO_WINDOW);
         }
-        let whole = is_whole(&call.program);
+        let whole = is_whole(call);
         #[cfg(unix)]
         if whole {
             use std::os::unix::process::CommandExt;

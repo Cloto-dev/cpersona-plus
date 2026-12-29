@@ -198,6 +198,7 @@ fn told_by_shell(sys: &dyn System, shell: &Path, env: Vec<(OsString, OsString)>)
         args: ["-l", "-i", "-c", &ask].map(OsString::from).to_vec(),
         env,
         limit: Some(SHELL_LIMIT),
+        whole: false,
     };
     let out = sys.run(&call, &mut |_| {}, &mut || {}).ok()?;
     // The user's shell files can print lines of their own.
@@ -457,6 +458,7 @@ impl Terminal<'_> {
             ],
             env: user_env(Platform::HERE, self.env, self.home, OsStr::new(SYSTEM_PATH)),
             limit: Some(SHELL_LIMIT),
+            whole: false,
         };
         let asked = self.sys.run(&call, &mut |_| {}, &mut || {});
         asked.is_ok_and(|out| out.success)

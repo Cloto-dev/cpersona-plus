@@ -622,6 +622,9 @@ pub struct Call {
     /// How long it may run before it is stopped; None for uv, whose downloads take
     /// as long as the connection needs.
     pub limit: Option<std::time::Duration>,
+    /// What it starts is a part of its work and is stopped with it. That is so of some
+    /// programs whatever this says ([`runner::is_whole`]).
+    pub whole: bool,
 }
 
 /// The inherited environment, as `(name, value)`.
@@ -770,6 +773,7 @@ fn python_install(
         ]),
         env: uv_env(inherited, layout, release),
         limit: None,
+        whole: false,
     }
 }
 
@@ -814,6 +818,7 @@ fn sync(
         args: args(&list),
         env: uv_env(inherited, layout, release),
         limit: None,
+        whole: false,
     }
 }
 
@@ -852,6 +857,7 @@ fn import_check(release: &Release, inherited: &Env, home: &Path) -> Call {
         ]),
         env: check_home(kept, home),
         limit: Some(CHECK_LIMIT),
+        whole: false,
     }
 }
 
@@ -873,6 +879,7 @@ fn launcher_check(launcher: &Path, inherited: &Env, home: &Path) -> Call {
         args: args(&["service".as_ref(), "list".as_ref()]),
         env: check_home(kept, home),
         limit: Some(CHECK_LIMIT),
+        whole: false,
     }
 }
 
@@ -900,6 +907,7 @@ fn cpersona_call(
         args: words.iter().map(OsString::from).collect(),
         env: kept,
         limit: Some(limit),
+        whole: false,
     }
 }
 

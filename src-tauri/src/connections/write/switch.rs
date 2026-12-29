@@ -667,6 +667,7 @@ impl Connector<'_> {
             args: args.into_iter().map(OsString::from).collect(),
             env,
             limit: Some(SHELL_LIMIT),
+            whole: false,
         };
         let out = self.sys.run(&call, &mut |_| {}, &mut || {}).ok()?;
         let said = String::from_utf8(out.stdout).ok()?;

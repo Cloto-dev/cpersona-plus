@@ -980,6 +980,8 @@ fn a_command_on_the_users_services_carries_no_store_settings_of_this_process() {
     assert_eq!(call.program, layout.launcher());
     assert_eq!(strings(&call.args), ["service", "hold", "/a b.db"]);
     assert_eq!(call.limit, Some(limit));
+    // A service it started is the AI apps' too, and goes on where the command is stopped.
+    assert!(!call.whole);
     for gone in [
         "CPERSONA_DB_PATH",
         "CPERSONA_TRANSPORT",
