@@ -62,13 +62,8 @@ export const graph = {
 
   /** The card of an agent. */
   agent: {
-    changeIcon: "アイコンを変更",
     changeInProfile: "プロフィールでアイコンを変更",
   },
 
   /** The window an agent's icon is chosen in. */
-  icon: {
-    close: "閉じる",
-    lead: "模様を選択するか、画像を指定します。",
-  },
 };

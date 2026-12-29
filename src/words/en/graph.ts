@@ -57,12 +57,6 @@ export const graph: Words["graph"] = {
   },
 
   agent: {
-    changeIcon: "Change icon",
     changeInProfile: "Change icon in Profiles",
-  },
-
-  icon: {
-    close: "Close",
-    lead: "Choose a pattern or a picture.",
   },
 };

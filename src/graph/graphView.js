@@ -11,7 +11,7 @@
 // hits the app ranks (the prototype's stand-in scorer is gone); and the network is drawn before the texts and the
 // recall counts of its memories are read (`tell`); the memory card's two buttons do what they say; and the view's
 // moves are one thing (src/graph/move.ts).
-import { FIG_NAMES, FIGS, choiceIcon, iconVersion } from "../agentIcons";
+import { iconVersion } from "../agentIcons";
 import { getIcon, iconImage, paintIcon } from "../agentIconStore";
 import { COLD, keepLayout, readLayout, startOf } from "./layout";
 import { centred, mover } from "./move";
@@ -19,7 +19,7 @@ import { W } from "../words";
 
 
   const TXT = W.graph;
-  /* the agent's card and its picker of icons say what the profile screen says */
+  /* the agent's card says what the profile screen says */
   const PROFILE = W.profiles;
 
   const LAYER_ORDER = ["declared", "similar", "structure"];
@@ -1237,11 +1237,6 @@ import { W } from "../words";
         return el;
       };
       const zoomEl = pane.querySelector(".d1-zoom");
-      const agWin = document.createElement("div");
-      agWin.className = "nd-set ag-win";
-      agWin.setAttribute("role", "dialog");
-      agWin.setAttribute("aria-label", PROFILE.icon);
-      pane.querySelector(".nd-wrap").appendChild(agWin);
 
       const pic = OriginalPicture.create(pane, {
         minDotScale: true,
@@ -1261,19 +1256,16 @@ import { W } from "../words";
       };
 
       /* pressing an agent point opens a card beside it in the memory card's look, with a link to the profile
-         screen, where its mark is changed (chosen over choices in the card and a window at the top right; the window's
-         code below is no longer opened from the card) */
+         screen, where its mark is changed */
       function agentStats(agent) {
         let c = 0, last = "";
         for (const x of (network.full || network).nodes) if (x.kind === "memory" && x.agent === agent) { c++; if (x.timestamp > last) last = x.timestamp; }
         return { c, last };
       }
       function renderAgentCard(n, s) {
-        const v = "c";
         const st = agentStats(n.agent);
         calloutEl.classList.add("mn", "mn-1", "mn-bg", "mn-bg-s", "ag");
-        const more = v === "a" ? cppIcons.pickerHtml(n.agent)
-          : `<div class="mn-acts"><button type="button" class="mn-lk" data-agact="${v === "b" ? "win" : "prof"}">${v === "b" ? TXT.agent.changeIcon : TXT.agent.changeInProfile}${CHEV_SVG}</button></div>`;
+        const more = `<div class="mn-acts"><button type="button" class="mn-lk" data-agact="prof">${TXT.agent.changeInProfile}${CHEV_SVG}</button></div>`;
         calloutEl.innerHTML = `<div class="mn-in"><div class="ag-head"><i class="agm" data-ag="${esc(n.agent)}" data-px="36"></i>
           <div class="ag-hd"><p class="mn-tx">${esc(n.agent)}</p><div class="mn-mt"><span>${PROFILE.memories(st.c)}</span>${st.last ? `<span>${esc(PROFILE.latest(day(st.last)))}</span>` : ""}</div></div></div>${more}</div>`;
         cppIcons.paintAll(false);
@@ -1283,29 +1275,10 @@ import { W } from "../words";
         const head = calloutEl.querySelector(".ag-head");
         ui.attachY = Math.round(head.offsetTop + head.offsetHeight / 2);
         ui.lastSlot = -1; ui.lastLeft = -999; ui.lastTop = -999;
-        if (v === "b" && agWin.classList.contains("open")) openAgWin(n.agent);
-        if (v !== "b") closeAgWin();
       }
-      function openAgWin(agent) {
-        agWin.innerHTML = `<div class="nd-set-head"><strong>${PROFILE.icon}</strong><span class="ag-wn"><span>${esc(agent)}</span><button type="button" class="ag-x" aria-label="${TXT.icon.close}" title="${TXT.icon.close}"><svg viewBox="0 0 16 16" width="12" height="12" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M4 4l8 8M12 4l-8 8"/></svg></button></span></div>
-          <div class="ag-big"><i class="agm" data-ag="${esc(agent)}" data-px="48"></i><p class="nd-lead">${TXT.icon.lead}</p></div>
-          ${cppIcons.pickerHtml(agent, false)}`;
-        agWin.dataset.ag = agent;
-        if (setEl.classList.contains("open")) { setEl.classList.remove("open"); gear.setAttribute("aria-expanded", "false"); }
-        agWin.classList.add("open");
-        cppIcons.paintAll(false);
-        try { core.redraw(); } catch (e) { /* not made yet */ }
-      }
-      function closeAgWin() {
-        if (!agWin.classList.contains("open")) return;
-        agWin.classList.remove("open");
-        try { core.redraw(); } catch (e) { /* not made yet */ }
-      }
-
       function renderCallout(n, m, s) {
         if (s) pane.dataset.byagent = s.byAgent ? "1" : "0";
         if (n && n.kind === "agent") { renderAgentCard(n, s); return; }
-        closeAgWin();
         calloutEl.classList.remove("ag");
         if (!n) {
           calloutEl.classList.remove("open");
@@ -1346,10 +1319,9 @@ import { W } from "../words";
         const bw = ui.boxW, bh = ui.boxH;
         const safe = { x0: 18, x1: s.W - 18, y0: 44, y1: s.H - 54 };
         const hotSegs = n.kind === "agent" ? [] : hotSegmentsOf(s, n);
-        const winEl = setEl.classList.contains("open") ? setEl : agWin.classList.contains("open") ? agWin : null;
-        const setOpen = !!winEl;
+        const setOpen = setEl.classList.contains("open");
         const setRect = (() => {
-          const pr = pane.getBoundingClientRect(), r = (winEl || setEl).getBoundingClientRect(), sc = pr.width / s.W || 1;
+          const pr = pane.getBoundingClientRect(), r = setEl.getBoundingClientRect(), sc = pr.width / s.W || 1;
           return setOpen && r.width ? { x: (r.left - pr.left) / sc, y: (r.top - pr.top) / sc, w: r.width / sc, h: r.height / sc }
             : { x: s.W - 332, y: 42, w: 320, h: 256 };
         })();
@@ -1858,7 +1830,6 @@ import { W } from "../words";
         core.redraw();
       };
       gear.addEventListener("click", onGear);
-      gear.addEventListener("click", closeAgWin);
       calloutEl.addEventListener("click", e => {
         const act = e.target.closest("[data-mnact]"), n = core.sel;
         if (!act || !n || n.kind !== "memory") return;
@@ -1869,18 +1840,8 @@ import { W } from "../words";
       calloutEl.addEventListener("click", e => {
         const b = e.target.closest("[data-agact]");
         if (!b || !core.sel || core.sel.kind !== "agent") return;
-        if (b.dataset.agact === "win") openAgWin(core.sel.agent);
-        else if (opts.onProfile) opts.onProfile(core.sel.agent);
+        if (opts.onProfile) opts.onProfile(core.sel.agent);
       });
-      agWin.addEventListener("click", e => { if (e.target.closest(".ag-x")) { closeAgWin(); gear.focus(); } });
-      /* Esc closes the window wherever the focus is (the app may draw its work area again and drop the focus) */
-      const onEscape = e => {
-        if (e.key !== "Escape" || !agWin.classList.contains("open")) return;
-        const inside = agWin.contains(document.activeElement);
-        closeAgWin();
-        if (inside || document.activeElement === document.body) gear.focus();
-      };
-      document.addEventListener("keydown", onEscape);
       const onIcons = () => { cppIcons.paintAll(false); try { core.redraw(); } catch (e) { /* not made yet */ } };
       document.addEventListener("cpp-icons", onIcons);
       const layerInputs = Array.from(setEl.querySelectorAll("[data-layer]"));
@@ -1896,7 +1857,6 @@ import { W } from "../words";
           gear.removeEventListener("click", onGear);
           layerInputs.forEach(inp => inp.removeEventListener("change", onLayerInput));
           byAgentInp.removeEventListener("change", onByAgent);
-          document.removeEventListener("keydown", onEscape);
           document.removeEventListener("cpp-icons", onIcons);
           core.destroy();
           pane.innerHTML = "";
@@ -1916,15 +1876,12 @@ import { W } from "../words";
   /* each agent's mark, drawn from the app's store of marks (src/agentIconStore.ts): the pattern picked from the
      agent's name, one of the five patterns, or a picture of the user's own. The profile screen changes them. */
   const cppIcons = (() => {
-    const NOTE = "";   /* which pictures and where they are kept is said once, at the top of the profile screen */
     const get = getIcon;
-    const parse = (v, agent) => choiceIcon(v || "", getIcon(agent));
     const version = iconVersion;
     const image = iconImage;
-    const escH = t => String(t).replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", "\"": "&quot;", "'": "&#39;" }[c]));
     const paintInside = (x, R, agent, ink, icon) => paintIcon(x, R, agent, ink, icon || getIcon(agent));
 
-    /* marks in the page (<i class="agm" data-ag data-px [data-icon]>): the same colours as the agent's point on the graph
+    /* marks in the page (<i class="agm" data-ag data-px>): the same colours as the agent's point on the graph
        (the pane's agent grey, or the agent's own colours when the graph colours by agent) */
     const hsl = (h, sat, l) => `hsla(${((h % 360) + 360) % 360},${sat}%,${l}%,1)`;
     function colorsFor(agent, el) {
@@ -1945,7 +1902,7 @@ import { W } from "../words";
     const cache = new Map();
     function paint(el, force) {
       const agent = el.dataset.ag || "", px = +el.dataset.px || 14;
-      const icon = el.dataset.icon ? parse(el.dataset.icon, agent) : get(agent);
+      const icon = get(agent);
       const col = colorsFor(agent, el);
       const ready = icon.kind === "img" ? (image(icon.src) ? 1 : 0) : 1;
       const key = `${agent}|${px}|${version(icon)}|${col.base}|${col.ink}|${ready}`;
@@ -1967,21 +1924,7 @@ import { W } from "../words";
     }
     const paintAll = force => document.querySelectorAll(".nd-pane i.agm").forEach(el => paint(el, force));
 
-    /* the choices: automatic (from the name), the five patterns, a picture */
-    const PICTURE_SVG = `<span class="ag-ph" aria-hidden="true"><svg viewBox="0 0 20 20" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"><rect x="3" y="4" width="14" height="12" rx="2"/><circle cx="7.5" cy="8.5" r="1.4"/><path d="M4.5 15l4-4 3 3 2-2 3 3"/></svg></span>`;
-    function pickerInner(agent) {
-      const cur = get(agent), a = escH(agent);
-      const opt = (v, label, inner, on, cls = "") => `<button type="button" class="ag-opt${cls}" data-icv="${v}" aria-pressed="${on}" aria-label="${label}" title="${label}">${inner}</button>`;
-      let h = opt("auto", PROFILE.autoMeans, PROFILE.auto, cur.kind === "auto", " ag-auto");
-      for (const f of FIGS) h += opt("fig:" + f, FIG_NAMES[f], `<i class="agm" data-ag="${a}" data-px="22" data-icon="fig:${f}"></i>`, cur.kind === "fig" && cur.fig === f);
-      h += opt("img", cur.kind === "img" ? PROFILE.changePicture : PROFILE.choosePicture, cur.kind === "img" ? `<i class="agm" data-ag="${a}" data-px="22"></i>` : PICTURE_SVG, cur.kind === "img");
-      return h;
-    }
-    function pickerHtml(agent, label = true) {
-      return `${label ? `<div class="ag-lb">${PROFILE.icon}</div>` : ""}<div class="ag-pick" role="group" aria-label="${PROFILE.icon}" data-ag="${escH(agent)}">${pickerInner(agent)}</div>`
-        + `<p class="ag-note" role="status" data-ag="${escH(agent)}">${NOTE}</p>`;
-    }
-    return { FIGS, get, image, version, paintInside, paintAll, pickerHtml };
+    return { get, image, version, paintInside, paintAll };
   })();
 
 /** Draw the graph of `network` (the shape /api/v1/graph answers) in `pane`. `tell` gives it each memory's text and
