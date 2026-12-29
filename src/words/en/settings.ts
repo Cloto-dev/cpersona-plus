@@ -190,7 +190,7 @@ export const settings: Words["settings"] = {
         "Sends the text of memories and episodes, and the search terms, only if such a server is specified in the settings of a store",
     },
     links: {
-      name: "Problem report and source code links",
+      name: "Problem report, source code, and download page links",
       means: "Opens the links in the browser and sends nothing automatically",
     },
   },

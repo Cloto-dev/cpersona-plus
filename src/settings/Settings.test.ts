@@ -74,7 +74,7 @@ describe("Settings", () => {
       ],
       [VIEWING.network, VIEWING.networkMeans],
       [
-        "不具合報告・ソースコードへのリンク",
+        "不具合報告・ソースコード・ダウンロードページのリンク",
         "リンクをブラウザで表示し、自動送信はしません",
       ],
       [
