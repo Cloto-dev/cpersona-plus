@@ -149,6 +149,8 @@ async function drawn(first: Partial<Around> = {}) {
     },
     /** What is read out. */
     told: () => place.find((p) => p.attributes.role === "status")?.textContent,
+    /** What is marked as English. */
+    english: () => place.find((p) => p.attributes.lang === "en")?.textContent,
     at,
     given,
     opened,
@@ -360,7 +362,9 @@ it("says what is not as it was asked for, and why the service did not do it", as
   await s.lock(true);
   vi.mocked(invoke).mockRejectedValueOnce({ kind: "refused", message: "why" });
   await s.press("b-wr-save");
-  expect(s.text()).toContain(`${WORDS.failed.save}why`);
+  expect(s.text()).toContain(`${WORDS.failed.save}${WORDS.refused}why`);
+  // For who has the page read out.
+  expect(s.english()).toBe("why");
   const but = { is: "saved", id: 3, locked: false, shortened: true };
   vi.mocked(invoke).mockResolvedValueOnce(but);
   await s.press("b-wr-save");
@@ -370,6 +374,24 @@ it("says what is not as it was asked for, and why the service did not do it", as
   vi.mocked(invoke).mockRejectedValueOnce({ kind: "old" });
   await s.press("b-wr-undo");
   expect(s.text()).toContain(WORDS.failed.undo + WORDS.old);
+});
+
+it("says in the user's language why the service did not do it, where that is known", async () => {
+  const s = await drawn();
+  const kinds = [
+    "paused",
+    "denied",
+    "gone",
+    "empty",
+    "long",
+    "busy",
+    "full",
+  ] as const;
+  for (const kind of kinds) {
+    vi.mocked(invoke).mockRejectedValueOnce({ kind });
+    await s.press("b-lock-1");
+    expect(s.text()).toContain(WORDS.failed.lock + WORDS[kind]);
+  }
 });
 
 it("goes on with the pages after a memory was written", async () => {

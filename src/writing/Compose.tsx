@@ -21,16 +21,13 @@ import "./writing.css";
 
 const WORDS = W.writing;
 
-/** What failed, and why. What a service says of it is in English. */
+/** What failed, and why. A reason that has no words here is told as it came, in English. */
 export function Failed({ what, why }: { what: string; why: Unwritten }) {
   return (
     <p className="wr-problem" role="alert">
       <span>{what}</span>
-      {why.kind === "refused" ? (
-        <span lang="en">{why.message}</span>
-      ) : (
-        <span>{WORDS[why.kind]}</span>
-      )}
+      <span>{WORDS[why.kind]}</span>
+      {why.kind === "refused" && <span lang="en">{why.message}</span>}
     </p>
   );
 }
