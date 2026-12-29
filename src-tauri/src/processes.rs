@@ -276,6 +276,19 @@ fn plain_on_windows(path: &str) -> String {
     start.to_owned() + &parts.collect::<Vec<_>>().join("\\")
 }
 
+/// `path` with the home folder written as ~, as the screens show paths. It is put together
+/// anew from its parts: Windows takes either slash, and a path there can have both.
+pub fn short_path(path: &Path, home: &Path) -> String {
+    let shown: PathBuf = match path.strip_prefix(home) {
+        Ok(rest) => Path::new("~")
+            .components()
+            .chain(rest.components())
+            .collect(),
+        Err(_) => path.components().collect(),
+    };
+    shown.to_string_lossy().into_owned()
+}
+
 /// Whether `text`, a line for a shell, has the path `path` in it as the system spells paths.
 pub fn has_path(text: &str, path: &str) -> bool {
     #[cfg(windows)]
@@ -1227,6 +1240,29 @@ mod tests {
         assert_eq!(state(&both), (false, State::Paused));
         // No AI app read here names it: what opens it is not known.
         assert_eq!(state(&[]), (false, State::Paused));
+    }
+
+    #[test]
+    fn a_path_is_shown_from_the_home_folder_on_and_in_one_spelling() {
+        let short = |path: &str| short_path(Path::new(path), Path::new("/Users/a"));
+        let of = |parts: &[&str]| -> String {
+            let path: PathBuf = parts.iter().collect();
+            path.to_string_lossy().into_owned()
+        };
+        for path in ["/Users/a/data/m.db", "/Users/a/data//m.db"] {
+            assert_eq!(short(path), of(&["~", "data", "m.db"]));
+        }
+        let root = std::path::MAIN_SEPARATOR_STR;
+        assert_eq!(short("/Users/ab/m.db"), of(&[root, "Users", "ab", "m.db"]));
+        #[cfg(windows)]
+        {
+            let short = |path: &str| short_path(Path::new(path), Path::new(r"C:\Users\a"));
+            assert_eq!(short(r"C:\Users\a/data/m.db"), r"~\data\m.db");
+            assert_eq!(short(r"D:/data\m.db"), r"D:\data\m.db");
+        }
+        // Elsewhere a name can have it.
+        #[cfg(not(windows))]
+        assert_eq!(short(r"/Users/a/x\m.db"), r"~/x\m.db");
     }
 
     #[test]

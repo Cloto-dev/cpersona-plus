@@ -610,6 +610,23 @@ describe("shortPath", () => {
   });
 });
 
+describe("a path of Windows put together with both slashes", () => {
+  const home = "C:\\Users\\a";
+  it("is shown with its own", () => {
+    const own = "~\\.cpersona\\memory.db";
+    expect(shortPath(`${home}/.cpersona/memory.db`, home)).toBe(own);
+    expect(shortPath(`${home}\\.cpersona/memory.db`, `${home}/`)).toBe(own);
+    expect(shortPath("C:/Users/a/.cpersona/memory.db", home)).toBe(own);
+    expect(shortPath("d:/data\\x.db", home)).toBe("d:\\data\\x.db");
+    expect(shortPath("\\\\nas\\s/x.db", home)).toBe("\\\\nas\\s\\x.db");
+  });
+
+  it("is not taken for one of another system, where a name can have the other", () => {
+    expect(shortPath("/Users/a/x\\y.db", "/Users/a")).toBe("~/x\\y.db");
+    expect(shortPath("/srv/c:/x\\y.db", "/Users/a")).toBe("/srv/c:/x\\y.db");
+  });
+});
+
 describe("ordered", () => {
   it("puts running services first, the last started first, then the last used", () => {
     const list = [

@@ -168,7 +168,7 @@ fn shown(stores: &[Store], verbs: Verbs, home: &Path) -> Shown {
         control: can.then(|| Control {
             verb,
             store: store.path.clone(),
-            name: short_path(&store.path, home),
+            name: processes::short_path(Path::new(&store.path), home),
             ready: store.act.is_none_or(|a| a.stage != Stage::Doing),
             failed: store
                 .act
@@ -176,14 +176,6 @@ fn shown(stores: &[Store], verbs: Verbs, home: &Path) -> Shown {
                 .map(|a| a.verb),
         }),
         update: None,
-    }
-}
-
-/// `path` with the home folder written as ~, as the screens show paths.
-fn short_path(path: &str, home: &Path) -> String {
-    match Path::new(path).strip_prefix(home) {
-        Ok(rest) => Path::new("~").join(rest).to_string_lossy().into_owned(),
-        Err(_) => path.to_owned(),
     }
 }
 
@@ -1391,16 +1383,6 @@ mod tests {
                 assert_eq!(failure(&lang.words().tray, verb), screens);
             }
         }
-    }
-
-    #[test]
-    fn a_path_under_the_home_folder_is_shortened_and_no_other() {
-        let short = |path: &str| short_path(path, Path::new(HOME));
-        assert_eq!(
-            short("/Users/a/data/m.db"),
-            Path::new("~").join("data").join("m.db").to_string_lossy()
-        );
-        assert_eq!(short("/Users/ab/m.db"), "/Users/ab/m.db");
     }
 
     #[test]

@@ -342,13 +342,19 @@ export function embeddingRow(
   };
 }
 
+/** `path` as the screens show it. Windows takes either slash, so one of its paths can be
+ *  put together with both, and is shown with its own; elsewhere the other is a letter. */
+export const evenPath = (path: string) =>
+  /^([a-z]:[/\\]|\\\\)/i.test(path) ? path.replace(/\//g, "\\") : path;
+
 /** `path` with the home folder written as ~, as the prototype shows paths. */
 export function shortPath(path: string, home: string): string {
-  const base = home.replace(/[/\\]+$/, "");
-  if (!base || !path.startsWith(base)) return path;
-  const rest = path.slice(base.length);
+  const even = evenPath(path);
+  const base = evenPath(home).replace(/[/\\]+$/, "");
+  if (!base || !even.startsWith(base)) return even;
+  const rest = even.slice(base.length);
   if (rest === "") return "~";
-  return rest[0] === "/" || rest[0] === "\\" ? `~${rest}` : path;
+  return rest[0] === "/" || rest[0] === "\\" ? `~${rest}` : even;
 }
 
 /**

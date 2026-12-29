@@ -36,6 +36,7 @@ use serde::Serialize;
 use tauri::Manager;
 
 use super::{Call, Env, Host, Platform, System};
+use crate::processes::short_path;
 
 /// The folders the system's own programs are in, which every shell starts with.
 pub const SYSTEM_PATH: &str = "/usr/bin:/bin:/usr/sbin:/sbin";
@@ -373,10 +374,7 @@ impl Terminal<'_> {
 
     /// A path as the screen shows it.
     fn shown(&self, path: &Path) -> String {
-        match path.strip_prefix(self.home) {
-            Ok(rest) => Path::new("~").join(rest).display().to_string(),
-            Err(_) => path.display().to_string(),
-        }
+        short_path(path, self.home)
     }
 }
 
