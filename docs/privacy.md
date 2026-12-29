@@ -61,8 +61,8 @@ CPersona keeps more files beside a store. Their names begin with the store's, ex
 | `memory.db` | The memories |
 | `memory.db-wal`, `memory.db-shm` | The newest changes, while the store is open. They belong to the store: copy them with it |
 | `memory.db.recall-log.db` | The history: what was written to the store, without the text of any record, and [recorded recalls](using.md#whether-recalls-are-recorded) with the texts of the questions, when that is on |
-| `memory.db.calibration.json`, also with `.before-…` or `.lock` at the end | How close a match has to be to be found, and earlier versions of that |
-| `memory.db.tool-surface.json`, and the same with `.lock` at the end | Which list of tools the store shows |
+| `memory.db.calibration.json`, also with `.before-…` or `.lock` at the end | How close a match has to be to be found, and earlier versions of that. The `.lock` is empty |
+| `memory.db.tool-surface.json`, and the same with `.lock` at the end | Which list of tools the store shows. The `.lock` is empty |
 | `memory.db.blocks.blockindex` | An index that speeds up the search, made from the store |
 | `update-check.json` | The answer to the last check for updates, where a CPersona made one |
 
@@ -77,7 +77,7 @@ These are in your home folder on every system. `~` is `%USERPROFILE%` on Windows
 | --- | --- |
 | `~/.cpersona/stores.json` | The last 20 stores used: their paths, when they were used, and the settings their services ran with. **Those can include API keys** |
 | `~/.cpersona/services/` | For each store's service: how to reach it, with the token that opens it (`.json`, while it runs), two files that only mark that it runs or starts (`.alive`, `.lock`), its log (`.log`), and a mark that you stopped it (`.hold`). On macOS also a folder (`.log.start.…`) for the moment of a start, with the settings the service gets. **Those can include API keys** |
-| `~/.cpersona/remotes.json` | The servers you registered: their names and addresses, and for a sign-in with the browser who that is with and the app's id there. **It has no token and no password.** CPersona reads it for the AI apps connected to a server. `remote-….lock` beside it is empty |
+| `~/.cpersona/remotes.json` | The servers you registered: their names and addresses, and for a sign-in with the browser who that is with and the app's id there. **It has no token and no password.** CPersona reads it for the AI apps connected to a server. `remote-….lock` beside it holds no secret either: a number that goes up with each new sign-in and most renewals, when a renewal was sent that got no answer, and whether you came back from the last sign-in in the browser and the sign-in server still knows the app |
 | `~/.cpersona/operating-context.toml` | Instructions for AI apps, only if you wrote this file. CPersona reads it |
 | `~/.cembedding/models/bge-m3-int8/` | The embedding model and the note that you agreed to it. A download that was cut short is there too (`.part`) |
 | `~/.cembedding/service.*` | The same for the embedding server as `services/` has for a store's service |
@@ -146,7 +146,7 @@ Nothing in the app deletes a store or a memory. An AI app can delete memories wi
 | Disconnect an AI app | Its entry for CPersona and the plugin; with the last of Claude Code and Codex, `marketplace/` | The stores, the installed CPersona, the copies of the settings |
 | **Delete the recall log** | Every recorded recall of the store | The memories and the history of what was written |
 | Sign out of a server you registered | The sign-in to it on this computer | The server in the list, and its memories |
-| Remove a server you registered | Its entry in `remotes.json` and the sign-in to it | The memories on it |
+| Remove a server you registered | Its entry in `remotes.json`, its `remote-….lock` and the sign-in to it | The memories on it |
 | Remove the `cpersona` command in the settings | The link, or the folder in `Path` | The installed CPersona |
 | Turn off **Start at login** | The entry in the system's place | |
 | `cpersona embedding remove` in a terminal | The embedding model and your agreement | The embeddings in the stores |
