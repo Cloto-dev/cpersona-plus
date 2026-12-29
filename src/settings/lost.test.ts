@@ -5,6 +5,7 @@ import { act, createElement } from "react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { type ApiError, apiGet } from "../api";
 import { Ways } from "../memory/Unavailable";
+import { type Update, UpdateOf } from "../update/useUpdate";
 import { EmbeddingModel } from "./EmbeddingModel";
 import { Report } from "./Report";
 import { drawRow } from "./testRow";
@@ -138,6 +139,31 @@ it("offers the model once an update that went on behind the section is done", as
   // Asked once, and not at each look of the page.
   await row.draw();
   expect(asked.filter((a) => a === "embedding_status")).toHaveLength(1);
+  await row.leave();
+});
+
+it("does not offer the model while the app is being replaced", async () => {
+  const offer = { host: "huggingface.co", total: 590e6, statement: "" };
+  model = async () => ({ ...MODEL, state: "absent", received: 0, offer });
+  let kind = "ready";
+  const row = await drawRow(() =>
+    createElement(
+      UpdateOf,
+      { value: { now: { stage: { kind } } } as unknown as Update },
+      createElement(EmbeddingModel),
+    ),
+  );
+  expect(row.ids()).toEqual(["b-download"]);
+  kind = "installing";
+  await row.draw();
+  expect(row.ids()).toEqual(["b-download-"]);
+  kind = "ready";
+  await row.draw();
+  await row.press("b-download");
+  expect(row.ids()).toEqual(["b-download-no", "b-download-yes"]);
+  kind = "installing";
+  await row.draw();
+  expect(row.ids()).toEqual(["b-download-no", "b-download-yes-"]);
   await row.leave();
 });
 

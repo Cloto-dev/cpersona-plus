@@ -21,13 +21,14 @@ use std::fs;
 use std::io::{self, ErrorKind};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Mutex, MutexGuard};
+use std::sync::{Arc, Mutex, MutexGuard};
 use std::thread;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use tauri::{AppHandle, Emitter, Manager};
+use tauri::ipc::Invoke;
+use tauri::{AppHandle, Emitter, Manager, Runtime};
 use tauri_plugin_updater::Update;
 
 use crate::remotes::net;
@@ -50,6 +51,16 @@ const TELL_EVERY: Duration = Duration::from_millis(100);
 const WAIT: Duration = Duration::from_secs(1);
 /// The same for the swap that the end of the app waits for.
 const SWAPPED_CHECK: Duration = Duration::from_millis(10);
+
+/// The page's commands that begin what the end of the app would leave half done.
+const BEGIN: [&str; 6] = [
+    "connect_app",
+    "disconnect_app",
+    "embedding_install",
+    "provision_run",
+    "switch_app",
+    "undo_switch",
+];
 
 /// Why it did not come to what was asked.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
@@ -636,6 +647,36 @@ fn leave(system: &impl System) {
     // `end` is not to wait for the swap that waits for it.
     updates.swaps.store(false, Ordering::SeqCst);
     system.end();
+}
+
+/// `handler`, which does the page's commands, with those of [`BEGIN`] kept back while the app is
+/// being replaced, as what is under way was looked for before that. Once the new version is in
+/// place they are gone with the app, and nothing of them was begun. Where it does not go in,
+/// they are done then.
+pub fn keeps_back<R: Runtime>(
+    handler: impl Fn(Invoke<R>) -> bool + Send + Sync + 'static,
+) -> impl Fn(Invoke<R>) -> bool + Send + Sync + 'static {
+    let handler = Arc::new(handler);
+    move |invoke| {
+        let app = invoke.message.webview_ref().app_handle().clone();
+        if !BEGIN.contains(&invoke.message.command()) || !is_replaced(&app) {
+            return handler(invoke);
+        }
+        let handler = handler.clone();
+        thread::spawn(move || {
+            while is_replaced(&app) {
+                thread::sleep(SWAPPED_CHECK);
+            }
+            handler(invoke);
+        });
+        true
+    }
+}
+
+/// Whether the app is being replaced, or was and is about to start again.
+fn is_replaced<R: Runtime>(app: &AppHandle<R>) -> bool {
+    let updates = app.try_state::<Updates<Update>>();
+    updates.is_some_and(|updates| matches!(updates.now().stage, Stage::Installing { .. }))
 }
 
 /// The version the user can agree to now, for the icon's menu.

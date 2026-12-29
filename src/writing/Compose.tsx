@@ -12,7 +12,7 @@ import "../history/history.css";
 import { Line } from "../icons";
 import type { OpenRecord } from "../memoryPage/useMemoryPages";
 import { usePassedFocus } from "../passFocus";
-import { useUpdate } from "../update/useUpdate";
+import { useReplaced } from "../update/useUpdate";
 import { W } from "../words";
 import type { Unwritten } from "./commands";
 import { isReady, type Said } from "./useWriting";
@@ -34,9 +34,6 @@ export function Failed({ what, why }: { what: string; why: Unwritten }) {
     </p>
   );
 }
-
-/** Whether the app is being replaced now: it then starts again, and what is begun is lost. */
-const useReplaced = () => useUpdate()?.now?.stage.kind === "installing";
 
 /** What is said of the memory that was just saved. */
 function says({ unlocked, shortened }: Extract<Said, { is: "saved" }>) {
