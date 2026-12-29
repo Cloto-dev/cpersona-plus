@@ -66,6 +66,8 @@ struct Held {
     secret: Secret,
     wait: Duration,
     next: Instant,
+    /// [`Keeper::end`] has named it.
+    is_last: bool,
 }
 
 impl Held {
@@ -146,7 +148,8 @@ impl Keeper {
     }
 
     /// Before the process ends: has nothing be [`due`](Keeper::due) any more, and names all
-    /// that is held here.
+    /// that is held here, each once however often this is called: a store that has refused it
+    /// then can have asked the user, and would ask them the same again.
     pub fn end(&self) -> Vec<String> {
         let Some(held) = &self.held else {
             return Vec::new();
@@ -154,7 +157,12 @@ impl Keeper {
         let mut held = held.lock().unwrap();
         held.over = true;
         self.changed.notify_all();
-        held.all.keys().cloned().collect()
+        let all = held.all.iter_mut();
+        let left = all.filter_map(|(name, one)| {
+            let was_named = std::mem::replace(&mut one.is_last, true);
+            (!was_named).then(|| name.clone())
+        });
+        left.collect()
     }
 
     /// What is held here comes first, as the system's store failed when that came. The store can
@@ -188,6 +196,7 @@ impl Keeper {
                         secret: secret.clone(),
                         wait: self.again,
                         next: Instant::now() + self.again,
+                        is_last: false,
                     };
                     held.all.insert(name.to_owned(), one);
                     self.changed.notify_all();
