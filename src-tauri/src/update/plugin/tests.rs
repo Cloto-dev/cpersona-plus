@@ -19,7 +19,12 @@ use super::*;
 use crate::remotes::net;
 use crate::remotes::standin::{Authority, Reply, Site};
 
-const FILE: &str = "the new app";
+/// Larger than what one read takes, as a real one is: it comes in several pieces however
+/// fast it is sent.
+const FILE: &str = match std::str::from_utf8(&[b'a'; 300_000]) {
+    Ok(text) => text,
+    Err(_) => "",
+};
 
 /// A key as the plugin knows one. No other is ever used here.
 struct Key(Ed25519KeyPair);
@@ -114,8 +119,7 @@ fn look_from(app: &App<MockRuntime>, by: &Authority) -> Result<Option<Offer<Upda
 fn site(by: &Authority, says: impl Fn(&str) -> Reply + Send + Sync + 'static) -> Site {
     by.site(move |seen| match seen.path() {
         "/latest.json" => says(&format!("https://{}", seen.headers["host"])),
-        // In several pieces, as one of a real size comes.
-        _ => Reply::text(200, "application/octet-stream", FILE).slowly(Duration::from_millis(3)),
+        _ => Reply::text(200, "application/octet-stream", FILE),
     })
 }
 
