@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { MemoryRow } from "../api";
-import { appendPage } from "./paging";
+import { appendPage, renewRows } from "./paging";
 
 const row = (id: number, snippet = `memory ${id}`): MemoryRow => ({
   id,
@@ -33,5 +33,26 @@ describe("appendPage", () => {
   it("adds nothing when the page holds only rows already shown", () => {
     const shown = [row(3), row(2)];
     expect(appendPage(shown, [row(2)])).toEqual(shown);
+  });
+});
+
+describe("renewRows", () => {
+  const rows = (...of: number[]) => of.map((id) => row(id));
+
+  it("puts what is new first, and keeps what comes after the page", () => {
+    const shown = rows(9, 8, 7, 6, 5);
+    const page = [row(10), row(9, "changed"), row(8)];
+    const now = renewRows(shown, page);
+    expect(ids(now)).toEqual([10, 9, 8, 7, 6, 5]);
+    expect(now[1].snippet).toBe("changed");
+  });
+
+  it("leaves out what the page does not have any more", () => {
+    expect(ids(renewRows(rows(9, 8, 7, 6), rows(8, 7)))).toEqual([8, 7, 6]);
+    expect(renewRows(rows(9), [])).toEqual([]);
+  });
+
+  it("begins anew where the page does not reach what was shown", () => {
+    expect(ids(renewRows(rows(3, 2), rows(9, 8)))).toEqual([9, 8]);
   });
 });

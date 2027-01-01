@@ -46,8 +46,19 @@ export async function language(): Promise<Lang> {
 
 const AGAIN = "cpp-again";
 
+const leaving = new Set<() => void>();
+
+/** Has `hear` called before `reload` loads the window again, until what it gives is called. */
+export function onReload(hear: () => void) {
+  leaving.add(hear);
+  return () => {
+    leaving.delete(hear);
+  };
+}
+
 /** Loads the window again, for the language that was chosen in the settings. */
 export function reload() {
+  for (const hear of leaving) hear();
   try {
     sessionStorage.setItem(AGAIN, "1");
   } catch {

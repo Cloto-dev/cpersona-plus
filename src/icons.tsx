@@ -143,6 +143,29 @@ export const Chevron = ({ to }: { to: "left" | "right" }) => (
   />
 );
 
+/** Beside a memory that no AI app can change, or that is not kept so. */
+export const LockIcon = ({ open }: { open?: boolean }) => (
+  <svg
+    aria-hidden="true"
+    width="14"
+    height="14"
+    viewBox="0 0 16 16"
+    {...line}
+    strokeWidth="1.4"
+    strokeLinecap="round"
+    strokeLinejoin="round"
+  >
+    <rect x="3" y="7.2" width="10" height="6.6" rx="1.4" />
+    <path
+      d={
+        open
+          ? "M5.2 7V4.9a2.8 2.8 0 0 1 5.3-1.2"
+          : "M5.2 7V4.9a2.8 2.8 0 0 1 5.6 0V7"
+      }
+    />
+  </svg>
+);
+
 // The search bar's button that applies the query.
 export const ReturnIcon = () => (
   <svg

@@ -92,11 +92,12 @@ export function useSearch(
   const now = useRef({ view, screen, show, uncover, query, retry: () => {} });
 
   // Whether the running service ranks searches: undefined until it has said, null when
-  // it could not be told. What was learned holds only as long as the overview it was
-  // learned with: once the window has been closed, or the service could not be read,
-  // another service, or none, may be there.
-  const ranks =
-    service && learned?.service === service ? learned.ranks : undefined;
+  // it could not be told. What was learned is forgotten once the window has been closed or
+  // the service could not be read, as another service, or none, may be there. With an
+  // overview that was only read again it holds until it is learned anew.
+  if (!service && learned) setLearned(null);
+  const ranks = service && learned ? learned.ranks : undefined;
+  const settled = learned?.service === service;
   const able = ranks === true;
   const learn = useCallback(
     (ranks: boolean | null) => {
@@ -116,8 +117,8 @@ export function useSearch(
   const place = view === "mem" ? screen : null;
   // biome-ignore lint/correctness/useExhaustiveDependencies: asks when the service or the memory screen changes, not when an answer comes.
   useEffect(() => {
-    if (!ranker || !service || able) return;
-    if (ranks !== undefined && !place) return;
+    if (!ranker || !service) return;
+    if (settled && (able || (ranks !== undefined && !place))) return;
     let current = true;
     ranker.ranks().then((r) => {
       if (current) learn(r ?? ranks ?? null);

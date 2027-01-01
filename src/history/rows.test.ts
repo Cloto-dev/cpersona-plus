@@ -102,6 +102,9 @@ describe("the text of a row", () => {
     expect(said(write("delete_agent_data", {}, { agent_id: "*" }))).toBe(
       D.erased(WORDS.everyAgent),
     );
+    expect(said(write("batch", { ops: { lock: 2, unlock: 1 } }))).toBe(
+      "ロック2件、ロック解除1件",
+    );
     expect(said(write("batch", { ops: { add: 2, delete: 1 } }))).toBe(
       "追加2件、削除1件",
     );

@@ -54,3 +54,24 @@ it("reads from the one that is chosen, unless another is named", async () => {
     ["state", {}, LOCAL],
   ]);
 });
+
+it("tells a lock that was turned while the memory was being read from what was read", async () => {
+  const { apiGet } = await import("./api");
+  const { readShown } = await import("./source");
+  const { turned, turnOf } = await import("./writing/turns");
+  let come = (_: unknown) => {};
+  const asked = new Promise((go) => {
+    come = go;
+  });
+  vi.mocked(apiGet).mockReturnValueOnce(asked);
+  const reading = readShown<{ rows: { id: number }[] }>("memories");
+  turned("/a.db", 1, true);
+  come({ rows: [{ id: 1 }, { id: 2 }] });
+  const { rows } = await reading;
+  expect(turnOf("/a.db", rows[0])?.locked).toBe(true);
+  expect(turnOf("/a.db", rows[1])).toBeUndefined();
+  // What is read after it tells the lock itself.
+  vi.mocked(apiGet).mockResolvedValueOnce({ rows: [{ id: 1 }] });
+  const later = await readShown<{ rows: { id: number }[] }>("memories");
+  expect(turnOf("/a.db", later.rows[0])).toBeUndefined();
+});

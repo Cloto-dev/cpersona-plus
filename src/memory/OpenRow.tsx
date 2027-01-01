@@ -10,6 +10,8 @@ export function OpenRow(props: {
   of: { id: number; agent_id: string; timestamp: string };
   /** The start of its text. */
   text: string;
+  /** The id of that text, for what else in the row is about it. */
+  textId?: string;
   /** What is said after the agent and the time. */
   children?: ReactNode;
   onOpen: OpenRecord;
@@ -25,7 +27,9 @@ export function OpenRow(props: {
         props.onOpen(id, () => row);
       }}
     >
-      <span className="tx">{props.text}</span>
+      <span className="tx" id={props.textId}>
+        {props.text}
+      </span>
       <span className="mt">
         <span className="agn">
           <AgentMark agent={agent_id} px={14} />

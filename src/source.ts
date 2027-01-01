@@ -3,6 +3,7 @@
 // settings and the processes among it, is of this computer and reads with `apiGet`.
 import { useSyncExternalStore } from "react";
 import { apiGet, type Target } from "./api";
+import { readSince, turnsNow } from "./writing/turns";
 
 const KEY = "cpp-source";
 const LOCAL: Target = { kind: "local" };
@@ -62,5 +63,11 @@ export function useSource(): Target {
 }
 
 /** Reads a route of the CPersona whose memories are shown. */
-export const readShown: typeof apiGet = (route, query, target) =>
-  apiGet(route, query, target ?? sourceNow());
+export const readShown: typeof apiGet = async <T>(
+  route: string,
+  query?: Record<string, string>,
+  target?: Target,
+) => {
+  const at = turnsNow();
+  return readSince(await apiGet<T>(route, query, target ?? sourceNow()), at);
+};

@@ -236,6 +236,22 @@ describe("useSearch", () => {
     expect(s.search().list?.ranked).toMatchObject({ query: "login", rows: [] });
   });
 
+  it("keeps the bar while the overview is read again, and asks the service that has it then", async () => {
+    const s = await opened(true, { screen: "list" });
+    await s.openBar();
+    await s.type("login");
+    s.asked();
+    let say = (_: boolean) => {};
+    s.says.ranks = new Promise((resolve) => {
+      say = resolve;
+    });
+    await s.move({ service: {} });
+    expect(s.bar()).toMatchObject({ open: true, query: "login" });
+    expect(s.asked()).toContain("ranks?");
+    await act(async () => say(false));
+    expect(s.search()).toMatchObject({ open: undefined, refused: true });
+  });
+
   it("asks the service found on reopening whether it ranks searches", async () => {
     const s = await opened(true, { screen: "list" });
     await s.openBar();

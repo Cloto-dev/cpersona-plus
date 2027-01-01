@@ -108,7 +108,7 @@ These are in your home folder on every system. `~` is `%USERPROFILE%` on Windows
 
 | What | macOS | Windows | Linux |
 | --- | --- | --- | --- |
-| What the window remembers: the agents' icons, the graph view's layout and limit, whose memories are shown, and how far the setup came | `~/Library/WebKit/dev.cloto.cpersona-plus` | `EBWebView` in the data folder | In the data folder |
+| What the window remembers: the agents' icons, the graph view's layout and limit, whose memories are shown, how far the setup came, and, while a new language is loaded, a memory you had begun to write | `~/Library/WebKit/dev.cloto.cpersona-plus` | `EBWebView` in the data folder | In the data folder |
 | The window's cache | `~/Library/Caches/dev.cloto.cpersona-plus` | `EBWebView` in the data folder | In the data folder |
 | The system's preferences for the app | `~/Library/Preferences/dev.cloto.cpersona-plus.plist` | | |
 | The sign-ins to the servers you registered, with their tokens | The keychain, as `dev.cloto.cpersona-plus` | The Credential Manager, under the same name | The keyring that answers for the Secret Service |

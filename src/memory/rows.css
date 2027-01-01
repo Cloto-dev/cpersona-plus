@@ -1,7 +1,6 @@
 /* The rows of the memory list and the episode list, moved here from the
-   prototype's stylesheet. .fresh marks a memory that has just been
-   stored and .hit a search result: both wait for the app to show new memories as
-   they arrive and to search. */
+   prototype's stylesheet. .fresh marks a memory that was just written
+   and .hit a search result. */
 .lr {
   position: relative;
   padding: 10px 16px;
@@ -11,6 +10,8 @@
 }
 .lr.fresh::before {
   inset: 0;
+  /* It is seen as it fades, and not at all where nothing moves. */
+  opacity: 0;
 }
 .lr.hit {
   box-shadow: inset 0 0 0 2px var(--accent);

@@ -8,8 +8,18 @@ import { Back, Reading, useTakenFocus } from "../pageParts";
 import { sourceNow } from "../source";
 import { useAnswer } from "../useRead";
 import { W } from "../words";
+import { LockButton, LockFailed } from "../writing/Lock";
+import { type Lockable, useLock } from "../writing/useLock";
+import { useWriter } from "../writing/Writer";
 import { copyText } from "./copy";
-import { isGone, type Kind, readShown, readSimilar, type Shown } from "./data";
+import {
+  isGone,
+  type Kind,
+  lockSays,
+  readShown,
+  readSimilar,
+  type Shown,
+} from "./data";
 import type { OpenRecord } from "./useMemoryPages";
 import "./memoryPage.css";
 
@@ -19,6 +29,8 @@ const WORDS = W.memory.page;
 const SAID = 2000;
 /** The letters of a similar memory that are drawn, of which its row shows two lines. */
 const START = 220;
+/** Stands for the memory until one is read. */
+const NONE: Lockable = { id: 0, agent_id: "", locked: false };
 /** They fit in the row where it is wide enough, so that they go on is said by themselves. */
 function startOf(text: string): string {
   // Whole characters, each of which is at most two units long.
@@ -59,6 +71,8 @@ export function MemoryPage(props: {
   };
   const shown = read.state === "ready" ? read.data : null;
   const instead = WORDS.instead[kind];
+  const writer = useWriter();
+  const lock = useLock(writer?.store ?? null, shown?.lock ?? NONE);
   return (
     <div className="mp">
       <main
@@ -89,6 +103,13 @@ export function MemoryPage(props: {
             </Back>
           )}
           <span className="sp" />
+          {writer && shown?.lock && (
+            <LockButton
+              id={own("b-mem-lock")}
+              className="btn wr-lk"
+              of={lock}
+            />
+          )}
           {shown && <Copy id={own("b-mem-copy")} text={shown.text} />}
           {shown?.onGraph && (
             <button
@@ -103,6 +124,7 @@ export function MemoryPage(props: {
         </div>
         {shown ? (
           <>
+            <LockFailed of={lock} />
             <article className="cd">
               <p className="mp-by" id={whose}>
                 <span className="agn">
@@ -115,7 +137,7 @@ export function MemoryPage(props: {
                 </span>
               </p>
               <div className="mp-text">{shown.text}</div>
-              <Facts of={shown} />
+              <Facts of={shown} locked={lock.locked} />
             </article>
             {shown.onGraph && (
               <Similar
@@ -142,7 +164,7 @@ export function MemoryPage(props: {
   );
 }
 
-function Facts({ of }: { of: Shown }) {
+function Facts({ of, locked }: { of: Shown; locked: boolean }) {
   return (
     <dl className="mp-facts">
       {of.facts.map(
@@ -150,7 +172,7 @@ function Facts({ of }: { of: Shown }) {
           value && (
             <div key={name} className={long ? "long" : undefined}>
               <dt>{name}</dt>
-              <dd>{value}</dd>
+              <dd>{name === WORDS.lock ? lockSays(locked) : value}</dd>
             </div>
           ),
       )}

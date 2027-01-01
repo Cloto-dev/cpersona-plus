@@ -20,12 +20,17 @@ export interface Shown {
   /** What is known besides; those without a value are not shown. `long`: the value can be
    * longer than the others and gets a line of its own. */
   facts: { name: string; value: string | null; long?: boolean }[];
+  /** The memory whose lock is one of the facts, as it was read; an episode has none. */
+  lock: Memory | null;
   number: string;
   /** Whether it is a point on the graph, with lines to the ones like it. */
   onGraph: boolean;
 }
 
 const known = (stored: string | null) => stored && dateTimeStored(stored);
+
+export const lockSays = (locked: boolean) =>
+  locked ? WORDS.locked : WORDS.unlocked;
 
 function ofMemory(m: Memory): Shown {
   return {
@@ -35,10 +40,11 @@ function ofMemory(m: Memory): Shown {
     facts: [
       { name: WORDS.recalls, value: fmt(m.recall_count) },
       { name: WORDS.lastRecalled, value: known(m.last_recalled_at) },
-      { name: WORDS.lock, value: m.locked ? WORDS.locked : WORDS.unlocked },
+      { name: WORDS.lock, value: lockSays(m.locked) },
       { name: WORDS.project, value: m.project_id },
       { name: WORDS.channel, value: m.channel },
     ],
+    lock: m,
     number: `mem:${m.id}`,
     onGraph: true,
   };
@@ -65,6 +71,7 @@ function ofEpisode(e: Episode): Shown {
       { name: WORDS.project, value: e.project_id },
       { name: WORDS.channel, value: e.channel },
     ],
+    lock: null,
     number: `ep:${e.id}`,
     onGraph: false,
   };

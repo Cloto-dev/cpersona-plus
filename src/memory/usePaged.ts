@@ -5,7 +5,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { type ApiError, asApiError } from "../api";
 import type { CutAt } from "../Nothing";
 import { readShown } from "../source";
-import { appendPage } from "./paging";
+import { appendPage, renewRows } from "./paging";
 
 /** How many rows one request asks for. */
 export const PAGE = 50;
@@ -28,6 +28,7 @@ interface Page<T> {
 
 export function usePaged<T extends { id: number }>(route: string) {
   const [shown, setShown] = useState<Paged<T>>({ state: "loading" });
+  const [renewing, setRenewing] = useState(false);
   // One request at a time; a page that comes back for an earlier load is dropped.
   const asking = useRef(false);
   const generation = useRef(0);
@@ -35,6 +36,7 @@ export function usePaged<T extends { id: number }>(route: string) {
   const first = useCallback(() => {
     const g = ++generation.current;
     asking.current = true;
+    setRenewing(false);
     setShown({ state: "loading" });
     readShown<Page<T>>(route, { limit: String(PAGE), offset: "0" }).then(
       (page) => {
@@ -50,6 +52,31 @@ export function usePaged<T extends { id: number }>(route: string) {
     );
   }, [route]);
   useEffect(first, [first]);
+
+  /** Reads the first page again and keeps what is shown meanwhile, also where that fails. */
+  const renew = useCallback(() => {
+    const g = ++generation.current;
+    asking.current = true;
+    setRenewing(true);
+    const done = (change: (s: Paged<T>) => Paged<T>) => {
+      if (g !== generation.current) return;
+      asking.current = false;
+      setRenewing(false);
+      setShown(change);
+    };
+    readShown<Page<T>>(route, { limit: String(PAGE), offset: "0" }).then(
+      ({ total, rows }) =>
+        done((s) => ({
+          state: "ready",
+          total,
+          rows: s.state === "ready" ? renewRows(s.rows, rows) : rows,
+        })),
+      (e) =>
+        done((s) =>
+          s.state === "loading" ? { state: "failed", error: asApiError(e) } : s,
+        ),
+    );
+  }, [route]);
 
   const next = useCallback(
     (from: number) => {
@@ -105,5 +132,12 @@ export function usePaged<T extends { id: number }>(route: string) {
   );
   useEffect(() => () => observer.current?.disconnect(), []);
 
-  return { shown, retry: first, last, more: () => next(count) };
+  return {
+    shown,
+    retry: first,
+    last,
+    more: () => next(count),
+    renew,
+    renewing,
+  };
 }
