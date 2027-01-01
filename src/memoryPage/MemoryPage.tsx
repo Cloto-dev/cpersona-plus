@@ -4,15 +4,16 @@ import { useCallback, useEffect, useId, useRef, useState } from "react";
 import { AgentMark } from "../agentMark";
 import { OpenRow } from "../memory/OpenRow";
 import { readerOf } from "../memory/ofSource";
-import { AGAIN } from "../Nothing";
 import { Back, Reading, useTakenFocus } from "../pageParts";
 import { sourceNow } from "../source";
 import { useAnswer } from "../useRead";
+import { W } from "../words";
 import { copyText } from "./copy";
 import { isGone, type Kind, readShown, readSimilar, type Shown } from "./data";
 import type { OpenRecord } from "./useMemoryPages";
-import { WORDS } from "./words";
 import "./memoryPage.css";
+
+const WORDS = W.memory.page;
 
 /** How long it is said that the text was copied, in milliseconds. */
 const SAID = 2000;
@@ -133,7 +134,7 @@ export function MemoryPage(props: {
           <Reading
             failed={read.state === "failed" ? again(retry) : null}
             id={own("b-mem-again")}
-            says={{ ...instead, again: AGAIN }}
+            says={{ ...instead, again: W.shell.again }}
           />
         )}
       </main>
@@ -163,9 +164,9 @@ function Facts({ of }: { of: Shown }) {
 
 /** The page already says what is read, so what failed is only that this part did. */
 const READING = {
-  loading: WORDS.instead.memory.loading,
+  loading: WORDS.similarLoading,
   failed: WORDS.similarFailed,
-  again: AGAIN,
+  again: W.shell.again,
 };
 
 function Similar(props: {

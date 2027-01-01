@@ -16,13 +16,12 @@ import { APP_ONLY, again, Nothing } from "../Nothing";
 import { inApp } from "../platform";
 import { Confirm } from "../settings/Row";
 import { useSource } from "../source";
+import { W } from "../words";
 import {
   type Act,
   chosen,
   type Embedding,
   embeddingRow,
-  HOLD_ASKS,
-  HOLD_MEANS,
   looked,
   noStore,
   type Own,
@@ -44,16 +43,16 @@ import { ServerBox } from "./Server";
 import { type Answer, followVectors, vectorsRow } from "./vectors";
 import "./process.css";
 
+const SAYS = W.process;
+
 /** How often the states are looked at again while the screen is open. Asking is
  *  not use, so an open screen does not keep an idle service from stopping. */
 const REFRESH_MS = 5000;
 
 /** The buttons for what helps a service. */
 const WAYS: Record<Way, string> = {
-  setup: "セットアップを開く",
-  renew: "アップデート",
-  update: "アップデート",
-  connections: "AIアプリとの接続を開く",
+  ...SAYS.ways,
+  connections: W.shell.openConnections,
 };
 
 /** The embedding server among the services the app acts on; a store's is its path. */
@@ -188,7 +187,7 @@ export function Processes({
     if (!data)
       return (
         <Nothing
-          line="サービスの状態の取得に失敗しました"
+          line={SAYS.failed}
           failed
           help={again("b-proc-again", () => {
             setScreen((now) => ({ ...now, loading: true }));
@@ -213,9 +212,9 @@ export function Processes({
     <>
       <div className="sd" style={{ gap: 4 }}>
         <div className="h" style={{ padding: "0 8px 6px" }}>
-          記録先
+          {SAYS.stores}
         </div>
-        {data && !stores.length && <p className="nost">なし</p>}
+        {data && !stores.length && <p className="nost">{SAYS.noStores}</p>}
         {stores.map((s, i) => (
           <button
             type="button"
@@ -234,16 +233,16 @@ export function Processes({
         ))}
       </div>
       {screen.loading ? (
-        <Loading title="プロセス" what="サービスの状態を確認中…" />
+        <Loading title={SAYS.title} what={SAYS.loading} />
       ) : (
         <main>
-          <h1>プロセス</h1>
+          <h1>{SAYS.title}</h1>
           {!current && <div className="box">{nothing()}</div>}
           {current && (
             // Made anew for each store, so none shows what was said of another.
             <div className="box" key={current.path}>
               <Row
-                name="CPersonaサービス"
+                name={SAYS.service}
                 mark={serviceState(current)}
                 {...serviceOf(current)}
                 log="b-log-svc"
@@ -259,7 +258,7 @@ export function Processes({
           )}
           {embedding && (
             <div>
-              <h2 className="shd">全記録先で共有(このPC)</h2>
+              <h2 className="shd">{SAYS.shared}</h2>
               <div className="box">
                 <Row
                   name="CEmbedding"
@@ -269,9 +268,9 @@ export function Processes({
                 />
                 {asking && (
                   <Confirm
-                    asks={HOLD_ASKS}
-                    means={HOLD_MEANS}
-                    agree="停止"
+                    asks={SAYS.holdAsks}
+                    means={SAYS.holdMeans}
+                    agree={SAYS.verbs.hold}
                     back="b-emb-hold-back"
                     on="b-emb-hold-on"
                     onCancel={() => setAsking(false)}
@@ -332,12 +331,12 @@ function Vectors({
   const presses: Record<"add" | "model" | "connections", Press> = {
     add: {
       id: "b-vec-add",
-      label: "今すぐ追加",
+      label: SAYS.vectors.add,
       onPress: () => following.current?.press(),
     },
     model: {
       id: "b-vec-model",
-      label: "モデルの設定を開く",
+      label: SAYS.vectors.openModel,
       onPress: onModel,
     },
     connections: {

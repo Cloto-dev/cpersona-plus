@@ -1,10 +1,9 @@
-// Every Japanese text of the history screen. The tests refer to them by name, so that a
-// text can be reworded here alone.
-import { fmt } from "../format";
+// What the history says, in Japanese.
+import { fmt } from "../../format";
 
 const of = (n: number) => `${fmt(n)}件`;
 
-export const WORDS = {
+export const history = {
   title: "履歴",
   back: "すべての履歴",
   filter: "質問文か記録番号(例: mem:12)で絞り込み",
@@ -51,6 +50,8 @@ export const WORDS = {
   score: (score: string) => `関連度${score}`,
   reserved: "別枠で追加",
   belowGate: "関連度が基準未満",
+  /** What is said of one record, its score first. */
+  noted: (notes: string[]) => notes.join("、"),
   reasons: {
     score: (score: string, threshold: string) =>
       `関連度${score}が基準${threshold}未満`,
@@ -86,7 +87,6 @@ export const WORDS = {
     counts: "件数",
     ops: "操作",
     folderOps: "フォルダーの操作",
-    checks: "修復した項目",
     skipped: "スキップ",
   },
   locked: "ロック中",
@@ -98,23 +98,28 @@ export const WORDS = {
     gateway: "AIアプリ(まとめツール)",
     batch: "アプリまたはコマンドの一括操作",
     checkup: "点検用コマンド",
-  } as Record<string, string>,
+  },
 
+  /** The amounts told in one line, in this order. */
   counted: {
-    memories: "記憶",
-    episodes: "エピソード",
-    profiles: "プロフィール",
-    entities: "エンティティ",
-    aliases: "別名",
-    mentions: "言及",
-    relations: "関係",
-    folders: "フォルダー",
-    retracted: "取り消し",
-    add: "追加",
-    update: "変更",
-    delete: "削除",
-  } as Record<string, string>,
+    memories: (n: number) => `記憶${of(n)}`,
+    episodes: (n: number) => `エピソード${of(n)}`,
+    profiles: (n: number) => `プロフィール${of(n)}`,
+    entities: (n: number) => `エンティティ${of(n)}`,
+    aliases: (n: number) => `別名${of(n)}`,
+    mentions: (n: number) => `言及${of(n)}`,
+    relations: (n: number) => `関係${of(n)}`,
+    folders: (n: number) => `フォルダー${of(n)}`,
+    retracted: (n: number) => `取り消し${of(n)}`,
+    add: (n: number) => `追加${of(n)}`,
+    update: (n: number) => `変更${of(n)}`,
+    delete: (n: number) => `削除${of(n)}`,
+  },
+  /** Beside a recall in the list, where there is little room. */
+  found: of,
   count: of,
+  /** Several amounts in one line. */
+  list: (amounts: string[]) => amounts.join("、"),
 
   kinds: {
     recall: "想起",
@@ -136,13 +141,15 @@ export const WORDS = {
   tools: {
     unlock_memory: "ロック解除",
     delete_episode: "削除",
-  } as Record<string, string>,
+  },
 
+  /** What a write did. A `what` is one of the amounts above, or a list of them; it is empty
+   *  where none was kept. */
   done: {
     profile: "プロフィールを更新",
     declared: (what: string) => (what ? `${what}を登録` : "関係を更新"),
-    retracted: (n: string) => `登録${n}を取り消し`,
-    filed: (n: string) => `${n}の記録を整理`,
+    retracted: (n: number) => `登録${of(n)}を取り消し`,
+    filed: (n: number) => `${of(n)}の記録を整理`,
     folders: (what: string) =>
       what ? `フォルダーを整理(${what})` : "フォルダーを整理",
     copied: (from: string, to: string) => `${from}の記憶を${to}にコピー`,
@@ -150,7 +157,8 @@ export const WORDS = {
     imported: (what: string) => (what ? `${what}を取り込み` : "取り込み"),
     exported: (what: string) => (what ? `${what}を書き出し` : "書き出し"),
     erased: (agent: string) => `${agent}のデータをすべて削除`,
-    repaired: (n: string) => (n ? `${n}を修復` : "修復"),
+    erasedAll: "すべてのエージェントのデータをすべて削除",
+    repaired: (n: number) => (n > 0 ? `${of(n)}を修復` : "修復"),
     batch: (what: string) => what || "一括操作",
   },
 };

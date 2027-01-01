@@ -2,6 +2,9 @@
 // line, the button wanted most, the others, and what a press asks the user to agree to.
 import type { Target } from "../api";
 import { WORDS } from "../remotes/words";
+import { W } from "../words";
+
+const SAYS = W.connections;
 
 export type AppId = "code" | "codex" | "desktop" | "cursor" | "agy" | "grok";
 
@@ -311,39 +314,26 @@ function switchable(note: Note): boolean {
   return !!there && note.switchBlocked === null;
 }
 
-const STARTS: Record<Plan["starts"], string> = {
-  uvx: "uvxで起動",
-  pipx: "pipxで起動",
-  uv: "uvで起動",
-  command: "cpersonaコマンドで起動",
-  python: "Pythonで起動",
-  checkout: "ソースコードから起動",
-};
-
 /** What a plan says, as labelled lines; `id` where the value is an identifier. */
 export function planLines(
   plan: Plan,
 ): { label: string; value: string; id?: boolean }[] {
+  const says = SAYS.plan;
   return [
-    { label: "設定名", value: plan.entry, id: true },
-    {
-      label: "現在のCPersona",
-      value: `${plan.from}(${STARTS[plan.starts]})`,
-    },
-    { label: "切り替え後のCPersona", value: `${plan.to}(CPersona+付属)` },
-    { label: "記録先", value: plan.store, id: true },
+    { label: says.entry, value: plan.entry, id: true },
+    { label: says.current, value: says.currentIs(plan.from, plan.starts) },
+    { label: says.after, value: says.afterIs(plan.to) },
+    { label: says.store, value: plan.store, id: true },
     plan.keeps.length
-      ? { label: "変更されない設定", value: plan.keeps.join("、"), id: true }
-      : { label: "変更されない設定", value: "なし" },
+      ? { label: says.keeps, value: says.names(plan.keeps), id: true }
+      : { label: says.keeps, value: says.keepsNone },
   ];
 }
 
 /** What a plan says of the AI apps that stay on another install; null when there is none. */
 export function othersText(plan: Plan): string | null {
   const names = APPS.filter((a) => plan.others.includes(a.id));
-  return names.length
-    ? `同じ記録先を使用する${names.map((a) => a.name).join("、")}も、あわせて切り替えることを推奨します。`
-    : null;
+  return names.length ? SAYS.plan.others(names.map((a) => a.name)) : null;
 }
 
 /** The rows すべての接続を解除 disconnects: each connected one that may be changed. */
@@ -354,43 +344,14 @@ export function removable(conns: Conn[], notes: Note[]): AppId[] {
   );
 }
 
-const NOT_CHANGED = "設定の変更に失敗しました";
-
 /** What a row says for each reason; one that is not here is a plain failure. */
 const REASONS: Partial<Record<Reason, string>> = {
-  unsupported: "AIアプリが読み込む設定ファイルを特定できないため接続できません",
-  not_opened:
-    "インストール後にAIアプリを一度も起動していないため接続できません",
-  unreadable: "AIアプリの設定ファイルの読み取りに失敗しました",
-  other_install: "CPersona+以外でインストールしたCPersonaを使用中です",
-  not_set_up: "初回セットアップが未完了のため接続できません",
-  damaged: "インストールしたCPersonaの起動に失敗しました",
-  store_settings:
-    "同じ記録先を別のAIアプリが異なる設定で使用中のため接続できません",
-  store_settings_last:
-    "記録先の前回の設定がCPersona+と異なるため接続できません",
-  newer: "使用中のCPersonaのバージョンが新しいため接続できません",
-  no_command: "AIアプリのコマンドが見つからないため設定を変更していません",
-  entry_lost: "変更中にCPersonaの設定が失われたため、再度接続が必要です",
-  no_copy: "バックアップの作成に失敗したため設定を変更していません",
-  plugin_settings: "settings.jsonを読み取れないため解除に失敗しました",
-  remote: "ネットワーク上のCPersonaのため切り替え対象外です",
-  not_told: "設定内容を確認できないため切り替えできません",
-  unversioned: "CPersonaのバージョンを確認できないため切り替えできません",
-  folder_only: "特定のフォルダーでのみ有効な設定のため切り替え対象外です",
-  turned_off: "AIアプリ側で無効に設定されているため切り替えできません",
+  ...SAYS.reasons,
   ...WORDS.apps.reasons,
 };
 
 /** The same where a switch is what cannot be made, for the reasons connecting has too. */
-const NO_SWITCH: typeof REASONS = {
-  not_set_up: "初回セットアップが未完了のため切り替えできません",
-  store_settings:
-    "同じ記録先を別のAIアプリが異なる設定で使用中のため切り替えできません",
-  store_settings_last:
-    "記録先の前回の設定がこのAIアプリと異なるため切り替えできません",
-  newer: "使用中のCPersonaのバージョンが新しいため切り替えできません",
-};
+const NO_SWITCH: typeof REASONS = SAYS.noSwitch;
 
 /** Why a row cannot be changed, or was not, and which way that was to go. */
 interface Problem {
@@ -414,17 +375,16 @@ function problemOf(note: Note): Problem | null {
 
 function why({ reason, way }: Problem, note: Note, here: boolean): string {
   if (reason === "plugin") {
-    if (way !== "off") return "プラグインのインストールに失敗しました";
+    if (way !== "off") return SAYS.notInstalled;
     // The plugin can be gone, and only its marketplace be left.
-    return hasPlugin(note) ? "プラグインの削除に失敗しました" : NOT_CHANGED;
+    return hasPlugin(note) ? SAYS.notRemoved : SAYS.notChanged;
   }
-  if (reason === "changed" && way === "undo")
-    return "切り替え前の設定に戻せませんでした";
+  if (reason === "changed" && way === "undo") return SAYS.notUndone;
   // The row is connected already, and only the plugin was to be added.
   if (reason === "not_set_up" && here && way === "on")
-    return "初回セットアップが未完了のためインストールできません";
+    return SAYS.installNeedsSetup;
   const said = way === "switch" ? NO_SWITCH[reason] : undefined;
-  return said ?? REASONS[reason] ?? NOT_CHANGED;
+  return said ?? REASONS[reason] ?? SAYS.notChanged;
 }
 
 /** Whether CPersona+'s own plugin is there. */
@@ -439,65 +399,52 @@ function lineOf(
   note: Note,
   from?: string,
 ): Pick<RowView, "line" | "warn"> {
-  const state = connected(c) ? "接続済み" : "未接続";
+  const says = SAYS.line;
+  const here = connected(c);
   const wrong = (line: string) => ({ line, warn: true });
   const rest = (text?: string | false) => ({
-    line: text ? `${state}、${text}` : state,
+    line: text ? says.also(here, text) : says.state(here),
     warn: false,
   });
   const problem = problemOf(note);
   if (problem) {
-    const text = why(problem, note, connected(c));
+    const text = why(problem, note, here);
     // Another install in use, or a CPersona on a server, is a way to have it, not a fault.
     const fine = ["other_install", "remote"].includes(problem.reason);
     return fine ? rest(text) : wrong(text);
   }
   if (from !== undefined) return rest(WORDS.apps.now(from));
-  if (c.state === "pending") return wrong("フックの承認が必要です");
-  if (connected(c)) {
-    if (note.plugin === "absent")
-      return wrong("CPersona+のプラグインがインストールされていません");
-    if (note.plugin === "other")
-      return wrong("別の配布元のCPersonaプラグインを使用中です");
-    return rest(note.other && "別のCPersonaの設定も残っています");
+  if (c.state === "pending") return wrong(says.needsApproval);
+  if (here) {
+    if (note.plugin === "absent") return wrong(says.noPlugin);
+    if (note.plugin === "other") return wrong(says.otherPlugin);
+    return rest(note.other && says.otherToo);
   }
   const lender = APPS.find((a) => a.id === note.through);
-  if (lender)
-    return rest(`${lender.name}の設定でCPersonaを使用する場合があります`);
-  return rest(hasPlugin(note) && "プラグインのみインストール済みです");
+  if (lender) return rest(says.through(lender.name));
+  return rest(hasPlugin(note) && says.onlyPlugin);
 }
-
-const BEGINS_STORE =
-  "既存の記録先は追加の設定があるため使用できず、接続後は新しい空の記録先を使用します。既存の記憶は削除されません。";
-const REPLACES_PLUGIN =
-  "別の配布元のCPersonaプラグインを削除し、CPersona+のプラグインをインストールします。";
 
 /** What a press of a button that changes the row asks the user to agree to first: what the
  * change takes away or cannot keep. */
 function asks(c: Conn, note: Note, does: "on" | "undo" | "off"): string[] {
   // Of an entry the app added itself, connecting again makes the same one.
   if (does === "off")
-    return note.undo === "ready"
-      ? ["切り替えた設定を削除します。解除後は「元に戻す」を使用できません。"]
-      : [];
-  if (does === "undo")
-    return [
-      "切り替え前のCPersonaが古いバージョンの場合、記録先の読み取りに失敗する場合があります。",
-    ];
+    return note.undo === "ready" ? [SAYS.asks.disconnectEndsUndo] : [];
+  if (does === "undo") return [SAYS.asks.undo];
   const said: string[] = [];
-  if (!connected(c) && note.newStore) said.push(BEGINS_STORE);
-  if (note.plugin === "other") said.push(REPLACES_PLUGIN);
-  if (note.undo === "ready")
-    said.push("インストール後は「元に戻す」を使用できません。");
+  if (!connected(c) && note.newStore) said.push(SAYS.asks.beginsStore);
+  if (note.plugin === "other") said.push(SAYS.asks.replacesPlugin);
+  if (note.undo === "ready") said.push(SAYS.asks.installEndsUndo);
   return said;
 }
 
 /** What the user agrees to before a connected app is given another CPersona. */
 function moveAsks(app: AiApp, note: Note, from: string, to: string): string[] {
   const said = [WORDS.apps.moves(from, to)];
-  if (note.newStore) said.push(BEGINS_STORE);
+  if (note.newStore) said.push(SAYS.asks.beginsStore);
   if (note.dropsSettings) said.push(WORDS.apps.drops);
-  if (note.plugin === "other") said.push(REPLACES_PLUGIN);
+  if (note.plugin === "other") said.push(SAYS.asks.replacesPlugin);
   if (note.undo === "ready") said.push(WORDS.apps.endsUndo);
   return [...said, WORDS.apps.restart(app.name)];
 }
@@ -513,13 +460,21 @@ function remedy(app: AiApp, note: Note, aim?: Aim): Action | null {
       to: aim.to,
     };
   if (reason === "not_set_up" || reason === "damaged")
-    return { label: "セットアップを開く", id: `b-su-${app.id}`, does: "setup" };
+    return {
+      label: SAYS.buttons.openSetup,
+      id: `b-su-${app.id}`,
+      does: "setup",
+    };
   // Another store is one for connecting; an entry that is switched keeps its own.
   if (
     note.blocked === "store_settings" ||
     note.blocked === "store_settings_last"
   )
-    return { label: "記録先を変更", id: `b-st-${app.id}`, does: "store" };
+    return {
+      label: SAYS.buttons.changeStore,
+      id: `b-st-${app.id}`,
+      does: "store",
+    };
   return null;
 }
 
@@ -531,10 +486,11 @@ export function rowView(
   aim?: Aim,
 ): RowView {
   const only = (line: string) => ({ line, warn: false, main: null, more: [] });
-  if (c.state === "miss") return only("未検出");
-  if (c.state === "busy") return only("処理中");
-  if (found.plan === "asking") return only("確認中");
+  if (c.state === "miss") return only(SAYS.line.missing);
+  if (c.state === "busy") return only(SAYS.line.busy);
+  if (found.plan === "asking") return only(SAYS.line.checking);
 
+  const { buttons, agree } = SAYS;
   const here = connected(c);
   const note = aim ? aimed(found, here, aim) : found;
   const { plugin, blocked } = note;
@@ -559,7 +515,7 @@ export function rowView(
   const offers = stays && switchable(note);
   const connect = !here &&
     !blocked && {
-      ...change("on", "接続", "cn", "接続する"),
+      ...change("on", buttons.connect, "cn", agree.connect),
       ...(aim && { to: aim.to }),
       primary: true,
     };
@@ -577,7 +533,7 @@ export function rowView(
       },
     };
   const plan: Action | false = offers && {
-    label: "切り替え",
+    label: buttons.switch,
     id: `b-sw-${app.id}`,
     does: "plan",
     primary: true,
@@ -588,22 +544,22 @@ export function rowView(
     stays &&
     !blocked &&
     (plugin === "absent"
-      ? change("on", "インストール", "pl", "インストールする")
+      ? change("on", buttons.install, "pl", agree.install)
       : plugin === "other" &&
-        change("on", "プラグイン切り替え", "pl", "切り替える"));
+        change("on", buttons.switchPlugin, "pl", agree.switch));
   const undo =
     here &&
     stays &&
     !blocked &&
     note.undo === "ready" &&
-    change("undo", "元に戻す", "un", "元に戻す");
+    change("undo", buttons.undo, "un", agree.undo);
   const disconnect: Action | false = (here || hasPlugin(note)) && {
-    ...change("off", "解除", "dc", "解除する"),
+    ...change("off", buttons.disconnect, "dc", agree.disconnect),
     // Any other reason is in the way of adding only.
     ...(blocked === "unsupported" && { disabled: true }),
   };
   const help: Action | false = c.state === "pending" && {
-    label: "承認の手順",
+    label: buttons.howToApprove,
     id: "b-help",
     does: "help",
   };

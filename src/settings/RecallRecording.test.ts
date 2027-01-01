@@ -2,18 +2,8 @@ import { invoke } from "@tauri-apps/api/core";
 import { act, createElement } from "react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { apiGet } from "../api";
-import {
-  AGREE,
-  ASKS,
-  CLEAR,
-  CLEARED,
-  FAILURE,
-  FINAL,
-  KEEPS,
-  NAME,
-  NOT_CLEARED,
-  useRecallRecording,
-} from "./RecallRecording";
+import { W } from "../words";
+import { useRecallRecording } from "./RecallRecording";
 import { type Recording, readRecording } from "./recording";
 import { drawRow } from "./testRow";
 
@@ -26,6 +16,18 @@ const platform = vi.hoisted(() => ({ inApp: true }));
 vi.mock("../platform", () => platform);
 const page = vi.hoisted(() => ({ shown: true }));
 vi.mock("../useShown", () => ({ useShown: () => page.shown }));
+
+const {
+  name: NAME,
+  keeps: KEEPS,
+  lost: FAILURE,
+  clear: CLEAR,
+  clearAsks: ASKS,
+  clearMeans: FINAL,
+  clearAgree: AGREE,
+  cleared: CLEARED,
+  notCleared: NOT_CLEARED,
+} = W.settings.recalls;
 
 const FAILED = { said: "設定の変更に失敗しました", alert: true };
 const NO_SERVICE = "CPersonaサービスに接続できません";

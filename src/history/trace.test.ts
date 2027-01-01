@@ -1,6 +1,8 @@
 import { expect, it } from "vitest";
+import { W } from "../words";
 import { type RecallDetail, readTrace, scoreText, type Trace } from "./trace";
-import { WORDS } from "./words";
+
+const WORDS = W.history;
 
 const R = WORDS.reasons;
 const judged = (ref: string, score: number, passed: boolean) => ({

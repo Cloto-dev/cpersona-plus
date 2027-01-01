@@ -9,7 +9,8 @@
 //! - The icon is kept in `settings.json` in the app's data folder, and is shown unless
 //!   that says otherwise.
 //!
-//! The same file keeps the store the user chose in the setup, which no switch here shows.
+//! The same file keeps the store the user chose in the setup and the language of the app
+//! (`language`), which no switch here shows.
 //!
 //! One rule for every failure: a change that cannot be made whole is taken back, and the
 //! answer to a change is what then holds, read again, so a switch never shows what is not
@@ -18,11 +19,13 @@
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
+use std::sync::{Mutex, PoisonError};
 
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Deserializer, Serialize};
 use tauri::{AppHandle, Manager};
 use tauri_plugin_autostart::ManagerExt;
 
+use crate::language::Choice;
 use crate::tray;
 
 /// The argument the login entry starts the app with.
@@ -61,6 +64,25 @@ struct Kept {
     store: Option<String>,
     /// The path of [`Chosen::new`].
     new_store: Option<String>,
+    #[serde(deserialize_with = "known")]
+    language: Choice,
+}
+
+/// Change what `file` holds. One change is made after the other: each writes the whole file,
+/// and would undo one that was made since it read it.
+fn change(file: &Path, with: impl FnOnce(&mut Kept)) -> io::Result<()> {
+    static ONE: Mutex<()> = Mutex::new(());
+    let _one = ONE.lock().unwrap_or_else(PoisonError::into_inner);
+    let mut kept = Kept::read(file);
+    with(&mut kept);
+    kept.write(file)
+}
+
+/// A language this version does not know, as a later one can have kept, is that of the system,
+/// and the rest of the file still counts.
+fn known<'de, D: Deserializer<'de>>(from: D) -> Result<Choice, D::Error> {
+    let kept = serde_json::Value::deserialize(from)?;
+    Ok(serde_json::from_value(kept).unwrap_or_default())
 }
 
 /// The store the user chose in the setup.
@@ -80,6 +102,7 @@ impl Default for Kept {
             login: None,
             store: None,
             new_store: None,
+            language: Choice::System,
         }
     }
 }
@@ -130,14 +153,10 @@ fn set(system: &impl System, file: &Path, setting: Setting, on: bool) -> Result<
         Setting::Login if on => write_login(system, file),
         Setting::Login => system.set_login(false),
         Setting::Icon => {
-            let before = Kept::read(file);
-            let after = Kept {
-                icon: on,
-                ..before.clone()
-            };
-            after.write(file).map_err(|e| e.to_string())?;
+            let before = Kept::read(file).icon;
+            change(file, |kept| kept.icon = on).map_err(|e| e.to_string())?;
             system.show_icon(on).inspect_err(|_| {
-                let _ = before.write(file);
+                let _ = change(file, |kept| kept.icon = before);
             })
         }
     }
@@ -145,11 +164,7 @@ fn set(system: &impl System, file: &Path, setting: Setting, on: bool) -> Result<
 
 /// Write the login entry for this copy of the app.
 fn write_login(system: &impl System, file: &Path) -> Result<(), String> {
-    let kept = Kept {
-        login: system.this_copy(),
-        ..Kept::read(file)
-    };
-    kept.write(file).map_err(|e| e.to_string())?;
+    change(file, |kept| kept.login = system.this_copy()).map_err(|e| e.to_string())?;
     system.set_login(true).inspect_err(|_| {
         // Half an entry reads as one, and starts nothing.
         let _ = system.set_login(false);
@@ -215,7 +230,7 @@ impl System for AppHandle {
     }
 }
 
-fn settings_file(app: &AppHandle) -> Result<PathBuf, String> {
+pub fn settings_file(app: &AppHandle) -> Result<PathBuf, String> {
     let folder = app
         .path()
         .app_local_data_dir()
@@ -247,12 +262,19 @@ pub fn choose_store(app: &AppHandle, choice: Chosen) -> Result<(), String> {
 }
 
 pub(crate) fn choose(file: &Path, choice: Chosen) -> io::Result<()> {
-    let kept = Kept {
-        store: Some(choice.path),
-        new_store: choice.new,
-        ..Kept::read(file)
-    };
-    kept.write(file)
+    change(file, |kept| {
+        kept.store = Some(choice.path);
+        kept.new_store = choice.new;
+    })
+}
+
+/// The language the user chose, by the settings in `file`.
+pub fn language(file: &Path) -> Choice {
+    Kept::read(file).language
+}
+
+pub fn keep_language(file: &Path, language: Choice) -> io::Result<()> {
+    change(file, |kept| kept.language = language)
 }
 
 pub fn start(app: &AppHandle) {
@@ -558,6 +580,105 @@ mod tests {
         // Which store another path is depends on the folder the app runs in.
         choose(&app.file(), choice("two.db", Some("/s/one.db"))).unwrap();
         assert_eq!(chosen(&app.file()), None);
+    }
+
+    /// What the file holds, without the language.
+    fn all_but_the_language(file: &Path) -> serde_json::Value {
+        let mut kept: serde_json::Value = serde_json::from_slice(&fs::read(file).unwrap()).unwrap();
+        kept.as_object_mut().unwrap().remove("language").unwrap();
+        kept
+    }
+
+    #[test]
+    fn the_language_is_kept_beside_the_other_settings() {
+        let app = Fake::new("language");
+        app.begin();
+        assert_eq!(language(&app.file()), Choice::System);
+        app.set(Setting::Icon, false);
+        app.set(Setting::Login, true);
+        let store = Chosen {
+            path: "/s/one.db".into(),
+            new: Some("/s/one.db".into()),
+        };
+        choose(&app.file(), store).unwrap();
+        let others = all_but_the_language(&app.file());
+        assert_eq!(
+            others,
+            serde_json::json!({
+                "icon": false,
+                "login": "/apps/one",
+                "store": "/s/one.db",
+                "new_store": "/s/one.db",
+            })
+        );
+        for choice in [Choice::En, Choice::Ja, Choice::System, Choice::En] {
+            keep_language(&app.file(), choice).unwrap();
+            assert_eq!(language(&app.file()), choice);
+            assert_eq!(all_but_the_language(&app.file()), others);
+        }
+        // Nor is it lost when another one is changed, or as the app starts.
+        app.set(Setting::Icon, true);
+        app.set(Setting::Login, true);
+        let chosen = chosen(&app.file()).unwrap();
+        choose(&app.file(), chosen).unwrap();
+        app.begin();
+        assert_eq!(language(&app.file()), Choice::En);
+    }
+
+    #[test]
+    fn a_language_that_is_not_known_is_the_systems_and_loses_no_other_setting() {
+        let app = Fake::new("tongue");
+        fs::create_dir_all(app.file().parent().unwrap()).unwrap();
+        let others = |language: &str| {
+            format!(
+                "{{\"icon\": false, \"login\": \"/apps/one\", \"store\": \"/s/one.db\", \
+                 \"new_store\": \"/s/one.db\"{language}}}"
+            )
+        };
+        fs::write(app.file(), others("")).unwrap();
+        let as_kept = Kept::read(&app.file());
+        assert_eq!(as_kept.language, Choice::System);
+        assert!(!as_kept.icon);
+        for value in ["\"fr\"", "\"JA\"", "null", "3", "{\"ui\": \"ja\"}", "[]"] {
+            fs::write(app.file(), others(&format!(", \"language\": {value}"))).unwrap();
+            assert_eq!(Kept::read(&app.file()), as_kept, "{value}");
+            keep_language(&app.file(), Choice::Ja).unwrap();
+            let kept = Kept {
+                language: Choice::Ja,
+                ..as_kept.clone()
+            };
+            assert_eq!(Kept::read(&app.file()), kept, "{value}");
+        }
+    }
+
+    #[test]
+    fn changes_made_at_once_are_all_kept() {
+        let app = Fake::new("at-once");
+        for _ in 0..50 {
+            change(&app.file(), |kept| *kept = Kept::default()).unwrap();
+            let file = app.file();
+            let store = Chosen {
+                path: "/s/one.db".into(),
+                new: None,
+            };
+            std::thread::scope(|s| {
+                s.spawn(|| keep_language(&file, Choice::En).unwrap());
+                s.spawn(|| choose(&file, store).unwrap());
+                s.spawn(|| change(&file, |kept| kept.icon = false).unwrap());
+            });
+            let kept = Kept::read(&file);
+            assert_eq!((kept.language, kept.icon), (Choice::En, false));
+            assert_eq!(kept.store.as_deref(), Some("/s/one.db"));
+        }
+    }
+
+    #[test]
+    fn a_language_that_cannot_be_kept_is_not_changed() {
+        let app = Fake::new("unspoken");
+        fs::create_dir_all(&app.folder).unwrap();
+        fs::write(app.folder.join("data"), b"").unwrap();
+        assert!(keep_language(&app.file(), Choice::Ja).is_err());
+        assert_eq!(language(&app.file()), Choice::System);
     }
 
     #[test]

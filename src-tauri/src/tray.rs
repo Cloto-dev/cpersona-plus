@@ -33,8 +33,10 @@ use tauri::{AppHandle, Emitter, Manager, Window, WindowEvent};
 
 use crate::connections::{self, Named};
 use crate::controls::{self, Acts, Stage, Verb, Verbs};
+use crate::language::{self, Lang};
 use crate::processes::{self, State, Store};
 use crate::provision;
+use crate::words;
 
 /// The app's window, by its label in the configuration.
 const MAIN: &str = "main";
@@ -179,30 +181,30 @@ fn short_path(path: &str, home: &Path) -> String {
 }
 
 /// The service's word for the state, as the process screen has it.
-fn word(state: State) -> &'static str {
+fn word(words: &words::Tray, state: State) -> &'static str {
     match state {
-        State::Running => "実行中",
-        State::Starting => "起動中",
-        State::Held => "停止中",
-        State::Paused => "待機中",
-        State::Unstarted => "未起動",
+        State::Running => words.states.running,
+        State::Starting => words.states.starting,
+        State::Held => words.states.held,
+        State::Paused => words.states.paused,
+        State::Unstarted => words.states.unstarted,
     }
 }
 
 /// The icon's tooltip: what the icon draws, in words.
-fn tooltip(state: Option<State>) -> String {
+fn tooltip(words: &words::Tray, state: Option<State>) -> String {
     match state {
-        Some(state) => format!("CPersona+: {}", word(state)),
+        Some(state) => format!("CPersona+: {}", word(words, state)),
         None => "CPersona+".into(),
     }
 }
 
 /// The process screen's line for an act that failed.
-fn failure(verb: Verb) -> &'static str {
+fn failure(words: &words::Tray, verb: Verb) -> &'static str {
     match verb {
-        Verb::Pause => "一時停止に失敗しました",
-        Verb::Hold => "停止に失敗しました",
-        Verb::Start => "起動に失敗しました",
+        Verb::Pause => words.pause_failed,
+        Verb::Hold => words.hold_failed,
+        Verb::Start => words.start_failed,
     }
 }
 
@@ -287,7 +289,7 @@ struct Entry {
 
 /// The menu's lines, in order, by group. The line that stops or starts the service is
 /// there only where it works, under the name of the store it acts on.
-fn menu_entries(shown: &Shown) -> [Vec<Entry>; 3] {
+fn menu_entries(words: &words::Tray, shown: &Shown) -> [Vec<Entry>; 3] {
     let says = |text: String| Entry {
         text,
         action: None,
@@ -299,28 +301,24 @@ fn menu_entries(shown: &Shown) -> [Vec<Entry>; 3] {
         ready,
     };
     let mut service = vec![says(match shown.state {
-        Some(state) => format!("CPersonaサービス: {}", word(state)),
-        None => "表示する記録先なし".into(),
+        Some(state) => (words.service)(word(words, state)),
+        None => words.no_store.into(),
     })];
-    let mut window = vec![does("管理画面を開く", Action::Open, true)];
+    let mut window = vec![does(words.open, Action::Open, true)];
     if let Some(control) = &shown.control {
-        service.push(says(format!("記録先: {}", control.name)));
-        service.extend(control.failed.map(|verb| says(failure(verb).into())));
+        service.push(says((words.store)(&control.name)));
+        service.extend(control.failed.map(|verb| says(failure(words, verb).into())));
         window.push(does(
             if control.verb == Verb::Start {
-                "起動"
+                words.start
             } else {
-                "停止"
+                words.hold
             },
             Action::Service(control.verb, control.store.clone()),
             control.ready,
         ));
     }
-    [
-        service,
-        window,
-        vec![does("CPersona+を終了", Action::Quit, true)],
-    ]
+    [service, window, vec![does(words.quit, Action::Quit, true)]]
 }
 
 /// Whether closing the window `label` hides it: the app's window is hidden while the
@@ -478,9 +476,10 @@ impl Wake {
 pub struct Tray {
     /// Whether the app's window was closed, and not opened since.
     closed: AtomicBool,
-    /// The state the icon shows; None when it has yet to be drawn. Held while the icon is
-    /// drawn, made or taken down, so a state is never kept for another icon than its own.
-    drawn: Mutex<Option<Shown>>,
+    /// The language and the state the icon shows; None when it has yet to be drawn. Held while
+    /// the icon is drawn, made or taken down, so a state is never kept for another icon than
+    /// its own.
+    drawn: Mutex<Option<(Lang, Shown)>>,
     /// Has the thread that looks at the state look again now.
     wake: Wake,
     /// The app has changed an AI app's settings since that thread read them.
@@ -531,8 +530,9 @@ pub fn start(app: &AppHandle) {
                 let tray = looked.state::<Tray>();
                 tray.note_change(&mut settings);
                 let now = look(&looked, &mut settings);
+                let now = (language::now(&looked), now);
                 let mut drawn = tray.drawn.lock().unwrap();
-                if drawn.as_ref() != Some(&now) && draw(&looked, &now).is_ok() {
+                if drawn.as_ref() != Some(&now) && draw(&looked, now.0, &now.1).is_ok() {
                     *drawn = Some(now);
                 }
             }
@@ -559,8 +559,8 @@ pub fn show_icon(app: &AppHandle, on: bool) -> tauri::Result<()> {
     Ok(())
 }
 
-/// Look at the state again now: the icon was put up, or the app has begun or ended
-/// something it does to a service or has learnt what it can do.
+/// Look at the state again now: the icon was put up, the app has begun or ended something it
+/// does to a service or has learnt what it can do, or the user chose another language.
 pub fn look_again(app: &AppHandle) {
     app.state::<Tray>().wake.ask();
 }
@@ -580,10 +580,11 @@ pub fn has_icon(app: &AppHandle) -> bool {
 fn put_icon(app: &AppHandle) -> tauri::Result<()> {
     // Nothing is known of the services yet; the first look follows at once.
     let unknown = Shown::default();
+    let lang = language::now(app);
     TrayIconBuilder::with_id(TRAY)
         .icon_templated(image(unknown.state))
-        .tooltip(tooltip(unknown.state))
-        .menu(&menu(app, &unknown)?)
+        .tooltip(tooltip(&lang.words().tray, unknown.state))
+        .menu(&menu(app, lang, &unknown)?)
         .on_tray_icon_event(|icon, event| {
             if let TrayIconEvent::Click {
                 button,
@@ -605,9 +606,12 @@ fn opens_window(linux: bool, button: MouseButton, state: MouseButtonState) -> bo
     linux && button == MouseButton::Left && state == MouseButtonState::Up
 }
 
-fn menu(app: &AppHandle, shown: &Shown) -> tauri::Result<Menu<tauri::Wry>> {
+fn menu(app: &AppHandle, lang: Lang, shown: &Shown) -> tauri::Result<Menu<tauri::Wry>> {
     let menu = Menu::new(app)?;
-    for (i, group) in menu_entries(shown).into_iter().enumerate() {
+    for (i, group) in menu_entries(&lang.words().tray, shown)
+        .into_iter()
+        .enumerate()
+    {
         if i > 0 {
             menu.append(&PredefinedMenuItem::separator(app)?)?;
         }
@@ -643,14 +647,14 @@ fn look(app: &AppHandle, settings: &mut Settings) -> Shown {
     shown(&stores, controls::commands(app).service, &home)
 }
 
-/// Show `shown` on the icon.
-fn draw(app: &AppHandle, shown: &Shown) -> tauri::Result<()> {
+/// Show `shown` on the icon, in `lang`.
+fn draw(app: &AppHandle, lang: Lang, shown: &Shown) -> tauri::Result<()> {
     let Some(tray) = app.tray_by_id(TRAY) else {
         return Ok(());
     };
     tray.set_icon_templated(Some(image(shown.state)))?;
-    tray.set_tooltip(Some(tooltip(shown.state)))?;
-    tray.set_menu(Some(menu(app, shown)?))
+    tray.set_tooltip(Some(tooltip(&lang.words().tray, shown.state)))?;
+    tray.set_menu(Some(menu(app, lang, shown)?))
 }
 
 /// Bring the app's window up, from hidden, from the Dock or from behind other windows.
@@ -760,6 +764,7 @@ mod tests {
     use std::cell::{Cell, RefCell};
 
     use super::*;
+    use crate::words::{EN, JA};
 
     const RUNNING: Option<State> = Some(State::Running);
     const STARTING: Option<State> = Some(State::Starting);
@@ -1088,50 +1093,62 @@ mod tests {
         }
     }
 
-    /// The word the process screen has for one of its service's states.
-    fn screens_word(key: &str) -> String {
-        let source = include_str!("../../src/process/data.ts");
-        let words = |table: &str| {
-            let start = source.find(table).expect(table);
-            let body = &source[start..];
-            let body = &body[..body.find("};").unwrap()];
-            body.lines().find_map(|line| {
-                let value = line.trim().strip_prefix(key)?.strip_prefix(": \"")?;
-                Some(value.strip_suffix("\",")?.to_string())
-            })
+    /// The process screen's text of `key` in the table that begins with `table`.
+    fn screens_word(lang: Lang, table: &str, key: &str) -> &'static str {
+        let source = match lang {
+            Lang::Ja => include_str!("../../src/words/ja/process.ts"),
+            Lang::En => include_str!("../../src/words/en/process.ts"),
         };
-        // The service's table changes two of the general one's words.
-        words("export const SWORD")
-            .or_else(|| words("export const WORD"))
-            .expect(key)
+        let (_, rest) = source.split_once(table).expect(table);
+        let (table, _) = rest.split_once('}').unwrap();
+        let (_, text) = table.split_once(&format!(" {key}: \"")).expect(key);
+        text.split('"').next().unwrap()
     }
 
     #[test]
     fn the_words_are_the_process_screens() {
-        assert_eq!(word(State::Running), screens_word("running"));
-        assert_eq!(word(State::Starting), screens_word("starting"));
-        // The screens name the two the other way round, as the prototype does.
-        assert_eq!(word(State::Paused), screens_word("stopped"));
-        assert_eq!(word(State::Held), screens_word("paused"));
-        assert_ne!(screens_word("stopped"), screens_word("paused"));
-        let screens = include_str!("../../src/process/data.ts");
-        let unstarted = format!("export const UNSTARTED = {:?};", word(State::Unstarted));
-        assert!(screens.contains(&unstarted), "{unstarted}");
+        for lang in [Lang::Ja, Lang::En] {
+            let words = &lang.words().tray;
+            let screens = |key| screens_word(lang, "const STATES: ", key);
+            assert_eq!(word(words, State::Running), screens("running"));
+            assert_eq!(word(words, State::Starting), screens("starting"));
+            // The screens name the two the other way round, as the prototype does.
+            assert_eq!(word(words, State::Paused), screens("stopped"));
+            assert_eq!(word(words, State::Held), screens("paused"));
+            assert_ne!(screens("stopped"), screens("paused"));
+            let process = |key| screens_word(lang, "export const process", key);
+            assert_eq!(word(words, State::Unstarted), process("unstarted"));
+            let service = format!("{}: X", process("service"));
+            assert_eq!((words.service)("X"), service);
+            let verbs = |key| screens_word(lang, "  verbs: ", key);
+            assert_eq!([words.hold, words.start], [verbs("hold"), verbs("start")]);
+        }
     }
 
     #[test]
     fn the_state_is_said_and_not_only_drawn_faint() {
-        assert_eq!(tooltip(RUNNING), "CPersona+: 実行中");
-        assert_eq!(tooltip(STARTING), "CPersona+: 起動中");
-        assert_eq!(tooltip(HELD), "CPersona+: 停止中");
-        assert_eq!(tooltip(PAUSED), "CPersona+: 待機中");
-        assert_eq!(tooltip(NO_STORE), "CPersona+");
+        let ja = |state| tooltip(&JA.tray, state);
+        assert_eq!(ja(RUNNING), "CPersona+: 実行中");
+        assert_eq!(ja(STARTING), "CPersona+: 起動中");
+        assert_eq!(ja(HELD), "CPersona+: 停止中");
+        assert_eq!(ja(PAUSED), "CPersona+: 待機中");
+        assert_eq!(ja(NO_STORE), "CPersona+");
+        let en = |state| tooltip(&EN.tray, state);
+        assert_eq!(en(RUNNING), "CPersona+: Running");
+        assert_eq!(en(STARTING), "CPersona+: Starting");
+        assert_eq!(en(HELD), "CPersona+: Stopped");
+        assert_eq!(en(PAUSED), "CPersona+: Idle");
+        assert_eq!(en(NO_STORE), "CPersona+");
     }
 
     /// The menu's lines by group: each one's text, what it does and whether it can be
     /// chosen.
     fn lines(shown: &Shown) -> Vec<Vec<(String, Option<Action>, bool)>> {
-        menu_entries(shown)
+        lines_in(Lang::Ja, shown)
+    }
+
+    fn lines_in(lang: Lang, shown: &Shown) -> Vec<Vec<(String, Option<Action>, bool)>> {
+        menu_entries(&lang.words().tray, shown)
             .into_iter()
             .map(|group| {
                 let line = |e: Entry| (e.text, e.action, e.ready);
@@ -1212,7 +1229,7 @@ mod tests {
     fn while_the_app_is_at_work_on_a_service_the_menu_waits_and_afterwards_says_what_failed() {
         let service = |stage| {
             let now = show(&[doing(running("/a.db"), Verb::Hold, stage)]);
-            let [service, window, _] = menu_entries(&now);
+            let [service, window, _] = menu_entries(&JA.tray, &now);
             let said: Vec<String> = service.into_iter().map(|e| e.text).collect();
             (said, window[1].text.clone(), window[1].ready)
         };
@@ -1229,11 +1246,82 @@ mod tests {
     }
 
     #[test]
+    fn the_menu_in_english_says_and_does_the_same() {
+        let after = |verb| doing(running("/Users/a/m.db"), verb, Stage::Failed);
+        let old = Store {
+            old: true,
+            ..store("/Users/a/m.db")
+        };
+        for (store, says, failed, does) in [
+            (running("/Users/a/m.db"), "Running", None, "Stop"),
+            (store("/Users/a/m.db"), "Idle", None, "Stop"),
+            (held("/Users/a/m.db"), "Stopped", None, "Start"),
+            (old, "Not started", None, "Stop"),
+            (
+                after(Verb::Pause),
+                "Running",
+                Some("Could not pause"),
+                "Stop",
+            ),
+            (after(Verb::Hold), "Running", Some("Could not stop"), "Stop"),
+            (
+                after(Verb::Start),
+                "Running",
+                Some("Could not start"),
+                "Stop",
+            ),
+        ] {
+            let now = show(&[store]);
+            let texts = |lang| -> Vec<Vec<String>> {
+                let groups = lines_in(lang, &now).into_iter();
+                groups
+                    .map(|group| group.into_iter().map(|(text, ..)| text).collect())
+                    .collect()
+            };
+            let mut service = vec![format!("CPersona service: {says}"), "Store: ~/m.db".into()];
+            service.extend(failed.map(String::from));
+            let window = vec!["Open CPersona+".to_string(), does.into()];
+            assert_eq!(
+                texts(Lang::En),
+                [service, window, vec!["Quit CPersona+".into()]]
+            );
+            // Only the texts are others.
+            let rest = |lang| -> Vec<Vec<(Option<Action>, bool)>> {
+                let groups = lines_in(lang, &now).into_iter();
+                groups
+                    .map(|group| group.into_iter().map(|(_, a, ready)| (a, ready)).collect())
+                    .collect()
+            };
+            assert_eq!(rest(Lang::En), rest(Lang::Ja));
+        }
+        assert_eq!(lines_in(Lang::En, &show(&[]))[0][0].0, "No store to show");
+    }
+
+    /// The thread that looks cannot run in a test. What it compares has the language in it,
+    /// so another language alone has the icon drawn again.
+    #[test]
+    fn the_icon_is_drawn_again_in_another_language() {
+        let this = include_str!("tray.rs").split("mod tests").next().unwrap();
+        let code: String = this.split_whitespace().collect();
+        for lines in [
+            "letnow=(language::now(&looked),now);",
+            "drawn.as_ref()!=Some(&now)&&draw(&looked,now.0,&now.1).is_ok(){*drawn=Some(now);}",
+        ] {
+            assert_eq!(code.matches(lines).count(), 1, "{lines}");
+        }
+    }
+
+    #[test]
     fn the_failures_are_the_process_screens() {
-        let screen = include_str!("../../src/process/data.ts");
-        for verb in [Verb::Pause, Verb::Hold, Verb::Start] {
-            let line = format!("\"{}\"", failure(verb));
-            assert_eq!(screen.matches(&line).count(), 1, "{line}");
+        for lang in [Lang::Ja, Lang::En] {
+            for (verb, key) in [
+                (Verb::Pause, "pause"),
+                (Verb::Hold, "hold"),
+                (Verb::Start, "start"),
+            ] {
+                let screens = screens_word(lang, "  notDone: ", key);
+                assert_eq!(failure(&lang.words().tray, verb), screens);
+            }
         }
     }
 
@@ -1251,7 +1339,10 @@ mod tests {
     fn each_menu_line_does_what_it_says() {
         // A store's path can hold what a name is split at.
         for stores in [running("/a:b/open"), held("C:\\a b\\quit")] {
-            for entry in menu_entries(&show(&[stores])).into_iter().flatten() {
+            for entry in menu_entries(&JA.tray, &show(&[stores]))
+                .into_iter()
+                .flatten()
+            {
                 if let Some(action) = entry.action {
                     assert_eq!(Action::of_line(&action.id()), Some(action));
                 }

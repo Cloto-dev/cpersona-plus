@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { W } from "../words";
 import {
   agentsOf,
   findingsOf,
@@ -8,7 +9,10 @@ import {
   sizeText,
   verdictOf,
 } from "./data";
-import { count, FACTS, FINDINGS, GROUPS, SEVERITY, WORDS } from "./words";
+
+const WORDS = W.health;
+const { count, facts: FACTS, groups: GROUPS, severity: SEVERITY } = WORDS;
+const FINDINGS: Record<string, string> = WORDS.findings;
 
 const found = (...issues: Issue[]) => findingsOf({ issues });
 
@@ -124,7 +128,7 @@ describe("the verdict", () => {
         SEVERITY.critical + count(1),
         SEVERITY.warn + count(1),
         SEVERITY.info + count(2),
-      ].join(WORDS.separator),
+      ].join("、"),
     });
     expect(of("warn")).toEqual({ warn: true, text: SEVERITY.warn + count(1) });
     expect(of("critical").warn).toBe(true);

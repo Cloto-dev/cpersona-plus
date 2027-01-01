@@ -1,14 +1,14 @@
 // What the rows and the page of a write say, apart from how they are drawn.
 
 import { dayName, fmt, hm, parseStored } from "../format";
-import { checkName } from "../health/words";
+import { checkName } from "../health/data";
+import { W } from "../words";
 import {
   EVERY_AGENT,
   type HistoryRow,
   type RecordText,
   type WriteRow,
 } from "./data";
-import { WORDS } from "./words";
 
 /** The writes to one record, which are told by the record's text. */
 const ONE_RECORD = new Set([
@@ -23,16 +23,19 @@ const ONE_RECORD = new Set([
 
 /** An agent's name in a sentence. */
 export const agentName = (id: string) =>
-  id === EVERY_AGENT ? WORDS.everyAgent : id;
+  id === EVERY_AGENT ? W.history.everyAgent : id;
 
 /** The amounts above zero in words: 記憶12件、エピソード3件. A key without a word of its
  * own is left out. */
 export function amounts(counts: Record<string, number> = {}): string {
-  return Object.keys(WORDS.counted)
-    .filter((k) => counts[k] > 0)
-    .map((k) => WORDS.counted[k] + WORDS.count(counts[k]))
-    .join("、");
+  return W.history.list(
+    Object.entries(W.history.counted)
+      .filter(([k]) => counts[k] > 0)
+      .map(([k, say]) => say(counts[k])),
+  );
 }
+
+const VIA: Record<string, string> = W.history.via;
 
 /** The repairs, some of which name no record and are only counted. */
 const REPAIRS = new Set(["check_health", "deep_check"]);
@@ -43,9 +46,9 @@ const filed = (w: WriteRow) => w.refs.length + (unnamed(w) ?? 0);
 
 /** What a write did, for one that is not told by a record's text. */
 function done(w: WriteRow): string {
-  const D = WORDS.done;
+  const D = W.history.done;
   const d = w.detail;
-  const touched = w.n > 0 ? WORDS.count(w.n) : "";
+  const touched = w.n > 0 ? W.history.count(w.n) : "";
   const what = amounts(d.counts) || touched;
   const agent = agentName(w.agent_id);
   switch (w.tool) {
@@ -54,14 +57,10 @@ function done(w: WriteRow): string {
     case "declare_associations": {
       const { retracted = 0, ...declared } = d.associations ?? {};
       const added = amounts(declared);
-      return !added && retracted
-        ? D.retracted(WORDS.count(retracted))
-        : D.declared(added);
+      return !added && retracted ? D.retracted(retracted) : D.declared(added);
     }
     case "organize_folders":
-      return filed(w)
-        ? D.filed(WORDS.count(filed(w)))
-        : D.folders(amounts(d.ops));
+      return filed(w) ? D.filed(filed(w)) : D.folders(amounts(d.ops));
     case "merge_memories": {
       const other = agentName(w.other_agent_id ?? "");
       // The one row a move leaves with the agent the records went from.
@@ -73,10 +72,10 @@ function done(w: WriteRow): string {
     case "export_memories":
       return D.exported(what);
     case "delete_agent_data":
-      return D.erased(agent);
+      return w.agent_id === EVERY_AGENT ? D.erasedAll : D.erased(agent);
     case "check_health":
     case "deep_check":
-      return D.repaired(touched);
+      return D.repaired(w.n);
     case "batch":
       return D.batch(amounts(d.ops));
     default:
@@ -92,7 +91,7 @@ export interface Said {
 
 export const recordText = (r: RecordText | undefined, ref: string): Said =>
   r?.missing
-    ? { text: WORDS.deleted, faint: true }
+    ? { text: W.history.deleted, faint: true }
     : { text: r?.text || ref, faint: false };
 
 /** The one line that tells a row: the question, the record as it is now, or what was done. */
@@ -100,7 +99,7 @@ export function rowText(r: HistoryRow): Said {
   if (r.kind === "recall")
     return r.query.trim()
       ? { text: r.query, faint: false }
-      : { text: WORDS.noQuestion, faint: true };
+      : { text: W.history.noQuestion, faint: true };
   const ref = theRecord(r);
   return ref
     ? recordText(r.records[ref], ref)
@@ -127,7 +126,7 @@ export function writeEnd(w: WriteRow): string {
   if (w.refs.length === 1 && (n <= 1 || w.tool === "declare_associations"))
     return w.refs[0];
   // An agent has one profile.
-  return n > 0 && w.tool !== "update_profile" ? WORDS.count(n) : "";
+  return n > 0 && w.tool !== "update_profile" ? W.history.count(n) : "";
 }
 
 /** How long a recall took. */
@@ -147,7 +146,7 @@ export function byDay(
   const days: { day: string; rows: HistoryRow[] }[] = [];
   for (const row of rows) {
     const at = parseStored(row.at);
-    const day = at ? dayName(at, now, WORDS) : "";
+    const day = at ? dayName(at, now, W.history) : "";
     const last = days[days.length - 1];
     if (last?.day === day) last.rows.push(row);
     else days.push({ day, rows: [row] });
@@ -164,13 +163,11 @@ export interface Fact {
 
 /** What can be told of a write beside its record. */
 export function facts(w: WriteRow): Fact[] {
-  const F = WORDS.facts;
+  const F = W.history.facts;
   const d = w.detail;
-  const list: Fact[] = [{ name: F.via, value: WORDS.via[w.via] ?? w.via }];
-  const told = rowText(w).text;
+  const list: Fact[] = [{ name: F.via, value: VIA[w.via] ?? w.via }];
   const add = (name: string, value: string | null | undefined | false) => {
-    // The heading says some of it already.
-    if (value && !told.includes(value)) list.push({ name, value });
+    if (value) list.push({ name, value });
   };
   if (d.chars_after !== undefined)
     add(
@@ -179,7 +176,7 @@ export function facts(w: WriteRow): Fact[] {
         ? fmt(d.chars_after)
         : `${fmt(d.chars_before)} → ${fmt(d.chars_after)}`,
     );
-  const locked = (on: boolean) => (on ? WORDS.locked : WORDS.unlocked);
+  const locked = (on: boolean) => (on ? W.history.locked : W.history.unlocked);
   // A store sends `was_locked` too when it locks. Only one that was answered by a memory
   // already there changed a lock; a new memory had none before.
   if (
@@ -190,16 +187,29 @@ export function facts(w: WriteRow): Fact[] {
       F.lock,
       `${locked(d.was_locked)} → ${locked(w.tool === "lock_memory" || !!d.lock)}`,
     );
-  else add(F.lock, d.lock && WORDS.lockedToo);
-  add(F.folder, d.filed ? WORDS.filed : null);
-  add(F.declared, amounts(d.associations));
-  add(F.counts, amounts(d.counts));
-  add(F.skipped, d.counts?.skipped ? WORDS.count(d.counts.skipped) : null);
-  add(w.tool === "organize_folders" ? F.folderOps : F.ops, amounts(d.ops));
+  else add(F.lock, d.lock && W.history.lockedToo);
+  add(F.folder, d.filed ? W.history.filed : null);
+  // What the heading says already is left out of the next three. It does not say what was
+  // retracted beside what was declared, nor what was done to the folders beside the records.
+  add(
+    F.declared,
+    (w.tool !== "declare_associations" || !!d.associations?.retracted) &&
+      amounts(d.associations),
+  );
+  add(
+    F.counts,
+    w.tool !== "import_memories" &&
+      w.tool !== "export_memories" &&
+      amounts(d.counts),
+  );
+  add(F.skipped, d.counts?.skipped ? W.history.count(d.counts.skipped) : null);
+  if (w.tool === "organize_folders")
+    add(F.folderOps, filed(w) > 0 && amounts(d.ops));
+  else add(F.ops, w.tool !== "batch" && amounts(d.ops));
   for (const [check, n] of Object.entries(d.checks ?? {}))
     list.push({
       name: checkName(check) ?? check,
-      value: WORDS.count(n),
+      value: W.history.count(n),
       id: checkName(check) === null,
     });
   return list;
@@ -208,11 +218,11 @@ export function facts(w: WriteRow): Fact[] {
 /** What has to be said of a write so that it is not misread. */
 export function notes(w: WriteRow): string[] {
   const list: string[] = [];
-  if (w.detail.result === "skipped") list.push(WORDS.sameExists);
-  if (w.detail.truncated) list.push(WORDS.truncated);
-  if (w.tool === "update_memory") list.push(WORDS.notKept);
+  if (w.detail.result === "skipped") list.push(W.history.sameExists);
+  if (w.detail.truncated) list.push(W.history.truncated);
+  if (w.tool === "update_memory") list.push(W.history.notKept);
   if (w.tool === "delete_memory" || w.tool === "delete_episode")
-    list.push(WORDS.gone);
+    list.push(W.history.gone);
   return list;
 }
 

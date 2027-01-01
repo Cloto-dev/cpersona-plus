@@ -1,6 +1,7 @@
 // The line above a ranked list: what was searched for, how many results, what the
 // ranking lacks, and the button that clears the search. Until the first answer comes
 // it says that the search runs.
+import { W } from "../words";
 import type { Ranking } from "./rank";
 import { notes } from "./search";
 import "./search.css";
@@ -19,8 +20,8 @@ export function SearchHead({
     <div className="fsh">
       <span>
         {ranking
-          ? `「${query}」の想起結果: ${ranking.rows.length}件`
-          : `「${query}」の想起結果を検索中…`}
+          ? W.search.results(query, ranking.rows.length)
+          : W.search.resultsRunning(query)}
         {ranking &&
           notes(ranking).map((note) => (
             <small className="fsn" key={note}>
@@ -29,7 +30,7 @@ export function SearchHead({
           ))}
       </span>
       <button type="button" className="btn" id="b-sclear" onClick={onClear}>
-        検索をクリア
+        {W.search.clear}
       </button>
     </div>
   );

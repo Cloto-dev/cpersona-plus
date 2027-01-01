@@ -6,10 +6,12 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { apiGet, type Episode, type Memory } from "../api";
 import { OpenRow } from "../memory/OpenRow";
 import { blankPage, Part } from "../testPage";
+import { W } from "../words";
 import { copyText } from "./copy";
 import { MemoryPages } from "./MemoryPages";
 import { type MemoryPages as Pages, useMemoryPages } from "./useMemoryPages";
-import { WORDS } from "./words";
+
+const WORDS = W.memory.page;
 
 vi.mock("../platform", () => ({ inApp: true }));
 vi.mock("../agentMark", () => ({ AgentMark: () => null }));

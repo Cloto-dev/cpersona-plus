@@ -52,6 +52,7 @@ use secret::Secret;
 use vault::{Closed, Keeper, Kept};
 
 use crate::connections::{self, Places};
+use crate::language::Lang;
 use crate::service::{ApiError, patience, query_text};
 
 pub use list::is_id;
@@ -348,6 +349,8 @@ pub struct Remotes {
     waiting: Waiting,
     /// Where the AI apps' settings are.
     places: Places,
+    /// The language to answer the browser in.
+    lang: Box<dyn Fn() -> Lang + Send + Sync>,
 }
 
 /// How the user signs in, for as long as they want to.
@@ -401,10 +404,17 @@ struct Known<'a> {
 }
 
 impl Remotes {
-    /// The app's own. `helper` is this copy of the app.
-    pub fn of_the_app(home: PathBuf, helper: PathBuf) -> Remotes {
+    /// The app's own. `helper` is this copy of the app, and `lang` tells the language it is in.
+    pub fn of_the_app(
+        home: PathBuf,
+        helper: PathBuf,
+        lang: impl Fn() -> Lang + Send + Sync + 'static,
+    ) -> Remotes {
         let (places, net) = (Places::of_this_computer(home), Net::of_this_computer());
-        Remotes::with(places, helper, Keeper::of_the_app(), net)
+        Remotes {
+            lang: Box::new(lang),
+            ..Remotes::with(places, helper, Keeper::of_the_app(), net)
+        }
     }
 
     fn with(places: Places, helper: PathBuf, keeper: Keeper, net: Net) -> Remotes {
@@ -420,6 +430,8 @@ impl Remotes {
             net,
             waiting: Waiting::default(),
             places,
+            // Only the app has a browser opened.
+            lang: Box::new(|| Lang::En),
         }
     }
 
@@ -890,7 +902,8 @@ impl Remotes {
         underway: &Underway,
     ) -> Result<Secret, Failure> {
         let (issuer, named) = (&offer.issuer, offer.names_itself);
-        match port.wait(&request.state, issuer, named, callback::LIMIT, underway)? {
+        let (state, lang) = (&request.state, (self.lang)());
+        match port.wait(state, issuer, named, callback::LIMIT, underway, lang)? {
             Back::Code(code) => Ok(code),
             Back::Refused(error) => Err(Failure::SignInRefused { error }),
         }

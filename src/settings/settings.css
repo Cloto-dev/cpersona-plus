@@ -68,6 +68,7 @@
 .btns {
   display: flex;
   gap: 8px;
+  flex-wrap: wrap;
 }
 .about {
   display: flex;

@@ -6,6 +6,7 @@ import { dateTime } from "../format";
 import { copyText } from "../memoryPage/copy";
 import { Confirm } from "../settings/Row";
 import { pickSource, sourceKey, sourceNow } from "../source";
+import { W } from "../words";
 import {
   asRemoteError,
   type Probed,
@@ -17,17 +18,14 @@ import { known } from "./known";
 import { Button, Fact, Failure, useAsks } from "./parts";
 import { SignInForm } from "./SignInForm";
 import { isWrong, notesOf, type Op, opsOf, standing } from "./standing";
-import { WORDS } from "./words";
 
-const SAYS = WORDS.server;
+const SAYS = W.remotes.server;
 
 /** What is asked of the app, and waited for. */
 type Doing = Exclude<Op, "open">;
 
 const names = (ids: AppId[]) =>
-  APPS.filter(({ id }) => ids.includes(id))
-    .map(({ name }) => name)
-    .join("、");
+  SAYS.list(APPS.filter(({ id }) => ids.includes(id)).map(({ name }) => name));
 
 export function Server({
   server,
@@ -108,16 +106,24 @@ export function Server({
   if (signing)
     return (
       <main>
-        <Heading title={WORDS.signIn.title} server={server} />
+        <Heading title={W.remotes.signIn.title} server={server} />
         <SignInForm
           server={signing}
           first={signing.sign_in === "token" ? "token" : server.auth}
           tokenOnly={signing.sign_in === "token"}
           clientIdNeeded={signing.client_id_needed}
+          mayRegisterAgain={signing.may_register_again}
           go={(signIn) => remotes.signIn(id, signIn)}
           onDone={() => {
             setSigning(null);
             setSaid(SAYS.signedIn);
+          }}
+          // Whether the app may register anew is known by now. Without an answer all stays.
+          onNotBack={() => {
+            remotes.probeAgain(id).then(
+              (found) => setSigning((was) => was && found),
+              () => {},
+            );
           }}
           onLeave={() => setSigning(null)}
         />
@@ -148,8 +154,10 @@ export function Server({
           key={note.of}
         >
           <span>
-            {SAYS.notes[note.of]}
-            {note.forApps && SAYS.forApps}
+            {SAYS.sentences([
+              SAYS.notes[note.of],
+              ...(note.forApps ? [SAYS.forApps] : []),
+            ])}
           </span>
           {note.helped && button(first)}
         </div>
@@ -207,15 +215,17 @@ function Facts({ server }: { server: Remote }) {
   return (
     <div className="box kv">
       <Fact name={SAYS.state}>
-        {wrong(isWrong(signed), WORDS.standing[signed])}
-        {"、"}
+        {wrong(isWrong(signed), W.remotes.standing[signed])}
+        {SAYS.comma}
         <span className="nw">
           {SAYS.checkedAt(dateTime(new Date(server.checked_at * 1000)))}
         </span>
       </Fact>
       <Fact name={SAYS.auth}>
-        {server.auth === "oauth" ? SAYS.byBrowser : SAYS.byToken}
-        {kept && `、${SAYS.kept[kept]}`}
+        {SAYS.list([
+          server.auth === "oauth" ? SAYS.byBrowser : SAYS.byToken,
+          ...(kept ? [SAYS.kept[kept]] : []),
+        ])}
       </Fact>
       <Fact name={SAYS.issuer} id>
         {server.issuer}

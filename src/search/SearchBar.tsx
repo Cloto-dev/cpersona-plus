@@ -3,6 +3,7 @@
 import { useEffect, useRef, useState } from "react";
 import { AgentMark } from "../agentMark";
 import { ReturnIcon } from "../icons";
+import { W } from "../words";
 import { type Hit, PAUSE } from "./search";
 import "./search.css";
 
@@ -58,11 +59,11 @@ export function SearchBar(props: {
     <div
       id="fs"
       role="dialog"
-      aria-label="検索"
+      aria-label={W.search.bar}
       hidden={!props.open && !visible}
       className={on && props.open ? "on" : undefined}
     >
-      <div className="fsr" id="fsr" role="listbox" aria-label="想起の上位">
+      <div className="fsr" id="fsr" role="listbox" aria-label={W.search.best}>
         {props.top.map((t, i) => (
           <button
             type="button"
@@ -91,8 +92,8 @@ export function SearchBar(props: {
         <input
           id="fsq"
           type="text"
-          placeholder="記憶を想起"
-          aria-label="記憶を想起"
+          placeholder={W.search.ask}
+          aria-label={W.search.ask}
           autoComplete="off"
           maxLength={LONGEST}
           ref={input}
@@ -136,7 +137,7 @@ export function SearchBar(props: {
           type="button"
           className="fsgo"
           id="fsgo"
-          aria-label="検索"
+          aria-label={W.search.submit}
           onClick={() => {
             clearTimeout(timer.current);
             props.onApply(input.current?.value ?? "");

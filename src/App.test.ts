@@ -4,14 +4,15 @@ import { createRoot } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import App from "./App";
 import { APPS } from "./connections/apps";
-import { WORDS } from "./history/words";
-import { WORDS as PAGE } from "./memoryPage/words";
 import { APP_ONLY } from "./Nothing";
 import { byHand, given, HOME, WORK } from "./remotes/testScreen";
-import { WORDS as REMOTE } from "./remotes/words";
 import { MEMORY_SCREENS, SETTINGS_SECTIONS } from "./screens";
 import { pickSource, sourceNow } from "./source";
 import { blankPage, Part } from "./testPage";
+import { W } from "./words";
+
+const PAGE = W.memory.page;
+const REMOTE = W.remotes;
 
 vi.hoisted(() => vi.stubGlobal("matchMedia", () => ({ matches: false })));
 const platform = vi.hoisted(() => ({
@@ -777,7 +778,7 @@ it("offers that setting neither in a browser nor where the service has none", as
     instead.recalls = { ...history, recording };
     const a = await app("answers");
     await a.open("nv-mem", "msub-history");
-    expect(a.says()).toContain(WORDS.recallsOff);
+    expect(a.says()).toContain(W.history.recallsOff);
     expect(a.has("b-hi-recording")).toBe(false);
     await end();
   }

@@ -3,6 +3,8 @@
 // of the five patterns instead, or put in a picture of their own. This module holds
 // the rules only (no page, no storage): agentIconStore.ts keeps the choices.
 
+import { W } from "./words";
+
 export const FIGS = [
   "stripes",
   "crescent",
@@ -13,13 +15,7 @@ export const FIGS = [
 export type Fig = (typeof FIGS)[number];
 
 /** The patterns' names, as the picker labels them. */
-export const FIG_NAMES: Record<Fig, string> = {
-  stripes: "縞",
-  crescent: "三日月",
-  ring: "輪",
-  diamond: "菱形",
-  quarters: "四分割",
-};
+export const FIG_NAMES = W.profiles.figs;
 
 export type AgentIcon =
   { kind: "auto" } | { kind: "fig"; fig: Fig } | { kind: "img"; src: string };

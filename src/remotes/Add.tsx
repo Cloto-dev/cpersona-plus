@@ -2,13 +2,13 @@
 // then what was found there, a name for it and the sign-in.
 import { type FormEvent, useId, useState } from "react";
 import { useTakenFocus } from "../pageParts";
+import { W } from "../words";
 import { asRemoteError, type Probed, type RemoteError, remotes } from "./api";
 import { known } from "./known";
 import { Button, Failure, useAsks } from "./parts";
 import { OpenExisting, SignInForm } from "./SignInForm";
-import { WORDS } from "./words";
 
-const SAYS = WORDS.add;
+const SAYS = W.remotes.add;
 
 export function Add(props: {
   /** Shows a server that is registered. */
@@ -130,7 +130,7 @@ function Address(props: {
           {looking ? SAYS.looking : SAYS.look}
         </Button>
         <Button id="b-rs-leave" onPress={props.onLeave}>
-          {WORDS.signIn.cancel}
+          {W.remotes.signIn.cancel}
         </Button>
       </div>
     </form>

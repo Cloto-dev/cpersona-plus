@@ -1,5 +1,7 @@
 import { describe, expect, it } from "vitest";
-import { checkName, FINDINGS } from "../health/words";
+import { checkName } from "../health/data";
+import { W } from "../words";
+import { en } from "../words/en";
 import type { HistoryRow, RecallRow, WriteDetail, WriteRow } from "./data";
 import {
   amounts,
@@ -13,7 +15,8 @@ import {
   unnamed,
   writeEnd,
 } from "./rows";
-import { WORDS } from "./words";
+
+const WORDS = W.history;
 
 const write = (
   tool: string,
@@ -73,19 +76,19 @@ describe("the text of a row", () => {
     const w = one("declare_associations", "今", {
       associations: { entities: 2, aliases: 0, relations: 1, retracted: 0 },
     });
-    const declared = `${WORDS.counted.entities}${of(2)}、${WORDS.counted.relations}${of(1)}`;
+    const declared = "エンティティ2件、関係1件";
     expect(said(w)).toBe(D.declared(declared));
     expect(
       said(write("declare_associations", { associations: { retracted: 3 } })),
-    ).toBe(D.retracted(of(3)));
+    ).toBe(D.retracted(3));
     expect(
       said(
         write("import_memories", {
           counts: { memories: 1200, skipped: 4 },
         }),
       ),
-    ).toBe(D.imported(`${WORDS.counted.memories}${of(1200)}`));
-    expect(said(write("check_health", {}, { n: 42 }))).toBe(D.repaired(of(42)));
+    ).toBe(D.imported("記憶1,200件"));
+    expect(said(write("check_health", {}, { n: 42 }))).toBe(D.repaired(42));
     expect(said(write("delete_agent_data"))).toBe(D.erased("codex"));
     expect(
       said(
@@ -95,12 +98,12 @@ describe("the text of a row", () => {
           { agent_id: "*" },
         ),
       ),
-    ).toBe(D.exported(`${WORDS.counted.memories}${of(3)}`));
+    ).toBe(D.exported("記憶3件"));
     expect(said(write("delete_agent_data", {}, { agent_id: "*" }))).toBe(
       D.erased(WORDS.everyAgent),
     );
     expect(said(write("batch", { ops: { add: 2, delete: 1 } }))).toBe(
-      `${WORDS.counted.add}${of(2)}、${WORDS.counted.delete}${of(1)}`,
+      "追加2件、削除1件",
     );
     expect(said(write("new_tool"))).toBe("new_tool");
   });
@@ -132,29 +135,28 @@ it("counts the records that were filed, and not the folders", () => {
     const w = write("organize_folders", detail, { refs, n });
     return [said(w), writeEnd(w)];
   };
-  const { add, update } = WORDS.counted;
   expect(organized([], 2, { ops: { add: 2 } })).toEqual([
-    D.folders(`${add}${of(2)}`),
+    D.folders("追加2件"),
     "",
   ]);
   expect(
     organized(["mem:1"], 2, { ops: { add: 1 }, filed: 1 as never }),
-  ).toEqual([D.filed(of(1)), "mem:1"]);
+  ).toEqual([D.filed(1), "mem:1"]);
   expect(organized(["mem:1", "mem:2"], 3, { ops: { update: 1 } })).toEqual([
-    D.filed(of(2)),
+    D.filed(2),
     of(2),
   ]);
   const hundred = Array.from({ length: 100 }, (_, i) => `mem:${i}`);
   expect(
     organized(hundred, 125, { ops: { add: 5 }, refs_dropped: 20 }),
-  ).toEqual([D.filed(of(120)), of(120)]);
+  ).toEqual([D.filed(120), of(120)]);
 
   // The page says what was done to the folders, apart from the records.
   const told = (refs: string[]) =>
     facts(
       write("organize_folders", { ops: { update: 1 } }, { refs, n: 2 }),
     ).find((f) => f.name === WORDS.facts.folderOps)?.value;
-  expect(told(["mem:1"])).toBe(`${update}${of(1)}`);
+  expect(told(["mem:1"])).toBe("変更1件");
   expect(told([])).toBeUndefined();
 });
 
@@ -244,16 +246,15 @@ describe("the facts of a write", () => {
   });
 
   it("has the folder, what was declared beside, and what a batch did", () => {
-    const { entities, add } = WORDS.counted;
     expect(
       shown(one("store", "今", { filed: true, associations: { entities: 2 } })),
     ).toMatchObject({
       [F.folder]: WORDS.filed,
-      [F.declared]: `${entities}${of(2)}`,
+      [F.declared]: "エンティティ2件",
     });
     // Beside a heading that does not say it.
     const w = one("store", "今", { ops: { add: 2 } });
-    expect(shown(w)[F.ops]).toBe(`${add}${of(2)}`);
+    expect(shown(w)[F.ops]).toBe("追加2件");
   });
 
   it("has the counts, but not those its heading gives", () => {
@@ -265,6 +266,32 @@ describe("the facts of a write", () => {
     const imported = shown(write("import_memories", { counts }));
     expect(imported[F.counts]).toBeUndefined();
     expect(imported[F.skipped]).toBe(of(2));
+  });
+
+  it("has what a record's own text only happens to say", () => {
+    const text = `${WORDS.filed} ${of(2)} エンティティ2件`;
+    const detail = { filed: true, associations: { entities: 2 } };
+    expect(shown(one("store", text, detail))).toMatchObject({
+      [F.folder]: WORDS.filed,
+      [F.declared]: "エンティティ2件",
+    });
+    // The two that were skipped are not of the twelve in the heading.
+    const counts = { memories: 12, skipped: 2 };
+    expect(shown(write("import_memories", { counts }))[F.skipped]).toBe(of(2));
+  });
+
+  it("leaves out what was declared or done where its heading says all of it", () => {
+    const declared = (associations: Record<string, number>) =>
+      shown(write("declare_associations", { associations }))[F.declared];
+    expect(declared({ entities: 2, retracted: 0 })).toBeUndefined();
+    expect(declared({ entities: 2, retracted: 1 })).toBe(
+      "エンティティ2件、取り消し1件",
+    );
+    expect(shown(write("batch", { ops: { add: 2 } }))[F.ops]).toBeUndefined();
+    const counts = { memories: 3 };
+    expect(
+      shown(write("export_memories", { counts }))[F.counts],
+    ).toBeUndefined();
   });
 
   it("has each check that repaired something by its name", () => {
@@ -283,7 +310,9 @@ describe("the facts of a write", () => {
         id: false,
       });
     expect(checkName("vector_index")).not.toBeNull();
-    expect(checkName("future_timestamp")).toBe(FINDINGS.future_timestamp);
+    expect(checkName("future_timestamp")).toBe(
+      W.health.findings.future_timestamp,
+    );
   });
 });
 
@@ -326,4 +355,20 @@ it("cuts a heading, and knows a text that says no more than its start", () => {
 
 it("writes a time in whole milliseconds", () => {
   expect(took(1264.8)).toBe("1,265 ms");
+});
+
+it("counts in English with a singular", () => {
+  const { counted, done, count } = en.history;
+  expect([counted.entities(1), counted.entities(1200), count(1)]).toEqual([
+    "1 entity",
+    "1,200 entities",
+    "1 item",
+  ]);
+  expect([done.filed(1), done.retracted(2), done.repaired(0)]).toEqual([
+    "Organized 1 record",
+    "Withdrew 2 registrations",
+    "Repair",
+  ]);
+  // The amounts are told in the order of the words.
+  expect(Object.keys(counted)).toEqual(Object.keys(WORDS.counted));
 });

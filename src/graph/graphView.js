@@ -15,38 +15,12 @@ import { FIG_NAMES, FIGS, choiceIcon, iconVersion } from "../agentIcons";
 import { getIcon, iconImage, paintIcon } from "../agentIconStore";
 import { COLD, keepLayout, readLayout, startOf } from "./layout";
 import { centred, mover } from "./move";
-import { WORDS } from "../memoryPage/words";
+import { W } from "../words";
 
 
-  const TXT = {
-    graph: "グラフビュー",
-    networkLead: "点は記憶(エージェントごとに配置)、線は内容が類似する記憶のつながりです。",
-    nGraph: (shown, total, pick) => shown < total
-      ? pick === "recall"
-        ? `${total.toLocaleString()}件中${shown.toLocaleString()}件を表示(よく想起される記憶を優先)`
-        : `${total.toLocaleString()}件中${shown.toLocaleString()}件を表示(新しい記憶から)`
-      : `${total.toLocaleString()}件の記憶`,
-    nBudget: (total, given, n, prio) => given < total
-      ? `${total.toLocaleString()}件中、最新${given.toLocaleString()}件から${prio ? "よく想起される" : ""}${n.toLocaleString()}件まで表示(拡大で追加表示)`
-      : `${total.toLocaleString()}件中、${prio ? "よく想起される記憶" : "新しい記憶"}から${n.toLocaleString()}件まで表示(拡大で残りも表示)`,
-
-    layer: {
-      declared: "宣言された関係",
-      similar: "内容の類似(自動)",
-      structure: "エージェントごとのグループ"
-    },
-    linesN: n => `${n}本`,
-    colourByAgent: "エージェントで色分け",
-    display: "表示",
-    layerNote: "「内容の類似」の線は保存された埋め込みから計算されており、エージェントが宣言した関係ではありません。",
-    graphHint: "背景をドラッグで移動 · ホイールで拡大縮小 · 点をクリックで内容を表示 · 選択した点をドラッグで移動",
-    similarN: n => `類似する記憶: ${n}件`,
-    recalled: n => `想起${n}回`,
-    openMemory: "詳細を開く",
-    reading: "記憶の本文を読み込み中…",
-    unread: "記憶の本文を読み込めませんでした。",
-    centerHere: "この記憶を中心にする"
-  };
+  const TXT = W.graph;
+  /* the agent's card and its picker of icons say what the profile screen says */
+  const PROFILE = W.profiles;
 
   const LAYER_ORDER = ["declared", "similar", "structure"];
   const PALETTE = {
@@ -205,8 +179,8 @@ import { WORDS } from "../memoryPage/words";
   const CHEV_SVG = `<svg class="nd-v05-ch" width="6" height="9" viewBox="0 0 6 9" fill="none" stroke="currentColor" stroke-width="1.35" stroke-linecap="square" aria-hidden="true"><polyline points="1,1 5,4.5 1,8"/></svg>`;
 
   function v05ButtonsHtml() {
-    return `<button type="button" class="nd-v05"><span class="nd-v05-l"><span class="nd-v05-n">01</span><span>${TXT.openMemory}</span></span>${CHEV_SVG}</button>
-      <button type="button" class="nd-v05"><span class="nd-v05-l"><span class="nd-v05-n">02</span><span>${TXT.centerHere}</span></span>${CHEV_SVG}</button>`;
+    return `<button type="button" class="nd-v05"><span class="nd-v05-l"><span class="nd-v05-n">01</span><span>${TXT.memory.open}</span></span>${CHEV_SVG}</button>
+      <button type="button" class="nd-v05"><span class="nd-v05-l"><span class="nd-v05-n">02</span><span>${TXT.memory.centre}</span></span>${CHEV_SVG}</button>`;
   }
 
   let settingsUid = 0;
@@ -221,19 +195,19 @@ import { WORDS } from "../memoryPage/words";
       return `<label class="nd-srow">
         <input class="nd-chk" type="checkbox" data-layer="${k}"${!startsHidden(k) ? " checked" : ""}>
         <svg width="28" height="10" aria-hidden="true">${swatch}</svg>
-        <span>${TXT.layer[k]}</span>
-        <span class="n">${esc(TXT.linesN(countOf(k)))}</span>
-      </label>${k === "similar" ? `<p class="nd-note">${TXT.layerNote}</p>` : ""}`;
+        <span>${TXT.display.layer[k]}</span>
+        <span class="n">${esc(TXT.display.lines(countOf(k)))}</span>
+      </label>${k === "similar" ? `<p class="nd-note">${TXT.display.similarNote}</p>` : ""}`;
     };
     return `<div class="nd-set ${extraClass}">
-      <div class="nd-set-head"><strong>${TXT.display}</strong></div>
-      <p class="nd-lead">${TXT.networkLead}<span class="shown">${esc(network.budget ? TXT.nBudget(network.total, network.given, network.budget, network.prio) : TXT.nGraph(network.shown, network.total))}</span></p>
+      <div class="nd-set-head"><strong>${TXT.display.title}</strong></div>
+      <p class="nd-lead">${TXT.display.lead}<span class="shown">${esc(network.budget ? TXT.display.limited(network.total, network.given, network.budget, network.prio) : TXT.display.shown(network.shown, network.total))}</span></p>
       <div class="nd-set-rows">
         ${LAYER_ORDER.map(rowHtml).join("")}
         <label class="nd-srow sep">
           <input class="nd-chk" type="checkbox" data-by-agent>
           <svg width="28" height="10" aria-hidden="true"><circle cx="14" cy="5" r="3.5" fill="none" stroke="var(--muted)" stroke-width="1"/></svg>
-          <span>${TXT.colourByAgent}</span>
+          <span>${TXT.display.colourByAgent}</span>
           <span></span>
         </label>
       </div>
@@ -242,7 +216,7 @@ import { WORDS } from "../memoryPage/words";
   function buildKeyRowsHtml(network) {
     const countOf = k => (network.links || []).filter(l => l.kind === k).length;
     return LAYER_ORDER.filter(k => countOf(k)).map(k =>
-      `<div class="nd-krow"><svg width="22" height="8" aria-hidden="true"><line x1="0" y1="4" x2="22" y2="4" class="k-${k}"/></svg><span>${TXT.layer[k]}</span></div>`
+      `<div class="nd-krow"><svg width="22" height="8" aria-hidden="true"><line x1="0" y1="4" x2="22" y2="4" class="k-${k}"/></svg><span>${TXT.display.layer[k]}</span></div>`
     ).join("");
   }
 
@@ -1206,25 +1180,25 @@ import { WORDS } from "../memoryPage/words";
   const NetworkDesignLeader = {
     mount(pane, network, opts = {}) {
       const keyRows = buildKeyRowsHtml(network);
-      const hintHtml = TXT.graphHint.split(" · ").map(h => `<span>${h}</span>`).join("");
+      const hintHtml = TXT.hints.map(h => `<span>${h}</span>`).join("");
 
       pane.innerHTML = `<div class="nd-wrap">
         <canvas></canvas>
         <div class="d1-top">
           <div class="d1-trow">
-            <h1>${TXT.graph}</h1>
+            <h1>${W.shell.screens.network}</h1>
           </div>
           <div class="d1-v07" aria-hidden="true"></div>
           ${keyRows ? `<div class="d1-legend">${keyRows}</div>` : ""}
         </div>
         <div class="d1-rtel">
-          <span>縮尺 <b class="d1-zoom">0.39×</b></span>
+          <span>${TXT.scale} <b class="d1-zoom">0.39×</b></span>
         </div>
-        <button class="d1-gear" type="button" aria-expanded="false" aria-label="${TXT.display}" title="${TXT.display}">${SHARP_GEAR_SVG}</button>
+        <button class="d1-gear" type="button" aria-expanded="false" aria-label="${TXT.display.title}" title="${TXT.display.title}">${SHARP_GEAR_SVG}</button>
         ${buildSettingsDrawerHtml(network)}
         <div class="ag-tiles" aria-hidden="true"></div>
-        <div class="ag-roster" role="group" aria-label="エージェント"></div>
-        <div class="gs-chip" hidden><span></span><button type="button" aria-label="検索をクリア"><svg width="10" height="10" viewBox="0 0 10 10" aria-hidden="true"><path d="M1.5 1.5l7 7M8.5 1.5l-7 7" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/></svg></button></div>
+        <div class="ag-roster" role="group" aria-label="${TXT.agents}"></div>
+        <div class="gs-chip" hidden><span></span><button type="button" aria-label="${TXT.search.clear}"><svg width="10" height="10" viewBox="0 0 10 10" aria-hidden="true"><path d="M1.5 1.5l7 7M8.5 1.5l-7 7" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/></svg></button></div>
         <div class="d1-callout"></div>
         <p class="gs-none" role="status"></p>
         <div class="d1-hint">${hintHtml}</div>
@@ -1288,7 +1262,7 @@ import { WORDS } from "../memoryPage/words";
       const agWin = document.createElement("div");
       agWin.className = "nd-set ag-win";
       agWin.setAttribute("role", "dialog");
-      agWin.setAttribute("aria-label", "アイコン");
+      agWin.setAttribute("aria-label", PROFILE.icon);
       pane.querySelector(".nd-wrap").appendChild(agWin);
 
       const pic = OriginalPicture.create(pane, {
@@ -1322,9 +1296,9 @@ import { WORDS } from "../memoryPage/words";
         calloutEl.classList.remove("is-vio", "is-drag", "mn-2", "mn-3", "mn-bg-e", "mn-bg-h");
         calloutEl.classList.add("mn", "mn-1", "mn-bg", "mn-bg-s", "ag");
         const more = v === "a" ? cppIcons.pickerHtml(n.agent)
-          : `<div class="mn-acts"><button type="button" class="mn-lk" data-agact="${v === "b" ? "win" : "prof"}">${v === "b" ? "アイコンを変更" : "プロフィールでアイコンを変更"}${CHEV_SVG}</button></div>`;
+          : `<div class="mn-acts"><button type="button" class="mn-lk" data-agact="${v === "b" ? "win" : "prof"}">${v === "b" ? TXT.agent.changeIcon : TXT.agent.changeInProfile}${CHEV_SVG}</button></div>`;
         calloutEl.innerHTML = `<div class="mn-in"><div class="ag-head"><i class="agm" data-ag="${esc(n.agent)}" data-px="36"></i>
-          <div class="ag-hd"><p class="mn-tx">${esc(n.agent)}</p><div class="mn-mt"><span>記憶${st.c}件</span>${st.last ? `<span>最新: ${esc(day(st.last))}</span>` : ""}</div></div></div>${more}</div>`;
+          <div class="ag-hd"><p class="mn-tx">${esc(n.agent)}</p><div class="mn-mt"><span>${PROFILE.memories(st.c)}</span>${st.last ? `<span>${esc(PROFILE.latest(day(st.last)))}</span>` : ""}</div></div></div>${more}</div>`;
         cppIcons.paintAll(false);
         calloutEl.classList.add("open");
         ui.boxW = calloutEl.offsetWidth || 296;
@@ -1336,8 +1310,8 @@ import { WORDS } from "../memoryPage/words";
         if (v !== "b") closeAgWin();
       }
       function openAgWin(agent) {
-        agWin.innerHTML = `<div class="nd-set-head"><strong>アイコン</strong><span class="ag-wn"><span>${esc(agent)}</span><button type="button" class="ag-x" aria-label="閉じる" title="閉じる"><svg viewBox="0 0 16 16" width="12" height="12" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M4 4l8 8M12 4l-8 8"/></svg></button></span></div>
-          <div class="ag-big"><i class="agm" data-ag="${esc(agent)}" data-px="48"></i><p class="nd-lead">模様を選択するか、画像を指定します。</p></div>
+        agWin.innerHTML = `<div class="nd-set-head"><strong>${PROFILE.icon}</strong><span class="ag-wn"><span>${esc(agent)}</span><button type="button" class="ag-x" aria-label="${TXT.icon.close}" title="${TXT.icon.close}"><svg viewBox="0 0 16 16" width="12" height="12" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M4 4l8 8M12 4l-8 8"/></svg></button></span></div>
+          <div class="ag-big"><i class="agm" data-ag="${esc(agent)}" data-px="48"></i><p class="nd-lead">${TXT.icon.lead}</p></div>
           ${cppIcons.pickerHtml(agent, false)}`;
         agWin.dataset.ag = agent;
         if (setEl.classList.contains("open")) { setEl.classList.remove("open"); gear.setAttribute("aria-expanded", "false"); }
@@ -1367,7 +1341,6 @@ import { WORDS } from "../memoryPage/words";
         const vio = isRecalled(n);
         calloutEl.classList.toggle("is-vio", vio);
         calloutEl.classList.toggle("is-drag", !!s.drag);
-        const simExtra = n.deg > 0 ? ` · 最大${n.maxSim.toFixed(2)}` : "";
         const mv = "M1s";
         calloutEl.classList.remove("mn", "mn-1", "mn-2", "mn-3", "mn-bg", "mn-bg-e", "mn-bg-s", "mn-bg-h");
         if (mv !== "now") {
@@ -1376,12 +1349,12 @@ import { WORDS } from "../memoryPage/words";
           if (bgv) calloutEl.classList.add("mn-bg", "mn-bg-" + bgv);
           const dot = `<i class="agm mn-agm" data-ag="${esc(n.agent)}" data-px="14"></i>`;
           calloutEl.innerHTML = `<div class="mn-in"><p class="mn-tx"></p>
-            <div class="mn-mt"><span>${dot}${esc(n.agent)}</span><span>${esc(day(n.timestamp))}</span>${n.recallCount == null ? "" : `<span>想起${esc(String(n.recallCount))}回</span>`}</div>
-            <div class="mn-acts"><button type="button" class="mn-lk" data-mnact="open">${TXT.openMemory}${CHEV_SVG}</button><button type="button" class="mn-lk" data-mnact="centre">${TXT.centerHere}${CHEV_SVG}</button></div></div>`;
+            <div class="mn-mt"><span>${dot}${esc(n.agent)}</span><span>${esc(day(n.timestamp))}</span>${n.recallCount == null ? "" : `<span>${esc(TXT.memory.recalled(n.recallCount))}</span>`}</div>
+            <div class="mn-acts"><button type="button" class="mn-lk" data-mnact="open">${TXT.memory.open}${CHEV_SVG}</button><button type="button" class="mn-lk" data-mnact="centre">${TXT.memory.centre}${CHEV_SVG}</button></div></div>`;
           const ad = calloutEl.querySelector(".mn-adot");
           if (ad) ad.style.background = s.pal.agentColor(n.agent);
           const tx = calloutEl.querySelector(".mn-tx");
-          tx.textContent = n.recallCount == null ? (s.unread ? TXT.unread : TXT.reading) : clipContent(m ? m.content : "");
+          tx.textContent = n.recallCount == null ? (s.unread ? TXT.memory.unread : TXT.memory.reading) : clipContent(m ? m.content : "");
           calloutEl.classList.add("open");
           if (act) calloutEl.querySelector(`[data-mnact=${act}]`).focus({ preventScroll: true });
           ui.boxW = calloutEl.offsetWidth || 276;
@@ -1402,8 +1375,8 @@ import { WORDS } from "../memoryPage/words";
         <div class="d1-datum" aria-hidden="true"></div>
         <p class="d1-body"></p>
         <div class="d1-meta">
-          <span>${esc(TXT.similarN(n.deg))}${esc(simExtra)}</span>
-          <strong>${esc(TXT.recalled(n.recallCount))}</strong>
+          <span>${esc(TXT.memory.similar(n.deg, n.maxSim))}</span>
+          <strong>${esc(TXT.memory.recalled(n.recallCount))}</strong>
         </div>
         <div class="d1-acts">${v05ButtonsHtml()}</div>`;
         const adot = calloutEl.querySelector(".nd-adot");
@@ -2070,13 +2043,13 @@ import { WORDS } from "../memoryPage/words";
     function pickerInner(agent) {
       const cur = get(agent), a = escH(agent);
       const opt = (v, label, inner, on, cls = "") => `<button type="button" class="ag-opt${cls}" data-icv="${v}" aria-pressed="${on}" aria-label="${label}" title="${label}">${inner}</button>`;
-      let h = opt("auto", "名前から自動設定", "自動", cur.kind === "auto", " ag-auto");
+      let h = opt("auto", PROFILE.autoMeans, PROFILE.auto, cur.kind === "auto", " ag-auto");
       for (const f of FIGS) h += opt("fig:" + f, FIG_NAMES[f], `<i class="agm" data-ag="${a}" data-px="22" data-icon="fig:${f}"></i>`, cur.kind === "fig" && cur.fig === f);
-      h += opt("img", cur.kind === "img" ? "画像を変更" : "画像を選択", cur.kind === "img" ? `<i class="agm" data-ag="${a}" data-px="22"></i>` : PICTURE_SVG, cur.kind === "img");
+      h += opt("img", cur.kind === "img" ? PROFILE.changePicture : PROFILE.choosePicture, cur.kind === "img" ? `<i class="agm" data-ag="${a}" data-px="22"></i>` : PICTURE_SVG, cur.kind === "img");
       return h;
     }
     function pickerHtml(agent, label = true) {
-      return `${label ? `<div class="ag-lb">アイコン</div>` : ""}<div class="ag-pick" role="group" aria-label="アイコン" data-ag="${escH(agent)}">${pickerInner(agent)}</div>`
+      return `${label ? `<div class="ag-lb">${PROFILE.icon}</div>` : ""}<div class="ag-pick" role="group" aria-label="${PROFILE.icon}" data-ag="${escH(agent)}">${pickerInner(agent)}</div>`
         + `<p class="ag-note" role="status" data-ag="${escH(agent)}">${NOTE}</p>`;
     }
     return { FIGS, get, image, version, paintInside, paintAll, pickerHtml };
@@ -2110,7 +2083,7 @@ export function mountGraph(pane, network, opts) {
     if (!q) { core.search = null; chip.hidden = true; core.redraw(); return; }
     const hits = ids.map(id => byMem.get(id)).filter(Boolean).slice(0, 30);
     core.search = new Set(hits.map(n => n.id)); if (!stay) core.select(null); core.hover = null;
-    chip.hidden = false; chip.firstElementChild.textContent = `「${q}」の想起結果: ${hits.length}件`;
+    chip.hidden = false; chip.firstElementChild.textContent = TXT.search.results(q, hits.length);
     if (notes.length) { const el = document.createElement("small"); el.className = "fsn"; el.textContent = notes.join("\n"); chip.firstElementChild.append(el); }
     if (hits.length && !stay) {
       let x0 = 1e9, y0 = 1e9, x1 = -1e9, y1 = -1e9;
@@ -2126,7 +2099,7 @@ export function mountGraph(pane, network, opts) {
     const n = byMem.get(id);
     if (n) return core.centre(n);
     core.select(null);
-    pane.querySelector(".gs-none").textContent = WORDS.notDrawn;
+    pane.querySelector(".gs-none").textContent = W.memory.page.notDrawn;
   }
   return { tell: core.tell, search, pick, centre, destroy() { clear.removeEventListener("click", onClear); marks.disconnect(); mounted.destroy(); } };
 }

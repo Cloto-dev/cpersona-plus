@@ -8,6 +8,7 @@ import type { AppStatus } from "../connections/apps";
 import { again, Nothing } from "../Nothing";
 import { inApp } from "../platform";
 import type { Stores } from "../process/data";
+import { W } from "../words";
 import { ISSUES_URL } from "./appInfo";
 import { type Asks, followFacts } from "./facts";
 import { type Computer, type Facts, report, type Setup } from "./summary";
@@ -23,6 +24,8 @@ const ASKS: Asks = {
 };
 
 const NAMES = Object.keys(ASKS) as (keyof Facts)[];
+
+const SAYS = W.settings.report;
 
 type Copied = "no" | "done" | "failed";
 
@@ -82,7 +85,7 @@ export function Report() {
       {inApp && (
         <>
           <p className="sub" style={{ margin: 0 }}>
-            自動では送信されず、記憶の本文とユーザー名は含まれません
+            {SAYS.lead}
           </p>
           {text && (
             <div className="box rep" ref={shown}>
@@ -92,11 +95,7 @@ export function Report() {
           {lost.length > 0 && (
             <div className="box">
               <Nothing
-                line={
-                  none
-                    ? "要約の作成に必要な情報の取得に失敗しました"
-                    : "一部の情報の取得に失敗しました"
-                }
+                line={none ? SAYS.allLost : SAYS.someLost}
                 failed
                 busy={!NAMES.every((name) => name in answers)}
                 help={again("b-report-again", askAgain)}
@@ -105,7 +104,7 @@ export function Report() {
           )}
           {copied === "failed" && (
             <p className="d w" role="alert">
-              コピーに失敗したため、⌘CまたはCtrl+Cでコピーしてください
+              {SAYS.notCopied}
             </p>
           )}
         </>
@@ -119,11 +118,11 @@ export function Report() {
             disabled={!text}
             onClick={copy}
           >
-            {copied === "done" ? "コピー済み" : "要約をコピー"}
+            {copied === "done" ? SAYS.copied : SAYS.copy}
           </button>
         )}
         <a className="btn" href={ISSUES_URL} target="_blank" rel="noopener">
-          報告ページを開く
+          {SAYS.open}
         </a>
       </div>
     </>

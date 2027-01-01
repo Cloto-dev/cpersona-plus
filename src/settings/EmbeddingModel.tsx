@@ -8,6 +8,7 @@ import { Ways } from "../memory/Unavailable";
 import { ASKING, again, HelpButton, NO_SERVICE, Nothing } from "../Nothing";
 import { shortPath } from "../process/data";
 import { useShown } from "../useShown";
+import { W } from "../words";
 import {
   amountText,
   canVerify,
@@ -28,6 +29,8 @@ import {
 import { askHome, askStore } from "./store";
 import { useEmbedding } from "./useEmbedding";
 
+const SAYS = W.settings.model;
+
 export function EmbeddingModel() {
   const shown = useShown();
   const ways = useContext(Ways);
@@ -47,10 +50,10 @@ export function EmbeddingModel() {
       {status?.state === "unavailable" && (
         <div className="box">
           <Nothing
-            line="インストール済みのCPersonaが非対応のため、埋め込みモデルを管理できません"
+            line={SAYS.notSupported}
             help={{
               id: "b-model-update",
-              label: "アップデート",
+              label: SAYS.update,
               onPress: ways.setup,
             }}
           />
@@ -59,10 +62,10 @@ export function EmbeddingModel() {
       {status?.state === "not_set_up" && (
         <div className="box">
           <Nothing
-            line="初回セットアップが未完了のため、埋め込みモデルを管理できません"
+            line={SAYS.notSetUp}
             help={{
               id: "b-model-setup",
-              label: "セットアップを開く",
+              label: SAYS.openSetup,
               onPress: ways.setup,
             }}
           />
@@ -70,11 +73,11 @@ export function EmbeddingModel() {
       )}
       <div className="box kv" style={{ border: "1px solid var(--line)" }}>
         {status?.model && <Facts status={status} model={status.model} />}
-        <span className="k2">埋め込み欠損</span>
+        <span className="k2">{SAYS.facts.missing}</span>
         <MissingVectors counted={counted} home={home} />
         {status?.dir && (
           <>
-            <span className="k2">保存先</span>
+            <span className="k2">{SAYS.facts.dir}</span>
             <span className="mono2 path" style={{ paddingTop: 2 }}>
               {shortPath(status.dir, home)}
             </span>
@@ -91,10 +94,7 @@ export function EmbeddingModel() {
         />
       )}
       {asked.state === "failed" && (
-        <Problem
-          text="埋め込みモデルの状態を確認できませんでした"
-          detail={asked.detail}
-        />
+        <Problem text={SAYS.lost} detail={asked.detail} />
       )}
       {offer && asking && (
         <Consent
@@ -112,7 +112,7 @@ export function EmbeddingModel() {
             disabled={status.running !== null}
             onClick={verify}
           >
-            再検証
+            {SAYS.verifyAgain}
           </button>
         )}
         {status && offer && !asking && (
@@ -143,13 +143,13 @@ function Facts({ status, model }: { status: EmbeddingStatus; model: string }) {
   const size = modelSize(status);
   return (
     <>
-      <span className="k2">モデル</span>
+      <span className="k2">{SAYS.facts.model}</span>
       <span>{modelName(model)}</span>
-      <span className="k2">検証</span>
+      <span className="k2">{SAYS.facts.check}</span>
       <span className={check.warn ? "w" : undefined}>{check.text}</span>
       {size !== null && (
         <>
-          <span className="k2">サイズ</span>
+          <span className="k2">{SAYS.facts.size}</span>
           <span>{sizeText(size)}</span>
         </>
       )}
@@ -168,8 +168,8 @@ function Running({ progress }: { progress: EmbeddingProgress }) {
         <div className="f1">
           <div>
             {progress.stage === "verify"
-              ? "ファイルを検証中"
-              : "埋め込みモデルをダウンロード中"}
+              ? SAYS.verifyingFiles
+              : SAYS.downloadingModel}
           </div>
           <div className="d">
             {amountText(progress.received, progress.total)}
@@ -191,7 +191,7 @@ function Problem({ text, detail }: { text: string; detail: string }) {
       <div className="srow">
         <div className="f1" role="alert">
           <div className="d w">{text}</div>
-          {detail && <div className="d said">エラー内容: {detail}</div>}
+          {detail && <div className="d said">{W.settings.cause(detail)}</div>}
         </div>
       </div>
     </div>
@@ -212,7 +212,7 @@ function Consent(props: {
     <div className="box" ref={box} tabIndex={-1} style={{ outline: "none" }}>
       <div className="srow">
         <div className="f1">
-          <div>埋め込みモデルをダウンロードしますか？</div>
+          <div>{SAYS.asks}</div>
           <div className="d said">{props.text}</div>
         </div>
         <button
@@ -221,7 +221,7 @@ function Consent(props: {
           id="b-download-no"
           onClick={props.onCancel}
         >
-          キャンセル
+          {W.settings.cancel}
         </button>
         <button
           type="button"
@@ -229,7 +229,7 @@ function Consent(props: {
           id="b-download-yes"
           onClick={props.onAgree}
         >
-          ダウンロード
+          {SAYS.download}
         </button>
       </div>
     </div>
@@ -282,14 +282,14 @@ function MissingVectors({ counted, home }: { counted: Counted; home: string }) {
     return counted.error?.kind === "unreachable" ? (
       <span className="d">{NO_SERVICE}</span>
     ) : (
-      <span className="w">件数の取得に失敗しました</span>
+      <span className="w">{SAYS.missingLost}</span>
     );
   return (
     <span>
       {missingText(counted.missing)}
       {counted.store && (
         <span className="d path">
-          {"記録先 "}
+          {SAYS.store}{" "}
           <span className="mono2">{shortPath(counted.store, home)}</span>
         </span>
       )}

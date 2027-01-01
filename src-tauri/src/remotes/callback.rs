@@ -16,6 +16,7 @@ use url::Url;
 
 use super::credential::is_error_word;
 use super::secret::Secret;
+use crate::language::Lang;
 use crate::service::same;
 
 /// How long the user has to sign in.
@@ -166,7 +167,8 @@ impl Port {
     }
 
     /// Waits for the answer with `state`, up to `limit` and while `underway` goes on. `issuer`
-    /// is who it has to be of, where it says; `named` that it has to say.
+    /// is who it has to be of, where it says; `named` that it has to say. The browser is
+    /// answered in `lang`.
     pub fn wait(
         self,
         state: &Secret,
@@ -174,12 +176,14 @@ impl Port {
         named: bool,
         limit: Duration,
         underway: &Underway,
+        lang: Lang,
     ) -> Result<Back, Ended> {
         let until = Instant::now() + limit;
         let wanted = Arc::new(Wanted {
             state: state.clone(),
             issuer: issuer.to_owned(),
             named,
+            lang,
             taken: AtomicBool::new(false),
         });
         let (tell, told) = mpsc::channel();
@@ -205,6 +209,7 @@ struct Wanted {
     state: Secret,
     issuer: String,
     named: bool,
+    lang: Lang,
     /// The one answer came.
     taken: AtomicBool,
 }
@@ -217,19 +222,21 @@ impl Wanted {
         };
         let back = self.read(&target);
         let first = || !self.taken.swap(true, Ordering::SeqCst);
+        let words = self.lang.words();
         let (status, line) = match &back {
             Some(back) if first() => (
                 "200 OK",
                 match back {
-                    Back::Code(_) => "ブラウザでの認証が完了しました。CPersona+に戻ってください。",
-                    Back::Refused(_) => "ログインが完了していません。CPersona+に戻ってください。",
+                    Back::Code(_) => words.sign_in.done,
+                    Back::Refused(_) => words.sign_in.not_done,
                 },
             ),
-            _ => ("400 Bad Request", "無効なページです。"),
+            _ => ("400 Bad Request", words.sign_in.no_page),
         };
         let page = format!(
-            "<!doctype html><html lang=\"ja\"><meta charset=\"utf-8\">\
-             <title>CPersona+</title><p>{line}</p></html>"
+            "<!doctype html><html lang=\"{}\"><meta charset=\"utf-8\">\
+             <title>CPersona+</title><p>{line}</p></html>",
+            words.tag
         );
         let _ = write!(
             stream,
@@ -299,6 +306,7 @@ fn target(stream: &mut TcpStream) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::remotes::tests::visit;
 
     const ISSUER: &str = "https://id.example";
 
@@ -321,7 +329,7 @@ mod tests {
         thread::scope(|scope| {
             let limit = Duration::from_secs(2);
             let on = Underway::default();
-            let waits = scope.spawn(move || port.wait(&state, ISSUER, named, limit, &on));
+            let waits = scope.spawn(move || port.wait(&state, ISSUER, named, limit, &on, Lang::Ja));
             let asked = targets.iter().map(|target| browse(number, target));
             let asked = asked.collect();
             (waits.join().unwrap(), asked)
@@ -370,7 +378,7 @@ mod tests {
         });
         let on = Underway::default();
         let limit = Duration::from_secs(2);
-        let back = port.wait(&Secret::new("s"), ISSUER, false, limit, &on);
+        let back = port.wait(&Secret::new("s"), ISSUER, false, limit, &on, Lang::Ja);
         assert_eq!(code(back).as_deref(), Some("the-code"));
         let mut works = 0;
         for mut stream in streams {
@@ -403,6 +411,54 @@ mod tests {
     }
 
     #[test]
+    fn the_browser_is_answered_in_the_language_of_the_app() {
+        for (lang, tag, done, not_done, no_page) in [
+            (
+                Lang::Ja,
+                "ja",
+                "ブラウザでの認証が完了しました。CPersona+に戻ってください。",
+                "ログインが完了していません。CPersona+に戻ってください。",
+                "無効なページです。",
+            ),
+            (
+                Lang::En,
+                "en",
+                "Sign-in in the browser is complete. Go back to CPersona+.",
+                "Sign-in is not complete. Go back to CPersona+.",
+                "This page is not valid.",
+            ),
+        ] {
+            for (answer, line) in [("code=c", done), ("error=access_denied", not_done)] {
+                let port = Port::open(None).unwrap();
+                let back = port.back();
+                let pages = thread::scope(|scope| {
+                    let limit = Duration::from_secs(2);
+                    let on = Underway::default();
+                    let state = Secret::new("s");
+                    scope.spawn(move || port.wait(&state, ISSUER, false, limit, &on, lang));
+                    [
+                        format!("{back}?state=t"),
+                        format!("{back}?{answer}&state=s"),
+                    ]
+                    .map(|url| visit(&url))
+                });
+                for (page, line) in pages.iter().zip([no_page, line]) {
+                    let (head, page) = page.split_once("\r\n\r\n").unwrap();
+                    assert_eq!(
+                        page,
+                        format!(
+                            "<!doctype html><html lang=\"{tag}\"><meta charset=\"utf-8\">\
+                             <title>CPersona+</title><p>{line}</p></html>"
+                        )
+                    );
+                    let length = format!("\r\nContent-Length: {}\r\n", page.len());
+                    assert!(head.contains(&length), "{head}");
+                }
+            }
+        }
+    }
+
+    #[test]
     fn a_connection_that_says_nothing_keeps_nobody_waiting() {
         let port = Port::open(None).unwrap();
         let number = port.number;
@@ -411,7 +467,7 @@ mod tests {
             scope.spawn(move || browse(number, "/callback?code=the-code&state=s"));
             let on = Underway::default();
             let limit = Duration::from_secs(3);
-            let back = port.wait(&Secret::new("s"), ISSUER, false, limit, &on);
+            let back = port.wait(&Secret::new("s"), ISSUER, false, limit, &on, Lang::Ja);
             assert_eq!(code(back).as_deref(), Some("the-code"));
         });
     }
@@ -420,7 +476,7 @@ mod tests {
     fn it_ends_when_the_time_is_over_and_when_it_is_cancelled() {
         let wait = |limit, underway: &Underway| {
             let port = Port::open(None).unwrap();
-            port.wait(&Secret::new("s"), ISSUER, false, limit, underway)
+            port.wait(&Secret::new("s"), ISSUER, false, limit, underway, Lang::Ja)
         };
         let on = Underway::default();
         assert!(wait(Duration::ZERO, &on) == Err(Ended::Late));

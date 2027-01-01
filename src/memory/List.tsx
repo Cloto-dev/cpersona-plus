@@ -9,9 +9,13 @@ import { Cut, Nothing } from "../Nothing";
 import { SearchHead } from "../search/SearchHead";
 import { useHitScroll } from "../search/useHitScroll";
 import type { ListSearch } from "../search/useSearch";
+import { W } from "../words";
 import { OpenRow } from "./OpenRow";
 import { Unavailable } from "./Unavailable";
 import { usePaged } from "./usePaged";
+
+const TITLE = W.shell.screens.list;
+const WORDS = W.memory.list;
 
 export function List({
   search = null,
@@ -32,7 +36,7 @@ export function List({
       />
     );
   if (shown.state === "loading")
-    return <Loading title="記憶" what="記憶を読み込み中…" />;
+    return <Loading title={TITLE} what={WORDS.loading} />;
   if (shown.state === "failed")
     return <Unavailable error={shown.error} onRetry={retry} />;
   // Until the first answer comes there are no rows: the list's own order under a
@@ -41,9 +45,10 @@ export function List({
   return (
     <main>
       <div>
-        <h1>記憶</h1>
+        <h1>{TITLE}</h1>
         <p className="sub">
-          <span data-b="n">{fmt(shown.total)}</span>件
+          <span data-b="n">{fmt(shown.total)}</span>
+          {WORDS.unit(shown.total)}
         </p>
       </div>
       {search && (
@@ -64,15 +69,13 @@ export function List({
                 ref={!search && i === rows.length - 1 ? last : undefined}
               >
                 <OpenRow of={r} text={r.snippet} onOpen={onOpen}>
-                  <span>想起回数: {r.recall_count}</span>
+                  <span>{W.memory.recalls(r.recall_count)}</span>
                 </OpenRow>
               </div>
             ))
           ) : (
             // The search's own line above has the button that clears it.
-            <Nothing
-              line={search ? "一致する記憶はありません" : "記憶はありません"}
-            />
+            <Nothing line={search ? WORDS.noMatch : WORDS.none} />
           )}
           {!search && shown.cut && (
             <Cut id="b-more" cut={shown.cut} onAgain={more} />

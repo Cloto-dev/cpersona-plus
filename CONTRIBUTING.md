@@ -5,7 +5,7 @@ Thanks for looking. CPersona+ is a small project with a single maintainer.
 ## What helps now
 
 - **Bug reports.** [Open an issue](https://github.com/Cloto-dev/cpersona-plus/issues/new/choose). The app's settings have a
-  page, 不具合報告 (Report a problem), with a summary of its state to copy; it holds no memory and not
+  page, **Report a problem**, with a summary of its state to copy; it holds no memory and not
   your user name.
 - **Suggestions**, as issues too. Say what you were trying to do before what you would like added.
 - **A sentence that confused you**, in the app or in these pages. It is a defect of its own.

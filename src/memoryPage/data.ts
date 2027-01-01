@@ -4,7 +4,9 @@ import { type apiGet, asApiError, type Episode, type Memory } from "../api";
 import { dateTimeStored, fmt } from "../format";
 import type { GraphLink } from "../graph/data";
 import { episodeTime } from "../memory/episode";
-import { WORDS } from "./words";
+import { W } from "../words";
+
+const WORDS = W.memory.page;
 
 /** What a page can show, by the name of its route. */
 export type Kind = "memory" | "episode";

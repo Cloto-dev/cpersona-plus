@@ -2,16 +2,11 @@
 // results go, what the bar says, which results it lists, and what Enter picks.
 import type { EpisodeRow, MemoryRow } from "../api";
 import type { MemoryScreen, View } from "../screens";
+import { W } from "../words";
 import type { Ranked, Ranking } from "./rank";
 
 /** Where the results go: the memory list, the episode list or the graph view. */
 export type Dest = "list" | "eps" | "net";
-
-export const PLACE: Record<Dest, string> = {
-  list: "記憶の一覧",
-  eps: "エピソード",
-  net: "グラフビュー",
-};
 
 /** Typing is applied once it pauses this long, in milliseconds. */
 export const PAUSE = 180;
@@ -50,7 +45,7 @@ export function opensList(
 
 /** The bar's count: where the results go and, once results are shown, how many. */
 export function countText(dest: Dest, n: number | null): string {
-  return n === null ? `${PLACE[dest]}に表示` : `${PLACE[dest]}に${n}件`;
+  return n === null ? W.search.goes[dest] : W.search.found[dest](n);
 }
 
 /** What the bar says beside the query: that a search runs, that it failed, or where
@@ -64,8 +59,8 @@ export function barText(
 ): string {
   if (!query) return countText(dest, null);
   // An answer to an earlier query stays on show, and its count is not this query's.
-  if (answer?.ranked.query !== query) return "検索中…";
-  if ("error" in answer.ranked) return "検索エラー";
+  if (answer?.ranked.query !== query) return W.search.running;
+  if ("error" in answer.ranked) return W.search.failed;
   return countText(dest, n);
 }
 
@@ -75,13 +70,8 @@ export function barText(
 export function notes({ vector, agents }: Ranking<unknown>): string[] {
   const said: string[] = [];
   if (agents && agents.searched < agents.readable)
-    said.push(
-      `タイムアウトのため、エージェント${agents.readable}件のうち${agents.searched}件のみを検索しました。`,
-    );
-  if (vector && vector !== "used")
-    said.push(
-      "埋め込みモデルを使用せずに検索された結果が含まれています。意味が近く表現が異なる内容は見つからない場合があります。",
-    );
+    said.push(W.search.timedOut(agents));
+  if (vector && vector !== "used") said.push(W.search.noModel);
   return said;
 }
 
@@ -188,10 +178,7 @@ export function results(
   // The label counts the points lit. The graph draws only the newest memories of a
   // large store, so the results that have no point are counted beside them.
   const undrawn = rows.filter((r) => !drawn.has(r.id)).length;
-  if (undrawn)
-    said.unshift(
-      `グラフビューの対象は最新の記憶のみのため、検索結果のうち${undrawn}件は表示されていません。`,
-    );
+  if (undrawn) said.unshift(W.search.undrawn(undrawn));
   return {
     query,
     n: hits.length,

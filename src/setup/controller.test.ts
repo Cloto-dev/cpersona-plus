@@ -1,4 +1,5 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
+import { reloaded } from "../lang";
 import type {
   AppRow,
   Commands,
@@ -10,6 +11,11 @@ import type {
 } from "./commands";
 import { controller } from "./controller";
 import { due, finished, type Kept, kept, type Plan } from "./machine";
+
+vi.mock("../lang", async (real) => ({
+  ...(await real<typeof import("../lang")>()),
+  reloaded: vi.fn(() => false),
+}));
 
 const PLAN: Plan = { apps: ["code"], agreed: true };
 /** What is remembered of a run that was at work. */
@@ -186,6 +192,16 @@ describe("the whole run", () => {
     const kept = there.start({ apps: [], agreed: false, declined: true });
     await settle();
     expect(kept.get().run?.rows.model.at).toBe("done");
+  });
+
+  it("goes on behind the settings where a language was chosen in the middle of it", async () => {
+    const opens = (again: boolean) => {
+      vi.mocked(reloaded).mockReturnValueOnce(again);
+      const setup = computer().start(PLAN);
+      return [setup.get().open, setup.get().run !== null];
+    };
+    expect(opens(false)).toEqual([true, true]);
+    expect(opens(true)).toEqual([false, true]);
   });
 
   it("goes on from where it was after a restart, without a window", async () => {

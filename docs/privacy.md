@@ -8,8 +8,8 @@ crash report is sent.
 
 ## What communicates with the outside
 
-「設定」 (Settings) → 「外部通信」 (External communication) lists the first five of these. The last two are
-not in that list.
+**Settings** → **External communication** lists the first five of these. The last two are not in that
+list.
 
 | What | When | With whom | What is sent |
 | --- | --- | --- | --- |
@@ -32,9 +32,9 @@ not in that list.
   never has your password. Where that server lets apps register themselves, the app does, as
   `CPersona+`. What the app reads from a server it shows and does not keep, but for where the points of
   its graph are, by the records' numbers.
-- **A problem is reported by you.** 「不具合報告」 (Report a problem) in the settings makes a summary
-  for you to read and copy. It holds versions, states, the connected AI apps and the stores' paths,
-  but no text of a memory and not your user name, and it is not sent.
+- **A problem is reported by you.** **Report a problem** in the settings makes a summary for you to read
+  and copy. It holds versions, states, the connected AI apps and the stores' paths, but no text of a
+  memory and not your user name, and it is not sent.
 
 The app also looks into the AI apps' settings and, for one feature, into their instructions. What it
 reads there is not sent. Of the values in those settings it shows only the store's path. [Connecting
@@ -43,8 +43,8 @@ it looks for.
 
 ## Where your memories are
 
-A store is one database file. A new one is `~/.cpersona/memory.db`, or `memory-2.db` and so on when
-that name is taken. A store you had before stays where it was. 「設定」 → 「CPersona」 shows the path of
+A store is one database file. A new one is `~/.cpersona/memory.db`, or `memory-2.db` and so on when that
+name is taken. A store you had before stays where it was. **Settings** → **CPersona** shows the path of
 yours.
 
 CPersona keeps more files beside a store. Their names begin with the store's, except for
@@ -99,7 +99,7 @@ These are in your home folder on every system. `~` is `%USERPROFILE%` on Windows
 | `bin/cpersona` (`bin\cpersona.exe` on Windows) | The launcher the AI apps start CPersona with |
 | `runtime/<version>-<number>/` | An installed CPersona with its own Python |
 | `runtime/cache/`, `runtime/checks/`, `runtime/setup.lock` | What a setup downloads and uses while it runs |
-| `settings.json` | The store you chose, whether the icon is hidden, and which copy of the app starts at login |
+| `settings.json` | The store and the language you chose, whether the icon is hidden, and which copy of the app starts at login |
 | `settings-copies/` | Copies of the AI apps' settings files from before each change. **They can hold other servers' tokens.** Only you can open the folder |
 | `marketplace/` | [CPersona's plugin](connecting.md#cpersonas-plugin), from which Claude Code and Codex install it |
 | `code-agent-id` | The `agent_id`, the name an agent's memories are kept under, from a plugin that was removed from Claude Code. The next plugin gets it |
@@ -135,16 +135,17 @@ Nothing in the app deletes a store or a memory. An AI app can delete memories wi
 | What you do | What is deleted | What stays |
 | --- | --- | --- |
 | Disconnect an AI app | Its entry for CPersona and the plugin; with the last of Claude Code and Codex, `marketplace/` | The stores, the installed CPersona, the copies of the settings |
-| 「想起の記録をすべて削除」 (Delete all recorded recalls) | Every recorded recall of the store | The memories and the history of what was written |
+| **Delete the recall log** | Every recorded recall of the store | The memories and the history of what was written |
 | Sign out of a server you registered | The sign-in to it on this computer | The server in the list, and its memories |
 | Remove a server you registered | Its entry in `remotes.json` and the sign-in to it | The memories on it |
 | Remove the `cpersona` command in the settings | The link, or the folder in `Path` | The installed CPersona |
-| Turn off 「ログイン時に起動」 (Start at login) | The entry in the system's place | |
+| Turn off **Start at login** | The entry in the system's place | |
 | `cpersona embedding remove` in a terminal | The embedding model and your agreement | The embeddings in the stores |
 
 These go by themselves:
 
-- **Settings copies**: the last ten of each file are kept.
+- **Settings copies**: the last ten of each file are kept, and an older one while an entry can still come
+  back from it.
 - **Older versions of CPersona**: an update keeps the new one, the one before it, and any that a
   program still runs. The download cache goes when a setup succeeds.
 - **`code-agent-id`**: when the next plugin has the `agent_id`.
@@ -158,17 +159,16 @@ These go by themselves:
 The app has no button for this. Disconnect the AI apps first, because their entries start the launcher
 in the data folder.
 
-1. Press 「すべての接続を解除」 (Disconnect all) on the screen 「AIアプリとの接続」 (Connections to AI
-   apps).
+1. Press **Disconnect all** on the screen **AI app connections**.
 2. Remove the servers you registered, if there are any. That takes the sign-ins to them out of the
    system's place for secrets.
-3. In the settings, turn off 「ログイン時に起動」 and remove the `cpersona` command, if you use them.
-4. Quit the AI apps and pause the services and CEmbedding on the screen 「プロセス」 (Processes), then
-   quit CPersona+.
+3. In the settings, turn off **Start at login** and remove the `cpersona` command, if you use them.
+4. Quit the AI apps and pause the services and CEmbedding on the screen **Processes**, then quit
+   CPersona+.
 5. Delete the app and [its data folder](#the-apps-data-folder). On macOS, also delete the three places
-   in `~/Library/WebKit`, `~/Library/Caches` and `~/Library/Preferences` that the table under
-   [Other places](#other-places) names. Leave the AI apps' own settings files: step 1 took the app's
-   entries out of them.
+   in `~/Library/WebKit`, `~/Library/Caches` and `~/Library/Preferences` that the table under [Other
+   places](#other-places) names. Leave the AI apps' own settings files: step 1 took the app's entries
+   out of them.
 6. Delete `~/.cembedding` if nothing else uses it.
 7. **Only if you want to lose the memories too**, delete the stores and `~/.cpersona`. This cannot be
    undone. An install of CPersona that is not the app's uses the same folder.

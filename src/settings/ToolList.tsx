@@ -15,12 +15,12 @@ import { Actions } from "../Actions";
 import { asApiError } from "../api";
 import { inApp } from "../platform";
 import { useSlow } from "../useSlow";
+import { W } from "../words";
 import { Panel, Row, Switch } from "./Row";
 import { LostRow, reset, type Setting, useStoreChoice } from "./storeChoice";
 import {
   type Checked,
   canShorten,
-  DECIDED,
   type Instructions,
   otherList,
   type Pick,
@@ -32,6 +32,7 @@ import {
   type ToolChoice,
   type ToolSurface,
   toolLine,
+  VARIABLE,
 } from "./toolSurface";
 
 /** Looks at the AI apps' instructions, for the names `store`'s short list leaves out. */
@@ -46,7 +47,7 @@ interface Picked extends Pick {
   choice: ToolChoice | null;
 }
 
-const NAME = "ツールの一覧を短縮";
+const SAYS = W.settings.tools;
 
 const LIST: Setting<ToolSurface> = {
   route: "tool-surface",
@@ -92,8 +93,8 @@ export function useToolList(unset = false): ReactNode {
       lost &&
       !unset && (
         <LostRow
-          name={NAME}
-          failure="ツールの一覧の状態の取得に失敗しました"
+          name={SAYS.name}
+          failure={SAYS.lost}
           lost={lost}
           id="b-tools-again"
           onAgain={retry}
@@ -130,13 +131,13 @@ export function useToolList(unset = false): ReactNode {
   const offers = details && !failed;
   return (
     <Fragment key="tools">
-      <Row name={NAME} line={line} warn={warn} failed={failed}>
+      <Row name={SAYS.name} line={line} warn={warn} failed={failed}>
         <Actions
-          of={NAME}
+          of={SAYS.name}
           main={
             offers
               ? {
-                  label: "詳細",
+                  label: SAYS.details,
                   id: "b-tools-said",
                   open,
                   onPress: () => setOpen((o) => !o),
@@ -151,7 +152,7 @@ export function useToolList(unset = false): ReactNode {
         />
         <Switch
           id="sw-tools"
-          label={NAME}
+          label={SAYS.name}
           on={short}
           disabled={!mine || waits}
           onPress={() => pick(otherList(list))}
@@ -182,27 +183,23 @@ function Found({
     <Panel focus={picked !== null}>
       <div role="status">
         <div className={said?.warn ? "w" : undefined}>
-          {said ? said.title : "指示ファイルを確認中…"}
+          {said ? said.title : SAYS.checking}
         </div>
         {said?.reason && <div className="said">{said.reason}</div>}
         {said?.apps.map(({ name, names }) => (
           <div className="path" key={name}>
-            {name}:{" "}
+            {SAYS.inApp(name)}
             {names ? (
-              <span className="mono2">{names.join("、")}</span>
+              <span className="mono2">{SAYS.names(names)}</span>
             ) : (
-              <span className="w">読み取り不可</span>
+              <span className="w">{SAYS.unread}</span>
             )}
           </div>
         ))}
       </div>
-      {said && (
-        <p>
-          短い一覧にないツールは名前で呼び出せません。read_ops、write_ops、destructive_opsの呼び出しに変更してください。
-        </p>
-      )}
+      {said && <p>{SAYS.instead}</p>}
       {said?.about && <p>{said.about}</p>}
-      {fixed && <p>{DECIDED}。</p>}
+      {fixed && <p>{W.settings.decidedByNote(VARIABLE)}</p>}
       {picked && (
         <div className="btns">
           <button
@@ -211,7 +208,7 @@ function Found({
             id="b-tools-back"
             onClick={picked.goBack}
           >
-            キャンセル
+            {W.settings.cancel}
           </button>
           <button
             type="button"
@@ -219,7 +216,7 @@ function Found({
             id="b-tools-on"
             onClick={picked.goOn}
           >
-            {picked.choice === null ? "初期設定に戻す" : "短い一覧に変更"}
+            {picked.choice === null ? W.settings.reset : SAYS.shorten}
           </button>
         </div>
       )}

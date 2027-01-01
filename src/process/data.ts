@@ -1,5 +1,8 @@
 // What the process screen shows of each store and of the embedding server, and what
 // it can do to them, worked out from what the app's process found.
+import { W } from "../words";
+
+const SAYS = W.process;
 
 /** What the app can ask of a service: to stop until its next use, to stop until it
  *  is started, or to start. */
@@ -73,25 +76,16 @@ export interface Stores {
 /** A state of a service or a server, as the design prototype names them. */
 export type ProcessState = "running" | "stopped" | "paused" | "starting";
 
-// The word for each. Two read the other way round than they are named: "stopped" waits for
-// the next use, which starts it, whether it was paused or went without use for a while, and
-// "paused" is the held stop, which lasts until the service is started. The embedding server
-// takes the same words. No other row says 待機中 of something else.
-export const SWORD: Record<ProcessState, string> = {
-  running: "実行中",
-  stopped: "待機中",
-  paused: "停止中",
-  starting: "起動中",
-};
+/** The word for each. "stopped" is 待機中 and "paused" is 停止中. */
+export const SWORD = SAYS.states;
 
-/** The word instead of 待機中 for one that no AI app starts at its next use. */
-export const UNSTARTED = "未起動";
+/** Whether the service waits for a next use that no AI app starts it at. */
+const unstarted = (store: Store): boolean =>
+  serviceState(store) === "stopped" && store.old;
 
 /** The word for the state of a store's service. */
-export function serviceWord(store: Store): string {
-  const state = serviceState(store);
-  return state === "stopped" && store.old ? UNSTARTED : SWORD[state];
-}
+export const serviceWord = (store: Store): string =>
+  unstarted(store) ? SAYS.unstarted : SWORD[serviceState(store)];
 
 /**
  * The state of a store's service, or of the embedding server. One that runs is said to
@@ -107,26 +101,11 @@ export function serviceState(
   return of.held ? "paused" : "stopped";
 }
 
-/** What the wait and the stop mean for a store. */
-const NEXT: Partial<Record<ProcessState, string>> = {
-  stopped: "次に記憶を使用する時に自動で起動します",
-  paused: "起動するまでAIアプリから記憶を使用できません",
-};
-
-/** The embedding server's row while the user keeps it stopped. It waits for more than the
- *  next use of a memory, so nothing is said of its wait. */
-const EMBEDDING_HELD = "停止中、起動するまで検索はキーワード検索のみです";
-
-/** What the confirmation asks before the embedding server is stopped, and what follows. */
-export const HOLD_ASKS = "CEmbeddingを停止しますか？";
-export const HOLD_MEANS =
-  "起動するまで、すべての記録先で検索はキーワード検索のみになります。新しい記憶への埋め込みの追加も停止します";
-
 /** Memory as the system's monitor writes it, in powers of 1024: whole MB, and from 1GB on
  *  GB with one decimal. */
 export function memoryText(bytes: number): string {
   const mb = Math.round(bytes / 1024 ** 2);
-  return mb < 1024 ? `${mb}MB` : `${(bytes / 1024 ** 3).toFixed(1)}GB`;
+  return mb < 1024 ? SAYS.mb(`${mb}`) : SAYS.gb((bytes / 1024 ** 3).toFixed(1));
 }
 
 /** The line of the service's or the embedding server's row while nothing is wrong: its
@@ -134,18 +113,12 @@ export function memoryText(bytes: number): string {
 export function serviceLine(of: Store | Embedding): string {
   const state = serviceState(of);
   if (state === "running")
-    return [
-      SWORD.running,
-      of.version && `バージョン${of.version}`,
-      of.memory && `メモリ${memoryText(of.memory)}`,
-    ]
-      .filter(Boolean)
-      .join("、");
+    return SAYS.running(of.version, of.memory ? memoryText(of.memory) : null);
+  // The embedding server waits for more than the next use of a memory, so nothing is said of
+  // its wait.
   if (!("path" in of))
-    return state === "paused" ? EMBEDDING_HELD : SWORD[state];
-  const word = serviceWord(of);
-  const next = word === UNSTARTED ? null : NEXT[state];
-  return next ? `${word}、${next}` : word;
+    return state === "paused" ? SAYS.embeddingHeld : SWORD[state];
+  return unstarted(of) ? SAYS.unstarted : SAYS.lines[state];
 }
 
 /** Whether a service runs although it is kept stopped: an AI app of a CPersona that does not
@@ -165,18 +138,11 @@ export function pressed<T extends Store | Embedding>(
   return verb ? { ...of, act: { verb, stage: "doing" } } : of;
 }
 
-const FAILED: Record<Verb, string> = {
-  pause: "一時停止に失敗しました",
-  hold: "停止に失敗しました",
-  start: "起動に失敗しました",
-};
-
 /** What is said of an act that was not done. It is what came of the last try, not what
  *  holds now, as it stays until the next one. */
 export function failure(act: Act | null): string | null {
-  if (act?.stage === "busy")
-    return "埋め込みの追加中のため一時停止できませんでした";
-  return act?.stage === "failed" ? FAILED[act.verb] : null;
+  if (act?.stage === "busy") return SAYS.notPausedBusy;
+  return act?.stage === "failed" ? SAYS.notDone[act.verb] : null;
 }
 
 /** A button for a service. `to` is the state it leads to, which its id carries. */
@@ -205,14 +171,19 @@ export function serviceControls(
   const disabled = of.act?.stage === "doing";
   const pause: Control = {
     verb: "pause",
-    label: "一時停止",
+    label: SAYS.verbs.pause,
     to: "stopped",
     disabled,
   };
-  const hold: Control = { verb: "hold", label: "停止", to: "paused", disabled };
+  const hold: Control = {
+    verb: "hold",
+    label: SAYS.verbs.hold,
+    to: "paused",
+    disabled,
+  };
   const start: Control = {
     verb: "start",
-    label: "起動",
+    label: SAYS.verbs.start,
     to: "running",
     primary: true,
     disabled,
@@ -262,22 +233,14 @@ export function notStarted(
   const state = serviceState(store);
   if (state === "running" || state === "starting") return null;
   if (!verbs.start && own.outdated && store.startable)
-    return {
-      why: "CPersonaのバージョンが古いため起動と停止ができません",
-      way: "update",
-    };
+    return { why: SAYS.stuck.outdated, way: "update" };
   if (!verbs.start && !own.outdated && own.needed)
     return {
-      why: own.damaged
-        ? "インストールしたCPersonaの起動に失敗しました"
-        : "セットアップが未完了のため起動できません",
+      why: own.damaged ? SAYS.stuck.damaged : SAYS.stuck.notSetUp,
       way: "setup",
     };
   if (store.old && !store.held)
-    return {
-      why: "AIアプリのCPersonaが2.7未満のため自動で起動しません",
-      way: "connections",
-    };
+    return { why: SAYS.stuck.oldApps, way: "connections" };
   return null;
 }
 
@@ -286,19 +249,17 @@ export function notStarted(
 export function noStore({ needed, damaged }: Own): Stuck {
   if (needed)
     return {
-      why: damaged
-        ? "インストールしたCPersonaの起動に失敗しました"
-        : "セットアップが未完了です",
+      why: damaged ? SAYS.noStore.damaged : SAYS.noStore.notSetUp,
       way: "setup",
     };
-  return { why: "このPCで使用中の記録先はありません", way: "connections" };
+  return { why: SAYS.noStore.unused, way: "connections" };
 }
 
 /** The same of a service that runs an older CPersona than the app has. */
 export function behind(store: Store, verbs: Verbs, own: Own): Stuck | null {
   if (!store.running || !store.behind) return null;
   return {
-    why: "バージョンが古いため一部機能を使用できません",
+    why: SAYS.stuck.behind,
     way: own.outdated
       ? "update"
       : verbs.start && store.startable
@@ -313,14 +274,12 @@ export function behind(store: Store, verbs: Verbs, own: Own): Stuck | null {
  *  that one still runs. */
 const notReplaced = ({ running, behind, act }: Store): string | null =>
   running && behind && act?.verb === "start" && act.stage === "failed"
-    ? "アップデートに失敗しました"
+    ? SAYS.notUpdated
     : null;
 
 /** The hold is left while the service runs. */
 const leftHeld = (of: Store | Embedding): string | null =>
-  runsWhileHeld(of)
-    ? "停止の設定が残っているため一部のAIアプリで使用できません"
-    : null;
+  runsWhileHeld(of) ? SAYS.stuck.leftHeld : null;
 
 /** The one line of a row, and whether it says what is wrong. */
 export interface Line {

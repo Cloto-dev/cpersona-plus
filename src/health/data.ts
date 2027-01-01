@@ -2,15 +2,11 @@
 // /api/v1/health answer. Both leave out what this viewer may not see, and what is left out
 // or null has no row, but where its absence is what there is to tell.
 import { hm, parseStored, ymd } from "../format";
-import {
-  count,
-  FACTS,
-  FINDINGS,
-  GROUPS,
-  SEVERITY,
-  type Severity,
-  WORDS,
-} from "./words";
+import { W } from "../words";
+
+const { count, facts: FACTS, groups: GROUPS } = W.health;
+
+export type Severity = "critical" | "warn" | "info";
 
 interface Records {
   total: number;
@@ -74,7 +70,12 @@ export interface Finding {
 }
 
 /** A Map, as a type could be spelled like something every object has. */
-const NAMES = new Map(Object.entries(FINDINGS));
+const NAMES = new Map(Object.entries(W.health.findings));
+const CHECKS = new Map(Object.entries(W.health.checks));
+
+/** What a repaired check is called, or null for one this app does not know. */
+export const checkName = (check: string): string | null =>
+  CHECKS.get(check) ?? NAMES.get(check) ?? null;
 
 /** Those told of one by one, each finding being of one file, folder, object or check. The
  *  others are of records, of which one finding without a count can have any number. */
@@ -117,14 +118,13 @@ export function verdictOf(findings: Finding[]): {
   text: string;
 } {
   if (findings.every((f) => f.severity === "info"))
-    return { warn: false, text: WORDS.healthy };
-  const text = WORST.map((s) => ({
-    s,
-    n: findings.filter((f) => f.severity === s).length,
-  }))
-    .filter(({ n }) => n)
-    .map(({ s, n }) => `${SEVERITY[s]}${count(n)}`)
-    .join(WORDS.separator);
+    return { warn: false, text: W.health.healthy };
+  const text = W.health.verdict(
+    WORST.map((severity) => ({
+      severity,
+      n: findings.filter((f) => f.severity === severity).length,
+    })).filter(({ n }) => n),
+  );
   return { warn: true, text };
 }
 
@@ -215,9 +215,7 @@ function calibration(c: Calibration | null | undefined): Group {
     facts: [
       ...row(FACTS.calibrated, c.calibrated_at, timeText),
       ...row(FACTS.model, c.embedding_model, (model) =>
-        c.embedding_dim
-          ? `${model} (${FACTS.dimension(c.embedding_dim)})`
-          : model,
+        c.embedding_dim ? FACTS.modelOf(model, c.embedding_dim) : model,
       ),
       ...row(FACTS.threshold, c.global_threshold, thresholdText),
       ...row(FACTS.gate, c.global_fused_gate, gateText),

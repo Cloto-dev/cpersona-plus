@@ -3,6 +3,7 @@ import { createElement } from "react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { pickSource, sourceNow } from "../source";
 import { Part } from "../testPage";
+import { W } from "../words";
 import type { Probed, Remote } from "./api";
 import { Server } from "./Server";
 import { byHand, drawScreen, HOME, WORK } from "./testScreen";
@@ -284,6 +285,66 @@ it("signs in again the way it was, with whom the server names now, and says so",
   expect(t.has("rs-token") && t.has("b-rs-by-oauth")).toBe(true);
   await t.press("b-rs-leave");
   expect(t.has("b-rs-sign_in")).toBe(true);
+});
+
+it("has the user register the app anew where they did not come back, and never by itself", async () => {
+  const first = byHand<Remote>();
+  answers.remote_sign_in = first.promise;
+  answers.remote_probe = FOUND;
+  const s = await screen({ signed_in: "expired" });
+  await s.press("b-rs-sign_in");
+  expect(s.has("b-rs-again")).toBe(false);
+  await s.press("b-rs-go");
+  // The browser shows an error, and the user cancels.
+  answers.remote_probe = { ...FOUND, may_register_again: true };
+  await s.press("b-rs-cancel");
+  expect(s.has("b-rs-again")).toBe(false);
+  first.refuse({ kind: "cancelled" });
+  await s.draw();
+  expect(s.has("b-rs-again")).toBe(true);
+  expect(s.text()).toContain(W.remotes.signIn.registerAgainHint);
+  answers.remote_sign_in = byHand<Remote>().promise;
+  const last = () => asked().pop();
+  await s.press("b-rs-go");
+  const plain = { kind: "oauth", issuer: FOUND.issuer };
+  expect(last()).toEqual(["remote_sign_in", { id: HOME.id, signIn: plain }]);
+  await s.press("b-rs-cancel");
+  await s.press("b-rs-again");
+  expect(last()).toEqual([
+    "remote_sign_in",
+    { id: HOME.id, signIn: { ...plain, register_again: true } },
+  ]);
+  await s.press("b-rs-cancel");
+  // It is about the sign-in in the browser alone.
+  await s.press("b-rs-by-token");
+  expect(s.has("b-rs-again")).toBe(false);
+});
+
+it("stays with what it showed where the server does not answer after that", async () => {
+  answers.remote_sign_in = { kind: "cancelled" };
+  answers.remote_probe = { ...FOUND, may_register_again: true };
+  const s = await screen({ signed_in: "expired" });
+  await s.press("b-rs-sign_in");
+  answers.remote_probe = { kind: "offline", message: "" };
+  await s.press("b-rs-go");
+  await s.draw();
+  expect(s.has("b-rs-go") && s.has("b-rs-again")).toBe(true);
+});
+
+it("does not go back to the sign-in for that answer once the user left it", async () => {
+  const signedIn = byHand<Remote>();
+  answers.remote_sign_in = signedIn.promise;
+  answers.remote_probe = FOUND;
+  const s = await screen({ signed_in: "expired" });
+  await s.press("b-rs-sign_in");
+  await s.press("b-rs-go");
+  await s.press("b-rs-cancel");
+  await s.press("b-rs-leave");
+  signedIn.refuse({ kind: "cancelled" });
+  await s.draw();
+  expect(asked().pop()).toEqual(["remote_probe", { id: HOME.id }]);
+  expect(s.has("b-rs-go")).toBe(false);
+  expect(s.has("b-rs-sign_in")).toBe(true);
 });
 
 it("offers for a new sign-in only what the server takes now", async () => {

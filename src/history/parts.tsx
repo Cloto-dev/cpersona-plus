@@ -11,6 +11,7 @@ import { step } from "../Actions";
 import { AgentMark } from "../agentMark";
 import { Chevron, Line } from "../icons";
 import { Back, Reading as ReadingPart, useTakenFocus } from "../pageParts";
+import { W } from "../words";
 import {
   type Effect,
   EVERY_AGENT,
@@ -19,7 +20,6 @@ import {
   rowKey,
 } from "./data";
 import { agentName, byDay, rowText, timeOf, took, writeEnd } from "./rows";
-import { WORDS } from "./words";
 
 /** What a kind did, as a dot; its word always stands beside it. */
 const Dot = ({ effect }: { effect: Effect }) => (
@@ -49,9 +49,9 @@ function Tags({ row }: { row: HistoryRow }) {
   if (row.kind !== "recall") return null;
   const tags = [
     row.tool !== "recall" && row.tool,
-    row.deep && WORDS.deep,
+    row.deep && W.history.deep,
     row.returned_ref !== undefined &&
-      (row.returned_ref ? WORDS.returnedIt : WORDS.candidateOnly),
+      (row.returned_ref ? W.history.returnedIt : W.history.candidateOnly),
   ].filter((t) => typeof t === "string");
   return tags.map((t) => (
     <span className="hi-tag" key={t}>
@@ -86,7 +86,7 @@ function Row(props: {
       </span>
       {row.kind === "recall" ? (
         <>
-          <span className="n">{WORDS.count(row.returned)}</span>
+          <span className="n">{W.history.found(row.returned)}</span>
           <span className="n">{took(row.ms)}</span>
         </>
       ) : (
@@ -150,7 +150,7 @@ export function Page(props: {
     <main className="hi">
       <div>
         <Back id="b-hi-back" onPress={props.onBack}>
-          {WORDS.back}
+          {W.history.back}
         </Back>
         <h1
           ref={heading}
@@ -178,7 +178,7 @@ const SOME = { letters: 600, items: 10 };
 
 const All = ({ onAll }: { onAll: () => void }) => (
   <button type="button" className="lnk" onClick={onAll}>
-    {WORDS.showAll}
+    {W.history.showAll}
   </button>
 );
 
@@ -201,7 +201,7 @@ export function LongList<T>(props: {
 }) {
   const [all, setAll] = useState(false);
   const cut = !all && props.items.length > SOME.items;
-  if (!props.items.length) return <p className="none">{WORDS.none}</p>;
+  if (!props.items.length) return <p className="none">{W.history.none}</p>;
   return (
     <>
       {(cut ? props.items.slice(0, SOME.items) : props.items).map(props.draw)}
@@ -211,9 +211,9 @@ export function LongList<T>(props: {
 }
 
 const READING = {
-  loading: WORDS.loadingPage,
-  failed: WORDS.pageFailed,
-  again: WORDS.reload,
+  loading: W.history.loadingPage,
+  failed: W.history.pageFailed,
+  again: W.history.reload,
 };
 export const Reading = ({ failed }: { failed: (() => void) | null }) => (
   <ReadingPart failed={failed} id="b-hi-page" says={READING} />

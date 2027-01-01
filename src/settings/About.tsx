@@ -5,6 +5,7 @@ import { getVersion } from "@tauri-apps/api/app";
 import { invoke } from "@tauri-apps/api/core";
 import { useEffect, useState } from "react";
 import { inApp } from "../platform";
+import { W } from "../words";
 import { LICENSE, SOURCE_LABEL, SOURCE_URL } from "./appInfo";
 import { installedVersion, type Setup } from "./summary";
 
@@ -47,7 +48,7 @@ export function About() {
       <div className="kv3">
         {version !== null && (
           <>
-            <span className="k2">バージョン</span>
+            <span className="k2">{W.settings.about.version}</span>
             <span>{version}</span>
           </>
         )}
@@ -57,9 +58,9 @@ export function About() {
             <span>{cpersona}</span>
           </>
         )}
-        <span className="k2">ライセンス</span>
+        <span className="k2">{W.settings.about.license}</span>
         <span>{LICENSE}</span>
-        <span className="k2">ソースコード</span>
+        <span className="k2">{W.settings.about.source}</span>
         <a href={SOURCE_URL} target="_blank" rel="noopener">
           {SOURCE_LABEL}
         </a>

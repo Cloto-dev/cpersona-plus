@@ -21,9 +21,9 @@ system, and what is in it.
 
 ## Connecting and disconnecting
 
-「接続」 (Connections) in the side bar opens the screen 「AIアプリとの接続」 (Connections to AI
-apps). It has a row for each AI app, with a button to connect it, also named 「接続」, or
-「解除」 (Disconnect). 「すべての接続を解除」 (Disconnect all) disconnects every connected one.
+**Connections** in the side bar opens the screen **AI app connections**. It has a row for each AI app,
+with a button to connect it, also named **Connect**, or **Disconnect**. **Disconnect all** disconnects
+every connected one.
 
 Connecting adds one MCP server entry, `cpersona`, to the AI app's own settings. It starts the
 launcher by its absolute path and sets `CPERSONA_DB_PATH`, the store to open. It gives CPersona
@@ -104,7 +104,8 @@ Nothing is changed, and the row says so, where the app cannot tell which file Cl
 
 Before every change the app copies the settings file to `settings-copies` in its data folder,
 which only you can open. It also copies `~/.claude/settings.json`, where Claude Code notes its
-plugins, before it adds or removes the plugin. The last ten copies of each file are kept.
+plugins, before it adds or removes the plugin. The last ten copies of each file are kept, and an older one
+for as long as an entry that was replaced can still come back from it.
 
 **A copy holds everything the file held, so it can hold other servers' tokens.** The copies are
 for you to look into. The app puts one back only when you
@@ -129,9 +130,8 @@ is:
 5. One of CPersona+'s own: `~/.cpersona/memory.db`, or `memory-2.db` and so on when CPersona noted
    other settings for that name.
 
-The screen 「プロセス」 (Processes) lists the store. Look there when an AI app's settings name a
-store whose file is gone, for instance because its drive is not connected: the new entry can name
-that same path.
+The screen **Processes** lists the store. Look there when an AI app's settings name a store whose file
+is gone, for instance because its drive is not connected: the new entry can name that same path.
 
 Connecting can also begin a new, empty store although one with your records is there. The app says
 so and asks before it connects.
@@ -140,21 +140,20 @@ so and asks before it connects.
 
 The row says why. These are the reasons:
 
-- **The AI app was not found on this computer.** The row says 「未検出」 (Not found).
+- **The AI app was not found on this computer.** The row says **Not found**.
 - **Its command was not found**, for those that are changed with one.
 - **Its settings file cannot be read.**
 - **The place of its settings is not known**, because you [moved the
   folder](#settings-folders-you-moved) or because of [how Claude Desktop was
   installed](#where-claude-desktop-keeps-its-settings).
 - **The app's setup is not finished, or the CPersona it installed no longer starts.** The row then has
-  the button 「セットアップを開く」 (Open the setup). The setup also repairs that CPersona.
-- **The AI app already has an entry for a CPersona installed another way.** The app adds none
-  beside it, and offers to [switch that entry](#switching-from-another-install) instead.
-- **The store is opened with settings the new entry does not carry**, such as `EMBEDDING_MODE`.
-  CPersona refuses the clients of a store whose settings differ. 「記録先を変更」 (Change the
-  store) lets you choose another store.
-- **A CPersona newer than the app's is known to open the store.** It may have changed the store in
-  a way the older one does not read.
+  the button **Open Setup**. The setup also repairs that CPersona.
+- **The AI app already has an entry for a CPersona installed another way.** The app adds none beside it,
+  and offers to [switch that entry](#switching-from-another-install) instead.
+- **The store is opened with settings the new entry does not carry**, such as `EMBEDDING_MODE`. CPersona
+  refuses the clients of a store whose settings differ. **Change store** lets you choose another store.
+- **A CPersona newer than the app's is known to open the store.** It may have changed the store in a way
+  the older one does not read.
 
 The app learns of such settings from the AI apps' settings, from CPersona's running services and
 from what CPersona noted of the last service of each store. It learns of a newer CPersona from the
@@ -184,17 +183,15 @@ say how. It is for Claude Code and Codex.
 Connecting one of the two adds the entry first and then installs the plugin. Disconnecting removes
 the plugin first and then the entry, so that no hook sends the agent to tools it does not have.
 
-- **When the plugin cannot be installed**, the connection stays. The row says that the plugin is
-  missing and offers 「インストール」 (Install).
-- **When it cannot be removed**, the connection stays too. One cause is a
-  `~/.claude/settings.json` that is not valid JSON: Claude Code removes no plugin then, and the row
-  names that file.
+- **When the plugin cannot be installed**, the connection stays. The row says that the plugin is missing
+  and offers **Install**.
+- **When it cannot be removed**, the connection stays too. One cause is a `~/.claude/settings.json` that
+  is not valid JSON: Claude Code removes no plugin then, and the row names that file.
 
 ### Approving the hooks in Codex
 
-Codex asks you to approve the hooks, and they do nothing until you do. Enter `/hooks` in Codex;
-「承認の手順」 (How to approve) in the row shows the steps. The app only reads whether you
-approved them.
+Codex asks you to approve the hooks, and they do nothing until you do. Enter `/hooks` in Codex; **How to
+approve** in the row shows the steps. The app only reads whether you approved them.
 
 Codex asks again when any file of a plugin changes, so the app leaves the plugin's files as they
 are when CPersona is updated. What the hooks say comes from CPersona and is up to date. The skills
@@ -239,9 +236,9 @@ memories](using.md#memories-on-another-computer), and connects the AI apps of th
 
 ### Registering a server
 
-1. Under 「接続」 (Connections), press 「リモートを追加」 (Add a remote) in the side list.
-2. Enter the server's address and press 「接続を確認」 (Check the connection). It has to begin with
-   `https://`. A `/mcp` at its end can be left out.
+1. Under **Connections**, press **Add remote server** in the side list.
+2. Enter the server's address and press **Check connection**. It has to begin with `https://`. A `/mcp`
+   at its end can be left out.
 3. Compare the server and the sign-in server that are shown with those you expect. A host name in
    another script is shown in both of its spellings, as one letter can look like another.
 4. Sign in, with the browser or with an access token. If the sign-in server lets no app register itself,
@@ -256,20 +253,20 @@ it has no memory until you choose another place for it, so the app names those f
 
 ### Connecting an AI app to a registered server
 
-With a server registered, the row of each AI app has a list to choose from: 「このPC」 (This PC) or a server.
-Choose, and press 「接続」, or 「切り替え」 (Switch) for an AI app that is connected already.
+With a server registered, the row of each AI app has a list to choose from: **This computer** or a
+server. Choose, and press **Connect**, or **Switch** for an AI app that is connected already.
 
 - **No memory is moved or deleted.** The AI app stores and recalls in the place you chose from its next
   start on.
-- **The entry holds no address, token or password.** It gives the launcher the words `proxy --remote` and
-  the server's id. The CPersona installed here then asks the app for the address and the sign-in, and
-  passes the AI app's requests on. So the app's setup has to be finished, with a CPersona from 2.7.0b3
-  on. The window need not be open.
-- **You have to be signed in**, and the sign-in has to be in your system's place for secrets. One the app
-  could keep only until it quits serves no AI app.
+- **The entry holds no address, token or password.** It gives the launcher the words `proxy --remote`
+  and the server's id. The CPersona installed here then asks the app for the address and the sign-in,
+  and passes the AI app's requests on. So the app's setup has to be finished, with a CPersona from
+  2.7.0b3 on. The window need not be open.
+- **You have to be signed in**, and the sign-in has to be in your system's place for secrets. One the
+  app could keep only until it quits serves no AI app.
 - **When the sign-in ends**, the AI app's requests are answered with an error that asks you to sign in
-  again in CPersona+. Press 「再ログイン」 (Sign in again) on the server's screen. It asks the server first
-  who the sign-in is with, and shows you that.
+  again in CPersona+. Press **Sign in again** on the server's screen. It asks the server first who the
+  sign-in is with, and shows you that.
 
 ### An entry you made yourself
 
@@ -297,11 +294,11 @@ The address in such an entry and a connector's name are neither shown nor logged
 ## Switching from another install
 
 An AI app can already start a CPersona from `uvx`, `pipx`, `pip` or a source checkout. Its row then
-offers 「切り替え」 (Switch), which has that entry start the app's own CPersona.
+offers **Switch**, which has that entry start the app's own CPersona.
 
-1. Press 「切り替え」. The app shows the entry's name, the CPersona version before and after, the
-   store, and the names of the settings the entry keeps. Nothing is written yet.
-2. Agree with 「切り替える」.
+1. Press **Switch**. The app shows the entry's name, the CPersona version before and after, the store,
+   and the names of the settings the entry keeps. Nothing is written yet.
+2. Agree with **Switch**.
 3. Restart the AI app. The switch takes effect then.
 
 An AI app with several such entries is offered one after the other. A switch does not install
@@ -342,8 +339,8 @@ The row of an AI app that is not connected says why. The reasons are:
 - **A CPersona newer than the app's is known to open the store.** It may have changed the store in
   a way the older one does not read.
 
-When the entry does not name its CPersona version, the app asks that install's own Python once you
-press 「切り替え」. It asks `uvx` without the network. When there is no answer, nothing is switched.
+When the entry does not name its CPersona version, the app asks that install's own Python once you press
+**Switch**. It asks `uvx` without the network. When there is no answer, nothing is switched.
 
 ### Clients the app cannot see
 
@@ -360,7 +357,7 @@ same settings as the entry you switch, or CPersona can refuse one of the two.
 
 ### Undoing a switch
 
-「元に戻す」 (Undo) puts back the copy of the whole settings file.
+**Undo** puts back the copy of the whole settings file.
 
 **Undoing brings back the CPersona you had, and an older one may misread a store that a newer one
 has used.**

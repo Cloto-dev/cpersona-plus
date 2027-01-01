@@ -10,6 +10,7 @@ import { Loading } from "../Loading";
 import { APP_ONLY, again, Nothing } from "../Nothing";
 import type { Remote } from "../remotes/api";
 import { WORDS } from "../remotes/words";
+import { W } from "../words";
 import {
   type Action,
   APPS,
@@ -28,6 +29,8 @@ import { atPlace, type Places, placeKey } from "./places";
 import type { Found } from "./status";
 import "./connections.css";
 import "../remotes/remotes.css";
+
+const SAYS = W.connections;
 
 /** The side list's counts once the apps have been looked for. */
 export function filterCounts(found: Found): Record<Filter, number> | null {
@@ -50,8 +53,8 @@ interface Ways {
 
 export function Connections({ found, ...ways }: { found: Found } & Ways) {
   if (found.state === "loading")
-    return <Loading title="AIアプリとの接続" what="AIアプリの設定を確認中…" />;
-  const title = <h1>AIアプリとの接続</h1>;
+    return <Loading title={SAYS.title} what={SAYS.loading} />;
+  const title = <h1>{SAYS.title}</h1>;
   const chooses = found.state === "ready" && !!ways.servers?.length;
   return (
     <main>
@@ -69,7 +72,7 @@ export function Connections({ found, ...ways }: { found: Found } & Ways) {
         <div className="box">
           {found.state === "failed" ? (
             <Nothing
-              line="AIアプリの設定の確認に失敗しました"
+              line={SAYS.failed}
               failed
               help={again("b-conn-again", found.again)}
             />
@@ -182,9 +185,9 @@ function Rows({
                 {c.state === "pending" && help && (
                   <div className="help arrive" data-k="cr-help">
                     <ol>
-                      <li>Codexを開き、/hooksを入力します。</li>
-                      <li>CPersonaのフックを選択して承認します。</li>
-                      <li>承認後に「承認を確認」を押してください。</li>
+                      {SAYS.approval.steps.map((step) => (
+                        <li key={step}>{step}</li>
+                      ))}
                     </ol>
                     <div>
                       <button
@@ -197,12 +200,12 @@ function Rows({
                             .then(() => setHelp((h) => h && "looked"));
                         }}
                       >
-                        承認を確認
+                        {SAYS.approval.check}
                       </button>
                     </div>
                     {help === "looked" && (
                       <div className="d w" role="status">
-                        CodexのCPersonaのフックが未承認です。
+                        {SAYS.approval.notYet}
                       </div>
                     )}
                   </div>
@@ -213,7 +216,7 @@ function Rows({
                     back={`[data-k="cr-${id}"] button`}
                     ok={{
                       id: `b-swok-${id}`,
-                      label: "切り替える",
+                      label: SAYS.agree.switch,
                       onPress: () => found.set(id, "switch"),
                     }}
                     no={{
@@ -247,7 +250,7 @@ function Rows({
             );
           })
         ) : (
-          <Nothing line="該当するAIアプリはありません" />
+          <Nothing line={SAYS.none} />
         )}
       </div>
       {asked === "every" && holds ? (
@@ -256,7 +259,7 @@ function Rows({
             back="#b-dcall"
             ok={{
               id: "b-dcall-ok",
-              label: "解除する",
+              label: SAYS.agree.disconnect,
               onPress: () => {
                 setAsked(null);
                 for (const id of toRemove) found.set(id, "off");
@@ -264,9 +267,7 @@ function Rows({
             }}
             no={{ id: "b-dcall-no", onPress: () => setAsked(null) }}
           >
-            <p>
-              CPersona+が追加・切り替えた設定とプラグインを削除します。設定ファイルのバックアップは事前に作成され、保存済みの記憶は削除されません。
-            </p>
+            <p>{SAYS.asks.disconnectAll}</p>
           </Asking>
         </div>
       ) : (
@@ -278,7 +279,7 @@ function Rows({
             disabled={!toRemove.length}
             onClick={() => setAsked("every")}
           >
-            すべての接続を解除
+            {SAYS.buttons.disconnectAll}
           </button>
         </div>
       )}
@@ -371,7 +372,7 @@ function Asking({
           {ok.label}
         </button>
         <button type="button" className="btn" id={no.id} onClick={no.onPress}>
-          キャンセル
+          {SAYS.agree.cancel}
         </button>
       </div>
     </div>
@@ -390,14 +391,9 @@ function PlanText({ app, plan }: { app: string; plan: Plan }) {
           </Fragment>
         ))}
       </div>
-      <p>
-        起動方法のみを変更し、現在のCPersonaと保存済みの記憶は削除しません。
-        {app}の再起動後に有効になります。
-      </p>
+      <p>{SAYS.plan.means(app)}</p>
       {others && <p>{others}</p>}
-      <p>
-        CPersona+が検出できない接続が同じ記録先を異なる設定で使用中の場合、切り替え後に一方の接続が拒否される場合があります。
-      </p>
+      <p>{SAYS.plan.undetected}</p>
     </>
   );
 }

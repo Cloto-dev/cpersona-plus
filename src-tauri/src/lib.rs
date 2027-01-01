@@ -4,6 +4,7 @@ mod controls;
 mod embedding;
 mod general;
 mod instructions;
+mod language;
 mod memory;
 mod processes;
 mod provision;
@@ -13,6 +14,7 @@ mod tool_surface;
 mod tray;
 mod vectors;
 mod window;
+mod words;
 
 use std::sync::Mutex;
 
@@ -163,6 +165,8 @@ pub fn run() {
             computer::computer,
             general::general,
             general::general_set,
+            language::language,
+            language::language_set,
             processes::services,
             controls::service_act,
             controls::service_renew,

@@ -2,6 +2,7 @@
 // browser, or with an access token. Before the user does, it says which server that is and
 // who the sign-in is with. A token is here only until it is sent.
 import { type FormEvent, type ReactNode, useId, useState } from "react";
+import { W } from "../words";
 import {
   asRemoteError,
   type Probed,
@@ -12,9 +13,8 @@ import {
 } from "./api";
 import { known } from "./known";
 import { Button, Fact, Failure, useAsks } from "./parts";
-import { WORDS } from "./words";
 
-const SAYS = WORDS.signIn;
+const SAYS = W.remotes.signIn;
 
 type Way = SignIn["kind"];
 const WAYS: [Way, string][] = [
@@ -29,11 +29,14 @@ export function SignInForm(props: {
   /** The server is known to take no sign-in in the browser. */
   tokenOnly?: boolean;
   clientIdNeeded?: boolean;
+  mayRegisterAgain?: boolean;
   /** What else is entered. */
   children?: ReactNode;
   /** Signs in; ends once that is done, or could not be. */
   go: (signIn: SignIn) => Promise<Remote>;
   onDone: (server: Remote) => void;
+  /** The user did not get through the sign-in in the browser. */
+  onNotBack?: () => void;
   /** Shows the server that is registered already. */
   onOpen?: (id: string) => void;
   onLeave: () => void;
@@ -49,8 +52,7 @@ export function SignInForm(props: {
   const asks = useAsks();
   const id = useId();
 
-  const send = (e: FormEvent) => {
-    e.preventDefault();
+  const send = (again = false) => {
     if (doing) return;
     const signIn: SignIn =
       way === "token"
@@ -60,6 +62,7 @@ export function SignInForm(props: {
             ...(needsClient && { client_id: client }),
             // The one that is shown above, so that no other is opened in the browser.
             ...(server.issuer && { issuer: server.issuer }),
+            ...(again && { register_again: true }),
           };
     // It is entered anew where it was not taken.
     setToken("");
@@ -73,6 +76,8 @@ export function SignInForm(props: {
         if (wanted()) onDone(server);
       },
       (e) => {
+        // Also after the user cancelled, which is what they do where the browser shows an error.
+        if (signIn.kind === "oauth") props.onNotBack?.();
         if (!wanted()) return;
         const error = asRemoteError(e);
         if (error.kind === "client_id_needed") setNeedsClient(true);
@@ -120,8 +125,15 @@ export function SignInForm(props: {
       </div>
     );
   const busy = doing === "token";
+  const mayRegister = !!props.mayRegisterAgain && way === "oauth";
   return (
-    <form className="box rs-form" onSubmit={send}>
+    <form
+      className="box rs-form"
+      onSubmit={(e: FormEvent) => {
+        e.preventDefault();
+        send();
+      }}
+    >
       {facts}
       {props.children}
       <div className="rs-fld">
@@ -188,6 +200,7 @@ export function SignInForm(props: {
         </div>
       )}
       {error && <Failure error={error} />}
+      {mayRegister && <p className="d">{SAYS.registerAgainHint}</p>}
       {error?.kind === "duplicate" && props.onOpen && (
         <OpenExisting id={error.id} onOpen={props.onOpen} />
       )}
@@ -199,6 +212,11 @@ export function SignInForm(props: {
               ? SAYS.byBrowser
               : SAYS.byToken}
         </Button>
+        {mayRegister && (
+          <Button id="b-rs-again" onPress={() => send(true)}>
+            {SAYS.registerAgain}
+          </Button>
+        )}
         <Button id="b-rs-leave" busy={busy} onPress={props.onLeave}>
           {SAYS.cancel}
         </Button>
@@ -213,7 +231,7 @@ export const OpenExisting = (props: {
 }) => (
   <div className="btns">
     <Button id="b-rs-open" onPress={() => props.onOpen(props.id)}>
-      {WORDS.add.openExisting}
+      {W.remotes.add.openExisting}
     </Button>
   </div>
 );

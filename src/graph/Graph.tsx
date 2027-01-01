@@ -12,6 +12,7 @@ import { again, Nothing } from "../Nothing";
 import { focusOn } from "../passFocus";
 import type { GraphSearch } from "../search/useSearch";
 import { readShown } from "../source";
+import { W } from "../words";
 import {
   drawnMemories,
   type MemoryTexts,
@@ -167,14 +168,14 @@ export function Graph({
       />
     );
   if (loaded.state === "loading")
-    return <Loading title="グラフビュー" what="グラフ用の記憶を読み込み中…" />;
+    return <Loading title={W.shell.screens.network} what={W.graph.loading} />;
   if (!loaded.network.nodes.length)
     return (
       <main>
-        <h1>グラフビュー</h1>
+        <h1>{W.shell.screens.network}</h1>
         <div className="box">
           <Nothing
-            line="グラフに表示できる記憶はありません"
+            line={W.graph.nothing}
             help={again("b-graph-again", () => setAsked((n) => n + 1))}
           />
         </div>

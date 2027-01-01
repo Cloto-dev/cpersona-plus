@@ -2,10 +2,19 @@ import { act, createElement } from "react";
 import { createRoot } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { blankPage, Part } from "../testPage";
+import { W } from "../words";
 import type { Health as Checked, Facts } from "./board";
 import type { Issue, State } from "./data";
 import { Health } from "./Health";
-import { AGENTS, count, FACTS, FINDINGS, SEVERITY, WORDS } from "./words";
+
+const WORDS = W.health;
+const {
+  agents: AGENTS,
+  count,
+  facts: FACTS,
+  findings: FINDINGS,
+  severity: SEVERITY,
+} = WORDS;
 
 const platform = vi.hoisted(() => ({ inApp: true }));
 vi.mock("../platform", () => platform);
@@ -133,7 +142,7 @@ it("tells the verdict first, and under it each finding with its severity in word
     SEVERITY.critical + count(1),
     SEVERITY.warn + count(1),
     SEVERITY.info + count(1),
-  ].join(WORDS.separator);
+  ].join("、");
   const last = WORDS.lastChecked(new Date(2026, 0, 2, 3, 4), new Date());
   const [checked, sheet] = s.boxes();
   expect(checked.startsWith(`${verdict}${last}${WORDS.recheck}`)).toBe(true);

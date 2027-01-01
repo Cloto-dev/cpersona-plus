@@ -1,6 +1,7 @@
 // The entity screen's data: the names agents declared, as /api/v1/entities lists them
 // and /api/v1/entity details one, and the rules the design prototype draws them by.
 import type { GraphNode } from "../graph/data";
+import { W } from "../words";
 
 /** An entity as the list shows it. */
 export interface EntityRow {
@@ -66,7 +67,6 @@ export interface Mentioning {
   nodes: GraphNode[];
 }
 
-const count = (n: number) => n.toLocaleString("en-US");
 const norm = (s: string) => s.normalize("NFKC").toLowerCase();
 
 /** A text cut into the parts a query marks and those it does not: matched as
@@ -106,7 +106,7 @@ export function aliasParts(aliases: string[], query: string) {
     if (last && !last.hit && !p.hit) last.text += p.text;
     else out.push({ ...p });
   };
-  push({ text: "別名: ", hit: false });
+  push({ text: W.entities.aliasesOf, hit: false });
   aliases.forEach((a, i) => {
     if (i) push({ text: ", ", hit: false });
     for (const p of markParts(a, query)) push(p);
@@ -128,8 +128,8 @@ export const isPath = (name: string) => name.includes("/");
  * `all` is null while the store's own count is unknown: nothing is said then, rather
  * than the matches given for all. */
 export function countText(query: string, matched: number, all: number | null) {
-  if (!query.trim()) return `${count(matched)}件`;
-  return all === null ? "" : `${count(matched)}/${count(all)}件`;
+  if (!query.trim()) return W.entities.count(matched);
+  return all === null ? "" : W.entities.matched(matched, all);
 }
 
 /** Who wrote each memory and when, read from the memories that mention an entity. */
@@ -165,7 +165,7 @@ export function relationView(r: Relation, self: number) {
     objectSelf,
     target,
     label:
-      target === null ? said : `${said}。一覧で${endName(other)}の位置を表示`,
+      target === null ? said : W.entities.card.follow(said, endName(other)),
   };
 }
 

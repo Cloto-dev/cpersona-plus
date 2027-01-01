@@ -13,6 +13,7 @@ import {
 import { Actions, type Press } from "../Actions";
 import { ASKING, again, HelpButton } from "../Nothing";
 import { inApp } from "../platform";
+import { W } from "../words";
 import { Panel, Row } from "./Row";
 import {
   type Action,
@@ -21,7 +22,7 @@ import {
   type Look,
 } from "./terminalCommand";
 
-const NAME = "cpersonaコマンド";
+const SAYS = W.settings.command;
 
 /** Each ends with what a terminal finds then; a refusal carries it too, when known. */
 export function ask(does: Does, at: string | null): Promise<Look> {
@@ -86,8 +87,8 @@ export function useCommandLine(): ReactNode {
   if (look === null)
     return (
       <Row
-        name={NAME}
-        line={busy ? ASKING : "コマンドの確認に失敗しました"}
+        name={SAYS.name}
+        line={busy ? ASKING : SAYS.lost}
         warn={!busy}
         key="command"
       >
@@ -97,7 +98,7 @@ export function useCommandLine(): ReactNode {
         />
       </Row>
     );
-  if (!look) return <Row name={NAME} line={ASKING} key="command" />;
+  if (!look) return <Row name={SAYS.name} line={ASKING} key="command" />;
   const { line, warn, main, more, steps } = commandView(look);
 
   function copy(text: string) {
@@ -119,8 +120,12 @@ export function useCommandLine(): ReactNode {
 
   return (
     <Fragment key="command">
-      <Row name={NAME} line={line} warn={warn} failed={failed}>
-        <Actions of={NAME} main={main && press(main)} more={more.map(press)} />
+      <Row name={SAYS.name} line={line} warn={warn} failed={failed}>
+        <Actions
+          of={SAYS.name}
+          main={main && press(main)}
+          more={more.map(press)}
+        />
       </Row>
       {steps && open && (
         <Panel>
@@ -134,12 +139,12 @@ export function useCommandLine(): ReactNode {
                 id="b-cmd-copy"
                 onClick={() => steps.code && copy(steps.code)}
               >
-                {copied ? "コピー済み" : "コピー"}
+                {copied ? SAYS.copied : SAYS.copy}
               </button>
             </div>
           )}
           <Actions
-            of={NAME}
+            of={SAYS.name}
             main={{
               ...press(steps.next),
               primary: steps.next.does === "add",

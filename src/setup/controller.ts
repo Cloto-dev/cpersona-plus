@@ -1,6 +1,7 @@
 // Does what the setup's state machine says is next, and tells it what came of it. It
 // lives with the page, not with the setup's screens, so a run goes on while the app's
 // screens show and while the window is closed.
+import { reloaded } from "../lang";
 import {
   type Commands,
   isMissing,
@@ -67,7 +68,10 @@ export function controller(
   keep: Keep,
   wait = (ms: number) => new Promise<void>((r) => setTimeout(r, ms)),
 ) {
-  let state = initial(keep.read());
+  // The window of a language that was just chosen shows the settings, and not a setup that
+  // goes on behind them.
+  const began = initial(keep.read());
+  let state = reloaded() ? { ...began, open: false } : began;
   const listeners = new Set<() => void>();
 
   function tell(event: SetupEvent) {

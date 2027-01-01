@@ -3,7 +3,9 @@
 // a name the short list does not show.
 import type { ApiError } from "../api";
 import { APPS, type AppId } from "../connections/apps";
-import { decidedBy } from "./Row";
+import { W } from "../words";
+
+const SAYS = W.settings.tools;
 
 export type ToolChoice = "default" | "full";
 
@@ -69,14 +71,14 @@ export interface Said {
 export function saidOf(checked: Checked): Said | null {
   if ("failed" in checked)
     return {
-      title: "指示ファイルを確認できませんでした",
+      title: SAYS.notChecked,
       warn: true,
       apps: [],
       about: null,
       reason:
         checked.failed.kind === "unreachable"
-          ? "CPersonaサービスに接続できません。"
-          : `エラー内容: ${checked.failed.message}`,
+          ? SAYS.noService
+          : W.settings.cause(checked.failed.message),
     };
   const name = (id: AppId) => APPS.find((app) => app.id === id)?.name ?? id;
   const apps: Said["apps"] = [];
@@ -89,18 +91,16 @@ export function saidOf(checked: Checked): Said | null {
   if (!apps.length) return null;
   const named = apps.some((app) => app.names);
   return {
-    title: named
-      ? "指示ファイルに、短い一覧にないツール名と同じ語が見つかりました"
-      : "一部の指示ファイルの読み取りに失敗しました",
+    title: named ? SAYS.found : SAYS.someUnread,
     warn: !named,
     apps,
     reason: null,
-    about: "プロジェクト別の指示ファイルは確認していません。",
+    about: SAYS.projects,
   };
 }
 
-/** Why the switch cannot be used. */
-export const DECIDED = decidedBy("CPERSONA_TOOL_SURFACE");
+/** What sets the list in the store's place. */
+export const VARIABLE = "CPERSONA_TOOL_SURFACE";
 
 /** The row's one line, null where there is nothing to say; `details` where what the check
  *  found can be shown beside it. That comes first, as an AI app fails at names in use. */
@@ -117,13 +117,11 @@ export function toolLine(
   });
   if (s.surface === "default" && found)
     return say(
-      found.apps.some((app) => app.names)
-        ? "AIアプリの指示ファイルに短い一覧にないツール名があります"
-        : found.title,
+      found.apps.some((app) => app.names) ? SAYS.named : found.title,
       true,
     );
-  if (!storeDecides(s)) return say(DECIDED);
-  return say(changed ? "AIアプリの次のセッションから反映されます" : null);
+  if (!storeDecides(s)) return say(W.settings.decidedBy(VARIABLE));
+  return say(changed ? SAYS.changed : null);
 }
 
 /** Whether a change can end on the short list from another one: the short list itself, or

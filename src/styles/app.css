@@ -14,6 +14,10 @@ body {
   box-shadow: none;
 }
 
+/* What lies behind the side list begins where the wider rail of the English ends (below). */
+html:root:lang(en) #wbg {
+  left: 92px;
+}
 /* Without the app's own title bar the side list starts at the top, and so
    does its background. */
 #win[data-titlebar="system"] #wbg {
@@ -147,4 +151,24 @@ main > .pg-line {
   padding: 0 2px 8px;
   font-size: 13px;
   font-weight: 600;
+}
+
+/* The rail is as wide as the Japanese names need, and the English ones are longer. */
+:root:lang(en) .nv {
+  width: 92px;
+}
+:root:lang(en) .nv button {
+  width: 82px;
+}
+/* Letters that lie on their side are read slowly: only the setup's one word stays upright. */
+:root:lang(en) .vt {
+  letter-spacing: 0.02em;
+}
+:root:lang(en) main .vt {
+  writing-mode: horizontal-tb;
+}
+:root:lang(en) main.em {
+  flex-direction: column;
+  align-items: center;
+  gap: 18px;
 }

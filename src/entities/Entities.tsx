@@ -17,6 +17,7 @@ import { Loading } from "../Loading";
 import { Unavailable } from "../memory/Unavailable";
 import { Cut, Nothing } from "../Nothing";
 import { sourceKey, sourceNow } from "../source";
+import { W } from "../words";
 import {
   aliasParts,
   countText,
@@ -33,6 +34,10 @@ import {
 import { EntitiesEmpty } from "./EntitiesEmpty";
 import { useEntityDetail, useEntityList } from "./useEntities";
 import "./entities.css";
+
+const TITLE = W.shell.screens.entities;
+const WORDS = W.entities;
+const CARD = WORDS.card;
 
 type Tab = "mentions" | "relations";
 
@@ -54,9 +59,6 @@ function localTime(ts: string) {
   const d = parseStored(ts);
   return d ? `${ymd(d)} ${p2(d.getHours())}:${p2(d.getMinutes())}` : ts;
 }
-
-const LEAD =
-  "エージェントが宣言した名前(人・プロジェクト・場所など)です。言及の多い順に並びます。";
 
 const reduced = () => matchMedia("(prefers-reduced-motion: reduce)").matches;
 
@@ -311,7 +313,7 @@ export function Entities({ onConnect }: { onConnect: () => void }) {
   function copy(name: string) {
     const done = () => {
       setCopied(true);
-      setStatus(`${name}をコピーしました`);
+      setStatus(CARD.copiedName(name));
       clearTimeout(copyTimer.current);
       copyTimer.current = window.setTimeout(() => {
         setCopied(false);
@@ -391,7 +393,7 @@ export function Entities({ onConnect }: { onConnect: () => void }) {
   );
 
   if (list.shown.state === "loading")
-    return <Loading title="エンティティ" what="エンティティを読み込み中…" />;
+    return <Loading title={TITLE} what={WORDS.loading} />;
   if (list.shown.state === "failed")
     return <Unavailable error={list.shown.error} onRetry={list.retry} />;
   if (list.all === 0) return <EntitiesEmpty onConnect={onConnect} />;
@@ -418,8 +420,8 @@ export function Entities({ onConnect }: { onConnect: () => void }) {
       {/* biome-ignore lint/a11y/noStaticElementInteractions: the keys of the list and the card, handled where they meet, as the prototype does */}
       <div className="en-pane" onKeyDown={onKeyDown}>
         <div>
-          <h1>エンティティ</h1>
-          <p className="sub">{LEAD}</p>
+          <h1>{TITLE}</h1>
+          <p className="sub">{WORDS.lead}</p>
         </div>
         <div className="en-split">
           <div className="en-left">
@@ -428,8 +430,8 @@ export function Entities({ onConnect }: { onConnect: () => void }) {
                 id="eq"
                 className="q"
                 type="search"
-                placeholder="名前と別名を検索"
-                aria-label="名前と別名を検索"
+                placeholder={WORDS.search}
+                aria-label={WORDS.search}
                 autoComplete="off"
                 ref={inputRef}
                 value={text}
@@ -458,7 +460,7 @@ export function Entities({ onConnect }: { onConnect: () => void }) {
                 type="button"
                 className="en-qclear"
                 data-en-clear=""
-                aria-label="検索をクリア"
+                aria-label={W.search.clear}
                 hidden={!q.length}
                 onClick={() => clearSearch(true)}
               >
@@ -468,7 +470,7 @@ export function Entities({ onConnect }: { onConnect: () => void }) {
             {/* biome-ignore lint/a11y/useAriaPropsSupportedByRole: the prototype's markup, kept as it is */}
             <div
               className="box en-list"
-              aria-label="エンティティの一覧"
+              aria-label={WORDS.list}
               ref={listRef}
               onScroll={(e) => {
                 scroll.current.list = e.currentTarget.scrollTop;
@@ -488,25 +490,23 @@ export function Entities({ onConnect }: { onConnect: () => void }) {
                 ))
               ) : (
                 <div className="en-nomatch">
-                  <h2>一致するエンティティはありません</h2>
-                  <p>検索語を短くしてください。</p>
+                  <h2>{WORDS.noMatch}</h2>
+                  <p>{WORDS.shorter}</p>
                   <button
                     type="button"
                     className="btn"
                     data-en-clear=""
                     onClick={() => clearSearch(true)}
                   >
-                    検索をクリア
+                    {W.search.clear}
                   </button>
                 </div>
               )}
               {cut && <Cut id="b-ent-more" cut={cut} onAgain={list.next} />}
             </div>
           </div>
-          <section className="cd en-card" aria-label="選択したエンティティ">
-            {!card && !rows.length && (
-              <Nothing line="選択中のエンティティはありません" />
-            )}
+          <section className="cd en-card" aria-label={CARD.title}>
+            {!card && !rows.length && <Nothing line={CARD.none} />}
             <div className="en-chead">
               {card && (
                 <div className="en-title">
@@ -519,20 +519,20 @@ export function Entities({ onConnect }: { onConnect: () => void }) {
                     data-en-copy=""
                     onClick={() => copy(card.name)}
                   >
-                    {copied ? "コピー済み" : "名前をコピー"}
+                    {copied ? CARD.copied : CARD.copy}
                   </button>
                 </div>
               )}
               {card && q.trim() && !matchesQuery(card, q) ? (
                 <div className="en-out">
-                  <span>検索結果に含まれていません。</span>
+                  <span>{CARD.notInResults}</span>
                   <button
                     type="button"
                     className="en-lnk"
                     data-en-clear=""
                     onClick={() => clearSearch(true)}
                   >
-                    検索をクリア
+                    {W.search.clear}
                   </button>
                 </div>
               ) : null}
@@ -557,17 +557,17 @@ export function Entities({ onConnect }: { onConnect: () => void }) {
                   <div className="kv3 en-kv">
                     {card.aliases.length ? (
                       <>
-                        <span className="k2">別名</span>
+                        <span className="k2">{CARD.aliases}</span>
                         <span>{card.aliases.join(", ")}</span>
                       </>
                     ) : null}
-                    <span className="k2">エージェント(宣言元)</span>
+                    <span className="k2">{CARD.agent}</span>
                     <span>{card.agent_id}</span>
-                    <span className="k2">宣言日時</span>
+                    <span className="k2">{CARD.declared}</span>
                     <span>{localTime(card.created_at)}</span>
                   </div>
                   {/* biome-ignore lint/a11y/useSemanticElements: the prototype's markup, kept as it is; a fieldset would draw differently */}
-                  <div className="en-tabs" role="group" aria-label="表示内容">
+                  <div className="en-tabs" role="group" aria-label={CARD.shows}>
                     <button
                       type="button"
                       data-en-tab="mentions"
@@ -577,7 +577,7 @@ export function Entities({ onConnect }: { onConnect: () => void }) {
                         if (bodyRef.current) bodyRef.current.scrollTop = 0;
                       }}
                     >
-                      {"言及している記録 "}
+                      {`${CARD.tabs.mentions} `}
                       <span className="en-tabn">
                         {(d ? d.mentions_total : card.mentions).toLocaleString(
                           "en-US",
@@ -593,7 +593,7 @@ export function Entities({ onConnect }: { onConnect: () => void }) {
                         if (bodyRef.current) bodyRef.current.scrollTop = 0;
                       }}
                     >
-                      {"関係 "}
+                      {`${CARD.tabs.relations} `}
                       <span className="en-tabn">
                         {(d
                           ? d.relations_total
@@ -602,12 +602,7 @@ export function Entities({ onConnect }: { onConnect: () => void }) {
                       </span>
                     </button>
                   </div>
-                  <section
-                    className="en-sec"
-                    aria-label={
-                      tab === "mentions" ? "言及している記録" : "関係"
-                    }
-                  >
+                  <section className="en-sec" aria-label={CARD.tabs[tab]}>
                     {d &&
                       (tab === "mentions" ? (
                         <Mentions
@@ -672,8 +667,8 @@ function EntityButton(props: {
         ) : null}
       </span>
       <span className="mt">
-        <span>{`言及${e.mentions.toLocaleString("en-US")}件`}</span>
-        <span>{`関係${e.relations.toLocaleString("en-US")}件`}</span>
+        <span>{WORDS.mentions(e.mentions)}</span>
+        <span>{WORDS.relations(e.relations)}</span>
         <span>{e.agent_id}</span>
       </span>
     </button>
@@ -690,12 +685,7 @@ function Mentions(props: {
   seen: (el: HTMLElement | null) => void;
 }) {
   const ms = props.mentions;
-  if (!ms.length)
-    return (
-      <p className="none">
-        このエンティティに言及していると宣言された記憶・エピソードはありません。
-      </p>
-    );
+  if (!ms.length) return <p className="none">{CARD.noMentions}</p>;
   return (
     <>
       {ms.map((m, i) => {
@@ -727,7 +717,7 @@ function Relations(props: {
   seen: (el: HTMLElement | null) => void;
 }) {
   const rels = props.relations;
-  if (!rels.length) return <p className="none">宣言された関係はありません。</p>;
+  if (!rels.length) return <p className="none">{CARD.noRelations}</p>;
   return (
     <div className="en-rels">
       {rels.map((r, i) => (

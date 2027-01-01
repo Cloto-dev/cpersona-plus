@@ -12,10 +12,12 @@ import { failure, type Stores, serviceState, shortPath } from "../process/data";
 import { remotes } from "../remotes/api";
 import { known } from "../remotes/known";
 import { VIEWING, whyNot } from "../remotes/viewingWords";
-import { WORDS } from "../remotes/words";
 import { useSource } from "../source";
+import { W } from "../words";
 import { type Facts, followReach, type Why, whyOf } from "./reach";
 import { backHere } from "./Source";
+
+const { unavailable: WORDS, reach: REACH } = W.memory;
 
 /** Where the screens can send the user. The app gives it to all of them at once. */
 export const Ways = createContext({
@@ -100,8 +102,8 @@ function ServiceUnavailable({ error, onRetry, onClear }: Lost) {
   return (
     <main>
       <div>
-        <h1>{onClear ? SEARCH_FAILED : "データの読み込みに失敗しました"}</h1>
-        <p className="sub">CPersonaサービスでエラーが発生しました。</p>
+        <h1>{onClear ? WORDS.searchFailed : WORDS.failed}</h1>
+        <p className="sub">{WORDS.serviceError}</p>
       </div>
       <Told message={error.message} />
       <div style={{ display: "flex", gap: 8 }}>
@@ -113,41 +115,27 @@ function ServiceUnavailable({ error, onRetry, onClear }: Lost) {
 }
 
 /** What is said of each reason; of a service that is stopped, after its store's path. */
-export function reachText(why: Why, needed: boolean): string {
+function reachText(why: Why, needed: boolean): string {
   switch (why.is) {
     case "stopped":
       switch (serviceState(why.store)) {
         case "starting":
-          return " のサービスは起動処理中です。起動後も表示されない場合は、再読み込みしてください。";
+          return REACH.starting;
         case "paused":
-          return ` のサービスは停止中です。AIアプリでも記憶を使用できません。${
-            why.can
-              ? "起動すると記憶が表示されます。"
-              : needed
-                ? "CPersona+から起動するには、セットアップまたは修復が必要です。"
-                : ""
-          }`;
+          return REACH.stopped(why.can ? "start" : needed ? "setup" : null);
         default:
-          if (why.store.old)
-            return " のサービスは未起動です。AIアプリのCPersonaが2.7未満のため、自動起動には対応していません。起動すると記憶が表示されます。";
-          return " のサービスは待機中です。AIアプリが次に記憶を使用するときに自動で起動するほか、「起動」で起動できます。";
+          return why.store.old ? REACH.notStarted : REACH.idle;
       }
     case "no-service":
-      return `AIアプリのCPersonaが2.7未満のため、接続できるサービスがありません。${
-        needed ? "CPersona+のセットアップ後、" : ""
-      }「接続」画面でCPersona+に付属するCPersonaに切り替えると、次の記憶の使用後に表示されます。`;
+      return REACH.noService(needed);
     case "remote":
-      return "AIアプリの接続先は未登録のリモートサーバーです。記憶を表示するにはサーバーを追加してください。";
+      return REACH.remote;
     case "unset":
-      return `CPersona+のセットアップが完了していないため、記憶を表示できません。セットアップ後、AIアプリで記憶を使用してください。${
-        why.connector
-          ? "claude.aiのコネクターで使用中のCPersonaの記憶は対象外です。"
-          : ""
-      }`;
+      return REACH.unset(why.connector);
     case "damaged":
-      return "インストールしたCPersonaが正常に起動しません。セットアップで修復してください。";
+      return REACH.damaged;
     case "unknown":
-      return "CPersonaサービスが未起動、または応答がありません。AIアプリで記憶を使用すると自動で起動するため、起動後に再読み込みしてください。";
+      return REACH.unknown;
   }
 }
 
@@ -178,15 +166,15 @@ export function Unreachable(props: {
   return (
     <main>
       <div>
-        <h1>CPersonaサービスに接続できません</h1>
+        <h1>{W.shell.noService}</h1>
         <p className="sub">
-          {off && "記録先 "}
+          {off && REACH.store}
           {off && (
             <span className="mono2" style={{ fontSize: 13 }}>
               {shortPath(off.store.path, home)}
             </span>
           )}
-          {why ? reachText(why, needed) : "確認中…"}
+          {why ? reachText(why, needed) : W.shell.asking}
         </p>
         {failed && (
           <p className="d w" role="alert">
@@ -202,7 +190,7 @@ export function Unreachable(props: {
             id="b-na-start"
             onClick={() => props.onStart(off.store.path)}
           >
-            起動
+            {WORDS.start}
           </button>
         )}
         {setup && (
@@ -212,7 +200,7 @@ export function Unreachable(props: {
             id="b-na-setup"
             onClick={props.onSetup}
           >
-            セットアップを開く
+            {WORDS.setup}
           </button>
         )}
         {connections && (
@@ -222,12 +210,12 @@ export function Unreachable(props: {
             id="b-na-conn"
             onClick={props.onConnections}
           >
-            AIアプリとの接続を開く
+            {W.shell.openConnections}
           </button>
         )}
         {elsewhere && (
           <Go id="b-na-register" main onPress={props.onRegister}>
-            {WORDS.side.add}
+            {W.remotes.side.add}
           </Go>
         )}
         <Retry onRetry={onRetry} main={!helps} />
@@ -283,7 +271,7 @@ function ServerUnavailable({
   return (
     <main>
       <div>
-        <h1>{failed ? SEARCH_FAILED : title}</h1>
+        <h1>{failed ? WORDS.searchFailed : title}</h1>
         <p className="sub">{text}</p>
         {checking === "failed" && (
           <p className="d w" role="alert">
@@ -338,13 +326,11 @@ const Go = (props: {
   </button>
 );
 
-const SEARCH_FAILED = "検索に失敗しました";
-
 /** What went wrong, as the service says it. */
 const Told = ({ message }: { message: string }) => (
   <div className="box">
     <div className="row">
-      <span className="s">エラー内容</span>
+      <span className="s">{WORDS.error}</span>
       <span className="f1">{message}</span>
     </div>
   </div>
@@ -359,13 +345,13 @@ const Retry = (props: { onRetry: () => void; main: boolean }) => (
     id="b-retry"
     onClick={props.onRetry}
   >
-    再読み込み
+    {W.shell.again}
   </button>
 );
 
 const Clear = ({ onClear }: { onClear?: () => void }) =>
   onClear && (
     <button type="button" className="btn" id="b-sclear" onClick={onClear}>
-      検索をクリア
+      {W.search.clear}
     </button>
   );

@@ -4,17 +4,20 @@
 // goes. While a search is applied it lists the search's results instead, best first.
 
 import type { EpisodeRow } from "../api";
-import { fmt } from "../format";
 import { Loading } from "../Loading";
 import type { OpenRecord } from "../memoryPage/useMemoryPages";
 import { Cut, Nothing } from "../Nothing";
 import { SearchHead } from "../search/SearchHead";
 import { useHitScroll } from "../search/useHitScroll";
 import type { ListSearch } from "../search/useSearch";
+import { W } from "../words";
 import { episodeTime } from "./episode";
 import { OpenRow } from "./OpenRow";
 import { Unavailable } from "./Unavailable";
 import { usePaged } from "./usePaged";
+
+const TITLE = W.shell.screens.episodes;
+const WORDS = W.memory.episodes;
 
 export function Episodes({
   search = null,
@@ -35,7 +38,7 @@ export function Episodes({
       />
     );
   if (shown.state === "loading")
-    return <Loading title="エピソード" what="エピソードを読み込み中…" />;
+    return <Loading title={TITLE} what={WORDS.loading} />;
   if (shown.state === "failed")
     return <Unavailable error={shown.error} onRetry={retry} />;
   // Until the first answer comes there are no rows: the list's own order under a
@@ -44,8 +47,8 @@ export function Episodes({
   return (
     <main>
       <div>
-        <h1>エピソード</h1>
-        <p className="sub">{fmt(shown.total)}件</p>
+        <h1>{TITLE}</h1>
+        <p className="sub">{WORDS.count(shown.total)}</p>
       </div>
       {search && (
         <SearchHead
@@ -73,13 +76,7 @@ export function Episodes({
             ))
           ) : (
             // The search's own line above has the button that clears it.
-            <Nothing
-              line={
-                search
-                  ? "一致するエピソードはありません"
-                  : "エピソードはありません"
-              }
-            />
+            <Nothing line={search ? WORDS.noMatch : WORDS.none} />
           )}
           {!search && shown.cut && (
             <Cut id="b-more" cut={shown.cut} onAgain={more} />

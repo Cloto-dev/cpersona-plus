@@ -1,18 +1,18 @@
 // What a registered server is called, how it stands for its user, and what can be done with
 // it then.
 import { never } from "../never";
+import { W } from "../words";
 import type { Remote } from "./api";
-import { WORDS } from "./words";
 
 /** What a server is called: its label, with its address where that alone could be taken for
  * another one, or for this computer. */
 export function nameOf(server: Remote, all: Remote[]): string {
   const { id, label, base_url } = server;
   const twice =
-    label === WORDS.apps.here ||
+    label === W.remotes.apps.here ||
     all.some((other) => other.id !== id && other.label === label);
   return twice
-    ? WORDS.apps.apart(label, base_url.replace("https://", ""))
+    ? W.remotes.apps.apart(label, base_url.replace("https://", ""))
     : label;
 }
 

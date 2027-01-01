@@ -1,9 +1,11 @@
 // The row for the embeddings of the store on the process screen: when its service is asked
 // about them, and what the row says.
-import { fmt } from "../format";
 import { modelName } from "../settings/embedding";
+import { W } from "../words";
 import type { Act, Line, ProcessState } from "./data";
 import { looks } from "./looks";
+
+const SAYS = W.process.vectors;
 
 /** What the store's service said of its embeddings, or why it did not. */
 export type Said =
@@ -200,10 +202,7 @@ export interface Tag {
   title: string;
 }
 
-const REMOTE: Tag = {
-  label: "リモート",
-  title: "埋め込みの計算は別のコンピューター上で行われます",
-};
+const REMOTE: Tag = { label: SAYS.remote, title: SAYS.remoteMeans };
 
 export interface VectorsRow extends Line {
   /** What the row is called: the model, as each has its own embeddings. */
@@ -225,31 +224,31 @@ function state(answer: Answer): Pick<VectorsRow, "mark" | "line" | "warn"> {
     case "stopped":
       return {
         mark: "paused",
-        line: "サービスが実行中でないため埋め込みの状態を確認できません",
+        line: SAYS.stopped,
         warn: false,
       };
     case "off":
       return {
         mark: "paused",
-        line: "この記録先の埋め込みは無効で、検索はキーワード検索のみです",
+        line: SAYS.off,
         warn: false,
       };
     case "not_set_up":
       return {
         mark: "paused",
-        line: "埋め込みモデルが未ダウンロードで、検索はキーワード検索のみです",
+        line: SAYS.notSetUp,
         warn: true,
       };
     case "no_server":
       return {
         mark: "paused",
-        line: "別の方法でインストールしたCPersonaがCEmbeddingに非対応のため、検索はキーワード検索のみです",
+        line: SAYS.noServer,
         warn: true,
       };
     case "held":
       return {
         mark: "paused",
-        line: "CEmbeddingが停止中のため、検索はキーワード検索のみです",
+        line: SAYS.held,
         warn: false,
       };
     case "counts":
@@ -257,58 +256,58 @@ function state(answer: Answer): Pick<VectorsRow, "mark" | "line" | "warn"> {
     default:
       return {
         mark: "paused",
-        line: "埋め込みの状態の取得に失敗しました",
+        line: SAYS.unreadable,
         warn: true,
       };
   }
-  const left = fmt(said.remaining);
+  const { failed, done, total, remaining: left } = said;
   if (said.repairing || press === "doing")
     return {
       mark: "running",
-      line: `修復・追加中、残り${left}件です`,
+      line: SAYS.repairing(left),
       warn: false,
     };
   // Before what the fill does: one that waits for the embedding server says so until it
   // looks again, also when a repair made the last ones meanwhile. That server then worked;
   // with one that does not, a search is by keyword although no record lacks its embedding.
-  if (said.remaining === 0)
+  if (left === 0)
     return said.server_ok
-      ? { mark: "running", line: "埋め込み追加済み", warn: false }
+      ? { mark: "running", line: SAYS.done, warn: false }
       : {
           mark: "stopped",
-          line: "埋め込みモデルが使用不可のため、検索はキーワード検索のみです",
+          line: SAYS.unavailable,
           warn: true,
         };
   switch (resuming(answer) ? "queued" : said.fill) {
     case "running":
       return {
         mark: "running",
-        line: `追加中、${fmt(said.total)}件中${fmt(said.done)}件完了`,
+        line: SAYS.adding(done, total),
         warn: false,
       };
     case "queued":
       return {
         mark: "stopped",
-        line: `追加待ち、残り${left}件です`,
+        line: SAYS.queued(left),
         warn: false,
       };
     case "paused_backend":
       return {
         mark: "stopped",
-        line: `埋め込みモデルが使用不可のため中断中、残り${left}件です`,
+        line: SAYS.interrupted(left),
         warn: true,
       };
     default:
       // Those that failed are told of only here, where nothing is to make them any more.
-      return said.failed > 0
+      return failed > 0
         ? {
             mark: "paused",
-            line: `${fmt(said.failed)}件の追加に失敗、未追加は合計${left}件です`,
+            line: SAYS.someFailed(failed, left),
             warn: true,
           }
         : {
             mark: "paused",
-            line: `埋め込みのない記録が${left}件、自動追加は停止中です`,
+            line: SAYS.without(left),
             warn: false,
           };
   }
@@ -323,8 +322,8 @@ const LEADS: Partial<Record<Said["kind"], "model" | "connections">> = {
 /** What came of the last press, where that is a problem. It takes the state's place in the
  *  line for as long as nothing makes the missing ones, as it stays until the next press. */
 const PROBLEM: Partial<Record<Act["stage"], string>> = {
-  failed: "追加が途中で失敗しましたが、追加済みの分は保存済みです",
-  busy: "記録先の修復中のため埋め込みを追加できませんでした",
+  failed: SAYS.addFailed,
+  busy: SAYS.addBusy,
 };
 
 /** The row, or null where the store's CPersona is not known to tell of its embeddings: one
@@ -336,7 +335,7 @@ export function vectorsRow(answer: Answer | null): VectorsRow | null {
   const missing = said.kind === "counts" && said.remaining > 0;
   const canAdd = missing && !working(answer) && !resuming(answer);
   return {
-    name: answer.model ? modelName(answer.model) : "埋め込みモデル",
+    name: answer.model ? modelName(answer.model) : SAYS.name,
     ...(answer.remote && { tag: REMOTE }),
     ...state(answer),
     ...(canAdd && problem && { line: problem, warn: true }),

@@ -6,6 +6,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { again, Nothing } from "../Nothing";
 import { inApp, onMac } from "../platform";
 import { useSlow } from "../useSlow";
+import { W } from "../words";
 import { Group, Row, Switch } from "./Row";
 import {
   type GeneralSettings,
@@ -72,9 +73,9 @@ export function General() {
   // What was read before stands when it cannot be read again.
   if (!now)
     return lost || slow ? (
-      <Group title="起動">
+      <Group title={W.settings.general.start}>
         <Nothing
-          line="起動の設定の取得に失敗しました"
+          line={W.settings.general.startLost}
           failed
           busy={lost !== true}
           help={
@@ -89,7 +90,7 @@ export function General() {
       </Group>
     ) : null;
   return (
-    <Group title="起動">
+    <Group title={W.settings.general.start}>
       {switchRows(now, iconPlace(onMac)).map((row) => (
         <Row
           key={row.setting}

@@ -1,8 +1,9 @@
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { WORDS } from "../memoryPage/words";
+import { W as SAYS } from "../words";
 import { mountGraph } from "./graphView";
 import { Drawn } from "./testPane";
 
+vi.mock("../platform", () => ({ inApp: false }));
 const motion = vi.hoisted(() => {
   const motion = { matches: false };
   vi.stubGlobal("matchMedia", () => motion);
@@ -147,6 +148,15 @@ it("does not count the similar memories, as the page lists only the nearest", ()
   expect(g.card.textContent).not.toContain("件");
 });
 
+it("names its screen, and says of an agent what the profile screen does", () => {
+  const g = mounted();
+  expect(g.one("h1").textContent).toBe("グラフビュー");
+  g.one(".ag-row").hear("click");
+  expect(g.card.textContent).toBe(
+    "x記憶3件最新: 2026-12-03プロフィールでアイコンを変更",
+  );
+});
+
 it("says of a memory it does not have that it is not drawn, and chooses none", () => {
   const g = mounted();
   g.graph.centre(1);
@@ -154,7 +164,7 @@ it("says of a memory it does not have that it is not drawn, and chooses none", (
   const view = { ...g.core.view };
   g.graph.centre(99);
   g.rest();
-  expect(g.one(".gs-none").textContent).toBe(WORDS.notDrawn);
+  expect(g.one(".gs-none").textContent).toBe(SAYS.memory.page.notDrawn);
   expect(g.core.sel).toBeNull();
   expect(g.core.view).toEqual(view);
   g.graph.centre(2);

@@ -3,9 +3,11 @@ import { createRoot } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { apiGet } from "../api";
 import { blankPage, Part } from "../testPage";
+import { W } from "../words";
 import type { HistoryPage, HistoryRow, RecallRow, WriteRow } from "./data";
 import { History } from "./History";
-import { WORDS } from "./words";
+
+const WORDS = W.history;
 
 vi.mock("../platform", () => ({ inApp: true }));
 vi.mock("../agentMark", () => ({ AgentMark: () => null }));

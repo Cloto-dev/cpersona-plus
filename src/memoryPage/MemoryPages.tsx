@@ -11,9 +11,9 @@ import {
 } from "react";
 import { focusOn, mainIn } from "../passFocus";
 import type { MemoryScreen } from "../screens";
+import { W } from "../words";
 import { MemoryPage } from "./MemoryPage";
 import type { MemoryPages as Pages } from "./useMemoryPages";
-import { WORDS } from "./words";
 import "./memoryPage.css";
 
 /** The longest between the two presses of a double click as systems have it, in
@@ -129,7 +129,7 @@ export function MemoryPages(props: {
             kind={kind}
             id={id}
             depth={i}
-            screen={WORDS.to[from]}
+            screen={W.memory.page.to[from]}
             onPrevious={back}
             onLeave={leave}
             onOpen={next}

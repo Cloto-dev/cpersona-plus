@@ -6,10 +6,10 @@ import {
   type ConnectionPlace,
   type SideEntries,
 } from "../screens";
+import { W } from "../words";
 import type { Remote } from "./api";
 import type { Known } from "./known";
 import { isWrong, nameOf, standing } from "./standing";
-import { WORDS } from "./words";
 import "./remotes.css";
 
 /** The servers as far as they are known; null while they are not. */
@@ -38,7 +38,7 @@ export function connectionEntries(known: Known): SideEntries<ConnectionPlace> {
   const lost = known.state === "failed";
   return [
     ...CONNECTION_FILTERS,
-    { heading: lost ? WORDS.side.serversLost : WORDS.side.servers },
+    { heading: lost ? W.remotes.side.serversLost : W.remotes.side.servers },
     ...all.map((server) => ({
       id: serverPlace(server.id),
       label: nameOf(server, all),
@@ -46,7 +46,7 @@ export function connectionEntries(known: Known): SideEntries<ConnectionPlace> {
     })),
     {
       id: "add",
-      label: WORDS.side.add,
+      label: W.remotes.side.add,
       icon: <path d="M10 4v12M4 10h12" />,
     },
   ];
@@ -59,7 +59,7 @@ export function ServerState({ server }: { server: Remote }) {
   return (
     <>
       <span className={`mk ${mark === "signed_out" ? "stopped" : mark}`} />
-      <span className="rs-st">{WORDS.standing[now]}</span>
+      <span className="rs-st">{W.remotes.standing[now]}</span>
     </>
   );
 }

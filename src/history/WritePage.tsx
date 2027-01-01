@@ -3,6 +3,7 @@
 // change cannot be shown.
 import { dateTimeStored } from "../format";
 import { useRead } from "../useRead";
+import { W } from "../words";
 import {
   type HistoryPage,
   type HistoryRow,
@@ -31,7 +32,6 @@ import {
   theRecord,
   unnamed,
 } from "./rows";
-import { WORDS } from "./words";
 
 /** How many rows of a record's history its page shows. */
 const RECENT = 10;
@@ -66,7 +66,7 @@ export function WritePage({
         </>
       }
     >
-      <Card title={WORDS.change}>
+      <Card title={W.history.change}>
         <dl className="hi-facts">
           {facts(row).map((f) => (
             <div key={f.name}>
@@ -85,7 +85,7 @@ export function WritePage({
         <Content of={record} title={title} start={text} />
       )}
       {!record && row.refs.length > 0 && (
-        <Card title={WORDS.records}>
+        <Card title={W.history.records}>
           <Records row={row} onRef={onRef} />
         </Card>
       )}
@@ -127,7 +127,7 @@ function Content({
       : start;
   if (!failed && sameText(title, full)) return null;
   return (
-    <Card title={WORDS.content}>
+    <Card title={W.history.content}>
       {failed ? <Reading failed={retry} /> : <LongText text={full} />}
     </Card>
   );
@@ -164,7 +164,7 @@ function Records({
           ))}
         </p>
       )}
-      {rest !== 0 && <p className="hi-note">{WORDS.restOfRefs(rest)}</p>}
+      {rest !== 0 && <p className="hi-note">{W.history.restOfRefs(rest)}</p>}
     </>
   );
 }
@@ -186,14 +186,14 @@ function RecordHistory({
   );
   return (
     <section>
-      <h2 className="gsh">{WORDS.recordHistory}</h2>
+      <h2 className="gsh">{W.history.recordHistory}</h2>
       {read.state === "ready" ? (
         <div className="box hi-rows">
           <Rows rows={read.data.rows} current={current} onOpen={onOpen} />
           {read.data.next !== null && (
             <div className="pg-line">
               <button type="button" className="lnk" onClick={() => onRef(of)}>
-                {WORDS.wholeHistory(of)}
+                {W.history.wholeHistory(of)}
               </button>
             </div>
           )}

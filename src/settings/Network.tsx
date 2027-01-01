@@ -3,38 +3,29 @@
 // docs/privacy.md; a change that adds something belongs there, and here unless it is left out.
 import { inApp } from "../platform";
 import { VIEWING } from "../remotes/viewingWords";
+import { W } from "../words";
 import { Row } from "./Row";
 
+const SAYS = W.settings.network;
+
 const REASONS = [
-  [
-    "CPersonaのインストール",
-    "セットアップ・修復・アップデート時にPython・CPersona・CEmbeddingをダウンロードします",
-  ],
-  [
-    "埋め込みモデルのダウンロード",
-    "許可した場合だけHugging Faceから約590MBをダウンロードします",
-  ],
-  [
-    "外部の埋め込みサーバー",
-    "記録先の設定で指定した場合だけ、記憶とエピソードの本文と検索語を送信します",
-  ],
+  SAYS.install,
+  SAYS.model,
+  SAYS.embeddings,
   // Only the app has servers registered.
-  ...(inApp ? [[VIEWING.network, VIEWING.networkMeans]] : []),
-  [
-    "不具合報告・ソースコードへのリンク",
-    "リンクをブラウザで表示し、自動送信はしません",
-  ],
+  ...(inApp ? [{ name: VIEWING.network, means: VIEWING.networkMeans }] : []),
+  SAYS.links,
 ];
 
 export function Network() {
   return (
     <>
       <p className="sub" style={{ margin: 0 }}>
-        使用状況とクラッシュ報告は送信しません
+        {SAYS.lead}
       </p>
       <div className="box">
-        {REASONS.map(([name, text]) => (
-          <Row name={name} line={text} key={name} />
+        {REASONS.map(({ name, means }) => (
+          <Row name={name} line={means} key={name} />
         ))}
       </div>
     </>

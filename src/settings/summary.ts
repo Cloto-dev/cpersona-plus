@@ -6,6 +6,9 @@
 // not be had says so instead, as who reads the report would else take it for not asked.
 import { APPS, type AppStatus, connsOf } from "../connections/apps";
 import { ordered, type Stores, serviceWord, shortPath } from "../process/data";
+import { W } from "../words";
+
+const SAYS = W.settings.report;
 
 /** What the `computer` command answers. */
 export interface Computer {
@@ -82,13 +85,13 @@ function setupLine(setup: Setup): string | null {
     // CPersona's version.
     case "ready":
     case "other_version":
-      return "完了";
+      return SAYS.setUp;
     case "not_set_up":
-      return "未完了";
+      return SAYS.notSetUp;
     case "damaged":
       return DAMAGE.includes(setup.reason)
-        ? `要修復(${setup.reason})`
-        : "要修復";
+        ? SAYS.damagedBy(setup.reason)
+        : SAYS.damaged;
     default:
       return null;
   }
@@ -106,16 +109,14 @@ export function installedVersion(setup: Setup | undefined): string | null {
 function appsLine(found: AppStatus[]): string | null {
   const connected = connsOf(found)
     .map((c, i) => {
-      if (c.state === "on") return `${APPS[i].name}接続済み`;
-      if (c.state === "pending") return `${APPS[i].name}承認待ち(E-HOOK-TRUST)`;
+      if (c.state === "on") return SAYS.connected(APPS[i].name);
+      if (c.state === "pending") return SAYS.waits(APPS[i].name);
       return null;
     })
     .filter((s) => s !== null);
-  if (connected.length) return connected.join("、");
-  return found.some((a) => a.unreadable || a.other) ? null : "なし";
+  if (connected.length) return SAYS.list(connected);
+  return found.some((a) => a.unreadable || a.other) ? null : SAYS.none;
 }
-
-const LOST = "取得失敗";
 
 /** The summary's text, a line for each thing the app knows, and for each of `lost`, those it
  *  asked for and could not have. */
@@ -134,11 +135,11 @@ export function report(
   const arch = computer && systemName(computer.arch);
   const head = [
     lost.includes("app")
-      ? `CPersona+ (${LOST})`
+      ? SAYS.lostOf("CPersona+")
       : version(app) && `CPersona+ ${version(app)}`,
     cpersona && `CPersona ${cpersona}`,
     lost.includes("computer")
-      ? `OS (${LOST})`
+      ? SAYS.lostOf("OS")
       : system &&
         [system, version(computer.version), arch && `(${arch})`]
           .filter(Boolean)
@@ -149,24 +150,25 @@ export function report(
     name: string,
     value: string | null | undefined,
   ) => {
-    const said = lost.includes(of) ? LOST : value;
-    return said ? `${name}: ${said}` : null;
+    const said = lost.includes(of) ? SAYS.lost : value;
+    return said ? SAYS.line(name, said) : null;
   };
   return [
     head.filter(Boolean).join(" / "),
-    line("setup", "初回セットアップ", setup && setupLine(setup)),
+    line("setup", SAYS.names.setup, setup && setupLine(setup)),
     line(
       "stores",
-      "サービス",
-      listed?.map((s, i) => `${serviceWord(s)}(記録先${i + 1})`).join("、"),
-    ),
-    line("apps", "AIアプリとの接続", apps && appsLine(apps)),
-    line(
-      "stores",
-      "記録先",
+      SAYS.names.services,
       listed &&
-        (listed.map((s) => storeName(s.path, stores.home)).join("、") ||
-          "なし"),
+        SAYS.list(listed.map((s, i) => SAYS.service(serviceWord(s), i + 1))),
+    ),
+    line("apps", SAYS.names.apps, apps && appsLine(apps)),
+    line(
+      "stores",
+      SAYS.names.stores,
+      listed &&
+        (SAYS.list(listed.map((s) => storeName(s.path, stores.home))) ||
+          SAYS.none),
     ),
   ]
     .filter(Boolean)

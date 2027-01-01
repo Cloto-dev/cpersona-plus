@@ -3,9 +3,10 @@
 import { useEffect, useRef } from "react";
 import { useDark } from "../agentMark";
 import { mountFlutedGallery } from "../background/flutedGallery";
+import { W } from "../words";
 
 export function Empty({
-  text = "AIアプリで会話すると、決定事項や理由がここに保存されます。未接続の場合は、先にAIアプリを接続してください。",
+  text = W.memory.empty.text,
   onConnect,
 }: {
   text?: string;
@@ -26,7 +27,7 @@ export function Empty({
   }, [dark]);
   return (
     <main className="em" ref={ref}>
-      <h1 className="vt">記憶なし</h1>
+      <h1 className="vt">{W.memory.empty.title}</h1>
       <div className="emc">
         <p>{text}</p>
         <button
@@ -35,7 +36,7 @@ export function Empty({
           id="b-empty-go"
           onClick={onConnect}
         >
-          AIアプリとの接続を開く
+          {W.shell.openConnections}
         </button>
       </div>
     </main>

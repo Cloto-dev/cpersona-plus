@@ -13,6 +13,7 @@ import { Loading } from "../Loading";
 import { Unavailable } from "../memory/Unavailable";
 import { usePassedFocus } from "../passFocus";
 import { readShown } from "../source";
+import { W } from "../words";
 import {
   type Filter,
   type HistoryRow,
@@ -26,7 +27,6 @@ import { type Listed, pager } from "./pager";
 import { Choice, type Option, Rows } from "./parts";
 import { RecallPage } from "./RecallPage";
 import { WritePage } from "./WritePage";
-import { WORDS } from "./words";
 import "./history.css";
 
 /** Milliseconds without another key before what is typed is asked for. */
@@ -118,7 +118,7 @@ export function History({
     );
   }
   if (listed.state === "loading")
-    return <Loading title={WORDS.title} what={WORDS.loading} />;
+    return <Loading title={W.history.title} what={W.history.loading} />;
   if (listed.state === "failed")
     return (
       <Unavailable
@@ -131,8 +131,8 @@ export function History({
     return (
       <main className="hi">
         <div>
-          <h1>{WORDS.title}</h1>
-          <p className="sub hi-warn">{WORDS.tooOld}</p>
+          <h1>{W.history.title}</h1>
+          <p className="sub hi-warn">{W.history.tooOld}</p>
         </div>
       </main>
     );
@@ -154,12 +154,12 @@ export function History({
 }
 
 const KIND_OPTIONS: Option[] = [
-  { id: "all", label: WORDS.all },
-  { id: "recall", label: WORDS.kinds.recall, effect: "recall" },
-  { id: "write", label: WORDS.allWrites },
+  { id: "all", label: W.history.all },
+  { id: "recall", label: W.history.kinds.recall, effect: "recall" },
+  { id: "write", label: W.history.allWrites },
   ...KINDS.filter((k) => k.id !== "recall").map((k, i) => ({
     id: k.id,
-    label: WORDS.kinds[k.id],
+    label: W.history.kinds[k.id],
     effect: k.effect,
     begins: i === 0,
   })),
@@ -204,13 +204,15 @@ function List(props: {
     <main className="hi" ref={main}>
       <div>
         <h1 ref={heading} tabIndex={-1}>
-          {WORDS.title}
+          {W.history.title}
         </h1>
-        {empty && <p className="sub">{WORDS.nothingYet}</p>}
-        {listed.dropped > 0 && <p className="sub hi-warn">{WORDS.dropped}</p>}
+        {empty && <p className="sub">{W.history.nothingYet}</p>}
+        {listed.dropped > 0 && (
+          <p className="sub hi-warn">{W.history.dropped}</p>
+        )}
         {tellsOff && showsRecalls(listed.filter) && (
           <p className="sub hi-off">
-            {WORDS.recallsOff}
+            {W.history.recallsOff}
             {props.onRecording && <ToRecording onPress={props.onRecording} />}
           </p>
         )}
@@ -222,8 +224,8 @@ function List(props: {
             className="q"
             type="search"
             ref={field}
-            placeholder={WORDS.filter}
-            aria-label={WORDS.filter}
+            placeholder={W.history.filter}
+            aria-label={W.history.filter}
             autoComplete="off"
             value={text}
             onChange={(e) =>
@@ -237,7 +239,7 @@ function List(props: {
           <div className="hi-filters">
             <Choice
               id="kind"
-              name={WORDS.kind}
+              name={W.history.kind}
               value={filter.kind}
               options={KIND_OPTIONS}
               onChoose={(kind) =>
@@ -246,10 +248,10 @@ function List(props: {
             />
             <Choice
               id="agent"
-              name={WORDS.agent}
+              name={W.history.agent}
               value={filter.agent}
               options={[
-                { id: "", label: WORDS.all },
+                { id: "", label: W.history.all },
                 ...props.agents.map((a) => ({ id: a, label: a, agent: a })),
               ]}
               onChoose={(agent) => props.onNarrow({ agent })}
@@ -264,7 +266,7 @@ function List(props: {
                   field.current?.focus();
                 }}
               >
-                {WORDS.clear}
+                {W.history.clear}
               </button>
             )}
           </div>
@@ -281,20 +283,20 @@ function List(props: {
             />
             {nothing && (
               <p className="pg-line" role="status">
-                {WORDS.noMatch}
+                {W.history.noMatch}
               </p>
             )}
             {next !== null &&
               (listed.stuck ? (
                 <p className="pg-line" role="alert">
-                  {WORDS.moreFailed}
+                  {W.history.moreFailed}
                   <button
                     type="button"
                     className="btn"
                     id="b-hi-more"
                     onClick={props.onMore}
                   >
-                    {WORDS.reload}
+                    {W.history.reload}
                   </button>
                 </p>
               ) : (
@@ -320,7 +322,7 @@ const ToRecording = ({ onPress }: { onPress: () => void }) => (
     id="b-hi-recording"
     onClick={onPress}
   >
-    {WORDS.toRecording}
+    {W.history.toRecording}
   </button>
 );
 
@@ -338,7 +340,7 @@ function End({ onSeen }: { onSeen: () => void }) {
   );
   return (
     <p className="pg-line" ref={watch}>
-      {WORDS.loading}
+      {W.history.loading}
     </p>
   );
 }

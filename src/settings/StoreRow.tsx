@@ -4,6 +4,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { ASKING, again, HelpButton } from "../Nothing";
 import { shortPath } from "../process/data";
 import { commands, type StoreInUse } from "../setup/commands";
+import { W } from "../words";
 import { Row } from "./Row";
 
 export function StoreRow({ onChange }: { onChange: () => void }) {
@@ -26,7 +27,7 @@ export function StoreRow({ onChange }: { onChange: () => void }) {
   }, [read]);
   const lost = store === "failed" || store === "again";
   const line = () => {
-    if (store === "failed") return "記録先の取得に失敗しました";
+    if (store === "failed") return W.settings.store.lost;
     if (store === "again") return ASKING;
     return (
       store && (
@@ -36,7 +37,7 @@ export function StoreRow({ onChange }: { onChange: () => void }) {
   };
   // The choice is offered also where the store is not known.
   return (
-    <Row name="記録先" line={line()} warn={store === "failed"}>
+    <Row name={W.settings.store.name} line={line()} warn={store === "failed"}>
       {lost && (
         <HelpButton
           help={again("b-store-again", () => {
@@ -52,7 +53,7 @@ export function StoreRow({ onChange }: { onChange: () => void }) {
         id="b-store-change"
         onClick={onChange}
       >
-        変更
+        {W.settings.store.change}
       </button>
     </Row>
   );

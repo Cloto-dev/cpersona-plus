@@ -1,6 +1,5 @@
-import { expect, it } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { RemoteError } from "./api";
-import { errorDetails, errorText } from "./words";
 
 const EVERY: {
   [Kind in RemoteError["kind"]]: Extract<RemoteError, { kind: Kind }>[];
@@ -44,19 +43,39 @@ const EVERY: {
   list_unusable: [{ kind: "list_unusable", message: "why, in English" }],
 };
 
-it("says of each error something of its own, in two sentences at most and without the app's English", () => {
-  const all: RemoteError[] = Object.values(EVERY).flat();
-  const said = all.map(errorText);
-  expect(new Set(said).size).toBe(all.length);
-  for (const text of said) {
-    expect(text).toMatch(/^([^。]+。){1,2}$/);
-    expect(text).not.toContain("English");
-  }
-  for (const e of all)
-    expect(errorDetails(e)).toBe("message" in e ? "why, in English" : null);
-});
+const language = vi.hoisted(() => ({ now: "ja" }));
+vi.mock("../lang", () => ({ lang: () => language.now }));
 
-it("gives the number and the word that tell the errors of others apart", () => {
-  expect(errorText(EVERY.server_fails[0])).toContain("503");
-  expect(errorText(EVERY.sign_in_refused[1])).toContain("invalid_scope");
+/** One or two sentences, in each language. */
+const SENTENCES = {
+  ja: /^([^。]+。){1,2}$/,
+  en: /^[A-Z]((?!\. ).)+\.( [A-Z]((?!\. ).)+\.)?$/,
+};
+
+describe.each(["ja", "en"] as const)("in the language %s", (lang) => {
+  let words: typeof import("./words");
+  beforeEach(async () => {
+    language.now = lang;
+    vi.resetModules();
+    words = await import("./words");
+  });
+
+  it("says of each error something of its own, in two sentences at most and without the app's English", () => {
+    const { errorDetails, errorText } = words;
+    const all: RemoteError[] = Object.values(EVERY).flat();
+    const said = all.map(errorText);
+    expect(new Set(said).size).toBe(all.length);
+    for (const text of said) {
+      expect(text).toMatch(SENTENCES[lang]);
+      expect(text).not.toContain("English");
+    }
+    for (const e of all)
+      expect(errorDetails(e)).toBe("message" in e ? "why, in English" : null);
+  });
+
+  it("gives the number and the word that tell the errors of others apart", () => {
+    const { errorText } = words;
+    expect(errorText(EVERY.server_fails[0])).toContain("503");
+    expect(errorText(EVERY.sign_in_refused[1])).toContain("invalid_scope");
+  });
 });
