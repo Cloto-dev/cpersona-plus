@@ -1,0 +1,14 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "bundle": {
+    "targets": ["appimage"],
+    "useLocalToolsDir": true,
+    "linux": {
+      "appimage": {
+        "files": {
+          "/usr/bin/xdg-open": "installer/linux/xdg-open"
+        }
+      }
+    }
+  }
+}

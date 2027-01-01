@@ -16,12 +16,21 @@ import { createHash } from "node:crypto";
 import { chmod, mkdir, rename, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { parseArgs } from "node:util";
 import { gunzipSync, inflateRawSync } from "node:zlib";
 
 export const UV_VERSION = "0.14.0";
 
 /** The name the app looks for next to its own executable, before Tauri's target suffix. */
 export const SIDECAR = "cpersona-plus-uv";
+
+/** The folder the build takes the binary from. */
+export const BINARIES = path.join(
+  path.dirname(fileURLToPath(import.meta.url)),
+  "..",
+  "src-tauri",
+  "binaries",
+);
 
 /** uv's release archive for each target the app is built for, with its SHA-256. */
 export const ARCHIVES = {
@@ -175,26 +184,21 @@ export async function fetchUv({
   return dest;
 }
 
-async function download(url) {
+/** The bytes at `url`, or an error when it does not answer with them. */
+export async function download(url) {
   const response = await fetch(url);
   if (!response.ok) throw new Error(`${url} answered ${response.status}`);
   return Buffer.from(await response.arrayBuffer());
 }
 
 async function main(args) {
-  const at = args.indexOf("--target");
-  const target = at === -1 ? hostTarget() : args[at + 1];
-  if (!target || !ARCHIVES[target]) {
+  const options = { target: { type: "string" } };
+  const { target = hostTarget() } = parseArgs({ args, options }).values;
+  if (!ARCHIVES[target]) {
     const known = Object.keys(ARCHIVES).join(", ");
     throw new Error(`pass --target with one of: ${known}`);
   }
-  const outDir = path.join(
-    path.dirname(fileURLToPath(import.meta.url)),
-    "..",
-    "src-tauri",
-    "binaries",
-  );
-  const dest = await fetchUv({ target, outDir, download });
+  const dest = await fetchUv({ target, outDir: BINARIES, download });
   console.log(
     `uv ${UV_VERSION} for ${target}: ${path.relative(process.cwd(), dest)}`,
   );

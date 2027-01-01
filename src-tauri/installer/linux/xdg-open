@@ -1,0 +1,68 @@
+#!/bin/sh
+# The AppImage's own xdg-open, found before the system's. It starts the system's, without what
+# the AppImage sets in the environment for the app alone: a browser that is started with the
+# app's libraries and modules can fail. Nor does it hand on what keeps the AppImage mounted, as
+# a browser can be open for long after the app has ended.
+#
+# The names are those that are set by the start of an AppImage (runtime.c of type2-runtime), by
+# its AppRun, and by Tauri's linuxdeploy-plugin-gtk.sh.
+
+# Before any other program runs. Where the user had one too, it is put back below.
+libraries=$LD_LIBRARY_PATH
+unset LD_LIBRARY_PATH
+
+# The runtime ends the mount when no program has its pipe open any more, and every program gets
+# it from the one that starts it. Its number is a low one, and a shell can close those up to 9.
+exec 3<&- 4<&- 5<&- 6<&- 7<&- 8<&- 9<&-
+
+# The AppImage's folder, which is above usr/bin, and as it is told: a link can lead to it.
+here=$(readlink -f "$0")
+here=${here%/usr/bin/*}
+told=${APPDIR:-$here}
+
+# Whether $1 is in the AppImage, or in one that this was started from, by the names that the
+# runtime gives their folders. After an update that is the version before.
+inside() {
+  case $1 in
+    "$here" | "$here"/* | "$told" | "$told"/* | */.mount_* | */appimage_extracted_*) ;;
+    *) return 1 ;;
+  esac
+}
+
+# The folders in the list $1 that are not inside. The GTK plugin puts /usr/share into
+# XDG_DATA_DIRS too, right after its own, and there it is not the user's.
+outside() {
+  kept=
+  plugins=
+  set -f
+  IFS=:
+  for dir in $1; do
+    if inside "$dir"; then
+      plugins=/usr/share
+      continue
+    fi
+    [ -z "$dir" ] || [ "$dir" = "$plugins" ] || kept=$kept${kept:+:}$dir
+    plugins=
+  done
+  printf %s "$kept"
+}
+
+LD_LIBRARY_PATH=$libraries
+for name in PATH LD_LIBRARY_PATH XDG_DATA_DIRS GSETTINGS_SCHEMA_DIR GI_TYPELIB_PATH \
+  GIO_MODULE_DIR GDK_PIXBUF_MODULE_FILE GTK_DATA_PREFIX GTK_EXE_PREFIX GTK_PATH \
+  GTK_IM_MODULE_FILE GST_PLUGIN_SYSTEM_PATH GST_PLUGIN_SYSTEM_PATH_1_0 QT_PLUGIN_PATH \
+  PERLLIB PYTHONPATH PYTHONHOME; do
+  eval "value=\$$name"
+  value=$(outside "$value")
+  if [ -n "$value" ]; then
+    eval "export $name=\$value"
+  else
+    unset "$name"
+  fi
+done
+# After an update that is where the version before was running, in its own folder.
+inside "${OWD:=/}" && OWD=/
+cd "$OWD" 2>/dev/null || cd /
+unset APPDIR APPIMAGE ARGV0 OWD GTK_THEME PYTHONDONTWRITEBYTECODE
+
+exec xdg-open "$@"

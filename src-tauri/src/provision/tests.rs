@@ -1288,9 +1288,16 @@ fn only_the_bundle_config_carries_uv_and_its_license() {
         serde_json::json!([format!("binaries/{SIDECAR}")])
     );
     let resources = bundle["bundle"]["resources"].as_object().unwrap();
+    // What scripts/third-party.mjs makes for an installer is not kept in git, and is there only
+    // after one was built.
+    let here = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let ignored = fs::read_to_string(here.join("../.gitignore")).unwrap();
     for source in resources.keys() {
-        let file = Path::new(env!("CARGO_MANIFEST_DIR")).join(source);
-        assert!(file.is_file(), "{}", file.display());
+        let is_made = ignored
+            .lines()
+            .any(|line| line == format!("src-tauri/{source}"));
+        let file = here.join(source);
+        assert!(is_made || file.is_file(), "{}", file.display());
     }
     assert!(resources.keys().any(|k| k.contains("uv")), "{resources:?}");
 }

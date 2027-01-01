@@ -1,6 +1,9 @@
+import { execFile } from "node:child_process";
 import { mkdtemp, readdir, readFile, rm, stat } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
+import { fileURLToPath } from "node:url";
+import { promisify } from "node:util";
 import { deflateRawSync, gzipSync } from "node:zlib";
 import { afterEach, describe, expect, it } from "vitest";
 import {
@@ -192,5 +195,22 @@ describe("fetching", () => {
         download: async () => archive,
       }),
     ).rejects.toThrow(/no uv archive is pinned/);
+  });
+});
+
+describe("the scripts that take a target", () => {
+  it("do nothing for this computer when another was meant", async () => {
+    const run = (script, ...args) =>
+      promisify(execFile)(process.execPath, [
+        path.join(path.dirname(fileURLToPath(import.meta.url)), script),
+        ...args,
+      ]);
+    await expect(run("fetch-uv.mjs", "--target=other")).rejects.toThrow(
+      /pass --target with one of/,
+    );
+    for (const script of ["fetch-uv.mjs", "third-party.mjs"])
+      await expect(run(script, "-t", "other"), script).rejects.toThrow(
+        /Unknown option '-t'/,
+      );
   });
 });
