@@ -14,6 +14,7 @@ use tauri::Manager;
 
 use crate::service::{self, ApiError, Record};
 use crate::tool_surface::{of_store, with_records};
+use crate::{AtWork, Work};
 
 /// The memories made since the app started, by store, agent and id: the only ones it deletes.
 #[derive(Default)]
@@ -188,12 +189,17 @@ fn set_lock(
     done(&answers[0]).map(|_| ())
 }
 
-/// As `with_records`, for work that fails in the ways a write does.
+/// As `with_records`, for work that fails in the ways a write does, and is not to be cut off.
 async fn writing<T: Send + 'static>(
     app: tauri::AppHandle,
     work: impl FnOnce(&[Record]) -> Result<T, Unwritten> + Send + 'static,
 ) -> Result<T, Unwritten> {
-    with_records(app, move |_, records| Ok(work(&records))).await?
+    with_records(app.clone(), move |_, records| {
+        let at_work = app.state::<AtWork>();
+        let _writes = at_work.begin(Work::Memory);
+        Ok(work(&records))
+    })
+    .await?
 }
 
 /// Makes a memory of the user's own in `store`, locked when `lock` says so.

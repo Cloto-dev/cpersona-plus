@@ -139,6 +139,13 @@ impl Acts {
         *act
     }
 
+    /// Whether any act runs now.
+    pub fn any(&self) -> bool {
+        let acts = self.0.lock().unwrap();
+        let mut acts = acts.iter().filter_map(|(_, act)| *act);
+        acts.any(|act| act.stage == Stage::Doing)
+    }
+
     /// The stores the user stopped or started from this app since it began.
     pub fn stores(&self) -> Vec<String> {
         let acts = self.0.lock().unwrap();
@@ -482,11 +489,13 @@ mod tests {
                 // Also when the service runs already: the act is not over.
                 assert_eq!(acts.of("/a.db", |_| true), act(Verb::Start, DOING));
                 assert_eq!(unreached(&acts, "/b.db"), None);
+                assert!(acts.any());
                 Ok(())
             },
         );
         assert_eq!(told.get(), 2, "told once it is over");
         assert_eq!(unreached(&acts, "/a.db"), None);
+        assert!(!acts.any());
     }
 
     #[test]
@@ -494,6 +503,7 @@ mod tests {
         let acts = Acts::default();
         acts.run("/a.db", Verb::Start, || {}, || Err(FAILED));
         assert_eq!(unreached(&acts, "/a.db"), act(Verb::Start, FAILED));
+        assert!(!acts.any(), "it is over, although it is shown");
         // An AI app started the service since, and it stopped again by itself.
         assert_eq!(acts.of("/a.db", |verb| verb == Verb::Start), None);
         assert_eq!(unreached(&acts, "/a.db"), None);

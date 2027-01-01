@@ -249,6 +249,12 @@ impl Vectors {
         }
     }
 
+    /// Whether a press runs now, for any store.
+    pub fn any_press(&self) -> bool {
+        let stores = self.0.lock().unwrap();
+        stores.values().any(|of| of.press == Some(Stage::Doing))
+    }
+
     /// Run `add` for `store`, unless a press for it runs already.
     fn press(&self, store: &str, add: impl FnOnce() -> Result<(), Stage>) {
         let now = |press| {

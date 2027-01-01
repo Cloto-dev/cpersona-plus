@@ -205,6 +205,35 @@ fn a_screen_is_answered_in_one_flat_object() {
 }
 
 #[test]
+fn a_check_of_the_whole_files_is_no_download() {
+    let model = Model::default();
+    assert!(!model.downloads());
+    for (stage, total, downloads) in [
+        (Stage::Download, Some(10), true),
+        // The command did not say how much it is.
+        (Stage::Download, None, true),
+        // The command reads what it fetched, and has yet to put it in place.
+        (Stage::Verify, Some(10), true),
+        (Stage::Verify, None, false),
+    ] {
+        let progress = Progress {
+            received: 10,
+            total,
+            stage,
+        };
+        let turn = model.begin(Run {
+            found: Found::none(State::Absent),
+            offer: None,
+            progress,
+        });
+        assert!(turn.is_some());
+        assert_eq!(model.downloads(), downloads, "{stage:?}, {total:?}");
+        drop(turn);
+        assert!(!model.downloads());
+    }
+}
+
+#[test]
 fn a_run_ends_when_its_turn_is_dropped_and_no_other_begins_before() {
     let model = Model::default();
     let run = || Run {
@@ -231,7 +260,6 @@ mod with_programs {
     use std::os::unix::fs::PermissionsExt;
     use std::process::Command;
     use std::sync::{RwLockWriteGuard, atomic::AtomicBool, atomic::Ordering};
-    use std::time::Instant;
 
     /// Notes each question it was asked, and answers it from the file named for it, once
     /// that is there (for ten seconds at most). Says 1 MiB before it asks, and runs `fetch`
@@ -365,7 +393,7 @@ esac
                 };
                 look(answer);
                 stopped.store(true, Ordering::SeqCst);
-                provision::stop(&self.model.program);
+                self.model.program.stop();
                 assert!(running.join().unwrap().is_err());
             });
             assert!(started.elapsed() < Duration::from_secs(25));
@@ -577,6 +605,7 @@ esac
         i.fetches("head -c 1000 /dev/zero > a.part; exec sleep 30");
         i.during(1000, |answer| {
             assert_eq!(i.asked(), [QUICK, SAY, FETCH]);
+            assert!(i.model.downloads());
             assert_eq!(answer.running.as_ref().unwrap().stage, Stage::Download);
             assert_eq!(i.status(false), answer);
             assert_eq!(i.status(true), answer);
@@ -588,6 +617,11 @@ esac
         assert_eq!(i.status(false).received, 1000);
         i.fetches("true");
         i.install().0.unwrap();
+        // None can once the app ends, also where it was asked for before that.
+        i.asked();
+        i.model.program.end(Instant::now());
+        assert!(i.install().0.is_err());
+        assert_eq!(i.asked(), [QUICK, SAY]);
     }
 
     /// Needs a `python3`, as nothing else can tell what the guard does.

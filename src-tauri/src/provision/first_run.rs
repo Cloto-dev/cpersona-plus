@@ -33,6 +33,7 @@ use crate::connections::{self, Places, write::Offered};
 use crate::general::{self, Chosen};
 use crate::processes::{self, Noted, same_file};
 use crate::service::{self, Record};
+use crate::{AtWork, Work};
 
 /// How a store's records are found, as far as the setup decides it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
@@ -396,6 +397,8 @@ fn start(sys: &dyn System, call: &Call) -> Result<bool, String> {
 #[tauri::command]
 pub async fn setup_service(app: tauri::AppHandle) -> Result<Service, String> {
     tauri::async_runtime::spawn_blocking(move || {
+        let at_work = app.state::<AtWork>();
+        let _starts = at_work.begin(Work::Service);
         let (here, launcher) = Here::look(&app)?;
         let env: Vec<_> = std::env::vars_os().collect();
         here.start(&Host, &launcher, &env, || {

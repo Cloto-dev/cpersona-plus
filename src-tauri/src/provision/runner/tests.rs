@@ -12,6 +12,9 @@ use super::*;
 /// after that point. `resume_unwind` does not print a panic message.
 struct Stopped;
 
+/// How the app's end stops a program part way: the setup goes on, and is told that it failed.
+struct Ended;
+
 const PACKAGES: [&str; 5] = ["anyio", "cpersona", "httpx", "numpy", "pyjwt"];
 
 /// What a stand-in uv does when asked to fail.
@@ -20,6 +23,11 @@ struct Fake {
     calls: RefCell<Vec<Call>>,
     steps: Cell<usize>,
     stop_at: Cell<Option<usize>>,
+    /// The step at which the app ends: the program that runs then is stopped, and none is
+    /// started after it.
+    end_at: Cell<Option<usize>>,
+    ended: Cell<bool>,
+    in_program: Cell<bool>,
     /// The CPersona version the stand-in sync installs.
     installs: RefCell<String>,
     python_fails: RefCell<Option<String>>,
@@ -135,6 +143,7 @@ impl Fake {
             .unwrap()
             .to_string();
         if call.args.iter().any(|a| a == "--dry-run") {
+            self.step("uv dry run");
             if let Some(json) = self.dry_run.borrow().clone() {
                 return ok(&String::from_utf8(json).unwrap());
             }
@@ -196,6 +205,7 @@ impl Fake {
 
     /// The environment's Python, asked for its CPersona version.
     fn import(&self, call: &Call) -> io::Result<Output> {
+        self.step("import");
         let venv = call.program.parent().unwrap().parent().unwrap();
         // CPersona reads who manages it once, as it starts.
         self.managed_by
@@ -211,6 +221,7 @@ impl Fake {
 
     /// A launcher, started as an AI app starts it.
     fn launch(&self, call: &Call) -> io::Result<Output> {
+        self.step("launch");
         if self.launcher_fails.get() {
             return fails("Fatal Python error: init_fs_encoding");
         }
@@ -229,10 +240,8 @@ impl Fake {
             _ => fails("cannot start"),
         }
     }
-}
 
-impl System for Fake {
-    fn run(
+    fn program(
         &self,
         call: &Call,
         line: &mut dyn FnMut(&str),
@@ -257,6 +266,27 @@ impl System for Fake {
             self.launch(call)
         }
     }
+}
+
+impl System for Fake {
+    fn run(
+        &self,
+        call: &Call,
+        line: &mut dyn FnMut(&str),
+        tick: &mut dyn FnMut(),
+    ) -> io::Result<Output> {
+        if self.ended.get() {
+            return Err(io::Error::other("the app ends"));
+        }
+        self.in_program.set(true);
+        let out = catch_unwind(AssertUnwindSafe(|| self.program(call, line, tick)));
+        self.in_program.set(false);
+        match out {
+            Ok(out) => out,
+            Err(payload) if payload.is::<Ended>() => fails(""),
+            Err(payload) => resume_unwind(payload),
+        }
+    }
 
     fn in_use(&self, dir: &Path) -> bool {
         self.in_use.borrow().iter().any(|d| d == dir)
@@ -272,6 +302,12 @@ impl System for Fake {
         self.steps.set(n);
         if self.stop_at.get() == Some(n) {
             resume_unwind(Box::new(Stopped));
+        }
+        if self.end_at.get() == Some(n) {
+            self.ended.set(true);
+            if self.in_program.get() {
+                resume_unwind(Box::new(Ended));
+            }
         }
     }
 }
@@ -654,6 +690,53 @@ fn an_upgrade_stopped_at_any_step_leaves_the_old_release_whole_and_started() {
             let _ = fake;
         });
         assert!(steps >= 8, "{os:?}: {steps} steps");
+    }
+}
+
+#[test]
+fn a_setup_the_apps_end_stops_at_any_step_is_put_right_by_the_next_start() {
+    let (old, new) = (wanted("2.7.0b1", "a"), wanted("2.7.0b2", "b"));
+    // What was set up before, what is there once the next start is done, and how many steps
+    // there are to end at, at least.
+    for (before, there, least) in [
+        (None, &["2.7.0b2-1"][..], 14),
+        (Some(&old), &["2.7.0b1-1", "2.7.0b2-1"], 14),
+        // It checks the release that is there, and builds none when it is let.
+        (Some(&new), &["2.7.0b2-1"], 3),
+    ] {
+        for os in [Os::Unix, Os::Windows] {
+            let mut n = 1;
+            loop {
+                let f = Fixture::new(&format!("ended-{n}"), os);
+                if let Some(before) = before {
+                    f.run(&Fake::new(&before.cpersona), before).unwrap();
+                }
+                let fake = Fake::new("2.7.0b2");
+                fake.end_at.set(Some(n));
+                let done = f.run(&fake, &new);
+                if !fake.ended.get() {
+                    break;
+                }
+                let at = format!("{before:?}, {os:?}, step {n}: {done:?}");
+                // AI apps start what they did, or the new release once it was checked.
+                let started = f.started();
+                assert_eq!(f.layout.launcher().exists(), started.is_some(), "{at}");
+                assert!(started.is_some() || before.is_none(), "{at}");
+                assert!(!f.layout.staged_launcher().exists(), "{at}");
+                let homes = fs::read_dir(f.layout.checks()).map_or(0, Iterator::count);
+                assert_eq!(homes, 0, "{at}");
+
+                let next = Fake::new("2.7.0b2");
+                let built = f.release("2.7.0b2-1").join("ready.json").exists();
+                assert_eq!(f.run(&next, &new), Ok(ready("2.7.0b2")), "{at}");
+                assert_eq!(f.state(&next, &new), ready("2.7.0b2"), "{at}");
+                assert_eq!(next.uv_calls() == 0, built, "{at}");
+                assert_eq!(f.releases(), there, "{at}");
+                assert!(!f.layout.cache().exists(), "{at}");
+                n += 1;
+            }
+            assert!(n > least, "{before:?}, {os:?}: {n} steps");
+        }
     }
 }
 
@@ -1499,6 +1582,470 @@ fn the_limit_holds_whatever_a_program_does_with_its_output() {
     }
 }
 
+/// A stand-in for uv that is a program of its own, and that installs one for Python. Each
+/// notes what it is asked. In the phase that the file `hang` names it goes on for half a
+/// minute, and uv then has another program write into the release, where its own work is.
+#[cfg(unix)]
+const UV: &str = r#"#!/bin/sh
+here=${0%/*}
+hangs() {
+  echo "$1" >> "$here/asked"
+  [ "$(cat "$here/hang")" = "$1" ] || return 0
+  mkdir -p "$2"
+  (n=0; while [ $n -lt 1000 ]; do n=$((n + 1)); echo x >> "$2/going"; sleep 0.02; done) &
+  until [ -s "$2/going" ]; do sleep 0.02; done
+  echo > "$here/at"
+  wait
+}
+case "$*" in
+"python install "*)
+  hangs python "$UV_PYTHON_INSTALL_DIR" ;;
+"sync "*" --dry-run "*)
+  hangs plan "$UV_PYTHON_INSTALL_DIR" ;;
+"sync "*)
+  hangs packages "$UV_PYTHON_INSTALL_DIR"
+  while [ "$1" != --project ]; do shift; done
+  mkdir -p "$2/.venv/bin"
+  sed "s|HERE|$here|g" "$here/python" > "$2/.venv/bin/python"
+  chmod 755 "$2/.venv/bin/python" ;;
+esac
+"#;
+
+/// What it installs for Python: it is the check of the version, or the launcher's.
+#[cfg(unix)]
+const PYTHON: &str = r#"#!/bin/sh
+case "$1" in -I) phase=import ;; *) phase=launch ;; esac
+echo $phase >> "HERE/asked"
+[ "$(cat "HERE/hang")" != $phase ] || { echo > "HERE/at"; exec sleep 30; }
+echo 2.7.0b1
+"#;
+
+/// A setup of this computer with the two stand-ins.
+#[cfg(unix)]
+struct Standins {
+    f: Fixture,
+    uv: PathBuf,
+    env: Vec<(OsString, OsString)>,
+}
+
+#[cfg(unix)]
+impl Standins {
+    /// They hang in the phase `hang`.
+    fn new(name: &str, hang: &str) -> Standins {
+        use std::os::unix::fs::PermissionsExt;
+        let f = Fixture::bare(name, Os::Unix);
+        let uv = f.root.join(SIDECAR);
+        fs::write(&uv, UV).unwrap();
+        fs::set_permissions(&uv, fs::Permissions::from_mode(0o755)).unwrap();
+        fs::write(f.root.join("python"), PYTHON).unwrap();
+        let env = vec![("PATH".into(), "/bin:/usr/bin".into())];
+        let standins = Standins { f, uv, env };
+        standins.hang(hang);
+        standins
+    }
+
+    fn hang(&self, phase: &str) {
+        let _ = fs::remove_file(self.f.root.join("at"));
+        fs::write(self.f.root.join("hang"), phase).unwrap();
+    }
+
+    /// Waits until one of them hangs.
+    fn hangs(&self) {
+        let started = Instant::now();
+        while !self.f.root.join("at").exists() {
+            assert!(started.elapsed() < Duration::from_secs(20));
+            std::thread::sleep(Duration::from_millis(20));
+        }
+    }
+
+    fn setup<'a>(&'a self, wanted: &'a Wanted) -> Setup<'a> {
+        Setup {
+            sys: &Host,
+            layout: &self.f.layout,
+            wanted,
+            uv: &self.uv,
+            env: &self.env,
+        }
+    }
+
+    fn run(&self, running: &Running, wanted: &Wanted) -> Result<State, Failure> {
+        running.run(&self.setup(wanted), false, &mut |_| {})
+    }
+
+    /// The phases they were asked for.
+    fn asked(&self) -> Vec<String> {
+        let asked = fs::read_to_string(self.f.root.join("asked")).unwrap();
+        asked.lines().map(str::to_owned).collect()
+    }
+
+    /// How much what uv started has written into the release `name`.
+    fn written(&self, name: &str) -> u64 {
+        fs::metadata(self.f.release(name).join("python/going")).map_or(0, |m| m.len())
+    }
+
+    fn check_homes(&self) -> usize {
+        fs::read_dir(self.f.layout.checks()).map_or(0, Iterator::count)
+    }
+}
+
+/// The end of the time an app that ends now has.
+fn in_ten_seconds() -> Instant {
+    Instant::now() + Duration::from_secs(10)
+}
+
+#[cfg(unix)]
+#[test]
+fn the_apps_end_stops_a_setup_with_all_it_started_and_the_next_start_puts_it_right() {
+    let _programs = starts_programs();
+    for phase in ["python", "plan", "packages", "import", "launch"] {
+        let s = Standins::new(&format!("end-{phase}"), phase);
+        let w = wanted("2.7.0b1", "a");
+        let written = || s.written("2.7.0b1-1");
+        let last = || s.asked().pop();
+
+        let running = Running::default();
+        assert!(!running.runs());
+        std::thread::scope(|scope| {
+            let runs = scope.spawn(|| s.run(&running, &w));
+            s.hangs();
+            let second = s.run(&running, &w).unwrap_err();
+            assert_eq!(second.reason, Reason::Busy, "{phase}");
+            assert!(running.runs(), "{phase}");
+            let ends = Instant::now();
+            running.end(in_ten_seconds());
+            assert!(ends.elapsed() < Duration::from_secs(5), "{phase}");
+            // It is over, and not only told to be.
+            assert!(!running.runs(), "{phase}");
+            let done = runs.join().unwrap();
+            assert!(done.is_err(), "{phase}: {done:?}");
+        });
+        let left = written();
+        assert_eq!(left > 0, ["python", "plan", "packages"].contains(&phase));
+        std::thread::sleep(Duration::from_millis(300));
+        assert_eq!(written(), left, "{phase}: what uv started went on");
+        assert_eq!(last().as_deref(), Some(phase), "nothing runs after it");
+        // Again, with nothing left to stop; and none begins in the time until the app is gone.
+        running.end(in_ten_seconds());
+        s.hang("");
+        assert!(s.run(&running, &w).is_err(), "{phase}");
+        assert_eq!(last().as_deref(), Some(phase), "nothing begins after it");
+
+        let next = s.run(&Running::default(), &w);
+        assert_eq!(next, Ok(ready("2.7.0b1")), "{phase}");
+        assert_eq!(s.f.releases(), ["2.7.0b1-1"], "{phase}");
+        assert_eq!(s.f.started().as_deref(), Some("2.7.0b1-1"), "{phase}");
+        assert_eq!(written(), 0, "{phase}: a part of the release before");
+    }
+}
+
+/// As the app starts, a screen asks for the state, and the user can quit at once.
+#[cfg(unix)]
+#[test]
+fn the_apps_end_stops_a_check_of_the_state_and_leaves_nothing_of_it() {
+    let _programs = starts_programs();
+    let s = Standins::new("end-state", "");
+    let w = wanted("2.7.0b1", "a");
+    assert_eq!(s.run(&Running::default(), &w), Ok(ready("2.7.0b1")));
+    for phase in ["import", "launch"] {
+        s.hang(phase);
+        let before = s.asked().len();
+        let running = Running::default();
+        let state = || running.state(&s.setup(&w));
+        std::thread::scope(|scope| {
+            let first = scope.spawn(state);
+            s.hangs();
+            let asked = s.asked().len();
+            assert!(asked > before, "{phase}");
+            // Another screen asks too, and waits: one program is kept.
+            let second = scope.spawn(state);
+            std::thread::sleep(Duration::from_millis(300));
+            assert_eq!(s.asked().len(), asked, "{phase}: two at once");
+            assert_eq!(s.check_homes(), 1, "{phase}");
+            // It can be made again, so nothing waits for it as for a setup.
+            assert!(!running.runs(), "{phase}");
+            let ends = Instant::now();
+            running.end(in_ten_seconds());
+            assert!(ends.elapsed() < Duration::from_secs(5), "{phase}");
+            // Neither is told as a CPersona that does not start.
+            assert!(first.join().unwrap().is_err(), "{phase}");
+            assert!(second.join().unwrap().is_err(), "{phase}");
+            assert_eq!(s.check_homes(), 0, "{phase}");
+            assert_eq!(s.asked().len(), asked, "{phase}: another began");
+        });
+        s.hang("");
+        assert_eq!(Running::default().state(&s.setup(&w)), Ok(ready("2.7.0b1")));
+    }
+}
+
+#[test]
+fn the_end_waits_until_the_home_of_a_check_is_gone() {
+    let running = Running::default();
+    let checks = running.checking.lock().unwrap();
+    let started = Instant::now();
+    running.end(started + Duration::from_millis(200));
+    assert!(started.elapsed() >= Duration::from_millis(200));
+    drop(checks);
+    let started = Instant::now();
+    running.end(in_ten_seconds());
+    assert!(started.elapsed() < Duration::from_secs(5));
+}
+
+/// An app that crashed, or that a terminal's Ctrl+C ended, leaves its uv running.
+#[cfg(unix)]
+#[test]
+fn a_release_that_a_uv_left_behind_still_works_in_is_kept() {
+    let _programs = starts_programs();
+    let w = wanted("2.7.0b1", "a");
+    for phase in ["python", "plan", "packages"] {
+        let s = Standins::new(&format!("left-{phase}"), phase);
+        let release = s.f.layout.release("2.7.0b1-1");
+        fs::create_dir_all(&release.dir).unwrap();
+        let (uv, env, layout) = (&s.uv, &s.env, &s.f.layout);
+        let call = match phase {
+            "python" => python_install(uv, env, layout, &release, &w),
+            _ => sync(uv, env, layout, &release, &w, phase == "plan"),
+        };
+        let earlier = Slot::default();
+        std::thread::scope(|scope| {
+            scope.spawn(|| Host.run_in(&earlier, &call, &mut |_| {}, &mut || {}));
+            s.hangs();
+            s.hang("");
+            let done = s.run(&Running::default(), &w);
+            let (releases, written) = (s.f.releases(), s.written("2.7.0b1-1"));
+            std::thread::sleep(Duration::from_millis(200));
+            let goes_on = s.written("2.7.0b1-1") > written;
+            // Before anything is asserted, so that it does not go on after a failure.
+            earlier.stop();
+            assert_eq!(done, Ok(ready("2.7.0b1")), "{phase}");
+            assert_eq!(releases, ["2.7.0b1-1", "2.7.0b1-2"], "{phase}");
+            assert!(goes_on, "{phase}: its release is where it was");
+        });
+        // Once it is gone the next setup removes what it left.
+        assert_eq!(s.run(&Running::default(), &w), Ok(ready("2.7.0b1")));
+        assert_eq!(s.f.releases(), ["2.7.0b1-2"], "{phase}");
+    }
+}
+
+/// As the relay an AI app started before two updates.
+#[cfg(unix)]
+#[test]
+fn a_setup_of_this_app_keeps_a_release_a_running_program_was_started_from() {
+    use std::os::unix::process::CommandExt;
+    let _programs = starts_programs();
+    let s = Standins::new("kept-in-use", "");
+    let run = |lock: &str| {
+        let done = s.run(&Running::default(), &wanted("2.7.0b1", lock));
+        assert_eq!(done, Ok(ready("2.7.0b1")), "{lock}");
+        s.f.releases()
+    };
+    run("a");
+    let mut relay = Command::new("/bin/sleep")
+        .arg0(s.f.release("2.7.0b1-1").join(".venv/bin/python"))
+        .arg("30")
+        .spawn()
+        .unwrap();
+    let all = catch_unwind(AssertUnwindSafe(|| (run("b"), run("c")).1));
+    // Only the process this test started.
+    relay.kill().unwrap();
+    relay.wait().unwrap();
+    assert_eq!(all.unwrap(), ["2.7.0b1-1", "2.7.0b1-2", "2.7.0b1-3"]);
+    assert_eq!(run("d"), ["2.7.0b1-3", "2.7.0b1-4"]);
+}
+
+#[test]
+fn a_setup_removes_the_homes_of_checks_whose_app_is_gone() {
+    let f = Fixture::new("left-homes", Os::Unix);
+    let checks = f.layout.checks();
+    // No program has this number. This one runs, and can be checking the state now.
+    let gone = checks.join(format!("{}-3", u32::MAX));
+    let runs = checks.join(format!("{}-999999", std::process::id()));
+    for home in [&gone, &runs] {
+        fs::create_dir_all(home.join("services")).unwrap();
+    }
+    f.run(&Fake::new("2.7.0b1"), &wanted("2.7.0b1", "a"))
+        .unwrap();
+    assert!(!gone.exists());
+    assert!(runs.exists());
+}
+
+#[cfg(unix)]
+#[test]
+fn a_program_that_starts_just_as_the_app_ends_does_not_stay() {
+    let _programs = starts_programs();
+    let call = Call {
+        program: "/bin/sleep".into(),
+        args: vec!["10".into()],
+        env: Vec::new(),
+        limit: None,
+    };
+    for after in 0..40 {
+        let slot = Slot::default();
+        let started = Instant::now();
+        std::thread::scope(|scope| {
+            scope.spawn(|| Host.run_in(&slot, &call, &mut |_| {}, &mut || {}));
+            std::thread::sleep(Duration::from_micros(after * 50));
+            slot.end(in_ten_seconds());
+        });
+        let took = started.elapsed();
+        assert!(took < Duration::from_secs(5), "{after}: {took:?}");
+    }
+}
+
+#[test]
+fn a_start_that_waits_for_another_as_the_app_ends_starts_nothing() {
+    let slot = Slot::default();
+    // Held as by a program that is stopped at its limit.
+    let kept = slot.kept.lock().unwrap();
+    std::thread::scope(|scope| {
+        let starts = scope.spawn(|| slot.start(false, || panic!("it is started")));
+        scope.spawn(|| slot.end(in_ten_seconds()));
+        let started = Instant::now();
+        while !slot.is_over() && started.elapsed() < Duration::from_secs(2) {
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        // Whichever of the two has the lock next.
+        let over = slot.is_over();
+        drop(kept);
+        assert!(over, "it could start before the end is known");
+        assert!(starts.join().unwrap().is_err());
+    });
+}
+
+/// As where a virus scanner looks at the program first.
+#[cfg(unix)]
+#[test]
+fn the_app_ends_in_time_while_a_program_is_only_being_started() {
+    let _programs = starts_programs();
+    let running = Running::default();
+    let (starts, started) = mpsc::channel();
+    let (goes_on, waits) = mpsc::channel::<()>();
+    std::thread::scope(|scope| {
+        let slot = &running.program;
+        let start = scope.spawn(move || {
+            slot.start(false, || {
+                starts.send(()).unwrap();
+                waits.recv().unwrap();
+                let mut sleeps = Command::new("/bin/sleep");
+                sleeps.arg("30").stdout(Stdio::piped());
+                sleeps.stderr(Stdio::piped()).spawn()
+            })
+        });
+        started.recv().unwrap();
+        let ends = Instant::now();
+        // The start goes on by itself, so that an end that waits for it is late, not stuck.
+        scope.spawn(move || {
+            std::thread::sleep(Duration::from_secs(3));
+            let _ = goes_on.send(());
+        });
+        running.end(ends + Duration::from_millis(200));
+        let took = ends.elapsed();
+        start.join().unwrap().unwrap();
+        // The app is still there, and what was started then does not stay.
+        let mut program = slot.kept.lock().unwrap().program.take().unwrap();
+        let status = program.wait().unwrap();
+        assert!(took < Duration::from_secs(2), "{took:?}");
+        assert!(ends.elapsed() < Duration::from_secs(20) && !status.success());
+    });
+}
+
+#[test]
+fn the_app_ends_also_where_the_setup_does_not() {
+    let running = Running::default();
+    let turn = running.begin().unwrap();
+    let started = Instant::now();
+    running.end(started + Duration::from_millis(200));
+    let took = started.elapsed().as_millis();
+    assert!((200..2000).contains(&took), "{took}");
+    assert!(running.runs());
+    drop(turn);
+    assert!(!running.runs());
+}
+
+/// A command of CPersona's can have started a service, which AI apps go on using.
+#[cfg(unix)]
+#[test]
+fn what_another_program_started_goes_on_when_that_is_stopped() {
+    let _programs = starts_programs();
+    let slot = Slot::default();
+    let call = Call {
+        program: "/bin/sh".into(),
+        args: ["-c", "sleep 30 >/dev/null 2>&1 & echo $! >&2; wait"]
+            .map(OsString::from)
+            .to_vec(),
+        env: vec![("PATH".into(), "/bin:/usr/bin".into())],
+        limit: Some(Duration::from_secs(20)),
+    };
+    let out = Host.run_in(&slot, &call, &mut |_| slot.stop(), &mut || {});
+    let out = out.unwrap();
+    assert!(!out.success);
+    // Only the program this test started.
+    let left = Command::new("/bin/kill").arg(&out.stderr).status().unwrap();
+    assert!(left.success(), "it was stopped too: {:?}", out.stderr);
+}
+
+/// A copy of the system's `cmd` stands in for uv, as its name alone tells that it is that.
+#[cfg(windows)]
+#[test]
+fn what_uv_started_is_stopped_with_it_as_the_app_ends() {
+    let _programs = starts_programs();
+    let f = Fixture::bare("end-uv", Os::Windows);
+    let system = PathBuf::from(std::env::var_os("SystemRoot").unwrap()).join("System32");
+    let uv = f.root.join(Os::HERE.exe(SIDECAR));
+    fs::copy(system.join("cmd.exe"), &uv).unwrap();
+    // It writes a file three seconds after it was started, in a program of its own.
+    let later = f.root.join("later.cmd");
+    let lines = "@echo x>\"%~dp0began\"\r\n@ping -n 4 127.0.0.1 >nul\r\n@echo x>\"%~dp0done\"\r\n";
+    fs::write(&later, lines).unwrap();
+    let of_system = ["SystemRoot", "PATH", "PATHEXT", "ComSpec"];
+    let env = of_system.map(|name| (name.into(), std::env::var_os(name).unwrap()));
+    let mut args = ["/d", "/c", "cmd", "/d", "/c"].map(OsString::from).to_vec();
+    args.push(later.into());
+    let call = Call {
+        program: uv.clone(),
+        args,
+        env: env.to_vec(),
+        limit: Some(Duration::from_secs(60)),
+    };
+    let slot = Slot::default();
+    std::thread::scope(|scope| {
+        let runs = scope.spawn(|| Host.run_in(&slot, &call, &mut |_| {}, &mut || {}));
+        let started = Instant::now();
+        while !f.root.join("began").exists() {
+            assert!(started.elapsed() < Duration::from_secs(20));
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        slot.end(in_ten_seconds());
+        assert!(!runs.join().unwrap().unwrap().success);
+    });
+    // As an installer replaces it. What looks at a program that ran can hold it a moment more.
+    let free = (0..100).any(|_| {
+        std::thread::sleep(Duration::from_millis(20));
+        fs::remove_file(&uv).is_ok()
+    });
+    assert!(free);
+    std::thread::sleep(Duration::from_secs(6));
+    assert!(!f.root.join("done").exists(), "it went on after uv");
+}
+
+#[test]
+fn what_the_apps_end_cut_short_is_not_told_as_a_failure() {
+    use std::future::Future;
+    use std::pin::pin;
+    use std::task::{Context, Poll, Waker};
+    let told = |slot: &Slot, result: Result<u8, u8>| {
+        let answer = pin!(slot.told(result));
+        answer.poll(&mut Context::from_waker(Waker::noop()))
+    };
+    let slot = Slot::default();
+    assert_eq!(told(&slot, Err(1)), Poll::Ready(Err(1)));
+    // One that was only stopped, as at its limit.
+    slot.stop();
+    assert_eq!(told(&slot, Err(1)), Poll::Ready(Err(1)));
+    slot.end(Instant::now());
+    assert_eq!(told(&slot, Err(1)), Poll::Pending);
+    assert_eq!(told(&slot, Ok(1)), Poll::Ready(Ok(1)));
+}
+
 /// The path of a store is among them, and a folder's name can have any of these characters.
 #[cfg(windows)]
 #[test]
@@ -1571,6 +2118,7 @@ fn the_computer_tells_a_folder_a_running_program_was_started_from() {
     let f = Fixture::bare("ps", Os::Unix);
     let release = f.root.join("runtime/2.7.0b1-1");
     let other = f.root.join("runtime/2.7.0b1-2");
+    let begins_alike = f.root.join("runtime/2.7.0b1");
     // A program whose command line holds a path inside the release, as the relay's
     // and the service's do (`<release>/.venv/bin/python -P -m cpersona`).
     let mut child = {
@@ -1585,7 +2133,7 @@ fn the_computer_tells_a_folder_a_running_program_was_started_from() {
         std::thread::sleep(Duration::from_millis(50));
         Host.in_use(&release)
     });
-    let other_seen = Host.in_use(&other);
+    let other_seen = Host.in_use(&other) || Host.in_use(&begins_alike);
     // Only the process this test started.
     child.kill().unwrap();
     child.wait().unwrap();

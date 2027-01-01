@@ -112,6 +112,14 @@ impl Waiting {
         new
     }
 
+    /// Whether any goes on. One that was ended does not, although it can still wait for another
+    /// computer's answer.
+    pub fn any(&self) -> bool {
+        let all = self.0.lock().unwrap();
+        let mut all = all.iter().filter_map(Weak::upgrade);
+        all.any(|one| !one.is_over())
+    }
+
     pub fn cancel(&self) {
         self.end_those(|_| true);
     }
@@ -495,6 +503,7 @@ mod tests {
     #[test]
     fn a_sign_in_is_ended_by_what_takes_its_place_and_not_once_it_is_kept() {
         let waiting = Waiting::default();
+        assert!(!waiting.any());
         let home = waiting.begin(Some("home"), true);
         // One by a token is no other page in the browser.
         let token = waiting.begin(None, false);
@@ -508,8 +517,11 @@ mod tests {
         waiting.cancel();
         assert!(!home.is_over() && home.goes_on().is_ok());
         assert!(token.is_over());
+        assert!(waiting.any(), "until it is kept");
+        drop(home);
+        assert!(!waiting.any(), "the others were ended");
         // Those that are done are not remembered.
-        drop((home, token, work));
+        drop((token, work));
         waiting.cancel();
         assert!(waiting.0.lock().unwrap().is_empty());
     }

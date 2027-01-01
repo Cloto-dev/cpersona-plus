@@ -27,7 +27,7 @@ use std::collections::BTreeMap;
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use serde::{Deserialize, Serialize};
 use tauri::{Emitter, Manager};
@@ -436,6 +436,14 @@ impl Model {
         Some(Turn(self))
     }
 
+    /// Whether the model is being fetched. A check of the whole files, which has no amount to
+    /// report, only reads them, and can be made again.
+    pub fn downloads(&self) -> bool {
+        let known = self.known.lock().unwrap();
+        let checks = |of: &Progress| of.stage == Stage::Verify && of.total.is_none();
+        known.run.as_ref().is_some_and(|run| !checks(&run.progress))
+    }
+
     /// The answer while a run goes on.
     fn in_progress(&self) -> Option<Answer> {
         let known = self.known.lock().unwrap();
@@ -582,21 +590,24 @@ pub fn in_place(app: &tauri::AppHandle) -> bool {
     installed.is_some_and(|cpersona| cpersona.look().is_ok_and(ready))
 }
 
-/// Stops the run in progress, as the app ends.
-pub fn stop(app: &tauri::AppHandle) {
-    provision::stop(&app.state::<Model>().program);
+/// Stops the run in progress, as the app ends, and has none begin after it. The start of its
+/// program is waited for up to `until`.
+pub fn stop(app: &tauri::AppHandle, until: Instant) {
+    app.state::<Model>().program.end(until);
 }
 
 /// The model's state as CPersona's command tells it, and how far a run in progress is.
 /// With `verify` the whole files are read, about 0.6 GB, unless a run goes on already.
 #[tauri::command]
 pub async fn embedding_status(app: tauri::AppHandle, verify: bool) -> Result<Answer, Failure> {
-    tauri::async_runtime::spawn_blocking(move || {
+    let asked = app.clone();
+    let answer = tauri::async_runtime::spawn_blocking(move || {
         let cpersona = Cpersona::installed(&app)?;
         app.state::<Model>().status(cpersona.as_ref(), verify)
     })
     .await
-    .unwrap_or_else(|e| Err(Failure::other(e)))
+    .unwrap_or_else(|e| Err(Failure::other(e)));
+    asked.state::<Model>().program.told(answer).await
 }
 
 /// Downloads the model, reporting on [`PROGRESS_EVENT`], and answers its state after.
@@ -604,7 +615,8 @@ pub async fn embedding_status(app: tauri::AppHandle, verify: bool) -> Result<Ans
 /// a download that was cut short, and can be called again after any failure.
 #[tauri::command]
 pub async fn embedding_install(app: tauri::AppHandle) -> Result<Answer, Failure> {
-    tauri::async_runtime::spawn_blocking(move || {
+    let asked = app.clone();
+    let answer = tauri::async_runtime::spawn_blocking(move || {
         let cpersona = Cpersona::installed(&app)?;
         app.state::<Model>()
             .install(cpersona.as_ref(), &mut |progress| {
@@ -612,7 +624,8 @@ pub async fn embedding_install(app: tauri::AppHandle) -> Result<Answer, Failure>
             })
     })
     .await
-    .unwrap_or_else(|e| Err(Failure::other(e)))
+    .unwrap_or_else(|e| Err(Failure::other(e)));
+    asked.state::<Model>().program.told(answer).await
 }
 
 #[cfg(test)]

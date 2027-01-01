@@ -45,6 +45,30 @@ fn a_user_signs_in_with_the_browser_and_reads() {
 }
 
 #[test]
+fn a_sign_in_is_under_way_until_it_is_kept_or_ends() {
+    let w = World::new("under-way");
+    assert!(!w.app.signs_in());
+    let opens = |page: &str| {
+        assert!(w.app.signs_in());
+        w.browser()(page)
+    };
+    let oauth = in_browser(None);
+    let row = w.app.add(&w.server.url(), "Home", &oauth, &opens).unwrap();
+    assert!(!w.app.signs_in());
+    let fails = |_: &str| Err("no browser".to_owned());
+    assert!(w.app.sign_in(&row.id, &oauth, &fails).is_err());
+    assert!(!w.app.signs_in());
+    // The user gives up, and the app has yet to notice.
+    let gives_up = |_: &str| {
+        w.app.cancel();
+        assert!(!w.app.signs_in());
+        Ok(())
+    };
+    let ended = w.app.sign_in(&row.id, &oauth, &gives_up);
+    assert_eq!(ended, Err(Failure::Cancelled));
+}
+
+#[test]
 fn what_a_server_says_of_its_sign_in_is_checked_before_the_browser_opens() {
     let http = |name: &str| json!({ name: "http://127.0.0.1/x" });
     let not_https = "its sign-in server has no https address to sign in at";

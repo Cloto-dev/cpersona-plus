@@ -17,7 +17,9 @@ mod window;
 mod words;
 mod writing;
 
-use std::sync::Mutex;
+use std::sync::{Mutex, Once};
+use std::thread;
+use std::time::{Duration, Instant};
 
 use remotes::Target;
 use service::{ApiError, Record};
@@ -59,6 +61,118 @@ fn running_services(app: &tauri::AppHandle) -> Vec<Record> {
     let running = processes::running(&found);
     let told = found.into_iter().zip(running);
     told.filter_map(|(r, runs)| runs.then_some(r)).collect()
+}
+
+/// What the app can be in the middle of, and is not to be cut off from.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Work {
+    /// A setup or a repair of CPersona.
+    Setup,
+    /// The download of the embedding model.
+    Model,
+    /// The embeddings that a store's records lack.
+    Embeddings,
+    /// A change of an AI app's settings.
+    Settings,
+    /// A sign-in to a server.
+    SignIn,
+    /// The start or the stop of a service, the embedding server's too.
+    Service,
+    /// A memory that is saved, taken back, locked or unlocked.
+    Memory,
+}
+
+/// The work under way that no state of its own tells of.
+#[derive(Default)]
+struct AtWork(Mutex<Vec<Work>>);
+
+/// One such work, which goes on until this is dropped.
+struct Doing<'a> {
+    at_work: &'a AtWork,
+    work: Work,
+}
+
+impl AtWork {
+    fn begin(&self, work: Work) -> Doing<'_> {
+        self.0.lock().unwrap().push(work);
+        Doing {
+            at_work: self,
+            work,
+        }
+    }
+
+    fn has(&self, work: Work) -> bool {
+        self.0.lock().unwrap().contains(&work)
+    }
+}
+
+impl Drop for Doing<'_> {
+    fn drop(&mut self) {
+        let mut all = self.at_work.0.lock().unwrap();
+        // One of them: two memories can be saved at once.
+        if let Some(at) = all.iter().position(|work| *work == self.work) {
+            all.swap_remove(at);
+        }
+    }
+}
+
+/// What is under way now that must not be cut off by the end of the app.
+fn under_way(app: &tauri::AppHandle) -> Vec<Work> {
+    let at_work = app.state::<AtWork>();
+    let acts = app.state::<controls::Acts>().any();
+    let all = [
+        (Work::Setup, app.state::<provision::Running>().runs()),
+        (Work::Model, app.state::<embedding::Model>().downloads()),
+        (
+            Work::Embeddings,
+            app.state::<vectors::Vectors>().any_press(),
+        ),
+        (
+            Work::Settings,
+            app.state::<connections::write::Changing>().any(),
+        ),
+        (Work::SignIn, remotes::commands::signs_in(app)),
+        (Work::Service, acts || at_work.has(Work::Service)),
+        (Work::Memory, at_work.has(Work::Memory)),
+    ];
+    let all = all.into_iter().filter(|(_, goes_on)| *goes_on);
+    all.map(|(work, _)| work).collect()
+}
+
+/// How long the app's programs are waited for as it ends, one that is only being started too.
+/// Each is over in a moment once it was stopped, and the system may end an app that takes long
+/// to.
+const LAST: Duration = Duration::from_secs(5);
+
+/// Ends the app's own work, so that nothing of it goes on without the app or is left half done.
+/// What ends the process without [`tauri::RunEvent::Exit`], as an update of the app does on
+/// Windows, calls it first. It takes a few seconds at most, and a second call waits for the
+/// first and does nothing more.
+fn end(app: &tauri::AppHandle) {
+    static ENDED: Once = Once::new();
+    ENDED.call_once(|| {
+        let until = Instant::now() + LAST;
+        // Side by side, as each can take the time there is.
+        thread::scope(|scope| {
+            scope.spawn(|| remotes::commands::end(app));
+            // A download of the embedding model ends with the app.
+            scope.spawn(|| embedding::stop(app, until));
+            app.state::<provision::Running>().end(until);
+        });
+    });
+}
+
+/// `--replace=<version>`: the copy of the app that was just started is of `<version>`, and asks
+/// the one that runs to end if that is an older one. No copy asks yet, but the one that is asked
+/// is always the older, and nothing can be added to it any more once users have it.
+const REPLACE: &str = "--replace=";
+
+/// Whether the app, of the version `own`, makes way for the copy that was started with `args`.
+/// It does not while something is `under_way`.
+fn makes_way(args: &[String], own: &semver::Version, under_way: impl FnOnce() -> bool) -> bool {
+    let asked = args.iter().find_map(|arg| arg.strip_prefix(REPLACE));
+    let asked = asked.and_then(|version| semver::Version::parse(version).ok());
+    asked.is_some_and(|asked| asked.cmp_precedence(own).is_gt()) && !under_way()
 }
 
 /// GET `/api/v1/<route>` from the running service, the chosen store's where one was chosen,
@@ -120,9 +234,14 @@ pub fn run() {
     }
     tauri::Builder::default()
         // First, so a second launch ends before it opens anything: the running app
-        // opens its window instead.
+        // opens its window instead, or ends where that is a newer copy.
         .plugin(tauri_plugin_single_instance::init(|app, args, _| {
-            tray::launched_again(app, general::at_login(args));
+            let own = &app.package_info().version;
+            if makes_way(&args, own, || !under_way(app).is_empty()) {
+                app.exit(0);
+            } else {
+                tray::launched_again(app, general::at_login(args));
+            }
         }))
         // Starts the app at login while the user has that turned on.
         .plugin(
@@ -134,6 +253,7 @@ pub fn run() {
         // addresses the capability allows.
         .plugin(tauri_plugin_opener::init())
         .manage(Current::default())
+        .manage(AtWork::default())
         .manage(embedding::Model::default())
         .manage(provision::Running::default())
         .manage(tray::Tray::default())
@@ -201,9 +321,7 @@ pub fn run() {
         .expect("error while running tauri application")
         .run(|_app, _event| {
             if let tauri::RunEvent::Exit = _event {
-                // A download of the embedding model ends with the app.
-                embedding::stop(_app);
-                remotes::commands::end(_app);
+                end(_app);
             }
             // The Dock icon was clicked, or the app launched again from the Finder.
             #[cfg(target_os = "macos")]
@@ -224,5 +342,84 @@ mod tests {
         assert!(may_show(&old, Some("/s/old.db")));
         assert!(!may_show(&old, Some("/s/new.db")));
         assert!(may_show(&old, None));
+    }
+
+    #[test]
+    fn work_goes_on_until_each_of_it_has_ended_whatever_way_it_ends() {
+        let at_work = AtWork::default();
+        let first = at_work.begin(Work::Memory);
+        let second = at_work.begin(Work::Memory);
+        let service = at_work.begin(Work::Service);
+        drop(first);
+        assert!(at_work.has(Work::Memory), "another memory is being saved");
+        drop(second);
+        assert!(!at_work.has(Work::Memory));
+        assert!(at_work.has(Work::Service));
+        drop(service);
+        let fails = std::panic::catch_unwind(|| {
+            let _writes = at_work.begin(Work::Memory);
+            // Without the message of a panic.
+            std::panic::resume_unwind(Box::new(()));
+        });
+        assert!(fails.is_err());
+        assert!(!at_work.has(Work::Memory) && !at_work.has(Work::Service));
+    }
+
+    /// Whether an app of the version `own`, with nothing under way, ends for one started with
+    /// `args`.
+    fn ends_for(own: &str, args: &[&str]) -> bool {
+        let args = [&["/apps/cpersona-plus"], args].concat();
+        let args: Vec<String> = args.into_iter().map(str::to_owned).collect();
+        makes_way(&args, &own.parse().unwrap(), || false)
+    }
+
+    #[test]
+    fn the_app_makes_way_for_a_newer_copy_alone() {
+        for (own, newer) in [
+            ("1.0.0-beta.2", "1.0.0"),
+            ("1.0.0-beta.2", "1.0.0-beta.10"),
+            ("1.0.0-beta.2", "1.0.0-rc.1"),
+            ("1.9.4", "1.14.0"),
+            ("0.1.0", "1.0.0-beta.1"),
+        ] {
+            let (newer, older) = (format!("--replace={newer}"), format!("--replace={own}"));
+            assert!(ends_for(own, &[&newer]), "{own}, {newer}");
+            assert!(ends_for(own, &["--at-login", &newer]), "{own}, {newer}");
+            assert!(!ends_for(own, &[&older]), "the same version: {own}");
+            let newer = &newer["--replace=".len()..];
+            assert!(!ends_for(newer, &[&older]), "{newer}, {older}");
+        }
+        // The same version, built another time.
+        assert!(!ends_for("1.0.0+1", &["--replace=1.0.0+2"]));
+    }
+
+    #[test]
+    fn what_asks_for_no_version_is_a_launch_as_any_other() {
+        for args in [
+            &[][..],
+            &["--at-login"],
+            &["--replace"],
+            &["--replace", "9.9.9"],
+            &["--replace="],
+            &["--replace=9"],
+            &["--replace=9.9"],
+            &["--replace=v9.9.9"],
+            &["--replace= 9.9.9"],
+            &["--replace=newest"],
+            &["--replaces=9.9.9"],
+            &["9.9.9"],
+        ] {
+            assert!(!ends_for("1.0.0", args), "{args:?}");
+        }
+    }
+
+    #[test]
+    fn the_app_makes_way_for_none_while_something_is_under_way() {
+        let own = semver::Version::new(1, 0, 0);
+        let asks = ["--replace=1.0.1".to_owned()];
+        assert!(!makes_way(&asks, &own, || true));
+        assert!(makes_way(&asks, &own, || false));
+        // Nothing has to be looked at for a launch that does not ask.
+        assert!(!makes_way(&[], &own, || panic!("looked")));
     }
 }

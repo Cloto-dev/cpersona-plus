@@ -1320,6 +1320,11 @@ struct Turn<'a> {
 }
 
 impl Changing {
+    /// Whether any app's settings are being changed.
+    pub fn any(&self) -> bool {
+        !self.0.lock().unwrap().is_empty()
+    }
+
     /// The turn to change `id`'s settings; None while another change of them runs.
     fn turn<'a>(&'a self, id: &'a str) -> Option<Turn<'a>> {
         let mut ids = self.0.lock().unwrap();

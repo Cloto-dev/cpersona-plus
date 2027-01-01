@@ -941,6 +941,11 @@ impl Remotes {
         self.waiting.cancel();
     }
 
+    /// Whether the user is signing in to a server.
+    pub fn signs_in(&self) -> bool {
+        self.waiting.any()
+    }
+
     /// What the server is, to one who just signed in. It is sent no token that says that it is
     /// for another.
     fn looked(&self, address: &Address, signed: &Signed, with: &With) -> Result<Looked, Failure> {

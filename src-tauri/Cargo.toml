@@ -26,6 +26,8 @@ idna = "1.1"
 # ring: a remote server is reached over TLS, and the other choice builds a C library with
 # more tools.
 rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
+# The app's own version against the one of a newer copy that is started. Tauri has it already.
+semver = "1"
 serde = { version = "1.0.230", features = ["derive"] }
 # raw_value: an AI app's JSON settings are edited without rewriting the values that are
 # not CPersona's.
@@ -51,12 +53,15 @@ url = "2.5"
 [target.'cfg(target_os = "linux")'.dependencies]
 zbus = "5.9"
 
+# uv is stopped with what it started, and on macOS the system is asked how much memory a
+# service uses.
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"
+
 # macOS's window buttons are measured before the window is made. Both are what Tauri uses.
-# libc: how much memory a service uses is asked of the system.
 # core-foundation, security-framework: the system's proxy, and its keychain.
 [target.'cfg(target_os = "macos")'.dependencies]
 core-foundation = "0.10"
-libc = "0.2"
 objc2 = "0.6"
 objc2-app-kit = { version = "0.3", default-features = false, features = ["std", "NSButton", "NSControl", "NSGraphics", "NSResponder", "NSView", "NSWindow"] }
 objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSGeometry"] }
