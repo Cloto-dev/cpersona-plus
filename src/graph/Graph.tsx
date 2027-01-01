@@ -20,6 +20,7 @@ import {
   readGraph,
 } from "./data";
 import { type MountedGraph, mountGraph } from "./graphView";
+import { layoutKey } from "./layout";
 import { readLimit } from "./limit";
 import "./graph.css";
 
@@ -80,7 +81,7 @@ export function Graph({
   useEffect(() => {
     if (failed || loaded.state !== "ready" || !pane.current) return;
     const graph = mountGraph(pane.current, loaded.network, {
-      layoutKey: `cpp.layout:${store}`,
+      layoutKey: layoutKey(store),
       cap: readLimit(),
       onProfile: (agent) => profile.current(agent),
       onOpen: (id, from) => open.current(id, from),

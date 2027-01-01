@@ -291,7 +291,7 @@ pub fn run() {
             Ok(())
         })
         .on_window_event(tray::on_window_event)
-        .invoke_handler(tauri::generate_handler![
+        .invoke_handler(update::keeps_back(tauri::generate_handler![
             api_get,
             connections_status,
             embedding::embedding_status,
@@ -340,7 +340,7 @@ pub fn run() {
             writing::memory_make,
             writing::memory_take_back,
             writing::memory_lock
-        ])
+        ]))
         .build(tauri::generate_context!())
         .expect("error while running tauri application")
         .run(|_app, _event| {

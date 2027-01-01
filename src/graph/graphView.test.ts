@@ -1,3 +1,5 @@
+// @ts-expect-error type error without @types/node package
+import { readFileSync } from "node:fs";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { W as SAYS } from "../words";
 import { mountGraph } from "./graphView";
@@ -146,6 +148,20 @@ it("does not count the similar memories, as the page lists only the nearest", ()
   expect(g.one(".mn-mt").textContent).toContain("想起2回");
   expect(g.one(".mn-mt").textContent).not.toContain("類似");
   expect(g.card.textContent).not.toContain("件");
+});
+
+it("ends the list of agents above what is at the bottom, and has it scroll", () => {
+  const css = readFileSync("src/graph/graph.css", "utf8");
+  const ends = [...css.matchAll(/\.ag-roster \{([^}]*top:[^}]*)\}/g)].map(
+    ([, rules]) =>
+      Number(/max-height: calc\(100% - (\d+)px\)/.exec(rules)?.[1]) -
+      Number(/top: (\d+)px/.exec(rules)?.[1]),
+  );
+  // In a narrow window it begins lower.
+  expect(ends).toEqual([54, 54]);
+  expect(css).toMatch(/\n\.ag-roster \{[^}]*overflow-y: auto;/);
+  // Its rows would else be pressed together before it scrolls.
+  expect(css).toMatch(/\n\.ag-row \{[^}]*flex: none;/);
 });
 
 it("names its screen, and says of an agent what the profile screen does", () => {

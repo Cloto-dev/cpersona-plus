@@ -5,7 +5,13 @@
 // and a fact the app does not have leaves its line out. One that was asked for and could
 // not be had says so instead, as who reads the report would else take it for not asked.
 import { APPS, type AppStatus, connsOf } from "../connections/apps";
-import { ordered, type Stores, serviceWord, shortPath } from "../process/data";
+import {
+  evenPath,
+  ordered,
+  type Stores,
+  serviceWord,
+  shortPath,
+} from "../process/data";
 import { W } from "../words";
 
 const SAYS = W.settings.report;
@@ -66,7 +72,7 @@ function systemName(text: string): string | null {
  */
 function storeName(file: string, home: string): string {
   // Characters that are not seen could break the line, or hide a name in it.
-  const path = file.replace(/\p{C}/gu, "");
+  const path = evenPath(file.replace(/\p{C}/gu, ""));
   const parts = (p: string) => p.split(/[/\\]/).filter(Boolean);
   const plain = (s: string) => s.normalize("NFKC").toLowerCase();
   const user = parts(home).pop();

@@ -38,9 +38,6 @@
 .nd-pane h1 {
   margin: 0;
 }
-.nd-pane .nd-v05 {
-  min-width: max-content;
-}
 .nd-pane[data-theme="light"] {
   --ground: #f5f6f8;
   --ground-rgb: 245, 246, 248;
@@ -119,53 +116,6 @@
   font-family: var(--font-id);
   font-size: 11px;
   letter-spacing: 0.01em;
-}
-.nd-adot {
-  width: 6px;
-  height: 6px;
-  border-radius: 50%;
-  display: none;
-  flex-shrink: 0;
-}
-.nd-adot.on {
-  display: inline-block;
-}
-.nd-v05 {
-  appearance: none;
-  display: inline-flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 6px;
-  height: 24px;
-  padding: 0 7px;
-  border: 1px solid rgba(var(--blue-rgb), 0.56);
-  border-radius: 0;
-  background: rgba(var(--net-ground-rgb), 0.72);
-  color: var(--blue);
-  font: inherit;
-  font-size: 11px;
-  font-weight: 500;
-  line-height: 1;
-  cursor: pointer;
-  white-space: nowrap;
-}
-.nd-v05:hover {
-  border-color: var(--blue);
-  background: rgba(var(--blue-rgb), 0.12);
-}
-.nd-v05:focus-visible {
-  outline: 1.5px solid var(--blue);
-  outline-offset: 1px;
-}
-.nd-v05-l {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-}
-.nd-v05-n {
-  font-size: 11px;
-  font-weight: 600;
-  opacity: 0.78;
 }
 .nd-v05-ch {
   display: block;
@@ -457,6 +407,7 @@
 @media (max-width: 1019px) {
   html:root:root .ag-roster {
     top: 84px;
+    max-height: calc(100% - 138px);
   }
 }
 .d1-callout {
@@ -476,104 +427,6 @@
 }
 .d1-callout.open {
   display: block;
-}
-.d1-chead {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 6px;
-  padding: 0 0 4px;
-  min-height: 20px;
-}
-.d1-chleft {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  min-width: 0;
-}
-.d1-stamp {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  height: 17px;
-  padding: 0 6px;
-  background: var(--mint);
-  color: var(--on-mint);
-  font-family: var(--font-id);
-  font-size: 11px;
-  font-weight: 600;
-  line-height: 1;
-  flex-shrink: 0;
-}
-.d1-callout.is-vio .d1-stamp {
-  background: var(--vio);
-  color: var(--on-vio);
-}
-.d1-callout.is-drag .d1-stamp {
-  background: transparent;
-  color: var(--text);
-  border: 1px solid var(--line);
-}
-.d1-agent {
-  font-size: 11px;
-  font-weight: 600;
-  color: var(--text);
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-.d1-day {
-  font-size: 11px;
-  color: var(--muted);
-  white-space: nowrap;
-  flex-shrink: 0;
-}
-.d1-datum {
-  height: 1px;
-  width: 100%;
-  background: rgba(var(--text-rgb), 0.72);
-  margin: 0 0 6px;
-}
-.d1-body {
-  margin: 0 0 6px;
-  font-size: 12.5px;
-  line-height: 1.5;
-  color: var(--text);
-  max-height: 76px;
-  overflow-y: auto;
-}
-.d1-meta {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  padding: 5px 0;
-  border-top: 1px solid var(--line);
-  font-size: 11px;
-  color: var(--muted);
-}
-.d1-meta strong {
-  color: var(--text);
-  font-weight: 500;
-}
-.d1-meta {
-  flex-wrap: wrap;
-}
-.d1-meta > * {
-  white-space: nowrap;
-}
-.d1-acts {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  padding-top: 5px;
-  border-top: 1px solid var(--line);
-}
-.d1-acts .nd-v05 {
-  flex: 1;
 }
 .d1-callout.mn {
   width: 276px;
@@ -652,6 +505,7 @@
   opacity: 0;
   pointer-events: none;
 }
+/* However many agents there are, they end above the hint and the coordinates. */
 .ag-roster {
   position: absolute;
   top: 46px;
@@ -660,12 +514,16 @@
   display: none;
   flex-direction: column;
   gap: 2px;
+  max-height: calc(100% - 100px);
+  overflow-y: auto;
+  overflow-x: hidden;
 }
 html:root:root .ag-roster {
   display: flex;
 }
 .ag-row {
   appearance: none;
+  flex: none;
   display: flex;
   align-items: center;
   gap: 8px;

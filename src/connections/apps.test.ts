@@ -586,6 +586,9 @@ describe("planLines", () => {
       "記録先: /Users/someone/memory.db",
       "変更されない設定: EMBEDDING_API_KEY、timeout",
     ]);
+    expect(lines({ store: "C:\\Users\\a/m.db" })[3]).toBe(
+      "記録先: C:\\Users\\a\\m.db",
+    );
     expect(lines({ keeps: [] })[4]).toBe("変更されない設定: なし");
     expect(lines({ starts: "checkout" })[1]).toBe(
       "現在のCPersona: 2.6.7(ソースコードから起動)",

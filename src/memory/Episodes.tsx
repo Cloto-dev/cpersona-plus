@@ -27,7 +27,7 @@ export function Episodes({
   onOpen: OpenRecord;
 }) {
   const { shown, retry, last, more } = usePaged<EpisodeRow>("episodes");
-  const box = useHitScroll("ep", search?.hit);
+  const box = useHitScroll("ep", search?.hit, search?.ranked?.query);
   const ranked = search?.ranked;
   if (ranked && "error" in ranked)
     return (

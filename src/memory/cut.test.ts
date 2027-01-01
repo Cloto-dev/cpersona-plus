@@ -183,6 +183,55 @@ it.each([
   },
 );
 
+it.each([
+  ["memories", Memories],
+  ["episodes", Conversations],
+])(
+  "shows the results of a search among the %s from the first one on",
+  async (_, screen) => {
+    const place = new Part("DIV", document);
+    const root = createRoot(place as never);
+    /** Draws the list under the search for `query`, which has the results of `answered`. */
+    const draw = (query?: string, answered = query) =>
+      act(async () =>
+        root.render(
+          createElement(screen as typeof Memories, {
+            search:
+              query === undefined
+                ? null
+                : ({
+                    query,
+                    ranked: answered ? { query: answered, rows: [] } : null,
+                    hit: null,
+                    clear() {},
+                    retry() {},
+                  } as never),
+          }),
+        ),
+      );
+    end = () => act(async () => root.unmount());
+    await draw();
+    const main = place.find((p) => p.nodeName === "MAIN") as Part & {
+      scrollTop: number;
+    };
+    main.scrollTop = 340;
+    await draw("a");
+    expect(main.scrollTop).toBe(0);
+    main.scrollTop = 340;
+    // The results that are there stay as they are until the next ones come.
+    await draw("b", "a");
+    expect(main.scrollTop).toBe(340);
+    await draw("b");
+    expect(main.scrollTop).toBe(0);
+    main.scrollTop = 340;
+    // Drawn again, they are the same results.
+    await draw("b");
+    expect(main.scrollTop).toBe(340);
+    await draw();
+    expect(main.scrollTop).toBe(340);
+  },
+);
+
 it("drops a page that fails only after the list was read anew", async () => {
   let list = {} as ReturnType<typeof usePaged>;
   await drawn(() => {

@@ -95,7 +95,7 @@ export const update: Words["update"] = {
   /** In place of the rows, where the state could not be read. */
   lost: "Could not get the state of updates",
 
-  /** Two rows of the settings' "external communication" section. */
+  /** Two rows of the settings' "network access" section. */
   network: {
     check: {
       name: "Update check",

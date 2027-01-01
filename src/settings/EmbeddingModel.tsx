@@ -7,6 +7,7 @@ import { type ApiError, apiGet, asApiError } from "../api";
 import { Ways } from "../memory/Unavailable";
 import { ASKING, again, HelpButton, NO_SERVICE, Nothing } from "../Nothing";
 import { shortPath } from "../process/data";
+import { useReplaced } from "../update/useUpdate";
 import { useShown } from "../useShown";
 import { W } from "../words";
 import {
@@ -41,6 +42,7 @@ export function EmbeddingModel() {
     askHome().then(setHome);
   }, []);
 
+  const replaced = useReplaced();
   const status = asked.state === "ready" ? asked.status : null;
   // While a download or a check runs there is nothing to press for another.
   const offer = status?.running ? null : (status?.offer ?? null);
@@ -99,6 +101,7 @@ export function EmbeddingModel() {
       {offer && asking && (
         <Consent
           text={consentText(offer)}
+          replaced={replaced}
           onAgree={() => press("agree")}
           onCancel={() => press("cancel")}
         />
@@ -120,6 +123,8 @@ export function EmbeddingModel() {
             type="button"
             className="btn p"
             id="b-download"
+            disabled={replaced}
+            title={replaced ? W.update.installing : undefined}
             onClick={() => press("download")}
           >
             {downloadLabel(status)}
@@ -200,6 +205,7 @@ function Problem({ text, detail }: { text: string; detail: string }) {
 
 function Consent(props: {
   text: string;
+  replaced: boolean;
   onAgree: () => void;
   onCancel: () => void;
 }) {
@@ -227,6 +233,8 @@ function Consent(props: {
           type="button"
           className="btn p"
           id="b-download-yes"
+          disabled={props.replaced}
+          title={props.replaced ? W.update.installing : undefined}
           onClick={props.onAgree}
         >
           {SAYS.download}

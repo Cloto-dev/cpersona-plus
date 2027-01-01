@@ -1,6 +1,7 @@
 // The AI apps the connections screen lists, and what each row shows in each state: one
 // line, the button wanted most, the others, and what a press asks the user to agree to.
 import type { Target } from "../api";
+import { evenPath } from "../process/data";
 import { WORDS } from "../remotes/words";
 import { W } from "../words";
 
@@ -326,7 +327,7 @@ export function planLines(
     { label: says.entry, value: plan.entry, id: true },
     { label: says.current, value: says.currentIs(plan.from, plan.starts) },
     { label: says.after, value: says.afterIs(plan.to) },
-    { label: says.store, value: plan.store, id: true },
+    { label: says.store, value: evenPath(plan.store), id: true },
     plan.keeps.length
       ? { label: says.keeps, value: says.names(plan.keeps), id: true }
       : { label: says.keeps, value: says.keepsNone },

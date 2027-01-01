@@ -1584,6 +1584,8 @@ fn a_command_gets_the_home_whose_settings_were_read_and_nothing_else_of_this_app
             assert_eq!(names, wanted, "{on:?}: {:?}", call.program);
             assert_eq!(var(call, "HOME"), Some(d.places.home.as_os_str()));
             assert!(call.limit.is_some(), "a command that hangs is stopped");
+            // With what it started. What the files of the user's shell start is not its work.
+            assert_eq!(call.whole, call.program != Path::new("/some/shell"));
         }
     }
 }
@@ -2547,6 +2549,7 @@ fn answer_of(c: &Connector, id: &str, args: &[&str]) -> (bool, String, String) {
         args: args.iter().map(OsString::from).collect(),
         env,
         limit: Some(COMMAND_LIMIT * 3),
+        whole: true,
     };
     let out = Host.run(&call, &mut |_| {}, &mut || {}).unwrap();
     let said = String::from_utf8(out.stdout).unwrap();

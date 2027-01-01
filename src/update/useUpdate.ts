@@ -22,6 +22,9 @@ export type Update = Known &
 export const UpdateOf = createContext<Update | null>(null);
 export const useUpdate = () => useContext(UpdateOf);
 
+/** Whether the app is being replaced now: it then starts again, and what is begun is lost. */
+export const useReplaced = () => useUpdate()?.now?.stage.kind === "installing";
+
 /** `onMenu` is called when the update is asked for in the icon's menu. */
 export function useUpdates(onMenu: () => void): Update | null {
   const [updates] = useState(() => (inApp ? controller(commands) : null));

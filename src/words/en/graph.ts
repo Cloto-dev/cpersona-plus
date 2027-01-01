@@ -29,9 +29,9 @@ export const graph: Words["graph"] = {
   display: {
     title: "Display",
     lead: "Points are memories, placed by agent. Lines connect memories with similar content.",
-    shown: (shown, total, pick) =>
+    shown: (shown, total) =>
       shown < total
-        ? `Showing ${fmt(shown)} of ${memories(total)} (${first(pick === "recall")})`
+        ? `Showing ${fmt(shown)} of ${memories(total)} (${first(false)})`
         : memories(total),
     limited: (total, given, n, prio) =>
       given < total
@@ -52,21 +52,11 @@ export const graph: Words["graph"] = {
     reading: "Loading the text of the memory…",
     unread: "The text of the memory could not be loaded.",
     recalled: (n) => count(n, "recall"),
-    similar: (n, max) =>
-      n > 0
-        ? `Similar memories: ${fmt(n)} · highest ${max.toFixed(2)}`
-        : `Similar memories: ${fmt(n)}`,
     open: "Open details",
     centre: "Center this memory",
   },
 
   agent: {
-    changeIcon: "Change icon",
     changeInProfile: "Change icon in Profiles",
-  },
-
-  icon: {
-    close: "Close",
-    lead: "Choose a pattern or a picture.",
   },
 };

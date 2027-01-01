@@ -1,5 +1,5 @@
-//! The renewal of one sign-in by programs that run at the same time. The test starts itself
-//! again, once for each, and they share a store of secrets in a file.
+//! The renewal of one sign-in by programs that run at the same time, and one that cannot write.
+//! The tests start themselves again, once for each, and share a store of secrets in a file.
 
 use std::path::Path;
 use std::process::{Command, Stdio};
@@ -43,12 +43,9 @@ fn authority_file(home: &Path) -> PathBuf {
     home.join("authority.der")
 }
 
-/// One of the processes; nothing when the tests are run.
-#[test]
-fn one_of_the_processes() {
-    let (Some(home), Ok(id)) = (std::env::var_os(HOME), std::env::var(ID)) else {
-        return;
-    };
+/// What one of the processes was told, and what it uses; None when the tests are run.
+fn told() -> Option<(PathBuf, String, Remotes)> {
+    let (home, id) = (std::env::var_os(HOME)?, std::env::var(ID).ok()?);
     let home = PathBuf::from(home);
     let net = Net::for_tests(Some(&fs::read(authority_file(&home)).unwrap()));
     let keeper = Keeper::over(Box::new(Folder(home.clone())), false);
@@ -56,6 +53,25 @@ fn one_of_the_processes() {
     let remotes = Remotes::with(places.places(), PathBuf::new(), keeper, net);
     // Its folder is the other process's to take away.
     std::mem::forget(places);
+    Some((home, id, remotes))
+}
+
+/// Has `command`, which runs this program, be the process that the test `name` here is.
+fn is_process<'a>(command: &'a mut Command, name: &str, w: &World, row: &Row) -> &'a mut Command {
+    let test = format!("{}::{name}", module_path!());
+    command
+        .args(["--exact", test.split_once("::").unwrap().1])
+        .env(HOME, &w.home.0)
+        .env(ID, &row.id)
+        .stdout(Stdio::null())
+}
+
+/// One of the processes; nothing when the tests are run.
+#[test]
+fn one_of_the_processes() {
+    let Some((home, id, remotes)) = told() else {
+        return;
+    };
     let done = match get(&remotes, &id) {
         Ok(_) => "it worked".to_owned(),
         Err(error) => format!("{error:?}"),
@@ -79,15 +95,9 @@ fn processes_at_one_time_renew_a_sign_in_once() {
     w.idp.state.lock().unwrap().takes = Duration::from_millis(700);
 
     let this = std::env::current_exe().unwrap();
-    let test = concat!(module_path!(), "::one_of_the_processes");
-    let test = test.split_once("::").unwrap().1;
     let started: Vec<_> = (0..4)
         .map(|_| {
-            Command::new(&this)
-                .args(["--exact", test])
-                .env(HOME, home)
-                .env(ID, &row.id)
-                .stdout(Stdio::null())
+            is_process(&mut Command::new(&this), "one_of_the_processes", &w, &row)
                 .spawn()
                 .unwrap()
         })
@@ -104,4 +114,42 @@ fn processes_at_one_time_renew_a_sign_in_once() {
     assert_eq!(w.idp.state.lock().unwrap().reused, 0);
     let kept = folder.read(name).unwrap().unwrap();
     assert!(kept.expose().contains("refresh-secret-2"));
+}
+
+/// The process that cannot write; nothing when the tests are run.
+#[cfg(unix)]
+#[test]
+fn one_that_cannot_write() {
+    let Some((home, id, remotes)) = told() else {
+        return;
+    };
+    assert!(fs::write(home.join("any"), "x").is_err(), "it can write");
+    let turn = remotes.credentials.turn(&id, soon()).unwrap();
+    let mut note = turn.note();
+    note.number += 1;
+    turn.leave(&note);
+}
+
+/// By the one of before a refresh token that is used up could be taken for the newest. A limit
+/// on how long a file may get stands in for a full disk. It holds for a whole process, so for
+/// one of its own. (None is known for Windows, nor another way there to refuse a write
+/// alone to who has the file open.)
+#[cfg(unix)]
+#[test]
+fn a_note_that_cannot_be_written_leaves_none() {
+    let w = World::new("unwritable");
+    let row = w.signed_in();
+    fs::write(authority_file(&w.home.0), w.by.der()).unwrap();
+    let folder = &w.app.credentials.folder;
+    let lock = folder.join(format!("remote-{}.lock", row.id));
+    assert_ne!(fs::read_to_string(&lock).unwrap(), "");
+    let mut sh = Command::new("/bin/sh");
+    // Without the signal, which would end it, the write fails.
+    sh.args(["-c", "trap '' XFSZ; ulimit -f 0; exec \"$0\" \"$@\""]);
+    sh.arg(std::env::current_exe().unwrap());
+    let process = is_process(&mut sh, "one_that_cannot_write", &w, &row);
+    let ended = process.stdout(Stdio::piped()).output().unwrap();
+    let said = String::from_utf8_lossy(&ended.stdout);
+    assert!(said.contains(" 1 passed"), "{said}");
+    assert_eq!(fs::read_to_string(&lock).unwrap(), "");
 }

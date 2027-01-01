@@ -981,3 +981,73 @@ fn what_the_page_is_told_has_the_form_it_knows() {
         json!({"to": "1.0.1", "went_in": true})
     );
 }
+
+#[test]
+fn nothing_is_begun_that_the_new_start_would_cut_off() {
+    // Any command, by its name alone.
+    let does = |invoke: Invoke<tauri::test::MockRuntime>| {
+        invoke.resolver.resolve(());
+        true
+    };
+    let app = tauri::test::mock_builder()
+        .manage(Updates::<Update>::new(Place::Ok, None))
+        .invoke_handler(keeps_back(does))
+        .build(tauri::test::mock_context(tauri::test::noop_assets()))
+        .unwrap();
+    let page = tauri::WebviewWindowBuilder::new(&app, "main", Default::default());
+    let page = page.build().unwrap();
+    // What tells whether the command was done.
+    let asks = |command: &str| {
+        let request = tauri::webview::InvokeRequest {
+            cmd: command.into(),
+            callback: tauri::ipc::CallbackFn(0),
+            error: tauri::ipc::CallbackFn(1),
+            url: match cfg!(windows) {
+                true => "http://tauri.localhost".parse().unwrap(),
+                false => "tauri://localhost".parse().unwrap(),
+            },
+            body: tauri::ipc::InvokeBody::default(),
+            headers: Default::default(),
+            invoke_key: tauri::test::INVOKE_KEY.to_string(),
+        };
+        let (tell, told) = std::sync::mpsc::channel();
+        let page: &tauri::Webview<_> = page.as_ref();
+        page.clone()
+            .on_message(request, Box::new(move |_, _, _, _, _| _ = tell.send(())));
+        move |wait: u64| told.recv_timeout(Duration::from_millis(wait)).is_ok()
+    };
+    let is_at = |stage| app.state::<Updates<Update>>().now().stage = stage;
+    is_at(waiting(&[Work::Setup]));
+    assert!(asks("connect_app")(5000), "the update still waits for it");
+    is_at(installing());
+    let kept = [
+        "connect_app",
+        "disconnect_app",
+        "switch_app",
+        "undo_switch",
+        "provision_run",
+        "embedding_install",
+    ];
+    let kept = kept.map(|command| (command, asks(command)));
+    assert!(asks("update_state")(5000), "it changes nothing");
+    for (command, is_done) in &kept {
+        assert!(!is_done(60), "{command}");
+    }
+    // The user has the app they had, and what they asked it for.
+    is_at(failed(Some(NEW), Reason::Write));
+    for (command, is_done) in &kept {
+        assert!(is_done(5000), "{command}");
+    }
+}
+
+#[test]
+fn the_commands_that_are_kept_back_are_the_pages() {
+    let source = include_str!("../lib.rs");
+    let all = source.split_once("(update::keeps_back(tauri::generate_handler![");
+    let (all, _) = all.unwrap().1.split_once(']').unwrap();
+    let all: Vec<_> = all.split(',').map(str::trim).collect();
+    for command in BEGIN {
+        let is_it = |one: &&str| one.rsplit("::").next() == Some(command);
+        assert!(all.iter().any(is_it), "{command}");
+    }
+}

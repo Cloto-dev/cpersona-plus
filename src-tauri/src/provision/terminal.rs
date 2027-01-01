@@ -36,6 +36,7 @@ use serde::Serialize;
 use tauri::Manager;
 
 use super::{Call, Env, Host, Platform, System};
+use crate::processes::short_path;
 
 /// The folders the system's own programs are in, which every shell starts with.
 pub const SYSTEM_PATH: &str = "/usr/bin:/bin:/usr/sbin:/sbin";
@@ -198,6 +199,7 @@ fn told_by_shell(sys: &dyn System, shell: &Path, env: Vec<(OsString, OsString)>)
         args: ["-l", "-i", "-c", &ask].map(OsString::from).to_vec(),
         env,
         limit: Some(SHELL_LIMIT),
+        whole: false,
     };
     let out = sys.run(&call, &mut |_| {}, &mut || {}).ok()?;
     // The user's shell files can print lines of their own.
@@ -372,10 +374,7 @@ impl Terminal<'_> {
 
     /// A path as the screen shows it.
     fn shown(&self, path: &Path) -> String {
-        match path.strip_prefix(self.home) {
-            Ok(rest) => Path::new("~").join(rest).display().to_string(),
-            Err(_) => path.display().to_string(),
-        }
+        short_path(path, self.home)
     }
 }
 
@@ -457,6 +456,7 @@ impl Terminal<'_> {
             ],
             env: user_env(Platform::HERE, self.env, self.home, OsStr::new(SYSTEM_PATH)),
             limit: Some(SHELL_LIMIT),
+            whole: false,
         };
         let asked = self.sys.run(&call, &mut |_| {}, &mut || {});
         asked.is_ok_and(|out| out.success)

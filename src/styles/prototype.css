@@ -174,7 +174,6 @@ main.em .vt{font-size:32px}
 .ll{position:relative;font-family:var(--mono)}
 .ll.fresh::before{inset:0 -6px}
 .tr{display:flex;gap:16px;padding:12px 18px}
-.tr .w{width:200px;flex:none}
 .kv3{display:grid;grid-template-columns:120px minmax(0,1fr);row-gap:8px;column-gap:16px}
 @keyframes fi{from{opacity:0}}
 @keyframes wr{from{clip-path:inset(0 0 100% 0)}to{clip-path:inset(0 0 0 0)}}
@@ -1917,13 +1916,6 @@ i.agm { display: inline-block; flex: none; border-radius: 50%; background: cente
 .ag-note { margin: 4px 0 8px; font-size: 12px; line-height: 1.5; color: var(--muted); }
 .ag-note.err { color: var(--warn); }
 .ag-note:empty { margin: 0; }
-.ag-win .ag-wn { display: inline-flex; align-items: center; gap: 2px; min-width: 0; }
-.ag-x { appearance: none; width: 28px; height: 28px; margin: -6px -8px -6px 0; display: inline-grid; place-items: center; padding: 0;
-  border: 0; border-radius: 8px; background: none; color: var(--muted); cursor: pointer; }
-.ag-x:hover { color: var(--text); background: color-mix(in srgb, var(--text) 6%, transparent); }
-.ag-x:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
-.ag-big { display: flex; align-items: center; gap: 12px; margin-bottom: 2px; }
-.ag-big .nd-lead { margin: 0; }
 .nv .pill, .it.m .pill { background: linear-gradient(color-mix(in srgb, var(--accent) 12%, transparent), color-mix(in srgb, var(--accent) 12%, transparent)),
   color-mix(in srgb, #fff 50%, transparent); }
 :root[data-theme=dark]:root .nv .pill,:root[data-theme=dark]:root .it.m .pill { background: color-mix(in srgb, var(--accent) 12%, transparent); }

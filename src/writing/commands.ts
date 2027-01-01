@@ -18,10 +18,36 @@ export type Made =
 export type Unwritten =
   /** The service that runs is from before this could be asked of it. */
   | { kind: "old" }
+  /** A client has had the service write nothing for a time. */
+  | { kind: "paused" }
+  /** The service's access table does not let the app write this. */
+  | { kind: "denied" }
+  /** The agent has no memory by that number any more. */
+  | { kind: "gone" }
+  /** The text is only what the service leaves out of every text. */
+  | { kind: "empty" }
+  /** The text is longer than the service reads at all. */
+  | { kind: "long" }
+  /** Another program was writing to the store. */
+  | { kind: "busy" }
+  /** The disk has no room for it. */
+  | { kind: "full" }
+  /** For another reason of the service's, which `message` has. */
   | { kind: "refused"; message: string }
   | { kind: "unreachable"; message: string };
 
-const KINDS = ["old", "refused", "unreachable"];
+const KINDS = [
+  "old",
+  "paused",
+  "denied",
+  "gone",
+  "empty",
+  "long",
+  "busy",
+  "full",
+  "refused",
+  "unreachable",
+];
 
 export function asUnwritten(error: unknown): Unwritten {
   const kind = (error as Unwritten | null)?.kind;

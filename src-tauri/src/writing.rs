@@ -16,6 +16,9 @@ use crate::service::{self, ApiError, Record};
 use crate::tool_surface::{of_store, with_records};
 use crate::{AtWork, Work};
 
+/// In bytes, what a service reads of a request where it was not set otherwise.
+const READS_AT_MOST: usize = 4 * 1024 * 1024;
+
 /// The memories made since the app started, by store, agent and id: the only ones it deletes.
 #[derive(Default)]
 pub struct MadeHere(Mutex<HashSet<(String, String, i64)>>);
@@ -66,7 +69,21 @@ pub enum Made {
 pub enum Unwritten {
     /// The service that runs is from before this could be asked of it.
     Old,
-    /// The service took the request and did not do it.
+    /// A client has had the service write nothing for a time.
+    Paused,
+    /// The service's access table does not let its owner's programs write this.
+    Denied,
+    /// The agent has no memory by that number any more.
+    Gone,
+    /// The text is only what the service leaves out of every text.
+    Empty,
+    /// The request is over what the service reads of one.
+    Long,
+    /// Another program was writing to the store for all of the time that is waited.
+    Busy,
+    /// The disk has no room for it.
+    Full,
+    /// The service took the request and did not do it, for another reason, in its words.
     Refused { message: String },
     /// The request did not get that far.
     Unreachable { message: String },
@@ -91,6 +108,12 @@ impl From<ApiError> for Unwritten {
             ApiError::Http {
                 status: 400 | 404, ..
             } => Unwritten::Old,
+            ApiError::Http { status: 413, .. } => Unwritten::Long,
+            // It is stopping, and runs nothing more.
+            ApiError::Http {
+                status: 503,
+                message,
+            } => Unwritten::Unreachable { message },
             ApiError::Http { message, .. } => Unwritten::Refused { message },
         }
     }
@@ -104,17 +127,40 @@ fn run(
     ops: &[Value],
 ) -> Result<Vec<Value>, Unwritten> {
     let body = json!({ "agent_id": agent, "ops": ops });
-    let answer = of_store(records, store, |r| service::post(r, "batch", &body))?;
+    let answer = of_store(records, store, |r| {
+        service::post(r, "batch", &body).map_err(|why| match why {
+            // The service hangs up on one, and its answer is then lost with what was not read.
+            ApiError::Unreachable { .. } if body.to_string().len() > READS_AT_MOST => {
+                ApiError::Http {
+                    status: 413,
+                    message: String::new(),
+                }
+            }
+            why => why,
+        })
+    })?;
     match answer["results"].as_array() {
         Some(results) if results.len() == ops.len() => Ok(results.clone()),
         _ => Err(refusal(&answer)),
     }
 }
 
+/// Why an operation was not done. A pause has a field of its own and the access table a code;
+/// the others are told by the service's few words for them, or by SQLite's.
 fn refusal(answer: &Value) -> Unwritten {
+    if answer["persisted"] == false {
+        return Unwritten::Paused;
+    }
     let said = ["reason", "error"].iter().find_map(|k| answer[k].as_str());
-    Unwritten::Refused {
-        message: said.unwrap_or("the service did not say why").into(),
+    match said.unwrap_or("the service did not say why") {
+        "permission_denied" => Unwritten::Denied,
+        "empty after sanitization" => Unwritten::Empty,
+        "database is locked" => Unwritten::Busy,
+        "database or disk is full" => Unwritten::Full,
+        said if said.starts_with("Memory ") && said.contains(" not found") => Unwritten::Gone,
+        said => Unwritten::Refused {
+            message: said.into(),
+        },
     }
 }
 
@@ -376,29 +422,91 @@ mod tests {
 
     #[test]
     fn what_was_not_written_is_not_told_as_saved() {
+        let other = |message: &str| Unwritten::Refused {
+            message: message.into(),
+        };
         // A pause answers as a success, with an id that names no memory.
         for (says, why) in [
             (
                 r#"{"results":[{"ok":true,"result":"skipped","id":0,"persisted":false,"reason":"paused"}]}"#,
-                "paused",
+                Unwritten::Paused,
             ),
             (
                 r#"{"results":[{"ok":false,"result":"rejected","reason":"empty content"}]}"#,
-                "empty content",
+                other("empty content"),
             ),
             (
-                r#"{"results":[{"ok":false,"error":"permission_denied"}]}"#,
-                "permission_denied",
+                r#"{"results":[{"ok":false,"result":"rejected","reason":"empty after sanitization"}]}"#,
+                Unwritten::Empty,
+            ),
+            (
+                r#"{"results":[{"ok":false,"error":"permission_denied","tool":"store","result":"rejected"}]}"#,
+                Unwritten::Denied,
+            ),
+            (
+                r#"{"results":[{"ok":false,"error":"database is locked"}]}"#,
+                Unwritten::Busy,
+            ),
+            (
+                r#"{"results":[{"ok":false,"error":"database or disk is full"}]}"#,
+                Unwritten::Full,
             ),
             (
                 r#"{"results":[{"ok":true,"result":"stored"}]}"#,
-                "the service did not say why",
+                other("the service did not say why"),
             ),
-            (r#"{"ok":false,"error":"no"}"#, "no"),
-            (r#"{"results":[]}"#, "the service did not say why"),
+            (r#"{"ok":false,"error":"no"}"#, other("no")),
+            (r#"{"results":[]}"#, other("the service did not say why")),
         ] {
-            assert_eq!(made(says), refused(why), "{says}");
+            assert_eq!(made(says), Err(why), "{says}");
         }
+    }
+
+    #[test]
+    fn a_memory_that_is_gone_is_told_as_that() {
+        let gone = r#"{"results":[{"ok":false,"error":"Memory 5 not found, not owned by agent, or locked"}]}"#;
+        for locked in [true, false] {
+            let (out, _) = told(200, gone, |r| set_lock(r, STORE, "a", 5, locked));
+            assert_eq!(out, Err(Unwritten::Gone));
+        }
+        let gone = r#"{"results":[{"ok":false,"error":"Memory 5 not found, not owned by agent, or locked"},{"ok":false,"error":"Memory 5 not found, not owned by agent, or locked"}]}"#;
+        let (out, _) = told(200, gone, |r| take_back(r, STORE, "a", 5));
+        assert_eq!(out, Err(Unwritten::Gone));
+    }
+
+    #[test]
+    fn a_text_that_ends_the_connection_is_told_as_too_long() {
+        // Nothing is at that port, as where the service hung up.
+        let records = [record_of(1, "t", STORE)];
+        let made = |text: &str| make(&records, STORE, "a", text, false);
+        assert_eq!(made(&"x".repeat(READS_AT_MOST)), Err(Unwritten::Long));
+        let short = made(&"x".repeat(READS_AT_MOST - 1000));
+        assert!(matches!(short, Err(Unwritten::Unreachable { .. })));
+    }
+
+    #[test]
+    fn only_a_memory_that_is_not_there_is_told_as_gone() {
+        let other = "Memory is out of its limits";
+        let why = refusal(&json!({"ok": false, "error": other}));
+        let message = other.to_string();
+        assert_eq!(why, Unwritten::Refused { message });
+    }
+
+    #[test]
+    fn the_screens_are_told_of_each_reason_by_one_word() {
+        let told = |why: Unwritten| serde_json::to_value(why).unwrap()["kind"].clone();
+        assert_eq!(
+            [
+                told(Unwritten::Paused),
+                told(Unwritten::Denied),
+                told(Unwritten::Gone),
+                told(Unwritten::Empty),
+                told(Unwritten::Long),
+                told(Unwritten::Busy),
+                told(Unwritten::Full),
+            ],
+            ["paused", "denied", "gone", "empty", "long", "busy", "full"]
+        );
     }
 
     #[test]
@@ -407,6 +515,13 @@ mod tests {
         for (status, expected) in [
             (400, Unwritten::Old),
             (404, Unwritten::Old),
+            (413, Unwritten::Long),
+            (
+                503,
+                Unwritten::Unreachable {
+                    message: "why".into(),
+                },
+            ),
             (
                 403,
                 Unwritten::Refused {
@@ -444,7 +559,7 @@ mod tests {
         }
         let paused = r#"{"results":[{"ok":true,"locked_id":null,"persisted":false,"reason":"p"}]}"#;
         let (out, _) = told(200, paused, |r| set_lock(r, STORE, "a", 5, true));
-        assert_eq!(out, refused("p"));
+        assert_eq!(out, Err(Unwritten::Paused));
     }
 
     #[test]

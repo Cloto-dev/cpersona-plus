@@ -10,6 +10,13 @@ export interface Layout {
   heat: number;
 }
 
+/** What tells a registered server's store from every other: two computers can have theirs at
+ * the same path. */
+export const storeOf = (server: string, path: string) => `${server}:${path}`;
+
+/** The key a store's layout is kept under. */
+export const layoutKey = (store: string) => `cpp.layout:${store}`;
+
 /** Below this the laying out is over. */
 export const COLD = 0.004;
 /** The strength at which new points find their places. */
@@ -38,6 +45,17 @@ export function keepLayout(
     localStorage.setItem(key, JSON.stringify({ t: Date.now(), heat, pos }));
   } catch {
     // Past the quota: not remembered.
+  }
+}
+
+/** Forgets the layouts of a registered server, whichever of its stores they are of. */
+export function forgetLayouts(server: string) {
+  const its = layoutKey(storeOf(server, ""));
+  try {
+    for (const key of Object.keys(localStorage))
+      if (key.startsWith(its)) localStorage.removeItem(key);
+  } catch {
+    // Refused all storage, the page kept none.
   }
 }
 

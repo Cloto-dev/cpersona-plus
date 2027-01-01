@@ -462,8 +462,9 @@ impl Remotes {
 
     /// Before the app ends: a renewal that was sent is waited for a little, as the refresh
     /// token that works from then on is in its answer, and what is only held here is given to
-    /// the system's store: at once, as a renewal can take all the time there is, and once more
-    /// for what the renewals brought.
+    /// the system's store: at once, as a renewal can take all the time there is, and then what
+    /// the renewals brought. What the store did not take the first time is not given to it a second
+    /// time, as it can ask the user; it still is where a renewal gave it that meanwhile.
     pub fn end(&self) {
         let until = Instant::now() + LAST;
         thread::scope(|scope| {

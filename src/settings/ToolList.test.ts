@@ -133,6 +133,25 @@ it("asks first where an AI app's instructions name a tool of the long list", asy
   expect(row.warned()).toEqual([{ said: NAMES, alert: false }]);
 });
 
+it("leaves the keyboard on the switch, or gives it back once the question is answered", async () => {
+  const row = await drawRow(useToolList);
+  const on = () => (document.activeElement as Element | null)?.id;
+  await row.press("sw-tools", true);
+  expect([sent, on()]).toEqual([["default"], "sw-tools"]);
+  await row.press("sw-tools", true);
+  found = named;
+  for (const [button, ids] of [
+    ["b-tools-back", ["b-tools-reset-more", "sw-tools"]],
+    ["b-tools-on", ["b-tools-said", "b-tools-reset-more", "sw-tools"]],
+  ] as const) {
+    await row.press("sw-tools", true);
+    expect(on()).not.toBe("sw-tools");
+    await row.press(button, true);
+    expect([row.ids(), on()]).toEqual([ids, "sw-tools"]);
+  }
+  expect(sent).toEqual(["default", "full", "default"]);
+});
+
 it("shows what was found at a press while the short list is in use", async () => {
   list = by("default", "default");
   found = named;

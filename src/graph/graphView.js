@@ -11,7 +11,7 @@
 // hits the app ranks (the prototype's stand-in scorer is gone); and the network is drawn before the texts and the
 // recall counts of its memories are read (`tell`); the memory card's two buttons do what they say; and the view's
 // moves are one thing (src/graph/move.ts).
-import { FIG_NAMES, FIGS, choiceIcon, iconVersion } from "../agentIcons";
+import { iconVersion } from "../agentIcons";
 import { getIcon, iconImage, paintIcon } from "../agentIconStore";
 import { COLD, keepLayout, readLayout, startOf } from "./layout";
 import { centred, mover } from "./move";
@@ -19,7 +19,7 @@ import { W } from "../words";
 
 
   const TXT = W.graph;
-  /* the agent's card and its picker of icons say what the profile screen says */
+  /* the agent's card says what the profile screen says */
   const PROFILE = W.profiles;
 
   const LAYER_ORDER = ["declared", "similar", "structure"];
@@ -178,11 +178,6 @@ import { W } from "../words";
   const SHARP_GEAR_SVG = `<svg aria-hidden="true" width="15" height="15" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="square"><path d="M3 6h8M15 6h2M3 14h2M9 14h8"/><rect x="11" y="4" width="4" height="4"/><rect x="5" y="12" width="4" height="4"/></svg>`;
   const CHEV_SVG = `<svg class="nd-v05-ch" width="6" height="9" viewBox="0 0 6 9" fill="none" stroke="currentColor" stroke-width="1.35" stroke-linecap="square" aria-hidden="true"><polyline points="1,1 5,4.5 1,8"/></svg>`;
 
-  function v05ButtonsHtml() {
-    return `<button type="button" class="nd-v05"><span class="nd-v05-l"><span class="nd-v05-n">01</span><span>${TXT.memory.open}</span></span>${CHEV_SVG}</button>
-      <button type="button" class="nd-v05"><span class="nd-v05-l"><span class="nd-v05-n">02</span><span>${TXT.memory.centre}</span></span>${CHEV_SVG}</button>`;
-  }
-
   let settingsUid = 0;
   function buildSettingsDrawerHtml(network, extraClass = "") {
     const gid = `lg-sim-nd-${++settingsUid}`;
@@ -258,9 +253,6 @@ import { W } from "../words";
         }
       }
       for (const n of nodes) {
-        n.deg = 0;
-        n.maxSim = 0;
-        n.simEdges = [];
         n.name = n.label || n.agent || "";
         n.degAll = adj.get(n.id).size || 1;
         n.r = hub(n) ? 5.5 : 2.4 + Math.min(2, Math.sqrt(adj.get(n.id).size) * 0.45);
@@ -279,19 +271,7 @@ import { W } from "../words";
         }
       }
       const counts = { declared: 0, similar: 0, structure: 0 };
-      for (const l of links) {
-        if (counts[l.kind] != null) counts[l.kind]++;
-        if (l.kind === "similar") {
-          l.a.deg++;
-          l.a.simEdges.push(l);
-          if (l.w > l.a.maxSim) l.a.maxSim = l.w;
-          if (l.b !== l.a) {
-            l.b.deg++;
-            l.b.simEdges.push(l);
-            if (l.w > l.b.maxSim) l.b.maxSim = l.w;
-          }
-        }
-      }
+      for (const l of links) if (counts[l.kind] != null) counts[l.kind]++;
       const memTotal = nodes.filter(n => n.kind === "memory").length;
       if (network.agentTotals) for (const e of agentOrder) if (network.agentTotals[e.agent] != null) e.count = network.agentTotals[e.agent];
 
@@ -703,7 +683,6 @@ import { W } from "../words";
           dragStart = { x, y };
           core.dragTime = performance.now() / 1000;
           /* the layout wakes only once the point is really dragged (see the move handler), so a click moves nothing */
-          if (hooks.onDrag) hooks.onDrag(n, true, core);
           wake();
         } else {
           core.autoFit = false;
@@ -763,7 +742,6 @@ import { W } from "../words";
           core.drag = null;
           dragStart = null;
           n.vx = n.vy = 0;
-          if (hooks.onDrag) hooks.onDrag(n, false, core);
           if (!n.moved) { select(n === core.sel ? null : n); grabCls(); }
           else { saveLayout(); wake(); }
         } else if (core.panning) {
@@ -1259,11 +1237,6 @@ import { W } from "../words";
         return el;
       };
       const zoomEl = pane.querySelector(".d1-zoom");
-      const agWin = document.createElement("div");
-      agWin.className = "nd-set ag-win";
-      agWin.setAttribute("role", "dialog");
-      agWin.setAttribute("aria-label", PROFILE.icon);
-      pane.querySelector(".nd-wrap").appendChild(agWin);
 
       const pic = OriginalPicture.create(pane, {
         minDotScale: true,
@@ -1283,20 +1256,16 @@ import { W } from "../words";
       };
 
       /* pressing an agent point opens a card beside it in the memory card's look, with a link to the profile
-         screen, where its mark is changed (chosen over choices in the card and a window at the top right; the window's
-         code below is no longer opened from the card) */
+         screen, where its mark is changed */
       function agentStats(agent) {
         let c = 0, last = "";
         for (const x of (network.full || network).nodes) if (x.kind === "memory" && x.agent === agent) { c++; if (x.timestamp > last) last = x.timestamp; }
         return { c, last };
       }
       function renderAgentCard(n, s) {
-        const v = "c";
         const st = agentStats(n.agent);
-        calloutEl.classList.remove("is-vio", "is-drag", "mn-2", "mn-3", "mn-bg-e", "mn-bg-h");
         calloutEl.classList.add("mn", "mn-1", "mn-bg", "mn-bg-s", "ag");
-        const more = v === "a" ? cppIcons.pickerHtml(n.agent)
-          : `<div class="mn-acts"><button type="button" class="mn-lk" data-agact="${v === "b" ? "win" : "prof"}">${v === "b" ? TXT.agent.changeIcon : TXT.agent.changeInProfile}${CHEV_SVG}</button></div>`;
+        const more = `<div class="mn-acts"><button type="button" class="mn-lk" data-agact="prof">${TXT.agent.changeInProfile}${CHEV_SVG}</button></div>`;
         calloutEl.innerHTML = `<div class="mn-in"><div class="ag-head"><i class="agm" data-ag="${esc(n.agent)}" data-px="36"></i>
           <div class="ag-hd"><p class="mn-tx">${esc(n.agent)}</p><div class="mn-mt"><span>${PROFILE.memories(st.c)}</span>${st.last ? `<span>${esc(PROFILE.latest(day(st.last)))}</span>` : ""}</div></div></div>${more}</div>`;
         cppIcons.paintAll(false);
@@ -1306,88 +1275,35 @@ import { W } from "../words";
         const head = calloutEl.querySelector(".ag-head");
         ui.attachY = Math.round(head.offsetTop + head.offsetHeight / 2);
         ui.lastSlot = -1; ui.lastLeft = -999; ui.lastTop = -999;
-        if (v === "b" && agWin.classList.contains("open")) openAgWin(n.agent);
-        if (v !== "b") closeAgWin();
       }
-      function openAgWin(agent) {
-        agWin.innerHTML = `<div class="nd-set-head"><strong>${PROFILE.icon}</strong><span class="ag-wn"><span>${esc(agent)}</span><button type="button" class="ag-x" aria-label="${TXT.icon.close}" title="${TXT.icon.close}"><svg viewBox="0 0 16 16" width="12" height="12" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M4 4l8 8M12 4l-8 8"/></svg></button></span></div>
-          <div class="ag-big"><i class="agm" data-ag="${esc(agent)}" data-px="48"></i><p class="nd-lead">${TXT.icon.lead}</p></div>
-          ${cppIcons.pickerHtml(agent, false)}`;
-        agWin.dataset.ag = agent;
-        if (setEl.classList.contains("open")) { setEl.classList.remove("open"); gear.setAttribute("aria-expanded", "false"); }
-        agWin.classList.add("open");
-        cppIcons.paintAll(false);
-        try { core.redraw(); } catch (e) { /* not made yet */ }
-      }
-      function closeAgWin() {
-        if (!agWin.classList.contains("open")) return;
-        agWin.classList.remove("open");
-        try { core.redraw(); } catch (e) { /* not made yet */ }
-      }
-
       function renderCallout(n, m, s) {
         if (s) pane.dataset.byagent = s.byAgent ? "1" : "0";
         if (n && n.kind === "agent") { renderAgentCard(n, s); return; }
-        closeAgWin();
         calloutEl.classList.remove("ag");
         if (!n) {
-          calloutEl.classList.remove("open", "is-vio", "is-drag");
+          calloutEl.classList.remove("open");
           ui.lastSlot = -1;
           ui.placedRect = null;
           return;
         }
         /* the card is made anew, also as the text of its memory comes: the button that has the keyboard keeps it */
         const at = document.activeElement, act = at && calloutEl.contains(at) ? at.dataset.mnact : null;
-        const vio = isRecalled(n);
-        calloutEl.classList.toggle("is-vio", vio);
-        calloutEl.classList.toggle("is-drag", !!s.drag);
-        const mv = "M1s";
-        calloutEl.classList.remove("mn", "mn-1", "mn-2", "mn-3", "mn-bg", "mn-bg-e", "mn-bg-s", "mn-bg-h");
-        if (mv !== "now") {
-          const k = mv.slice(1, 2), bgv = mv.slice(2);
-          calloutEl.classList.add("mn", "mn-" + k);
-          if (bgv) calloutEl.classList.add("mn-bg", "mn-bg-" + bgv);
-          const dot = `<i class="agm mn-agm" data-ag="${esc(n.agent)}" data-px="14"></i>`;
-          calloutEl.innerHTML = `<div class="mn-in"><p class="mn-tx"></p>
-            <div class="mn-mt"><span>${dot}${esc(n.agent)}</span><span>${esc(day(n.timestamp))}</span>${n.recallCount == null ? "" : `<span>${esc(TXT.memory.recalled(n.recallCount))}</span>`}</div>
-            <div class="mn-acts"><button type="button" class="mn-lk" data-mnact="open">${TXT.memory.open}${CHEV_SVG}</button><button type="button" class="mn-lk" data-mnact="centre">${TXT.memory.centre}${CHEV_SVG}</button></div></div>`;
-          const ad = calloutEl.querySelector(".mn-adot");
-          if (ad) ad.style.background = s.pal.agentColor(n.agent);
-          const tx = calloutEl.querySelector(".mn-tx");
-          tx.textContent = n.recallCount == null ? (s.unread ? TXT.memory.unread : TXT.memory.reading) : clipContent(m ? m.content : "");
-          calloutEl.classList.add("open");
-          if (act) calloutEl.querySelector(`[data-mnact=${act}]`).focus({ preventScroll: true });
-          ui.boxW = calloutEl.offsetWidth || 276;
-          ui.boxH = calloutEl.offsetHeight || 130;
-          const lh = parseFloat(getComputedStyle(tx).lineHeight) || 22;
-          ui.attachY = k === "2" ? 0 : Math.round(tx.offsetTop + lh / 2);
-          ui.lastSlot = -1; ui.lastLeft = -999; ui.lastTop = -999;
-          return;
-        }
-        ui.attachY = 21;
-        calloutEl.innerHTML = `<div class="d1-chead">
-          <span class="d1-chleft">
-            <span class="d1-stamp">mem:${esc(n.mem)}</span>
-            <span class="d1-agent"><span class="nd-adot${s.byAgent ? " on" : ""}"></span>${esc(`${n.agentCode} ${n.agent}`)}</span>
-          </span>
-          <span class="d1-day">${esc(day(n.timestamp))}</span>
-        </div>
-        <div class="d1-datum" aria-hidden="true"></div>
-        <p class="d1-body"></p>
-        <div class="d1-meta">
-          <span>${esc(TXT.memory.similar(n.deg, n.maxSim))}</span>
-          <strong>${esc(TXT.memory.recalled(n.recallCount))}</strong>
-        </div>
-        <div class="d1-acts">${v05ButtonsHtml()}</div>`;
-        const adot = calloutEl.querySelector(".nd-adot");
-        if (adot) adot.style.background = s.pal.agentColor(n.agent);
-        calloutEl.querySelector(".d1-body").textContent = clipContent(m ? m.content : "");
+        calloutEl.classList.add("mn", "mn-1", "mn-bg", "mn-bg-s");
+        const dot = `<i class="agm mn-agm" data-ag="${esc(n.agent)}" data-px="14"></i>`;
+        calloutEl.innerHTML = `<div class="mn-in"><p class="mn-tx"></p>
+          <div class="mn-mt"><span>${dot}${esc(n.agent)}</span><span>${esc(day(n.timestamp))}</span>${n.recallCount == null ? "" : `<span>${esc(TXT.memory.recalled(n.recallCount))}</span>`}</div>
+          <div class="mn-acts"><button type="button" class="mn-lk" data-mnact="open">${TXT.memory.open}${CHEV_SVG}</button><button type="button" class="mn-lk" data-mnact="centre">${TXT.memory.centre}${CHEV_SVG}</button></div></div>`;
+        const ad = calloutEl.querySelector(".mn-adot");
+        if (ad) ad.style.background = s.pal.agentColor(n.agent);
+        const tx = calloutEl.querySelector(".mn-tx");
+        tx.textContent = n.recallCount == null ? (s.unread ? TXT.memory.unread : TXT.memory.reading) : clipContent(m ? m.content : "");
         calloutEl.classList.add("open");
+        if (act) calloutEl.querySelector(`[data-mnact=${act}]`).focus({ preventScroll: true });
         ui.boxW = calloutEl.offsetWidth || 276;
-        ui.boxH = calloutEl.offsetHeight || 142;
-        ui.lastSlot = -1;
-        ui.lastLeft = -999;
-        ui.lastTop = -999;
+        ui.boxH = calloutEl.offsetHeight || 130;
+        const lh = parseFloat(getComputedStyle(tx).lineHeight) || 22;
+        ui.attachY = Math.round(tx.offsetTop + lh / 2);
+        ui.lastSlot = -1; ui.lastLeft = -999; ui.lastTop = -999;
       }
 
       function solveCallout(s, hubRects) {
@@ -1403,10 +1319,9 @@ import { W } from "../words";
         const bw = ui.boxW, bh = ui.boxH;
         const safe = { x0: 18, x1: s.W - 18, y0: 44, y1: s.H - 54 };
         const hotSegs = n.kind === "agent" ? [] : hotSegmentsOf(s, n);
-        const winEl = setEl.classList.contains("open") ? setEl : agWin.classList.contains("open") ? agWin : null;
-        const setOpen = !!winEl;
+        const setOpen = setEl.classList.contains("open");
         const setRect = (() => {
-          const pr = pane.getBoundingClientRect(), r = (winEl || setEl).getBoundingClientRect(), sc = pr.width / s.W || 1;
+          const pr = pane.getBoundingClientRect(), r = setEl.getBoundingClientRect(), sc = pr.width / s.W || 1;
           return setOpen && r.width ? { x: (r.left - pr.left) / sc, y: (r.top - pr.top) / sc, w: r.width / sc, h: r.height / sc }
             : { x: s.W - 332, y: 42, w: 320, h: 256 };
         })();
@@ -1473,26 +1388,12 @@ import { W } from "../words";
         onHover() {
           anim.hovT = performance.now() / 1000;
         },
-        onDrag(n, active) {
-          calloutEl.classList.toggle("is-drag", active);
-        },
         onLayerChange(s) {
           pane.dataset.byagent = s.byAgent ? "1" : "0";
           if (s.sel && s.sel.kind === "agent") renderCallout(s.sel, null, s);
-          if (s.sel && s.sel.kind === "memory") {
-            const adot = calloutEl.querySelector(".nd-adot");
-            if (adot) {
-              adot.classList.toggle("on", s.byAgent);
-              adot.style.background = s.pal.agentColor(s.sel.agent);
-            }
-          }
         },
         onThemeChange(s) {
           pic.refreshTokens();
-          if (s.sel && s.sel.kind === "memory") {
-            const adot = calloutEl.querySelector(".nd-adot");
-            if (adot) adot.style.background = s.pal.agentColor(s.sel.agent);
-          }
         },
         pickFirst(sx, sy, s) {
           /* a large store: the agent's name stands for its buried point */
@@ -1929,7 +1830,6 @@ import { W } from "../words";
         core.redraw();
       };
       gear.addEventListener("click", onGear);
-      gear.addEventListener("click", closeAgWin);
       calloutEl.addEventListener("click", e => {
         const act = e.target.closest("[data-mnact]"), n = core.sel;
         if (!act || !n || n.kind !== "memory") return;
@@ -1940,18 +1840,8 @@ import { W } from "../words";
       calloutEl.addEventListener("click", e => {
         const b = e.target.closest("[data-agact]");
         if (!b || !core.sel || core.sel.kind !== "agent") return;
-        if (b.dataset.agact === "win") openAgWin(core.sel.agent);
-        else if (opts.onProfile) opts.onProfile(core.sel.agent);
+        if (opts.onProfile) opts.onProfile(core.sel.agent);
       });
-      agWin.addEventListener("click", e => { if (e.target.closest(".ag-x")) { closeAgWin(); gear.focus(); } });
-      /* Esc closes the window wherever the focus is (the app may draw its work area again and drop the focus) */
-      const onEscape = e => {
-        if (e.key !== "Escape" || !agWin.classList.contains("open")) return;
-        const inside = agWin.contains(document.activeElement);
-        closeAgWin();
-        if (inside || document.activeElement === document.body) gear.focus();
-      };
-      document.addEventListener("keydown", onEscape);
       const onIcons = () => { cppIcons.paintAll(false); try { core.redraw(); } catch (e) { /* not made yet */ } };
       document.addEventListener("cpp-icons", onIcons);
       const layerInputs = Array.from(setEl.querySelectorAll("[data-layer]"));
@@ -1967,7 +1857,6 @@ import { W } from "../words";
           gear.removeEventListener("click", onGear);
           layerInputs.forEach(inp => inp.removeEventListener("change", onLayerInput));
           byAgentInp.removeEventListener("change", onByAgent);
-          document.removeEventListener("keydown", onEscape);
           document.removeEventListener("cpp-icons", onIcons);
           core.destroy();
           pane.innerHTML = "";
@@ -1987,15 +1876,12 @@ import { W } from "../words";
   /* each agent's mark, drawn from the app's store of marks (src/agentIconStore.ts): the pattern picked from the
      agent's name, one of the five patterns, or a picture of the user's own. The profile screen changes them. */
   const cppIcons = (() => {
-    const NOTE = "";   /* which pictures and where they are kept is said once, at the top of the profile screen */
     const get = getIcon;
-    const parse = (v, agent) => choiceIcon(v || "", getIcon(agent));
     const version = iconVersion;
     const image = iconImage;
-    const escH = t => String(t).replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", "\"": "&quot;", "'": "&#39;" }[c]));
     const paintInside = (x, R, agent, ink, icon) => paintIcon(x, R, agent, ink, icon || getIcon(agent));
 
-    /* marks in the page (<i class="agm" data-ag data-px [data-icon]>): the same colours as the agent's point on the graph
+    /* marks in the page (<i class="agm" data-ag data-px>): the same colours as the agent's point on the graph
        (the pane's agent grey, or the agent's own colours when the graph colours by agent) */
     const hsl = (h, sat, l) => `hsla(${((h % 360) + 360) % 360},${sat}%,${l}%,1)`;
     function colorsFor(agent, el) {
@@ -2016,7 +1902,7 @@ import { W } from "../words";
     const cache = new Map();
     function paint(el, force) {
       const agent = el.dataset.ag || "", px = +el.dataset.px || 14;
-      const icon = el.dataset.icon ? parse(el.dataset.icon, agent) : get(agent);
+      const icon = get(agent);
       const col = colorsFor(agent, el);
       const ready = icon.kind === "img" ? (image(icon.src) ? 1 : 0) : 1;
       const key = `${agent}|${px}|${version(icon)}|${col.base}|${col.ink}|${ready}`;
@@ -2038,21 +1924,7 @@ import { W } from "../words";
     }
     const paintAll = force => document.querySelectorAll(".nd-pane i.agm").forEach(el => paint(el, force));
 
-    /* the choices: automatic (from the name), the five patterns, a picture */
-    const PICTURE_SVG = `<span class="ag-ph" aria-hidden="true"><svg viewBox="0 0 20 20" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"><rect x="3" y="4" width="14" height="12" rx="2"/><circle cx="7.5" cy="8.5" r="1.4"/><path d="M4.5 15l4-4 3 3 2-2 3 3"/></svg></span>`;
-    function pickerInner(agent) {
-      const cur = get(agent), a = escH(agent);
-      const opt = (v, label, inner, on, cls = "") => `<button type="button" class="ag-opt${cls}" data-icv="${v}" aria-pressed="${on}" aria-label="${label}" title="${label}">${inner}</button>`;
-      let h = opt("auto", PROFILE.autoMeans, PROFILE.auto, cur.kind === "auto", " ag-auto");
-      for (const f of FIGS) h += opt("fig:" + f, FIG_NAMES[f], `<i class="agm" data-ag="${a}" data-px="22" data-icon="fig:${f}"></i>`, cur.kind === "fig" && cur.fig === f);
-      h += opt("img", cur.kind === "img" ? PROFILE.changePicture : PROFILE.choosePicture, cur.kind === "img" ? `<i class="agm" data-ag="${a}" data-px="22"></i>` : PICTURE_SVG, cur.kind === "img");
-      return h;
-    }
-    function pickerHtml(agent, label = true) {
-      return `${label ? `<div class="ag-lb">${PROFILE.icon}</div>` : ""}<div class="ag-pick" role="group" aria-label="${PROFILE.icon}" data-ag="${escH(agent)}">${pickerInner(agent)}</div>`
-        + `<p class="ag-note" role="status" data-ag="${escH(agent)}">${NOTE}</p>`;
-    }
-    return { FIGS, get, image, version, paintInside, paintAll, pickerHtml };
+    return { get, image, version, paintInside, paintAll };
   })();
 
 /** Draw the graph of `network` (the shape /api/v1/graph answers) in `pane`. `tell` gives it each memory's text and

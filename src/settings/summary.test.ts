@@ -320,6 +320,10 @@ describe("a store's path in the report", () => {
       "~\\.cpersona\\m.db",
     );
     expect(shownPath("D:\\jiro\\m.db", windows)).toBe("m.db");
+    expect(shownPath(`${windows}/.cpersona/m.db`, windows)).toBe(
+      "~\\.cpersona\\m.db",
+    );
+    expect(shownPath("D:\\jiro/m.db", windows)).toBe("m.db");
   });
 
   it("never holds the user's name, in whatever form it is written", () => {

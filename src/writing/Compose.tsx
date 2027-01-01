@@ -12,35 +12,33 @@ import "../history/history.css";
 import { Line } from "../icons";
 import type { OpenRecord } from "../memoryPage/useMemoryPages";
 import { usePassedFocus } from "../passFocus";
-import { useUpdate } from "../update/useUpdate";
+import { useReplaced } from "../update/useUpdate";
 import { W } from "../words";
 import type { Unwritten } from "./commands";
 import { isReady, type Said } from "./useWriting";
-import { useDraft } from "./Writer";
+import { useDraft, useWriter } from "./Writer";
 import "./writing.css";
 
 const WORDS = W.writing;
 
-/** What failed, and why. What a service says of it is in English. */
+/** What failed, and why. A reason that has no words here is told as it came, in English. */
 export function Failed({ what, why }: { what: string; why: Unwritten }) {
   return (
     <p className="wr-problem" role="alert">
       <span>{what}</span>
-      {why.kind === "refused" ? (
-        <span lang="en">{why.message}</span>
-      ) : (
-        <span>{WORDS[why.kind]}</span>
-      )}
+      <span>{WORDS[why.kind]}</span>
+      {why.kind === "refused" && <span lang="en">{why.message}</span>}
     </p>
   );
 }
 
-/** Whether the app is being replaced now: it then starts again, and what is begun is lost. */
-const useReplaced = () => useUpdate()?.now?.stage.kind === "installing";
-
 /** What is said of the memory that was just saved. */
-function says({ unlocked, shortened }: Extract<Said, { is: "saved" }>) {
+function says(
+  { unlocked, shortened }: Extract<Said, { is: "saved" }>,
+  elsewhere = false,
+) {
   const but = [
+    elsewhere && WORDS.savedElsewhere,
     unlocked && WORDS.savedUnlocked,
     shortened && WORDS.savedShortened,
   ].filter((text) => text !== false);
@@ -49,6 +47,7 @@ function says({ unlocked, shortened }: Extract<Said, { is: "saved" }>) {
 
 export function Compose({ onOpen }: { onOpen: OpenRecord }) {
   const w = useDraft();
+  const elsewhere = useWriter()?.elsewhere;
   const replaced = useReplaced();
   const [open, setOpen] = useState(false);
   const line = useRef<HTMLButtonElement>(null);
@@ -91,7 +90,7 @@ export function Compose({ onOpen }: { onOpen: OpenRecord }) {
       )}
       {/* It is there before it says something, or that is not read out. */}
       <span className="vh" role="status">
-        {w.said?.is === "saved" && says(w.said).join(" ")}
+        {w.said?.is === "saved" && says(w.said, elsewhere).join(" ")}
       </span>
     </>
   );
@@ -213,6 +212,7 @@ function Field(props: {
 /** What is said of the memory that was just made, with the way back from it. */
 export function Saved({ alone }: { alone?: boolean }) {
   const w = useDraft();
+  const elsewhere = useWriter()?.elsewhere;
   const undo = usePassedFocus<HTMLButtonElement>();
   if (w?.said?.is !== "saved") return null;
   const { notUndone } = w.said;
@@ -220,7 +220,7 @@ export function Saved({ alone }: { alone?: boolean }) {
     <div className={alone ? "box wr-note" : "wr-note"}>
       <p>
         <i className="hi-dot add" aria-hidden="true" />
-        {says(w.said).map((text) => (
+        {says(w.said, elsewhere).map((text) => (
           <span key={text}>{text}</span>
         ))}
         <button

@@ -320,6 +320,7 @@ impl Cpersona {
             args: args.iter().chain(words).map(OsString::from).collect(),
             env: self.env.clone(),
             limit,
+            whole: false,
         }
     }
 

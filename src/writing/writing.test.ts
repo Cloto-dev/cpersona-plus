@@ -149,6 +149,8 @@ async function drawn(first: Partial<Around> = {}) {
     },
     /** What is read out. */
     told: () => place.find((p) => p.attributes.role === "status")?.textContent,
+    /** What is marked as English. */
+    english: () => place.find((p) => p.attributes.lang === "en")?.textContent,
     at,
     given,
     opened,
@@ -360,7 +362,9 @@ it("says what is not as it was asked for, and why the service did not do it", as
   await s.lock(true);
   vi.mocked(invoke).mockRejectedValueOnce({ kind: "refused", message: "why" });
   await s.press("b-wr-save");
-  expect(s.text()).toContain(`${WORDS.failed.save}why`);
+  expect(s.text()).toContain(`${WORDS.failed.save}${WORDS.refused}why`);
+  // For who has the page read out.
+  expect(s.english()).toBe("why");
   const but = { is: "saved", id: 3, locked: false, shortened: true };
   vi.mocked(invoke).mockResolvedValueOnce(but);
   await s.press("b-wr-save");
@@ -370,6 +374,24 @@ it("says what is not as it was asked for, and why the service did not do it", as
   vi.mocked(invoke).mockRejectedValueOnce({ kind: "old" });
   await s.press("b-wr-undo");
   expect(s.text()).toContain(WORDS.failed.undo + WORDS.old);
+});
+
+it("says in the user's language why the service did not do it, where that is known", async () => {
+  const s = await drawn();
+  const kinds = [
+    "paused",
+    "denied",
+    "gone",
+    "empty",
+    "long",
+    "busy",
+    "full",
+  ] as const;
+  for (const kind of kinds) {
+    vi.mocked(invoke).mockRejectedValueOnce({ kind });
+    await s.press("b-lock-1");
+    expect(s.text()).toContain(WORDS.failed.lock + WORDS[kind]);
+  }
 });
 
 it("goes on with the pages after a memory was written", async () => {
@@ -413,6 +435,40 @@ it("says nothing under a memory of another store that has the number", async () 
   expect(s.at("b-wr-undo")).toBeDefined();
   await s.draw({ store: "/b.db" });
   expect(s.at("b-wr-undo")).toBeUndefined();
+});
+
+it("has the way back from a memory that was saved as another store came to be shown", async () => {
+  const s = await drawn();
+  await s.press("b-wr-open");
+  await s.type("new");
+  let answer = (_: unknown) => {};
+  vi.mocked(invoke).mockReturnValueOnce(
+    new Promise((r) => {
+      answer = r;
+    }),
+  );
+  await s.press("b-wr-save");
+  // The screens are made anew for each store.
+  await s.draw({ away: true });
+  // The other store has a memory by the same number, which is not the one.
+  kept = [row(3), row(1)];
+  await s.draw({ store: "/b.db", away: false });
+  await act(async () =>
+    answer({ is: "saved", id: 3, locked: false, shortened: false }),
+  );
+  expect(s.text()).toMatch(
+    new RegExp(`${WORDS.savedElsewhere}${WORDS.undo}text 3.*text 1`),
+  );
+  expect(s.text()).not.toContain(WORDS.saved);
+  expect(s.told()).toBe(WORDS.savedElsewhere);
+  await s.press("b-wr-undo");
+  expect(invoke).toHaveBeenLastCalledWith("memory_take_back", {
+    store: "/a.db",
+    agent: "claude",
+    id: 3,
+  });
+  expect(s.at("b-wr-undo")).toBeUndefined();
+  expect(s.at("b-wr-open")?.textContent).toBe("new");
 });
 
 it("does not say again that a memory was saved once the list was left", async () => {

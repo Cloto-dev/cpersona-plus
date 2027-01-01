@@ -92,7 +92,7 @@ export const update = {
   /** In place of the rows, where the state could not be read. */
   lost: "アップデートの状態の取得に失敗しました",
 
-  /** Two rows of the settings' "external communication" section. */
+  /** Two rows of the settings' "network access" section. */
   network: {
     check: {
       name: "アップデートの確認",

@@ -1,7 +1,7 @@
 // Does what the setup's state machine says is next, and tells it what came of it. It
 // lives with the page, not with the setup's screens, so a run goes on while the app's
 // screens show and while the window is closed.
-import { reloaded } from "../lang";
+import { onReload, reloaded } from "../lang";
 import {
   type Commands,
   isMissing,
@@ -11,6 +11,7 @@ import {
 } from "./commands";
 import {
   due,
+  finished,
   initial,
   type Job,
   type Kept,
@@ -20,6 +21,7 @@ import {
   type Run,
   type RunEvent,
   reduce,
+  type Setup,
   type SetupEvent,
 } from "./machine";
 
@@ -63,6 +65,21 @@ const works = ({ state }: RuntimeAnswer) =>
 const keeps = ({ state }: RuntimeAnswer) =>
   state.state === "ready" || (state.state === "other_version" && state.newer);
 
+const ENDED = "cpp-setup-ended";
+
+/** The run that had ended when the window was loaded again, as for another language, and
+ *  that the user had yet to see the end of. */
+function ended(): Run | null {
+  try {
+    const run = JSON.parse(sessionStorage.getItem(ENDED) ?? "null");
+    sessionStorage.removeItem(ENDED);
+    if (run?.rows) return run;
+  } catch {
+    // A page can be refused all storage.
+  }
+  return null;
+}
+
 export function controller(
   c: Commands,
   keep: Keep,
@@ -71,7 +88,17 @@ export function controller(
   // The window of a language that was just chosen shows the settings, and not a setup that
   // goes on behind them.
   const began = initial(keep.read());
-  let state = reloaded() ? { ...began, open: false } : began;
+  const run = ended();
+  let state: Setup = reloaded() ? { ...began, open: false } : began;
+  if (run) state = { ...state, step: 4, before: 4, run };
+  onReload(() => {
+    if (!state.run || !finished(state.run)) return;
+    try {
+      sessionStorage.setItem(ENDED, JSON.stringify(state.run));
+    } catch {
+      // It is lost then.
+    }
+  });
   const listeners = new Set<() => void>();
 
   function tell(event: SetupEvent) {

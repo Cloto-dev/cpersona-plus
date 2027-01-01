@@ -1210,6 +1210,18 @@ fn what_the_app_holds_is_given_to_the_store_as_it_ends() {
     assert!((4..8).contains(&took), "{took}");
 }
 
+/// Each time can be a window that asks the user, and the app is about to be gone.
+#[test]
+fn a_store_that_refuses_as_the_app_ends_is_asked_once() {
+    let w = World::new("asked-last");
+    w.vault.close(true);
+    w.signed_in();
+    let (tell, asked) = std::sync::mpsc::channel();
+    w.vault.watch(move || _ = tell.send(()));
+    w.app.end();
+    assert_eq!(asked.try_iter().count(), 1);
+}
+
 /// A later version of the app wrote the entry, and goes on using the sign-in when it is opened
 /// again.
 #[test]

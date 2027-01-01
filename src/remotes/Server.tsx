@@ -3,6 +3,7 @@
 import { type ReactNode, useEffect, useRef, useState } from "react";
 import { APPS, type AppId } from "../connections/apps";
 import { dateTime } from "../format";
+import { forgetLayouts } from "../graph/layout";
 import { copyText } from "../memoryPage/copy";
 import { Confirm } from "../settings/Row";
 import { pickSource, sourceKey, sourceNow } from "../source";
@@ -72,9 +73,10 @@ export function Server({
       "remove",
       () =>
         remotes.remove(id, anyway).then((answer) => {
+          if (!answer.removed) return answer;
           // The memory screens have nothing to show of it any more.
-          if (answer.removed && sourceKey(sourceNow()) === id)
-            pickSource({ kind: "local" });
+          if (sourceKey(sourceNow()) === id) pickSource({ kind: "local" });
+          forgetLayouts(id);
           return answer;
         }),
       ({ removed, apps }) => {

@@ -86,10 +86,20 @@ export function useRecallRecording(unset = false): ReactNode {
   };
 
   // That the questions' texts are kept is what the user decides on, so it is said before it is
-  // turned on too.
-  const kept = mine
-    ? SAYS.keeps(recalls_kept)
-    : W.settings.decidedBy("CPERSONA_RECALL_LOG");
+  // turned on too. Where the environment decided, it is said while they are kept.
+  const keeps = SAYS.keeps(recalls_kept);
+  const decided = W.settings.decidedBy("CPERSONA_RECALL_LOG");
+  const kept = mine ? (
+    keeps
+  ) : recalls ? (
+    <>
+      {keeps}
+      <br />
+      {decided}
+    </>
+  ) : (
+    decided
+  );
   return (
     <Fragment key="recalls">
       <Row
