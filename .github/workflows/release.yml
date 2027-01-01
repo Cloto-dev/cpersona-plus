@@ -11,6 +11,10 @@ on:
         description: "Trial: make and check every file, and no release"
         type: boolean
         default: true
+      without_mac:
+        description: "Leave the Mac out, for as long as there is no certificate of Apple's"
+        type: boolean
+        default: false
       version:
         description: "Trial only: build it as this version (empty: that of the repository)"
         type: string
@@ -27,6 +31,7 @@ concurrency:
 
 env:
   TRIAL: ${{ inputs.trial }}
+  WITHOUT_MAC: ${{ inputs.without_mac }}
 
 defaults:
   run:
@@ -150,6 +155,7 @@ jobs:
   # is taken from there, and is not started. Of other people's code only Tauri's command line runs
   # here beside GitHub's own actions.
   mac:
+    if: ${{ !inputs.without_mac }}
     needs: [plan, build]
     strategy:
       fail-fast: false
@@ -214,6 +220,8 @@ jobs:
   # here beside GitHub's own actions: no package gets to run anything as it is installed.
   sign:
     needs: [plan, build, mac]
+    # A job goes without what it needs only where it says so, and then everything after it does.
+    if: ${{ !cancelled() && needs.build.result == 'success' && needs.mac.result == (inputs.without_mac && 'skipped' || 'success') }}
     runs-on: ubuntu-24.04
     environment: ${{ !inputs.trial && 'release' || '' }}
     timeout-minutes: 15
@@ -267,7 +275,7 @@ jobs:
           retention-days: 5
 
   draft:
-    if: "!inputs.trial"
+    if: ${{ !cancelled() && !inputs.trial && needs.sign.result == 'success' }}
     needs: [plan, sign]
     runs-on: ubuntu-24.04
     timeout-minutes: 30

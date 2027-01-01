@@ -23,15 +23,16 @@ import {
   cpersonaVersion,
   draft,
   FIRST_KEY,
+  filesOf,
   frame,
   gather,
   holds,
   inspect,
   isNext,
-  isTrial,
   plan,
   releaseFiles,
   releaseUpdater,
+  says,
   seal,
   sign,
   sumsIn,
@@ -214,10 +215,10 @@ describe("the plan", () => {
   });
 
   it("is made for nobody who does not say whether it is a trial", () => {
-    expect(isTrial({ TRIAL: "true" })).toBe(true);
-    expect(isTrial({ TRIAL: "false" })).toBe(false);
-    for (const TRIAL of [undefined, "", "True", "0"])
-      expect(() => isTrial({ TRIAL })).toThrow(/true or false/);
+    expect(says("TRIAL", { TRIAL: "true" })).toBe(true);
+    expect(says("TRIAL", { TRIAL: "false", WITHOUT_MAC: "true" })).toBe(false);
+    for (const TRIAL of [undefined, "", "yes", "True", "0"])
+      expect(() => says("TRIAL", { TRIAL })).toThrow(/TRIAL has to be true or/);
   });
 });
 
@@ -601,6 +602,23 @@ describe("the files of all systems together", () => {
       );
   });
 
+  it("are taken without the Mac's only where that is said", async () => {
+    const at = await handedOn();
+    for (const target of ["aarch64", "x86_64"])
+      await rm(path.join(at, `built-${target}-apple-darwin`), {
+        recursive: true,
+      });
+    await expect(gathered(at)).rejects.toThrow(/aarch64\.dmg is missing/);
+    const of = { from: at, folder: path.join(at, "release"), version: VERSION };
+    const steps = { own: async () => VERSION };
+    const asked = { ...of, isTrial: true, isWithoutMac: true };
+    expect(await gather(asked, steps)).toBe(keys.ours);
+    expect((await readdir(of.folder)).sort()).toEqual([
+      `CPersona-plus_${VERSION}_amd64.AppImage`,
+      `CPersona-plus_${VERSION}_x64-setup.exe`,
+    ]);
+  });
+
   it("are not taken with one missing or one too many", async () => {
     for (const isTrial of [true, false]) {
       const all = await readdir(await handedOn(), { recursive: true });
@@ -693,13 +711,13 @@ const clean = () => ({
 });
 
 /** A folder with all files of a release, signed and with their sums. */
-async function sealed() {
+async function sealed(isWithoutMac = false) {
   const at = await folder();
-  for (const name of builtFiles(VERSION))
+  for (const name of builtFiles(VERSION, isWithoutMac))
     await writeFile(path.join(at, name), `the content of ${name}`);
-  const of = { folder: at, version: VERSION, isTrial: true };
+  const of = { folder: at, version: VERSION, isTrial: true, isWithoutMac };
   sign(of, { env: clean(), keyFile: path.join(away, "ours") });
-  await seal({ folder: at, version: VERSION, key: keys.ours, isSigned: true });
+  await seal({ ...of, key: keys.ours, isSigned: true });
   return at;
 }
 
@@ -724,6 +742,37 @@ describe("the signatures and the sums", () => {
     const given = await sumsIn(whole, VERSION);
     expect(Object.keys(given)).toEqual(releaseFiles(VERSION));
     expect(given["SHA256SUMS.txt"]).toBe(sha256(sums));
+  });
+
+  it("say themselves whether the release is for the Mac", async () => {
+    const without = await sealed(true);
+    const names = Object.keys(await sumsIn(without, VERSION));
+    expect(names).toEqual([
+      `CPersona-plus_${VERSION}_amd64.AppImage`,
+      `CPersona-plus_${VERSION}_amd64.AppImage.sig`,
+      `CPersona-plus_${VERSION}_x64-setup.exe`,
+      `CPersona-plus_${VERSION}_x64-setup.exe.sig`,
+      "SHA256SUMS.txt",
+    ]);
+    const written = (at) => readFile(path.join(at, "SHA256SUMS.txt"), "utf8");
+    const all = filesOf(await written(whole), VERSION);
+    expect(all.isWithoutMac).toBe(false);
+    const fewer = await written(without);
+    expect(filesOf(fewer, VERSION)).toEqual({
+      files: names,
+      isWithoutMac: true,
+    });
+    // One kind of Mac alone is no release, and neither is one without Windows or of another version.
+    const lines = (await written(whole)).split("\n");
+    const less = (part) => lines.filter((l) => !l.includes(part)).join("\n");
+    for (const part of ["aarch64", "setup.exe", ".sig"])
+      expect(() => filesOf(less(part), VERSION), part).toThrow(/is not of the/);
+    expect(() => filesOf(fewer, "1.0.0")).toThrow(/is not of the files/);
+    // Files that got lost on the way do not make it one without the Mac.
+    const lost = await copy();
+    for (const name of await readdir(lost))
+      if (/aarch64|x64\.(dmg|app)/.test(name)) await rm(path.join(lost, name));
+    await expect(sumsIn(lost, VERSION)).rejects.toThrow(/has not the files/);
   });
 
   it("are made with the key of the release, which a release has to have", async () => {
@@ -877,5 +926,12 @@ describe("the draft", () => {
       expect(text).toContain(`\`${name}\``);
     expect(text).toContain(`installs CPersona ${cpersona}.`);
     expect(text).toMatch(/^<!-- Write here/);
+    expect(text).not.toContain("for the Mac yet");
+
+    const without = frame("1.0.0", cpersona, true);
+    for (const name of builtFiles("1.0.0", true))
+      expect(without).toContain(`\`${name}\``);
+    expect(without).not.toMatch(/macOS|dmg/);
+    expect(without).toContain("There is none for the Mac yet.");
   });
 });
