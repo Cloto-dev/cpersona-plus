@@ -2,6 +2,8 @@
 //! app's command that takes only the arguments the real one was seen to take, and
 //! writes what it wrote.
 
+mod remote;
+mod replaced;
 mod switch;
 
 use std::cell::{Cell, RefCell};
@@ -39,6 +41,13 @@ enum Behaves {
     Mangles,
     /// It does its work, and no copy can be made after it.
     LeavesNoRoom,
+    /// It does its work, but for removing the entry `other`.
+    KeepsOther,
+    /// It removes an entry and adds none.
+    AddsNothing,
+    /// The same, and nothing can be written to the folder of the settings after it.
+    #[cfg(unix)]
+    AddsNothingAndLocks,
 }
 
 struct Fake {
@@ -207,29 +216,75 @@ impl System for Fake {
                     "--",
                     program,
                 ],
-            ) => (*name, Some((*set, *program))),
+            ) => (*name, Some((Some(*set), *program, &[][..]))),
+            // Without settings and with arguments, as for a server on another computer.
+            (
+                "claude",
+                [
+                    "mcp",
+                    "add",
+                    "--scope",
+                    "user",
+                    name,
+                    "--",
+                    program,
+                    args @ ..,
+                ],
+            )
+            | ("codex", ["mcp", "add", name, "--", program, args @ ..])
+            | (
+                "grok",
+                [
+                    "mcp",
+                    "add",
+                    "--scope",
+                    "user",
+                    name,
+                    "--",
+                    program,
+                    args @ ..,
+                ],
+            ) => (*name, Some((None, *program, args))),
             ("claude" | "grok", ["mcp", "remove", "--scope", "user", name])
             | ("codex", ["mcp", "remove", name]) => (*name, None),
             _ => return answer(false, "usage"),
         };
         with_servers(&settings_file(call, tool), |servers| match added {
-            Some((set, program)) => {
-                let (key, value) = set.split_once('=').unwrap();
-                let value = match self.behaves.get() {
-                    Behaves::Mangles => "/elsewhere.db",
-                    _ => value,
-                };
-                let entry = serde_json::json!({"command": program, "env": {key: value}});
+            Some(_) if self.behaves.get() == Behaves::AddsNothing => {}
+            #[cfg(unix)]
+            Some(_) if self.behaves.get() == Behaves::AddsNothingAndLocks => {}
+            // Claude Code's refuses a name that is there.
+            Some(_) if tool == "claude" && servers.contains_key(name) => {}
+            Some((set, program, args)) => {
+                let mut entry = serde_json::json!({"command": program});
+                if let Some((key, value)) = set.and_then(|set| set.split_once('=')) {
+                    let value = match self.behaves.get() {
+                        Behaves::Mangles => "/elsewhere.db",
+                        _ => value,
+                    };
+                    entry["env"] = serde_json::json!({key: value});
+                }
+                if !args.is_empty() {
+                    entry["args"] = args.into();
+                }
                 servers.insert(name.to_owned(), entry);
             }
+            None if name == "other" && self.behaves.get() == Behaves::KeepsOther => {}
             None => {
                 servers.remove(name);
             }
         });
         if self.behaves.get() == Behaves::LeavesNoRoom {
             let copies = Path::new(var(call, "HOME").unwrap()).with_file_name("copies");
-            fs::remove_dir_all(&copies).unwrap();
+            let _ = fs::remove_dir_all(&copies);
             fs::write(&copies, "a file where the folder should be").unwrap();
+        }
+        #[cfg(unix)]
+        if self.behaves.get() == Behaves::AddsNothingAndLocks {
+            use std::os::unix::fs::PermissionsExt;
+            let file = settings_file(call, tool);
+            let folder = file.parent().unwrap();
+            fs::set_permissions(folder, fs::Permissions::from_mode(0o555)).unwrap();
         }
         answer(self.behaves.get() != Behaves::WorksAndFails, "")
     }
@@ -258,6 +313,10 @@ struct Desk {
     running: Vec<Record>,
     noted: Vec<Noted>,
     set_up: bool,
+    /// The CPersona version the launcher starts.
+    version: &'static str,
+    /// The registered servers.
+    remotes: Vec<String>,
     /// The package of the CPersona that is set up.
     package: Option<PathBuf>,
     env: Vec<(OsString, OsString)>,
@@ -322,6 +381,8 @@ impl Desk {
             running: Vec::new(),
             noted: Vec::new(),
             set_up: true,
+            version: OURS,
+            remotes: Vec::new(),
             package: None,
             env: Vec::new(),
             root,
@@ -389,13 +450,14 @@ impl Desk {
             sys: &self.fake,
             places: &self.places,
             set_up: self.set_up,
-            version: OURS,
+            version: self.version,
             store: &self.store,
             chosen: self.chosen.is_some(),
             running: &self.running,
             noted: &self.noted,
             copies: &self.copies(),
             marketplace: &self.marketplace(),
+            remotes: &self.remotes,
             package: self.package.as_ref().map(|dir| (dir.as_path(), "2.7.0")),
             shell: Some(Path::new("/some/shell")),
             env: &self.env,
@@ -585,7 +647,7 @@ fn an_entry_carries_the_settings_the_app_gives_a_store_and_each_of_them() {
     let two = || vec![("ONE", "1".to_owned()), ("TWO", "2".to_owned())];
     let launcher = Path::new("/bin/cpersona");
     for id in WITH_COMMAND {
-        let said = adding(id, &two(), launcher);
+        let said = adding(id, NAME, &two(), launcher, &[]);
         let flag = if id == "code" { "-e" } else { "--env" };
         let whole = [flag, "ONE=1", flag, "TWO=2"].map(OsString::from);
         assert!(said.windows(4).any(|w| w == whole), "{id}: {said:?}");
@@ -2296,10 +2358,12 @@ fn a_row_carries_no_path_and_no_setting() {
             "id": "cursor", "present": true, "ours": false, "other": true,
             "unreadable": false, "blocked": "other_install", "through": null,
             "plugin": null, "local": "other", "remote": null,
-            "switch_blocked": null, "undo": null, "new_store": false
+            "switch_blocked": null, "undo": null, "new_store": false,
+            "uses": {"kind": "other_local"}, "local_blocked": "other_install",
+            "remote_blocked": "other_install", "drops_settings": false
         })
     );
-    // Of a server and of a connector only that there is one, or was, is told.
+    // Of a server only its host is told, and of a connector that there was one.
     d.settings(
         "cursor",
         serde_json::json!({NAME: {"url": "https://user:secret@cpersona.example/mcp?key=secret"}}),
@@ -2315,12 +2379,12 @@ fn a_row_carries_no_path_and_no_setting() {
         (&code["remote"], &code["other"]),
         (&"seen".into(), &false.into())
     );
+    let told = serde_json::json!({"kind": "other_remote", "origin": "https://cpersona.example"});
+    assert_eq!((&cursor["uses"], &code["uses"]), (&told, &Json::Null));
     for row in [code, cursor] {
         let said = row.to_string();
-        assert!(
-            !said.contains("secret") && !said.contains("example"),
-            "{said}"
-        );
+        assert!(!said.contains("secret"), "{said}");
+        assert!(!said.contains("user") && !said.contains("/mcp"), "{said}");
     }
     assert_eq!(
         serde_json::to_value(Failure::from(Reason::NoCommand)).unwrap(),
@@ -2596,7 +2660,7 @@ fn try_the_apps(d: &mut Desk, there: Option<Vec<&str>>) {
                 }
             }
         }
-        let connect = || d.with_host(&shell, |c| c.connect(id, None).map_err(|f| f.reason));
+        let connect = || d.with_host(&shell, |c| c.connect(id, None, None).map_err(|f| f.reason));
         let disconnect = || d.with_host(&shell, |c| c.disconnect(id).map_err(|f| f.reason));
         // What the app itself says of the entry `name`, and whether it has our plugin.
         let says = |name: &str, there: bool| {

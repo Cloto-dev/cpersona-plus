@@ -17,8 +17,15 @@ crate-type = ["staticlib", "cdylib", "rlib"]
 tauri-build = { version = "2.6", features = [] }
 
 [dependencies]
+base64 = "0.23"
+# The home folder as Tauri tells it, for the credential helper, which starts without Tauri.
+dirs = "7"
 getrandom = "0.4"
 hmac = "0.13.0"
+idna = "1.1"
+# ring: a remote server is reached over TLS, and the other choice builds a C library with
+# more tools.
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
 serde = { version = "1.0.230", features = ["derive"] }
 # raw_value: an AI app's JSON settings are edited without rewriting the values that are
 # not CPersona's.
@@ -31,25 +38,35 @@ tauri-plugin-autostart = "2.7"
 tauri-plugin-opener = "2.7.3"
 tauri-plugin-single-instance = "2.5"
 toml = "1.2"
+# platform-verifier: a server's certificate is judged as the system judges it.
+# socks-proxy: without it a proxy of that kind is passed over, and the server reached directly.
+# win-system-proxy: Windows keeps its proxy in the registry, and nothing sets the variables.
+ureq = { version = "3.6", default-features = false, features = ["platform-verifier", "rustls-no-provider", "socks-proxy", "win-system-proxy"] }
+url = "2.5"
 
-# Whether a Linux desktop shows tray icons is asked on the session bus.
+# Whether a Linux desktop shows tray icons is asked on the session bus, and the service that
+# keeps the user's secrets is there too.
 [target.'cfg(target_os = "linux")'.dependencies]
 zbus = "5.9"
 
 # macOS's window buttons are measured before the window is made. Both are what Tauri uses.
 # libc: how much memory a service uses is asked of the system.
+# core-foundation, security-framework: the system's proxy, and its keychain.
 [target.'cfg(target_os = "macos")'.dependencies]
+core-foundation = "0.10"
 libc = "0.2"
 objc2 = "0.6"
 objc2-app-kit = { version = "0.3", default-features = false, features = ["std", "NSButton", "NSControl", "NSGraphics", "NSResponder", "NSView", "NSWindow"] }
 objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSGeometry"] }
+security-framework = "3.7"
 
 # On Windows the `cpersona` command is put on the user's `Path`, which is in the registry,
 # and the open programs are told of the change. How much memory a service uses is asked of
 # the system, and who may open an AI app's settings file, which stays so when it is changed.
+# Its Credential Manager keeps the sign-ins to remote servers.
 [target.'cfg(windows)'.dependencies]
 winreg = "0.56"
-windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Security_Authorization", "Win32_Storage_FileSystem", "Win32_System_ProcessStatus", "Win32_System_Threading", "Win32_UI_WindowsAndMessaging"] }
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Security_Authorization", "Win32_Security_Credentials", "Win32_Storage_FileSystem", "Win32_System_ProcessStatus", "Win32_System_Threading", "Win32_UI_WindowsAndMessaging"] }
 
 # The system's version, for the settings screen's report; Linux says it in a file.
 [target.'cfg(not(target_os = "linux"))'.dependencies]
@@ -58,6 +75,12 @@ os_info = { version = "3.15", default-features = false }
 [dev-dependencies]
 # The pattern matcher the opener plugin checks its scope with (tests/opener_scope.rs).
 glob = "0.3"
+# The certificates of the servers the tests of remotes stand in for.
+rcgen = { version = "0.14", default-features = false, features = ["crypto", "ring"] }
+
+# p2p: the store of secrets the Linux tests stand in for is reached without a session bus.
+[target.'cfg(target_os = "linux")'.dev-dependencies]
+zbus = { version = "5.9", features = ["p2p"] }
 
 [profile.release]
 codegen-units = 1

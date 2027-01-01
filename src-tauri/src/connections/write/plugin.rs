@@ -254,10 +254,19 @@ impl Connector<'_> {
     }
 
     /// Adds CPersona+'s entry and then, to an app that takes one, the plugin. What is there
-    /// already stays as it is. `shown` is the plugin the screen showed there.
-    pub fn connect(&self, id: &str, shown: Option<Plugin>) -> Result<Row, Failure> {
+    /// already stays as it is, but for an entry that is not for the CPersona `to`, where that
+    /// is given. `shown` is the plugin the screen showed there.
+    pub fn connect(
+        &self,
+        id: &str,
+        shown: Option<Plugin>,
+        to: Option<&Target>,
+    ) -> Result<Row, Failure> {
         let command = self.command(id);
-        let row = self.connect_entry(id, &command)?;
+        let row = match to {
+            Some(to) => self.connect_entry_to(id, &command, to)?,
+            None => self.connect_entry(id, &command)?,
+        };
         if !self.takes_plugin(id)?
             || matches!(row.plugin, Some(Plugin::Installed | Plugin::Unapproved))
         {

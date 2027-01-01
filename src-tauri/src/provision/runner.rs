@@ -54,8 +54,13 @@ const TAIL: usize = 12;
 /// How long a program's output is still read after its end, while something it started
 /// holds the output open. What the program wrote itself is there by then.
 const LEFT_OPEN: Duration = Duration::from_secs(1);
-/// How often a program that closed its output is looked at for its end.
+/// How often what is about to end is looked at: a program that closed its output, or the
+/// setup that holds the lock.
 const CLOSED_CHECK: Duration = Duration::from_millis(10);
+/// How long a lock that is held is waited for before another setup is said to run. A program
+/// another thread starts has a copy of each open file until it is running, so the lock of a
+/// setup that has just ended can still be held then.
+const LET_GO: Duration = Duration::from_secs(1);
 
 /// A part of what a program said.
 enum Said {
@@ -497,20 +502,24 @@ impl Setup<'_> {
             .open(self.layout.lock_file())
             .map_err(|e| Failure::io(Stage::Python, "the setup lock", &e))?;
         // Held until `lock` is dropped, however this returns; the system lets go of
-        // it when the process ends, however it ends. A program another thread starts
-        // just then holds a copy until it is running, so a setup started at that
-        // same moment can be told another one runs; trying again works.
-        match lock.try_lock() {
-            Ok(()) => {}
-            Err(fs::TryLockError::WouldBlock) => {
-                return Err(Failure::new(
-                    Stage::Python,
-                    Reason::Busy,
-                    "another setup is running",
-                ));
-            }
-            Err(fs::TryLockError::Error(e)) => {
-                return Err(Failure::io(Stage::Python, "the setup lock", &e));
+        // it when the process ends, however it ends.
+        let until = Instant::now() + LET_GO;
+        loop {
+            match lock.try_lock() {
+                Ok(()) => break,
+                Err(fs::TryLockError::WouldBlock) if Instant::now() < until => {
+                    std::thread::sleep(CLOSED_CHECK);
+                }
+                Err(fs::TryLockError::WouldBlock) => {
+                    return Err(Failure::new(
+                        Stage::Python,
+                        Reason::Busy,
+                        "another setup is running",
+                    ));
+                }
+                Err(fs::TryLockError::Error(e)) => {
+                    return Err(Failure::io(Stage::Python, "the setup lock", &e));
+                }
             }
         }
         let before = self.active();

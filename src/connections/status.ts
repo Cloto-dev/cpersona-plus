@@ -33,11 +33,15 @@ const COMMANDS: Record<Way, string> = {
 };
 
 /** Has the app change one AI app's settings, and ends when it did or could not. Connecting
- * is told which plugin the row showed, and a switch the plan the user agreed to. */
+ * is told which plugin the row showed and the CPersona the user chose, where they did, and a
+ * switch the plan the user agreed to. */
 export const change = (id: AppId, dir: Way, seen: Seen = {}) =>
   invoke(COMMANDS[dir], {
     id,
-    ...(dir === "on" && { plugin: seen.plugin }),
+    ...(dir === "on" && {
+      plugin: seen.plugin,
+      ...(seen.to && { to: seen.to }),
+    }),
     ...(dir === "switch" && { plan: seen.plan }),
   });
 

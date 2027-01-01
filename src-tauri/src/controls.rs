@@ -417,11 +417,17 @@ pub async fn service_renew(app: AppHandle) -> bool {
     matches!(renewed.await, Ok(Some(true)))
 }
 
+/// Whether `store` can be one whose service this computer runs: no id or address of a server
+/// on another one is a whole path.
+fn is_run_here(store: &str) -> bool {
+    store == EMBEDDING || Path::new(store).is_absolute()
+}
+
 /// Pause, hold or start the service of `store`, a listed store's path, or the embedding
 /// server ([`EMBEDDING`]).
 #[tauri::command]
 pub async fn service_act(app: AppHandle, verb: Verb, store: String) -> Result<(), String> {
-    if store != EMBEDDING && !Path::new(&store).is_absolute() {
+    if !is_run_here(&store) {
         return Err("not a store's path".into());
     }
     tauri::async_runtime::spawn_blocking(move || act(&app, verb, &store))
@@ -449,6 +455,16 @@ mod tests {
     /// What is shown while the service is not in the state asked for.
     fn unreached(acts: &Acts, target: &str) -> Option<Act> {
         acts.of(target, |_| false)
+    }
+
+    #[test]
+    fn only_what_runs_on_this_computer_is_started_and_stopped() {
+        let store = std::env::temp_dir().join("memory.db");
+        assert!(is_run_here(store.to_str().unwrap()));
+        assert!(is_run_here(EMBEDDING));
+        for other in ["r_7f3a9c2e", "https://memory.example", "memory.db"] {
+            assert!(!is_run_here(other), "{other}");
+        }
     }
 
     #[test]

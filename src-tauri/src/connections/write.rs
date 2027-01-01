@@ -1,6 +1,7 @@
 //! Adding CPersona+'s one MCP entry to an AI app's settings, and removing it. For the apps
-//! that take one, [`plugin`] adds and removes CPersona's plugin with it, and [`switch`] has
-//! an entry of another install start CPersona+'s CPersona.
+//! that take one, [`plugin`] adds and removes CPersona's plugin with it, [`switch`] has an
+//! entry of another install start CPersona+'s CPersona, and [`remote`] has the entry reach a
+//! server on another computer.
 //!
 //! The settings belong to another program, which may write them at any time, and are
 //! changed through that program's own command where it has one. So a change can fail
@@ -11,8 +12,9 @@
 //!   the entry may be added. The screen shows that same answer.
 //! - Nothing is changed before a copy of the file is kept in the app's data folder.
 //! - After a change, whatever came of it, the settings are read again, and they alone
-//!   decide whether it worked. Nothing is tried again or put back: the row then shows
-//!   what the settings hold, and the user decides.
+//!   decide whether it worked. Nothing is tried again: the row then shows what the
+//!   settings hold, and the user decides. Only an entry that the program's command took
+//!   out, and did not add the one in its place, is put back ([`replaced`]).
 //!
 //! An entry is ours when its command is CPersona+'s launcher, or the path of a link to it,
 //! whatever its name, and only such an entry is ever removed. One that the AI app cannot
@@ -20,6 +22,8 @@
 //! cannot be read as settings is never written.
 
 pub mod plugin;
+pub mod remote;
+mod replaced;
 pub mod switch;
 
 use std::ffi::{OsStr, OsString};
@@ -42,14 +46,16 @@ use crate::provision::terminal::{
     Opened, SHELL_LIMIT, SYSTEM_PATH, login_shell, opened_now, own_path, user_env,
 };
 use crate::provision::{self, Call, Env, Host, System, Wanted, newer};
+use crate::remotes::{self, Target};
 use crate::service::{Record, Settings};
 use crate::tray;
+use remote::Uses;
 use switch::Undo;
 
 /// The name of the entry CPersona+ adds.
 const NAME: &str = "cpersona";
-/// How many copies of one app's settings are kept. They can hold other servers'
-/// tokens, so they do not pile up.
+/// How many copies of one app's settings are kept, besides one that an entry can come back
+/// from ([`Connector::replaced`]). They can hold other servers' tokens, so they do not pile up.
 const COPIES: usize = 10;
 /// How long an app's command may take. It only edits a file.
 const COMMAND_LIMIT: Duration = Duration::from_secs(60);
@@ -108,6 +114,14 @@ pub enum Reason {
     FolderOnly,
     /// The entry of the other install says that it is turned off.
     TurnedOff,
+    /// No server is registered by the id to connect to.
+    UnknownRemote,
+    /// The CPersona that is set up is of a version that relays to no registered server.
+    NoRelay,
+    /// The entry of CPersona+'s that was there is gone: the app's command took it out and did
+    /// not add the new one, and it could not be put back. The newest copy of the settings
+    /// file has it.
+    EntryLost,
 }
 
 /// Why a change did not happen, as the screens get it.
@@ -176,10 +190,22 @@ pub struct Row {
     /// CPersona's plugin there; None for an app that takes none, and when its settings do
     /// not tell.
     pub plugin: Option<plugin::Plugin>,
-    /// Whether connecting would give the app a new, empty store though the user has one: that
-    /// one was last used with settings an entry does not carry, so it is not the store an
-    /// entry names ([`store_to_name`]). False where connecting adds no entry.
+    /// Whether connecting the app to this computer would give it a new, empty store though the
+    /// user has one: that one was last used with settings an entry does not carry, so it is
+    /// not the store an entry names ([`store_to_name`]). False where that adds no entry, as
+    /// where the entry of before comes back with an app that uses a server ([`replaced`]).
     pub new_store: bool,
+    /// The CPersona the app uses; None when its settings tell of none.
+    pub uses: Option<Uses>,
+    /// Why the app may not be connected to the store on this computer. As `blocked`, but told
+    /// also where CPersona+'s entry is there and is for a server.
+    pub local_blocked: Option<Reason>,
+    /// Why the app may not be connected to a registered server, whichever it is.
+    pub remote_blocked: Option<Reason>,
+    /// Whether an entry for a server would leave out something that the entry there now holds:
+    /// settings of CPersona's, or what the AI app has for a server, as that it is turned off.
+    /// It is in the copy of the file, and comes back with the app to this computer.
+    pub drops_settings: bool,
 }
 
 /// What a change needs of this computer. Everything is passed in, so tests point it
@@ -204,6 +230,8 @@ pub struct Connector<'a> {
     pub copies: &'a Path,
     /// The folder of CPersona+'s own marketplace, whether or not it is there.
     pub marketplace: &'a Path,
+    /// The ids of the registered servers.
+    pub remotes: &'a [String],
     /// The package of the CPersona that is set up, and its version.
     pub package: Option<(&'a Path, &'a str)>,
     /// The user's login shell.
@@ -236,7 +264,7 @@ impl Connector<'_> {
         let mut lenders = self.lenders(app, all);
         let status = app.status(self.launcher());
         let blocked = self.blocked(app, all);
-        let adds = blocked.is_none() && !app.holds_ours(self.launcher());
+        let local_blocked = self.local_blocked(app, all);
         Row {
             app: status,
             local: self.local(app),
@@ -248,8 +276,11 @@ impl Connector<'_> {
                 .find(|lender| lender.holds_ours(self.launcher()))
                 .map(|lender| lender.id),
             plugin: self.plugin(app),
-            // One who chose the store knows that it is another.
-            new_store: adds && !self.chosen && self.passes_over_a_store(),
+            new_store: local_blocked.is_none() && self.gets_a_new_store(app, all),
+            uses: self.uses(app),
+            local_blocked,
+            remote_blocked: self.remote_blocked(app, all),
+            drops_settings: self.drops_settings(app),
         }
     }
 
@@ -269,19 +300,28 @@ impl Connector<'_> {
 
     fn remote(&self, app: &App) -> Option<Remote> {
         let mut others = app.others(self.launcher());
-        if others.any(|e| e.server().is_some()) {
+        if others.any(|e| e.server().is_some() || e.remote().is_some()) {
             Some(Remote::Set)
         } else {
             app.connector_seen.then_some(Remote::Seen)
         }
     }
 
-    /// Whether the store an entry names is not there yet, and one is that CPersona noted
-    /// with settings an entry does not carry.
-    fn passes_over_a_store(&self) -> bool {
+    /// Whether connecting the app to this computer adds an entry whose store is not there yet,
+    /// though the user has one: one that CPersona noted with settings an entry does not carry,
+    /// or the one of an entry that does not come back. One who chose the store knows that it is
+    /// another.
+    fn gets_a_new_store(&self, app: &App, all: &[App]) -> bool {
+        if self.chosen || is_there(self.store) {
+            return false;
+        }
         let configured = |n: &Noted| n.settings.as_ref().is_some_and(|s| !s.is_empty());
         let mut noted = self.noted.iter();
-        !is_there(self.store) && noted.any(|n| is_there(&n.path) && configured(n))
+        let passed_over = noted.any(|n| is_there(&n.path) && configured(n));
+        match app.holds_ours(self.launcher()) {
+            false => passed_over,
+            true => self.gets_another(app, all) && (passed_over || self.replaced(app).is_some()),
+        }
     }
 
     /// The apps whose servers `app` starts besides its own: Grok Build reads those of
@@ -296,6 +336,16 @@ impl Connector<'_> {
 
     /// Why CPersona+'s entry may not be added to `app`'s settings, if it may not.
     fn blocked(&self, app: &App, all: &[App]) -> Option<Reason> {
+        match self.untouchable(app, all) {
+            None if app.holds_ours(self.launcher()) => None,
+            None => self.store_blocked(all),
+            reason => reason,
+        }
+    }
+
+    /// Why `app`'s settings may hold no entry of CPersona+'s, whatever that is for. Nothing is
+    /// in the way of one that is there, but that the file may not be the one in use.
+    fn untouchable(&self, app: &App, all: &[App]) -> Option<Reason> {
         let status = app.status(self.launcher());
         let theirs = |lender: &App| lender.status(self.launcher()).other;
         if !status.present {
@@ -308,7 +358,14 @@ impl Connector<'_> {
             Some(Reason::Unreadable)
         } else if status.other || self.lenders(app, all).any(theirs) {
             Some(Reason::OtherInstall)
-        } else if self.newer_opens(all, self.store) {
+        } else {
+            None
+        }
+    }
+
+    /// Why an entry may not name the store on this computer, if it may not.
+    fn store_blocked(&self, all: &[App]) -> Option<Reason> {
+        if self.newer_opens(all, self.store) {
             Some(Reason::Newer)
         } else if let Some(reason) = self.store_differs(all, self.store, &Settings::default()) {
             Some(reason)
@@ -375,7 +432,8 @@ impl Connector<'_> {
         }
         match command.as_ref().map_err(|reason| *reason)? {
             Some(command) => {
-                let add = adding(app.id, &settings(self.store), launcher);
+                let set = settings(self.store);
+                let add = adding(app.id, NAME, &set, launcher, &[]);
                 self.run(app, command, &[add])?;
             }
             None => self.add(app, launcher)?,
@@ -526,15 +584,20 @@ impl Connector<'_> {
                 Err(_) if done > 0 => break,
                 copy => copy?,
             };
-            let call = Call {
-                program: command.program.clone(),
-                args: args.clone(),
-                env: command.env.clone(),
-                limit: Some(COMMAND_LIMIT),
-            };
-            let _ = self.sys.run(&call, &mut |_| {}, &mut || {});
+            self.start(command, args);
         }
         Ok(())
+    }
+
+    /// Runs the app's own command once.
+    fn start(&self, command: &Command, args: &[OsString]) {
+        let call = Call {
+            program: command.program.clone(),
+            args: args.to_vec(),
+            env: command.env.clone(),
+            limit: Some(COMMAND_LIMIT),
+        };
+        let _ = self.sys.run(&call, &mut |_| {}, &mut || {});
     }
 
     /// The environment a program is given: the user, the language, the system's folders and
@@ -604,8 +667,15 @@ impl Connector<'_> {
         let kind = file.extension().and_then(OsStr::to_str).unwrap_or("");
         let copy = self.copies.join(format!("{label}-{next:013}.{kind}"));
         write_new(&copy, &bytes, 0o600).map_err(|_| Reason::NoCopy)?;
-        for (_, old) in kept.iter().rev().skip(COPIES - 1) {
-            let _ = fs::remove_file(old);
+        let mut old = kept.iter().rev().skip(COPIES - 1).peekable();
+        if old.peek().is_some() {
+            let entries = std::str::from_utf8(&bytes).ok();
+            let entries = entries.and_then(|text| switch::entries_in(file, text));
+            let comes_back = self.replaced_in(file, label, &entries.unwrap_or_default());
+            let comes_back = comes_back.map(|before| before.number);
+            for (_, old) in old.filter(|(number, _)| Some(*number) != comes_back) {
+                let _ = fs::remove_file(old);
+            }
         }
         Ok(Some(bytes))
     }
@@ -656,14 +726,21 @@ pub(super) fn given(id: &str) -> &'static [&'static str] {
     }
 }
 
-/// The arguments with which each app's command adds an entry that carries `settings`. They
-/// differ in where those go: Claude Code's `-e` takes every word up to the next flag, so
-/// the name goes before it. Claude Code writes to the folder it runs in unless told `user`.
-fn adding(id: &str, settings: &[(&str, String)], launcher: &Path) -> Vec<OsString> {
+/// The arguments with which each app's command adds an entry `name` that carries `settings`
+/// and gives the launcher `args`. They differ in where the settings go: Claude Code's `-e`
+/// takes every word up to the next flag, so the name goes before it. Claude Code writes to the
+/// folder it runs in unless told `user`.
+fn adding(
+    id: &str,
+    name: &str,
+    settings: &[(&str, String)],
+    launcher: &Path,
+    args: &[&str],
+) -> Vec<OsString> {
     let (before, flag, after): (&[&str], &str, &[&str]) = match id {
-        "code" => (&["--scope", "user", NAME], "-e", &["--"]),
-        "codex" => (&[NAME], "--env", &["--"]),
-        _ => (&["--scope", "user"], "--env", &[NAME, "--"]),
+        "code" => (&["--scope", "user", name], "-e", &["--"]),
+        "codex" => (&[name], "--env", &["--"]),
+        _ => (&["--scope", "user"], "--env", &[name, "--"]),
     };
     let set = settings.iter();
     let set = set.flat_map(|(name, value)| [flag.into(), format!("{name}={value}").into()]);
@@ -674,6 +751,7 @@ fn adding(id: &str, settings: &[(&str, String)], launcher: &Path) -> Vec<OsStrin
         .chain(set)
         .chain(after.iter().map(OsString::from))
         .chain([launcher.into()])
+        .chain(args.iter().map(OsString::from))
         .collect()
 }
 
@@ -856,7 +934,11 @@ fn replace(file: &Path, before: Option<&[u8]>, after: &[u8]) -> Result<(), Reaso
 /// Renames `from` to `to` if `may` still says so just before. Windows refuses it while
 /// another program has the file, or one in the folder, open, as a virus scanner does for a
 /// moment with what was just written. So it is tried there for about a second.
-fn rename_when(from: &Path, to: &Path, may: impl Fn() -> Result<(), Reason>) -> Result<(), Reason> {
+pub(crate) fn rename_when(
+    from: &Path,
+    to: &Path,
+    may: impl Fn() -> Result<(), Reason>,
+) -> Result<(), Reason> {
     // ERROR_ACCESS_DENIED and ERROR_SHARING_VIOLATION.
     let held = |e: &io::Error| cfg!(windows) && matches!(e.raw_os_error(), Some(5 | 32));
     let mut tries = 0..20;
@@ -872,7 +954,7 @@ fn rename_when(from: &Path, to: &Path, may: impl Fn() -> Result<(), Reason>) -> 
 }
 
 /// Writes a file that is not there yet, to the disk before this returns.
-fn write_new(path: &Path, bytes: &[u8], mode: u32) -> io::Result<()> {
+pub(crate) fn write_new(path: &Path, bytes: &[u8], mode: u32) -> io::Result<()> {
     fill(new_file(path, mode)?, bytes)
 }
 
@@ -973,7 +1055,7 @@ fn same_access(from: &Path, to: &fs::File) -> io::Result<()> {
 
 /// Makes a folder and those it is in. One that was not there is for the user alone, as the
 /// AI app it is made for can keep more in it later, a sign-in for one.
-fn make_folder(path: &Path) -> io::Result<()> {
+pub(crate) fn make_folder(path: &Path) -> io::Result<()> {
     let mut folder = fs::DirBuilder::new();
     #[cfg(unix)]
     {
@@ -1276,6 +1358,7 @@ fn on_this_computer<T>(
     let noted = processes::noted(&processes::stores_path(&home));
     let chosen = general::chosen_store(app);
     let store = store_in_use(&places, &running, &noted, chosen.as_ref());
+    let remotes = remotes::commands::ids(app);
     let env: Vec<_> = std::env::vars_os().collect();
     Ok(work(&Connector {
         sys: &Host,
@@ -1288,6 +1371,7 @@ fn on_this_computer<T>(
         noted: &noted,
         copies: &data.join("settings-copies"),
         marketplace: &data.join("marketplace"),
+        remotes: &remotes,
         package: package
             .as_ref()
             .map(|(dir, version)| (dir.as_path(), version.as_str())),
@@ -1322,14 +1406,17 @@ async fn change(
 
 /// Adds CPersona+'s entry to one AI app's settings, and the plugin to one that takes it,
 /// and answers with its row as the settings then read. `plugin` is the one its row showed:
-/// another marketplace's is removed only when the user was shown it.
+/// another marketplace's is removed only when the user was shown it. `to` is the CPersona the
+/// app is to use from then on; without it an entry that is there stays what it is, and a new
+/// one is for the store on this computer.
 #[tauri::command]
 pub async fn connect_app(
     app: tauri::AppHandle,
     id: String,
     plugin: Option<plugin::Plugin>,
+    to: Option<Target>,
 ) -> Result<Row, Failure> {
-    change(app, id, move |c, id| c.connect(id, plugin)).await
+    change(app, id, move |c, id| c.connect(id, plugin, to.as_ref())).await
 }
 
 /// Removes CPersona+'s entry from one AI app's settings, and its plugin, and answers with

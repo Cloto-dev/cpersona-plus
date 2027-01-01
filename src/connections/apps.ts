@@ -1,5 +1,6 @@
 // The AI apps the connections screen lists, and what each row shows in each state: one
 // line, the button wanted most, the others, and what a press asks the user to agree to.
+import type { Target } from "../api";
 
 export type AppId = "code" | "codex" | "desktop" | "cursor" | "agy" | "grok";
 
@@ -48,6 +49,13 @@ export type Reason =
   | "unversioned"
   | "folder_only"
   | "turned_off"
+  /** No server is registered by the id to connect to. */
+  | "unknown_remote"
+  /** The CPersona that is set up is of a version that cannot reach a registered server. */
+  | "no_relay"
+  /** CPersona+'s entry that was there is gone: the app's own command took it out and did not
+   * add the new one, and it could not be put back. The newest copy of the settings has it. */
+  | "entry_lost"
   /** CPersona+'s own CPersona is set up and does not start. */
   | "damaged";
 
@@ -72,7 +80,19 @@ export interface Plan {
 export interface Seen {
   plugin?: Plugin | null;
   plan?: Plan;
+  /** The CPersona the user chose for the app. Without it a connected app stays where it is,
+   * and another is connected to this computer's. */
+  to?: Target;
 }
+
+/** The CPersona an app uses: by CPersona+'s entry this computer's, or the registered server of
+ * this id, which can have been removed since; by another install's entry one on this computer,
+ * or a server. Of that one only the scheme, the host and the port are told, and null where
+ * the entry does not name it. */
+export type Uses =
+  | Target
+  | { kind: "other_local" }
+  | { kind: "other_remote"; origin: string | null };
 
 /** What the app found for one AI app (the connections_status command). */
 export interface AppStatus {
@@ -106,6 +126,16 @@ export interface AppStatus {
   /** The app reaches a CPersona on a server: its settings say so ("set"), or it only once
    * used a connector named so, which may be gone ("seen"). */
   remote: "set" | "seen" | null;
+  /** Null when its settings tell of no CPersona. */
+  uses: Uses | null;
+  /** Why the app may not be connected to this computer's CPersona: as `blocked`, but told
+   * also where it is connected to a server. */
+  local_blocked: Reason | null;
+  /** Why the app may not be connected to a registered server, whichever it is. */
+  remote_blocked: Reason | null;
+  /** Connecting to a server would leave out settings the MCP line has now, which stay in the
+   * backup of the file alone. */
+  drops_settings: boolean;
 }
 
 /** What an app's settings hold: the app is missing, not connected, waits, is connected. */

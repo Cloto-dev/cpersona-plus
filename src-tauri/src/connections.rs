@@ -307,6 +307,9 @@ const DB_PATH: &str = "CPERSONA_DB_PATH";
 /// The setting that names the server CPersona's relay reaches.
 const REMOTE_URL: &str = "CPERSONA_REMOTE_URL";
 
+/// What CPersona is given to relay to a registered server, before the server's id.
+const TO_REMOTE: [&str; 2] = ["proxy", "--remote"];
+
 /// The CPersona version the two lists below were read from. A test compares it with the
 /// version the app installs, as the lists change from version to version.
 #[cfg(test)]
@@ -398,6 +401,13 @@ impl Entry {
             Some(_) => None,
         };
         address.filter(|address| !address.is_empty())
+    }
+
+    /// The id of the registered server it has CPersona's relay reach.
+    fn remote(&self) -> Option<&str> {
+        let mut words = self.args.windows(TO_REMOTE.len() + 1);
+        let words = words.find(|words| words.starts_with(&TO_REMOTE.map(str::to_owned)));
+        words.map(|words| words[TO_REMOTE.len()].as_str())
     }
 
     /// The settings of the store besides its path it gives CPersona, with `home` for `~`,
@@ -657,12 +667,30 @@ fn runs_here(command: &str) -> bool {
     matches!(stem, "cpersona" | "uvx" | "uv" | "pipx" | "py") || stem.starts_with("python")
 }
 
-/// CPersona's relay to a remote server: `python -m cpersona.proxy_stdio`, or a
-/// source checkout's `proxy_stdio.py`.
+/// CPersona's relay to a remote server: `cpersona proxy --remote <id>` to one that is
+/// registered here, or `python -m cpersona.proxy_stdio` or a source checkout's
+/// `proxy_stdio.py` to one the entry gives the address of.
 fn starts_relay(e: &Entry) -> bool {
-    e.args
-        .iter()
-        .any(|arg| arg == "cpersona.proxy_stdio" || file_name(arg) == "proxy_stdio.py")
+    e.remote().is_some()
+        || e.args
+            .iter()
+            .any(|arg| arg == "cpersona.proxy_stdio" || file_name(arg) == "proxy_stdio.py")
+}
+
+/// The AI apps, by their ids, whose settings start CPersona's relay to registered servers, be
+/// it in one folder only, each with the ids of those.
+pub fn apps_on_servers(places: &Places) -> Vec<(&'static str, Vec<String>)> {
+    let on = |app: &App| {
+        let entries = app.reads.iter().flat_map(|read| match read {
+            Read::Entries(entries) => entries.as_slice(),
+            Read::Absent | Read::Unreadable => &[],
+        });
+        let ids: Vec<_> = entries
+            .filter_map(|e| Some(e.remote()?.to_owned()))
+            .collect();
+        (!ids.is_empty()).then_some((app.id, ids))
+    };
+    apps(places).iter().filter_map(on).collect()
 }
 
 /// The store an entry has CPersona open on this computer, when its settings tell

@@ -310,7 +310,8 @@ impl Desk {
 
     /// Connects from a row that showed this plugin.
     fn connect_shown(&self, id: &str, shown: Option<Plugin>) -> Result<Row, Reason> {
-        self.with(|c| c.connect(id, shown)).map_err(|f| f.reason)
+        self.with(|c| c.connect(id, shown, None))
+            .map_err(|f| f.reason)
     }
 
     fn disconnect_all(&self, id: &str) -> Result<Row, Reason> {

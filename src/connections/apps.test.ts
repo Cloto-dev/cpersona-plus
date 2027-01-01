@@ -44,6 +44,10 @@ const found = (
   new_store: false,
   local: null,
   remote: null,
+  uses: null,
+  local_blocked: null,
+  remote_blocked: null,
+  drops_settings: false,
   ...more,
 });
 

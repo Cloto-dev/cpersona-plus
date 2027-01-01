@@ -851,21 +851,43 @@ fn the_state_tells_each_way_a_setup_can_be() {
 }
 
 #[test]
-fn a_second_setup_while_one_holds_the_lock_is_refused_at_once() {
+fn a_second_setup_while_one_holds_the_lock_is_refused() {
     let f = Fixture::new("busy", Os::Unix);
     let fake = Fake::new("2.7.0b1");
     fs::create_dir_all(f.layout.runtime()).unwrap();
     let held = File::create(f.layout.lock_file()).unwrap();
     held.lock().unwrap();
+    let before = std::time::Instant::now();
     let failure = f.run(&fake, &wanted("2.7.0b1", "a")).unwrap_err();
     assert_eq!(
         (failure.stage, failure.reason),
         (Stage::Python, Reason::Busy)
     );
+    let waited = before.elapsed();
+    assert!(waited < std::time::Duration::from_secs(10), "{waited:?}");
     assert!(f.releases().is_empty());
     assert!(fake.calls.borrow().is_empty());
     drop(held);
     assert_eq!(f.run(&fake, &wanted("2.7.0b1", "a")), Ok(ready("2.7.0b1")));
+}
+
+/// A program that is just being started has a copy of each open file until it runs, the lock of
+/// a setup that ended meanwhile among them.
+#[test]
+fn a_setup_that_ended_does_not_keep_the_next_one_from_running() {
+    let f = Fixture::new("not-busy", Os::Unix);
+    let fake = Fake::new("2.7.0b1");
+    fs::create_dir_all(f.layout.runtime()).unwrap();
+    let lock = File::create(f.layout.lock_file()).unwrap();
+    lock.lock().unwrap();
+    let copy = lock.try_clone().unwrap();
+    drop(lock);
+    let started = std::thread::spawn(move || {
+        std::thread::sleep(std::time::Duration::from_millis(100));
+        drop(copy);
+    });
+    assert_eq!(f.run(&fake, &wanted("2.7.0b1", "a")), Ok(ready("2.7.0b1")));
+    started.join().unwrap();
 }
 
 #[test]

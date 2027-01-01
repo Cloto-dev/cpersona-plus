@@ -40,6 +40,10 @@ const app = (id: AppStatus["id"], more: Partial<AppStatus> = {}) => ({
   new_store: false,
   local: null,
   remote: null,
+  uses: null,
+  local_blocked: null,
+  remote_blocked: null,
+  drops_settings: false,
   ...more,
 });
 const FACTS: Facts = {
@@ -154,6 +158,20 @@ describe("the report", () => {
       apps: FACTS.apps?.map((a) => ({ ...a, ...secrets })),
     } as unknown as Facts;
     expect(report(facts)).toBe(report(FACTS));
+  });
+
+  it("names no server an AI app uses", () => {
+    const on = (uses: AppStatus["uses"]) =>
+      report({ ...FACTS, apps: [app("code", { ours: true, uses })] });
+    const other = (uses: AppStatus["uses"]) =>
+      report({ ...FACTS, apps: [app("code", { other: true, uses })] });
+    const origin = "https://memory.example";
+    const said = [
+      on({ kind: "remote", id: "r_7f3a9c2e" }),
+      other({ kind: "other_remote", origin }),
+    ];
+    expect(said[0]).toBe(on({ kind: "local" }));
+    expect(said.join()).not.toMatch(/memory\.example|r_7f3a9c2e/);
   });
 
   it("shows a version only where one is", () => {
