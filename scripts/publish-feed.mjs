@@ -12,14 +12,15 @@
 // replaced, as `latest-<version>.json`. The address that the app asks sends it on to there.
 
 import { execFileSync } from "node:child_process";
-import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
 import path from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 import { gunzipSync } from "node:zlib";
 import { UPDATES } from "./bundle.mjs";
 import { sha256, untar } from "./fetch-uv.mjs";
-import { list, releaseFiles, sumsIn } from "./release.mjs";
+import { filesOf, list, SUMS, sumsIn } from "./release.mjs";
 import { feed, keyIn } from "./update-feed.mjs";
 import {
   compare,
@@ -78,12 +79,48 @@ async function downloadAll(repo, version, names, get) {
 const addressOf = (repo, version) =>
   `https://github.com/${repo}/releases/download/v${version}`;
 
+/** What files a published version has. */
+async function filesOfVersion(repo, version, get) {
+  const { [SUMS]: written } = await downloadAll(repo, version, [SUMS], get);
+  return filesOf(written.toString(), version);
+}
+
 /** The public key in the app of a published version, which its copies check the next one with.
- *  It is read from the Mac's archive, as that can be read anywhere. */
-export async function keyOfVersion(repo, version, get) {
-  const name = UPDATES["darwin-aarch64"](version);
+ *  It is read from the Mac's archive, as that can be read anywhere, and for a version without
+ *  one from the AppImage. */
+export async function keyOfVersion(repo, version, get, run = execFileSync) {
+  const { isWithoutMac } = await filesOfVersion(repo, version, get);
+  const system = isWithoutMac ? "linux-x86_64" : "darwin-aarch64";
+  const name = UPDATES[system](version);
   const files = await downloadAll(repo, version, [name], get);
-  return keyIn(untar(gunzipSync(files[name]), "cpersona-plus"));
+  return keyIn(
+    isWithoutMac
+      ? await appInImage(files[name], run)
+      : untar(gunzipSync(files[name]), "cpersona-plus"),
+  );
+}
+
+/** The app in an AppImage: a file system that follows the program which mounts it. */
+async function appInImage(image, run) {
+  // The last thing in that program, which is an ELF file, is the table of its sections: where it
+  // is, how long an entry of it is, and how many there are.
+  const [at, size, count] = [
+    Number(image.readBigUInt64LE(0x28)),
+    image.readUInt16LE(0x3a),
+    image.readUInt16LE(0x3c),
+  ];
+  const away = await mkdtemp(path.join(tmpdir(), "cpersona-plus-image-"));
+  try {
+    const file = path.join(away, "image");
+    const to = path.join(away, "opened");
+    await writeFile(file, image);
+    const offset = ["-offset", String(at + size * count)];
+    const app = path.posix.join("usr", "bin", "cpersona-plus");
+    run("unsquashfs", [...offset, "-dest", to, file, app], { stdio: "ignore" });
+    return await readFile(path.join(to, app));
+  } finally {
+    await rm(away, { recursive: true, force: true });
+  }
 }
 
 /** The release that has the document, or an error that says who makes it. */
@@ -161,7 +198,8 @@ export async function make(
     .filter((other) => isVersion(other) && !isPrerelease(other));
   mayFollow(version, previous?.version, { isBack, finished });
 
-  const files = await downloadAll(repo, version, releaseFiles(version), get);
+  const { files: names } = await filesOfVersion(repo, version, get);
+  const files = await downloadAll(repo, version, names, get);
   await rm(folder, { recursive: true, force: true });
   await mkdir(folder, { recursive: true });
   for (const [name, bytes] of Object.entries(files))
@@ -174,6 +212,7 @@ export async function make(
     repo,
     isOwnKey ? version : previous.version,
     get,
+    run,
   );
   const url = addressOf(repo, version);
   const made = await feed({

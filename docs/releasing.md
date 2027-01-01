@@ -17,7 +17,7 @@ Their steps are in [`scripts/release.mjs`](../scripts/release.mjs) and
 ## Setting up, once
 
 In this order. Until 3 is done, a release that is no trial stops at its first step, and until 4 is done
-at the Mac's files.
+at the Mac's files, unless it [leaves the Mac out](#a-release-without-the-mac).
 
 1. **The repository is public.** Otherwise nobody can download a release, and on GitHub's free plan the
    environment of the next step does nothing.
@@ -82,8 +82,8 @@ at the Mac's files.
    not higher than all before, for one that the five files do not agree on, and for Mac files that are
    not signed, notarized and stapled. A finished version has to be higher than the finished ones only:
    1.0.1 can still come when 1.1.0-beta.1 is out.
-3. **Look at the draft.** It has eleven files, of which `SHA256SUMS.txt` has the sums of the others, and
-   points at the commit that was built. Write what is new.
+3. **Look at the draft.** It has eleven files, or five without the Mac, of which `SHA256SUMS.txt` has
+   the sums of the others, and points at the commit that was built. Write what is new.
 4. **[Try the update](#trying-an-update)** from the version before to the draft, on each system.
 5. **Publish the draft.** GitHub makes the tag then. From here on its files cannot be changed.
 6. **Start Update feed on `main`** with the version, and with **first** for the first of all. It
@@ -91,6 +91,17 @@ at the Mac's files.
    app's own code read the new `latest.json` for every system, and only then replaces the one that is
    out. At last it asks the address that the app asks, for up to ten minutes, as an older copy can be
    given for a while.
+
+### A release without the Mac
+
+For as long as there is no certificate of Apple's, start Release with **Leave the Mac out** turned on.
+The Mac's app is compiled then and goes no further, and the draft has the files for Windows and Linux
+alone. Nothing else is different, and the next version can be for the Mac too.
+
+Once a version was for the Mac, every later one has to be: Update feed stops at one that is not, since
+the app would tell the people on a Mac of an error.
+
+### Prereleases
 
 Prereleases such as 1.0.0-beta.1 are offered to everyone until a finished version from 1.0.0 on is
 published, and none after that.

@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process";
-import { readFileSync } from "node:fs";
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -30,23 +30,47 @@ function archive(name, content) {
   return gzipSync(Buffer.concat([header, content, rest, Buffer.alloc(1024)]));
 }
 
+/** An AppImage: a program whose last part is a table of 3 entries of 64 bytes, and `content`. */
+function image(content) {
+  const program = Buffer.alloc(1000);
+  program.writeBigUInt64LE(808n, 0x28);
+  program.writeUInt16LE(64, 0x3a);
+  program.writeUInt16LE(3, 0x3c);
+  return Buffer.concat([program, content]);
+}
+
+/** What `unsquashfs` does with one of those. */
+function unsquash(args) {
+  const [, offset, , to, file, app] = args;
+  expect(args).toEqual(["-offset", offset, "-dest", to, file, app]);
+  mkdirSync(path.dirname(path.join(to, app)), { recursive: true });
+  writeFileSync(path.join(to, app), readFileSync(file).subarray(offset));
+}
+
 /** Publishes `version`, signed with one key, and with one in its app. */
-async function publish(version, signedWith = "ours", has = signedWith) {
+async function publish(
+  version,
+  signedWith = "ours",
+  has = signedWith,
+  isWithoutMac = false,
+) {
   const at = await folder();
-  for (const name of builtFiles(version)) {
+  for (const name of builtFiles(version, isWithoutMac)) {
     const program = Buffer.from(`the program ${keys[has]}`);
     const content = name.endsWith(".app.tar.gz")
       ? archive("CPersona+.app/Contents/MacOS/cpersona-plus", program)
-      : `the content of ${name}`;
+      : name.endsWith(".AppImage")
+        ? image(program)
+        : `the content of ${name}`;
     await writeFile(path.join(at, name), content);
   }
   const env = Object.fromEntries(
     Object.entries(process.env).filter(([name]) => !name.startsWith("TAURI_")),
   );
   env.TAURI_SIGNING_PRIVATE_KEY_PASSWORD = "";
-  const of = { folder: at, version, isTrial: true };
+  const of = { folder: at, version, isTrial: true, isWithoutMac };
   sign(of, { env, keyFile: path.join(away, signedWith) });
-  await seal({ folder: at, version, key: keys[signedWith], isSigned: true });
+  await seal({ ...of, key: keys[signedWith], isSigned: true });
   for (const name of await readdir(at))
     files[`${PUBLIC}/v${version}/${name}`] = await readFile(
       path.join(at, name),
@@ -66,6 +90,8 @@ beforeAll(async () => {
   // Moves on to another key, and is signed with the one before.
   await publish("1.0.0-beta.3", "ours", "theirs");
   await publish("1.0.0-beta.4", "theirs");
+  await publish("1.0.0-beta.5", "ours", "ours", true);
+  await publish("1.0.0-beta.6");
 });
 afterAll(() => rm(away, { recursive: true, force: true }));
 
@@ -82,6 +108,7 @@ function github(documents, { versions = [], home = {}, breaks } = {}) {
   const numbers = new Map([...assets.keys()].map((name) => [ids++, name]));
   const did = [];
   const run = (program, args) => {
+    if (program === "unsquashfs") return unsquash(args);
     expect(program).toBe("gh");
     const step = args.join(" ");
     const isChange = args[0] === "release" || args.includes("-X");
@@ -150,6 +177,25 @@ const made = async (version, documents, more = {}, where = {}) =>
   );
 const first = async (version = "1.0.0-beta.1") =>
   (await made(version, {}, { isFirst: true })).document;
+
+describe("a version that is not for the Mac", () => {
+  it("is offered to the others, and the next one to all", async () => {
+    const { document, key } = await made("1.0.0-beta.5", {}, { isFirst: true });
+    expect(key).toBe(keys.ours);
+    const systems = Object.keys(JSON.parse(document).platforms);
+    expect(systems.sort()).toEqual(["linux-x86_64", "windows-x86_64"]);
+    const next = await made("1.0.0-beta.6", { "latest.json": document });
+    expect(next.key).toBe(keys.ours);
+    const all = Object.keys(JSON.parse(next.document).platforms);
+    expect(all.sort()).toEqual(Object.keys(UPDATES).sort());
+  });
+
+  it("does not follow one that was", async () => {
+    await expect(
+      made("1.0.0-beta.5", { "latest.json": await first() }),
+    ).rejects.toThrow(/has nothing for darwin-aarch64, darwin-x86_64/);
+  });
+});
 
 describe("the document for a version", () => {
   it("is made of what everybody can download, for every system", async () => {

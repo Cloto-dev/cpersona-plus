@@ -61,22 +61,45 @@ const SYSTEMS = {
   "x86_64-pc-windows-msvc": "windows-x86_64",
 };
 
-const SUMS = "SHA256SUMS.txt";
+export const SUMS = "SHA256SUMS.txt";
 /** The folder with the key of a trial, and the key in it. */
 const TRIAL_KEY = path.join("trial-key", "key");
 
+const isMac = (system) => system.startsWith("darwin-");
+
+/** The systems of a release, by the updater's names. One without the Mac is for the time in
+ *  which there is no certificate of Apple's yet. */
+const systemsOf = (isWithoutMac = false) =>
+  Object.values(SYSTEMS).filter((system) => !(isWithoutMac && isMac(system)));
+
 /** Every file of a release that is built, without the signatures and the sums. */
-export function builtFiles(version) {
-  const all = [INSTALLERS, UPDATES].flatMap((kind) => Object.values(kind));
-  return [...new Set(all.map((name) => name(version)))].sort();
+export function builtFiles(version, isWithoutMac) {
+  const names = systemsOf(isWithoutMac).flatMap((system) =>
+    [INSTALLERS, UPDATES].map((kind) => kind[system](version)),
+  );
+  return [...new Set(names)].sort();
 }
 
 /** Every file that people and the app download from a release. */
-export function releaseFiles(version) {
-  const signatures = Object.values(UPDATES).map(
-    (name) => `${name(version)}.sig`,
+export function releaseFiles(version, isWithoutMac) {
+  const signatures = systemsOf(isWithoutMac).map(
+    (system) => `${UPDATES[system](version)}.sig`,
   );
-  return [...builtFiles(version), ...signatures, SUMS].sort();
+  return [...builtFiles(version, isWithoutMac), ...signatures, SUMS].sort();
+}
+
+/** The files of the release of `version` whose sums are `written`. Those have to be all files of
+ *  a release, for every system or for every one but the Mac. */
+export function filesOf(written, version) {
+  const names = [...written.matchAll(/^[0-9a-f]{64} {2}(.+)$/gm)];
+  const there = [...names.map(([, name]) => name), SUMS].sort();
+  for (const isWithoutMac of [false, true]) {
+    const files = releaseFiles(version, isWithoutMac);
+    if (files.join() === there.join()) return { files, isWithoutMac };
+  }
+  throw new Error(
+    `${SUMS} is not of the files of version ${version}, but of:${text(there)}`,
+  );
 }
 
 const text = (list) => `\n  ${list.join("\n  ")}`;
@@ -314,13 +337,15 @@ export async function inspect(
  *  in `from` for each build. Stops unless each build has the files of its own system and no
  *  other, all of one version and with one key in the apps, and gives that key. */
 export async function gather(
-  { from, folder, version, isTrial },
+  { from, folder, version, isTrial, isWithoutMac },
   { own = ownVersion, updater = releaseUpdater } = {},
 ) {
   const abouts = [];
   const files = [];
   const problems = [];
+  const systems = systemsOf(isWithoutMac);
   for (const [target, system] of Object.entries(SYSTEMS)) {
+    if (!systems.includes(system)) continue;
     const dir = path.join(from, `built-${target}`);
     const there = await readdir(dir).catch(() => []);
     const about = `about-${system}.json`;
@@ -367,7 +392,7 @@ export async function gather(
 /** Signs what the app is updated with. The key is in the environment, or for a trial in a file,
  *  and only Tauri reads it. */
 export function sign(
-  { folder, version, isTrial },
+  { folder, version, isTrial, isWithoutMac },
   { env = process.env, keyFile = TRIAL_KEY, run = execFileSync } = {},
 ) {
   const { TAURI_SIGNING_PRIVATE_KEY: key, ...given } = env;
@@ -378,8 +403,8 @@ export function sign(
     throw new Error(
       "the environment `release` has no secret TAURI_SIGNING_PRIVATE_KEY: see docs/releasing.md",
     );
-  for (const name of Object.values(UPDATES)) {
-    const file = path.resolve(folder, name(version));
+  for (const system of systemsOf(isWithoutMac)) {
+    const file = path.resolve(folder, UPDATES[system](version));
     const args = tauri("signer", "sign", "--app-version", version, file);
     // What it says is the signature, which is in a file too.
     run(process.execPath, args, {
@@ -396,10 +421,10 @@ function tauri(...args) {
 
 /** Checks the signatures as the app with this `key` will, and writes the sums. A trial that was
  *  given its key has nothing signed. */
-export async function seal({ folder, version, key, isSigned }) {
+export async function seal({ folder, version, key, isSigned, isWithoutMac }) {
   if (isSigned) {
     const systems = Object.keys(await check({ folder, version, key }));
-    const gone = Object.keys(UPDATES).filter((s) => !systems.includes(s));
+    const gone = systemsOf(isWithoutMac).filter((s) => !systems.includes(s));
     if (gone.length > 0) throw new Error(`nothing is for ${gone.join(", ")}`);
   }
   const names = (await readdir(folder)).filter((name) => name !== SUMS).sort();
@@ -412,13 +437,15 @@ export async function seal({ folder, version, key, isSigned }) {
 /** The sums in `folder` by the names of the files, after a look that they are right and that no
  *  file of version `version` is missing. */
 export async function sumsIn(folder, version) {
-  const expected = releaseFiles(version);
   const there = (await readdir(folder)).sort();
-  if (there.join() !== expected.join())
+  const written = there.includes(SUMS)
+    ? await readFile(path.join(folder, SUMS), "utf8")
+    : "";
+  const { files } = filesOf(written, version);
+  if (there.join() !== files.join())
     throw new Error(
       `${folder} has not the files of a release, but:${text(there)}`,
     );
-  const written = await readFile(path.join(folder, SUMS), "utf8");
   const sums = {};
   for (const name of there) {
     sums[name] = sha256(await readFile(path.join(folder, name)));
@@ -429,9 +456,8 @@ export async function sumsIn(folder, version) {
 }
 
 /** The text that the draft begins with. A person writes the rest before it is published. */
-export function frame(version, cpersona) {
-  const rows = [
-    ["Windows 10 or 11, x64", INSTALLERS["windows-x86_64"]],
+export function frame(version, cpersona, isWithoutMac) {
+  const mac = [
     [
       `macOS ${parseInt(REQUIRES.macos, 10)} or later, Apple silicon`,
       INSTALLERS["darwin-aarch64"],
@@ -440,6 +466,10 @@ export function frame(version, cpersona) {
       `macOS ${parseInt(REQUIRES.macos, 10)} or later, Intel`,
       INSTALLERS["darwin-x86_64"],
     ],
+  ];
+  const rows = [
+    ["Windows 10 or 11, x64", INSTALLERS["windows-x86_64"]],
+    ...(isWithoutMac ? [] : mac),
     [
       `Linux, x64, with glibc ${REQUIRES.linux_glibc} or later`,
       INSTALLERS["linux-x86_64"],
@@ -453,7 +483,7 @@ export function frame(version, cpersona) {
 | --- | --- |
 ${rows.map(([system, name]) => `| ${system} | \`${name(version)}\` |`).join("\n")}
 
-The app updates itself with the other files. \`${SUMS}\` has the SHA-256 of each.
+${isWithoutMac ? "There is none for the Mac yet.\n\n" : ""}The app updates itself with the other files. \`${SUMS}\` has the SHA-256 of each.
 
 This version installs CPersona ${cpersona}.
 `;
@@ -476,6 +506,10 @@ export async function draft(
   run = execFileSync,
 ) {
   const sums = await sumsIn(folder, version);
+  const isWithoutMac = !Object.hasOwn(
+    sums,
+    INSTALLERS["darwin-aarch64"](version),
+  );
   // Here the drafts are seen too, which the plan could not.
   isNext(version, published(repo, run));
   const tag = `v${version}`;
@@ -483,7 +517,7 @@ export async function draft(
   const about = [
     ...["--draft", "--target", sha, "--title", `CPersona+ ${version}`],
     ...(isPrerelease(version) ? ["--prerelease"] : []),
-    ...["--notes", frame(version, await cpersonaVersion())],
+    ...["--notes", frame(version, await cpersonaVersion(), isWithoutMac)],
   ];
   const how = { stdio: "inherit" };
   run(
@@ -533,11 +567,11 @@ async function makeTrialKey() {
   return readFile(`${TRIAL_KEY}.pub`, "utf8");
 }
 
-/** Whether this is a trial. Nothing is taken for one that does not say so. */
-export function isTrial(env) {
-  const { TRIAL: said } = env;
+/** Whether the workflow says `name`. Nothing is taken for an answer that is none. */
+export function says(name, env) {
+  const said = env[name];
   if (said !== "true" && said !== "false")
-    throw new Error("TRIAL has to be true or false");
+    throw new Error(`${name} has to be true or false`);
   return said === "true";
 }
 
@@ -553,9 +587,10 @@ async function tell(outputs) {
 
 async function main([step]) {
   const { env } = process;
-  const trial = isTrial(env);
+  const trial = says("TRIAL", env);
+  const isWithoutMac = says("WITHOUT_MAC", env);
   const folder = "release";
-  const of = { folder, version: env.VERSION, isTrial: trial };
+  const of = { folder, version: env.VERSION, isTrial: trial, isWithoutMac };
   const toBuild = {
     isTrial: trial,
     settings: env.SETTINGS,

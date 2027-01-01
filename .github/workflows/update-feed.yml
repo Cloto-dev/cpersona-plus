@@ -47,6 +47,8 @@ jobs:
         with:
           node-version: 24
           package-manager-cache: false
+      # It opens the AppImage of a version that is not for the Mac.
+      - run: sudo apt-get update && sudo apt-get install -y squashfs-tools
       - env:
           VERSION: ${{ inputs.version }}
           FIRST: ${{ inputs.first }}
