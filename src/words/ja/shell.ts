@@ -1,6 +1,7 @@
 // What the window's frame and the pieces all the screens share say, in Japanese.
 import type { Filter } from "../../connections/apps";
 import type { MemoryScreen, SettingsSection, View } from "../../screens";
+import { update } from "./update";
 
 const views: Record<View, string> = {
   mem: "記憶",
@@ -27,6 +28,7 @@ const sections: Record<SettingsSection, string> = {
   network: "外部通信",
   cpersona: "CPersona",
   model: "埋め込みモデル",
+  update: update.section,
   report: "不具合報告",
   about: "このアプリについて",
 };

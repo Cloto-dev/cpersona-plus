@@ -400,7 +400,7 @@ pub async fn setup_service(app: tauri::AppHandle) -> Result<Service, String> {
         let at_work = app.state::<AtWork>();
         let _starts = at_work.begin(Work::Service);
         let (here, launcher) = Here::look(&app)?;
-        let env: Vec<_> = std::env::vars_os().collect();
+        let env = super::inherited();
         here.start(&Host, &launcher, &env, || {
             let running = crate::running_services(&app);
             running.iter().any(|r| r.serves(&here.store))

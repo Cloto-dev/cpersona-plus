@@ -176,6 +176,7 @@ fn the_app_ends_what_it_does_by_itself() {
             "ENDED.call_once(||{letuntil=Instant::now()+LAST;thread::scope(|scope|{\
              scope.spawn(||remotes::commands::end(app));\
              scope.spawn(||embedding::stop(app,until));\
+             scope.spawn(||update::end(app,until));\
              app.state::<provision::Running>().end(until);});});",
         ),
         (
@@ -219,14 +220,16 @@ fn all_that_must_not_be_cut_off_is_told() {
             app,
             "letat_work=app.state::<AtWork>();\
              letacts=app.state::<controls::Acts>().any();\
+             letsets_up=app.state::<provision::Running>().runs();\
              letall=[\
-             (Work::Setup,app.state::<provision::Running>().runs()),\
+             (Work::Setup,sets_up||at_work.has(Work::Setup)),\
              (Work::Model,app.state::<embedding::Model>().downloads()),\
              (Work::Embeddings,app.state::<vectors::Vectors>().any_press(),),\
              (Work::Settings,app.state::<connections::write::Changing>().any(),),\
              (Work::SignIn,remotes::commands::signs_in(app)),\
              (Work::Service,acts||at_work.has(Work::Service)),\
-             (Work::Memory,at_work.has(Work::Memory)),];",
+             (Work::Memory,at_work.has(Work::Memory)),\
+             (Work::Draft,at_work.has(Work::Draft)),];",
         ),
         (
             include_str!("../../writing.rs"),

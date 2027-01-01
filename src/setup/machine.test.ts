@@ -8,6 +8,7 @@ import {
   damaged,
   due,
   finished,
+  holds,
   initial,
   JOBS,
   type Job,
@@ -320,6 +321,62 @@ describe("when the setup shows", () => {
     expect(act(broken, { type: "enter" }).step).toBe(1);
   });
 
+  it("goes on with an update of the app where that comes with a newer CPersona", () => {
+    const updated: SetupEvent = { type: "updated" };
+    const old = looked({ outdated: true });
+    const plan = { apps: [], agreed: false, update: true };
+    // Whichever is known first.
+    for (const events of [
+      [updated, old],
+      [old, updated],
+    ]) {
+      const s = act(initial(null), ...events);
+      expect([s.open, s.step, s.run?.plan]).toEqual([true, 4, plan]);
+      // It fetches no model.
+      expect(due(act(s, ...does("runtime")).run)).toBe("service");
+    }
+    // Without an update of the app it waits for the user.
+    expect(act(initial(null), old).run).toBeNull();
+    // It does nothing for a CPersona that is missing, damaged or new enough, then or later.
+    for (const event of [
+      looked({ missing: true }),
+      looked({ missing: true, elsewhere: true }),
+      looked({ damaged: true }),
+      looked({}),
+    ])
+      for (const s of [
+        act(initial(null), updated, event),
+        act(initial(null), event, updated),
+      ]) {
+        expect(s.run).toBeNull();
+        expect(s.open).toBe(act(initial(null), event).open);
+        expect(act(s, old).run).toBeNull();
+      }
+  });
+
+  it("leaves a setup that is remembered to the user after an update of the app", () => {
+    const old = act(initial(null), looked({ outdated: true }));
+    const failed = act(
+      old,
+      { type: "enter" },
+      {
+        type: "failed",
+        job: "runtime",
+        row: "cpersona",
+        problem,
+      },
+    );
+    const away = act(failed, { type: "leave" });
+    for (const state of [failed, away]) {
+      const later = initial(readKept(JSON.stringify(kept(state))));
+      const s = act(later, { type: "updated" });
+      expect(s).toBe(later);
+      // Nor is it begun as soon as the user leaves the steps for another store.
+      const steps = act(s, { type: "again" }, looked({ outdated: true }));
+      expect(act(steps, { type: "leave" }).run).toBeNull();
+    }
+  });
+
   it("can be gone through again to choose another store, and harms nothing", () => {
     const done = act(initial(null), looked({}));
     const s = act(done, { type: "again" });
@@ -421,6 +478,44 @@ describe("when the setup shows", () => {
       apps: [],
       agreed: false,
     });
+  });
+
+  it("holds back a new start of the app while the user chooses or it is at work", () => {
+    const works = act(initial(null), looked({}));
+    expect(holds(works)).toBe(false);
+    // The store that was chosen before is only known here, until it is chosen again.
+    const store = {
+      existing: { path: "/old.db" },
+      new: { path: "/new.db" },
+      path: "/old.db",
+    } as Setup["store"];
+    const steps = act(
+      works,
+      { type: "again" },
+      { type: "store", found: store },
+    );
+    const chosen = act(steps, { type: "pick-store", store: "new" }, next);
+    expect([chosen.was, chosen.step]).toEqual(["/old.db", 2]);
+    const kept = { ...(store as object), path: "/new.db" } as Setup["store"];
+    const later = act(chosen, { type: "store", found: kept });
+    const leaves = act(later, { type: "leave" });
+    expect(leaves.leaving).toBe(true);
+    for (const s of [steps, chosen, later, act(later, next), leaves])
+      expect(holds(s)).toBe(true);
+    expect(holds(act(leaves, { type: "store", found: store }))).toBe(false);
+    // A run does, on its screen or behind the app's, until it is over or stops.
+    const run = act(later, next, next);
+    for (const s of [run, act(run, { type: "leave" })]) {
+      expect(holds(s)).toBe(true);
+      expect(holds(act(s, ...does("runtime")))).toBe(true);
+      const failed = { type: "failed", job: "runtime", row: "python" } as const;
+      expect(holds(act(s, { ...failed, problem }))).toBe(false);
+      expect(holds(act(s, ...JOBS.flatMap(does)))).toBe(false);
+    }
+    // To change the choices after that is to choose again.
+    const failed = { type: "failed", job: "runtime", row: "python" } as const;
+    const back = act(run, { ...failed, problem }, { type: "back" });
+    expect([back.step, holds(back)]).toEqual([3, true]);
   });
 
   it("is not entered when it is not needed", () => {

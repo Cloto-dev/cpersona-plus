@@ -1,5 +1,6 @@
 // What the window's frame and the pieces all the screens share say, in English.
 import type { Words } from "../index";
+import { update } from "./update";
 
 export const shell: Words["shell"] = {
   rail: "View",
@@ -32,6 +33,7 @@ export const shell: Words["shell"] = {
     network: "External communication",
     cpersona: "CPersona",
     model: "Embedding model",
+    update: update.section,
     report: "Report a problem",
     about: "About",
   },

@@ -62,6 +62,7 @@
   width: auto;
 }
 /* The rail's words are up to four characters wide; this one is six. */
-#nv-setup > span {
+#nv-setup > span,
+#nv-update > span {
   font-size: 10px;
 }

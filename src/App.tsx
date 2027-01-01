@@ -63,11 +63,23 @@ import {
 import { rankerOf } from "./search/ranker";
 import { useSearch } from "./search/useSearch";
 import { Settings } from "./settings/Settings";
-import { damaged, offered, stage, unfinished } from "./setup/machine";
+import {
+  damaged,
+  due,
+  finished,
+  holds,
+  offered,
+  stage,
+  unfinished,
+} from "./setup/machine";
 import { Setup } from "./setup/Setup";
 import { useSetup } from "./setup/useSetup";
 import { setupName } from "./setup/view";
 import { sourceKey, useSource } from "./source";
+import { tellSetup } from "./update/commands";
+import { NotDone } from "./update/Update";
+import { UpdateOf, useUpdates } from "./update/useUpdate";
+import { versionOf } from "./update/view";
 import { useShown } from "./useShown";
 import { W } from "./words";
 import { WriterProvider } from "./writing/Writer";
@@ -180,6 +192,36 @@ export default function App({ first = "mem" }: { first?: View }) {
     setView("set");
     setSection(to);
   };
+  /** Agrees to the newer version of the app where one is offered, and shows what comes of it.
+   *  Nothing of that would show behind the setup's screens. So those are left first, as by
+   *  their own button, and the user agrees at the offer. */
+  const toUpdate = () => {
+    const { open, run } = setup.state;
+    if (open) setup.send({ type: run && finished(run) ? "finish" : "leave" });
+    else update?.press();
+    showSettings("update");
+  };
+  const update = useUpdates(toUpdate);
+  const newer = update?.now ? versionOf(update.now.stage) : null;
+  // One button stands for all that can be updated. A setup that goes on is what the app's own
+  // update waits for, and has no other way back to it.
+  const showsNewer =
+    newer !== null && !(offered(setup.state) && due(setup.state.run));
+  // The app's process knows of a setup only while one of its programs runs.
+  const held = holds(setup.state);
+  useEffect(() => {
+    if (inApp) tellSetup(held);
+  }, [held]);
+  // The update of the app is gone on with by that of CPersona, where there is something to it.
+  const wentIn = update?.after?.went_in === true;
+  // biome-ignore lint/correctness/useExhaustiveDependencies: `send` is another one each time
+  useEffect(() => {
+    if (wentIn) setup.send({ type: "updated" });
+  }, [wentIn]);
+  // That it did not go in is said until the user goes to another view, and in the settings.
+  const [told, setTold] = useState(false);
+  const notDone = update?.after && !update.after.went_in && update.after.to;
+  if (notDone && view !== "mem" && !told) setTold(true);
   const placeOf = (screen: MemoryScreen) => `${whose} ${screen} ${chosen}`;
   const pages = useMemoryPages(view === "mem" ? placeOf(memoryScreen) : view);
   const ranker = useMemo(() => rankerOf(source), [source]);
@@ -367,6 +409,19 @@ export default function App({ first = "mem" }: { first?: View }) {
     </MemoryPages>
   );
 
+  /** The same, under what holds for all the memory screens. */
+  const shownPane = () => {
+    const ofMemory = view === "mem";
+    return (
+      <NotDone
+        version={ofMemory && notDone && !told ? notDone : null}
+        onOpen={() => showSettings("update")}
+      >
+        {ofMemory && remote ? <FromServer>{pane()}</FromServer> : pane()}
+      </NotDone>
+    );
+  };
+
   return (
     <section
       id="win"
@@ -424,16 +479,28 @@ export default function App({ first = "mem" }: { first?: View }) {
               icon={<ProcessIcon />}
             />
             <div className="sp" />
-            {offered(setup.state) && (
+            {showsNewer ? (
               <button
                 type="button"
-                id="nv-setup"
-                title={setupName(setup.state)}
-                onClick={() => setup.send({ type: "enter" })}
+                id="nv-update"
+                title={W.update.to(newer)}
+                onClick={toUpdate}
               >
                 <SetupIcon />
-                <span>{setupName(setup.state)}</span>
+                <span>{W.update.name}</span>
               </button>
+            ) : (
+              offered(setup.state) && (
+                <button
+                  type="button"
+                  id="nv-setup"
+                  title={setupName(setup.state)}
+                  onClick={() => setup.send({ type: "enter" })}
+                >
+                  <SetupIcon />
+                  <span>{setupName(setup.state)}</span>
+                </button>
+              )
             )}
             <RailButton
               id="set"
@@ -491,18 +558,16 @@ export default function App({ first = "mem" }: { first?: View }) {
           )}
           <Seen value={shown}>
             <Ways value={ways}>
-              <WriterProvider
-                store={mine?.db ?? null}
-                agents={agentsOf(mine)}
-                onWritten={overview.changed}
-              >
-                {/* The process screen is the one that brings its own main pane. */}
-                {view === "mem" && remote ? (
-                  <FromServer>{pane()}</FromServer>
-                ) : (
-                  view !== "proc" && pane()
-                )}
-              </WriterProvider>
+              <UpdateOf value={update}>
+                <WriterProvider
+                  store={mine?.db ?? null}
+                  agents={agentsOf(mine)}
+                  onWritten={overview.changed}
+                >
+                  {/* The process screen is the one that brings its own main pane. */}
+                  {view !== "proc" && shownPane()}
+                </WriterProvider>
+              </UpdateOf>
             </Ways>
           </Seen>
         </div>

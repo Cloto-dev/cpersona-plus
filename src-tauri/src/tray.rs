@@ -8,8 +8,8 @@
 //! (`hides`), and an app that starts at login opens its window (`begin`).
 //!
 //! A click on the icon opens the system's own menu: the service's state in words, a line
-//! that opens the window, one that stops the service or starts it again, and one that
-//! quits. On Linux a right click opens it, and a left click, where the desktop hands it to
+//! that opens the window, one that stops the service or starts it again, one that updates the
+//! app while there is a newer version, and one that quits. On Linux a right click opens it, and a left click, where the desktop hands it to
 //! the app, opens the window.
 //!
 //! The icon and the menu show one store (`shown`). Its state is looked at again every
@@ -36,6 +36,7 @@ use crate::controls::{self, Acts, Stage, Verb, Verbs};
 use crate::language::{self, Lang};
 use crate::processes::{self, State, Store};
 use crate::provision;
+use crate::update;
 use crate::words;
 
 /// The app's window, by its label in the configuration.
@@ -44,6 +45,9 @@ const MAIN: &str = "main";
 const TRAY: &str = "tray";
 /// Told to the window's screens when it opens and when it is hidden (`src/useShown.ts`).
 const SHOWN: &str = "shown";
+/// Told to them when the menu's line for an update of the app was chosen. They ask for it as if
+/// their own button was pressed, as they know what the user has begun to write.
+const UPDATE: &str = "update-press";
 
 const MACOS: bool = cfg!(target_os = "macos");
 /// How often the icon's state is looked at again.
@@ -111,6 +115,8 @@ struct Shown {
     state: Option<State>,
     /// What the menu can do to its service.
     control: Option<Control>,
+    /// The newer version of the app that the user can agree to.
+    update: Option<String>,
 }
 
 /// The menu's line that stops a store's service or starts it again.
@@ -169,6 +175,7 @@ fn shown(stores: &[Store], verbs: Verbs, home: &Path) -> Shown {
                 .filter(|a| a.stage != Stage::Doing)
                 .map(|a| a.verb),
         }),
+        update: None,
     }
 }
 
@@ -215,6 +222,8 @@ enum Action {
     Open,
     /// Hold or start the service of the store at this path.
     Service(Verb, String),
+    /// Update the app.
+    Update,
     /// End the app, and nothing else.
     Quit,
 }
@@ -227,6 +236,7 @@ impl Action {
         match self {
             Action::Open => "open".into(),
             Action::Service(verb, store) => format!("{}:{store}", verb.word()),
+            Action::Update => "update".into(),
             Action::Quit => "quit".into(),
         }
     }
@@ -238,7 +248,7 @@ impl Action {
                 .into_iter()
                 .find(|verb| verb.word() == word)
                 .map(|verb| Action::Service(verb, store.to_owned())),
-            None => [Action::Open, Action::Quit]
+            None => [Action::Open, Action::Update, Action::Quit]
                 .into_iter()
                 .find(|action| action.id() == id),
         }
@@ -259,6 +269,8 @@ pub enum Icon {
 pub trait Does: Sized {
     fn open_window(&self);
     fn service(&self, verb: Verb, store: String);
+    /// Open the window, and have its screens ask for the update of the app.
+    fn update(&self);
     /// End the app's process.
     fn quit(&self);
     fn icon(&self) -> Icon;
@@ -274,6 +286,7 @@ fn act(app: &impl Does, action: Action) {
     match action {
         Action::Open => app.open_window(),
         Action::Service(verb, store) => app.service(verb, store),
+        Action::Update => app.update(),
         Action::Quit => app.quit(),
     }
 }
@@ -288,8 +301,9 @@ struct Entry {
 }
 
 /// The menu's lines, in order, by group. The line that stops or starts the service is
-/// there only where it works, under the name of the store it acts on.
-fn menu_entries(words: &words::Tray, shown: &Shown) -> [Vec<Entry>; 3] {
+/// there only where it works, under the name of the store it acts on, and the one that updates
+/// the app only while there is a newer version.
+fn menu_entries(words: &words::Tray, shown: &Shown) -> Vec<Vec<Entry>> {
     let says = |text: String| Entry {
         text,
         action: None,
@@ -318,7 +332,14 @@ fn menu_entries(words: &words::Tray, shown: &Shown) -> [Vec<Entry>; 3] {
             control.ready,
         ));
     }
-    [service, window, vec![does(words.quit, Action::Quit, true)]]
+    let update = shown.update.as_ref();
+    let update = update.map(|to| vec![does(&(words.update)(to), Action::Update, true)]);
+    let quit = vec![does(words.quit, Action::Quit, true)];
+    [service, window]
+        .into_iter()
+        .chain(update)
+        .chain([quit])
+        .collect()
 }
 
 /// Whether closing the window `label` hides it: the app's window is hidden while the
@@ -633,8 +654,12 @@ fn menu(app: &AppHandle, lang: Lang, shown: &Shown) -> tauri::Result<Menu<tauri:
 /// The state now: whether a service runs, from proofs, and while none does what the AI
 /// apps' settings say.
 fn look(app: &AppHandle, settings: &mut Settings) -> Shown {
+    let update = update::offered(app);
     let Ok(home) = app.path().home_dir() else {
-        return Shown::default();
+        return Shown {
+            update,
+            ..Shown::default()
+        };
     };
     let chosen = crate::chosen(app);
     let newest = provision::newest(app);
@@ -644,7 +669,10 @@ fn look(app: &AppHandle, settings: &mut Settings) -> Shown {
             connections::named_stores(&connections::Places::of_this_computer(home.clone()))
         })
     });
-    shown(&stores, controls::commands(app).service, &home)
+    Shown {
+        update,
+        ..shown(&stores, controls::commands(app).service, &home)
+    }
 }
 
 /// Show `shown` on the icon, in `lang`.
@@ -700,6 +728,11 @@ impl Does for AppHandle {
         // It can take a minute, and the menu is told on the thread that draws the app.
         let app = self.clone();
         thread::spawn(move || controls::act(&app, verb, &store));
+    }
+
+    fn update(&self) {
+        open_window(self);
+        let _ = self.emit_to(MAIN, UPDATE, ());
     }
 
     fn quit(&self) {
@@ -1181,6 +1214,41 @@ mod tests {
     }
 
     #[test]
+    fn the_menu_updates_the_app_only_while_there_is_a_newer_version() {
+        for (lang, says) in [
+            (Lang::Ja, "2.7.1にアップデート"),
+            (Lang::En, "Update to 2.7.1"),
+        ] {
+            let without = show(&[running("/a.db")]);
+            let with = Shown {
+                update: Some("2.7.1".into()),
+                ..without.clone()
+            };
+            // The icon is drawn again for it.
+            assert_ne!(with, without);
+            let mut lines = lines_in(lang, &with);
+            let line = (says.to_string(), Some(Action::Update), true);
+            assert_eq!(lines.remove(2), [line]);
+            assert_eq!(lines, lines_in(lang, &without));
+        }
+    }
+
+    /// Neither the look nor the window is there in a test. Without the second the user would
+    /// agree on a page they do not see.
+    #[test]
+    fn the_line_for_the_update_opens_the_window_and_leaves_the_rest_to_the_page() {
+        let this = include_str!("tray.rs").split("mod tests").next().unwrap();
+        let code: String = this.split_whitespace().collect();
+        for lines in [
+            "letupdate=update::offered(app);",
+            "Shown{update,..shown(&stores,controls::commands(app).service,&home)}",
+            "fnupdate(&self){open_window(self);let_=self.emit_to(MAIN,UPDATE,());}",
+        ] {
+            assert_eq!(code.matches(lines).count(), 1, "{lines}");
+        }
+    }
+
+    #[test]
     fn the_menu_stops_the_store_it_names_or_starts_it_when_kept_stopped() {
         for (stores, says, does, verb) in [
             (running("/Users/a/m.db"), "実行中", "停止", Verb::Hold),
@@ -1229,7 +1297,7 @@ mod tests {
     fn while_the_app_is_at_work_on_a_service_the_menu_waits_and_afterwards_says_what_failed() {
         let service = |stage| {
             let now = show(&[doing(running("/a.db"), Verb::Hold, stage)]);
-            let [service, window, _] = menu_entries(&JA.tray, &now);
+            let [service, window, _] = menu_entries(&JA.tray, &now).try_into().unwrap();
             let said: Vec<String> = service.into_iter().map(|e| e.text).collect();
             (said, window[1].text.clone(), window[1].ready)
         };
@@ -1339,13 +1407,15 @@ mod tests {
     fn each_menu_line_does_what_it_says() {
         // A store's path can hold what a name is split at.
         for stores in [running("/a:b/open"), held("C:\\a b\\quit")] {
-            for entry in menu_entries(&JA.tray, &show(&[stores]))
-                .into_iter()
-                .flatten()
-            {
-                if let Some(action) = entry.action {
-                    assert_eq!(Action::of_line(&action.id()), Some(action));
-                }
+            let now = Shown {
+                update: Some("2.7.1".into()),
+                ..show(&[stores])
+            };
+            let entries = menu_entries(&JA.tray, &now).into_iter().flatten();
+            let actions: Vec<Action> = entries.filter_map(|entry| entry.action).collect();
+            assert_eq!(actions.len(), 4);
+            for action in actions {
+                assert_eq!(Action::of_line(&action.id()), Some(action));
             }
         }
         assert_eq!(Action::of_line("state"), None);
@@ -1389,6 +1459,9 @@ mod tests {
             assert_eq!(store, "/a.db");
             self.did.borrow_mut().push(verb.word());
         }
+        fn update(&self) {
+            self.did.borrow_mut().push("update the app");
+        }
         fn quit(&self) {
             self.did.borrow_mut().push("end the app");
         }
@@ -1412,6 +1485,7 @@ mod tests {
             (Action::Open, "open the window"),
             (Action::Service(Verb::Hold, "/a.db".into()), "hold"),
             (Action::Service(Verb::Start, "/a.db".into()), "start"),
+            (Action::Update, "update the app"),
             (Action::Quit, "end the app"),
         ] {
             let app = Noted::new(true, &[Icon::Shown]);
@@ -1510,7 +1584,8 @@ mod tests {
             // The icon is put up first, as what is shown depends on it.
             "general::start(app.handle());\
              tray::start(app.handle());\
-             tray::begin(app.handle(),general::at_login(std::env::args()));",
+             letat_login=general::at_login(std::env::args());\
+             tray::begin(app.handle(),at_login&&!was_updated);",
             "tauri_plugin_single_instance::init(|app,args,_|{\
              letown=&app.package_info().version;\
              ifmakes_way(&args,own,||!under_way(app).is_empty()){app.exit(0);}\

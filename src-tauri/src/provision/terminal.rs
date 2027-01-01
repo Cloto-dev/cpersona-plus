@@ -766,7 +766,7 @@ async fn on_this_computer<T: Send + 'static>(
     tauri::async_runtime::spawn_blocking(move || {
         let home = app.path().home_dir().ok()?;
         let (launcher, installed) = super::launcher(&app).ok()?;
-        let env: Vec<_> = std::env::vars_os().collect();
+        let env = super::inherited();
         Some(work(&Terminal {
             sys: &Host,
             home: &home,

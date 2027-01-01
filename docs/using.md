@@ -3,7 +3,7 @@
 This page covers what you can do once CPersona is [set up](setup.md) and
 [connected](connecting.md): reading what is remembered, writing and locking memories, stopping
 and starting CPersona, checking the state of your store, choosing the tools AI apps are shown, recording
-recalls, and the icon in the menu bar.
+recalls, the icon in the menu bar, and updating the app.
 
 [Words used in these pages](setup.md#words-used-in-these-pages) explains *store*, *service* and
 *embedding*, and says which version of CPersona the app installs now.
@@ -251,7 +251,8 @@ where the desktop hands the click to the app. The menu has
 
 - the state of the service in words;
 - **Open CPersona+**, which opens the window;
-- **Stop** or **Start** for the service, where the CPersona the app set up can do it; and
+- **Stop** or **Start** for the service, where the CPersona the app set up can do it;
+- **Update to** and a version, while there is [a newer one of the app](#updating-the-app); and
 - **Quit CPersona+**.
 
 Starting the app again while it runs opens its window.
@@ -295,3 +296,36 @@ the window.
 
 On macOS the app is also in the Dock while it runs, and macOS may bring it to the front as it starts,
 at login too.
+
+## Updating the app
+
+The app looks for a newer version of itself once a day and tells you when there is one. It downloads
+and installs that only when you say so: with **Update** in the side bar, in the icon's menu, or under
+**Settings** → **Updates**. That section shows how far an update is and why one failed. It also has the
+switch for the daily look, and **Check now** asks at any time. [Privacy and files](privacy.md) says what
+is sent for it.
+
+- **AI apps can use memory meanwhile.** CPersona and its services are not in the app's own folder, so
+  they keep running while the app is replaced. An AI app that is connected to a server on another
+  computer gets its sign-in from the app, and may have to wait or fail at that moment.
+- **The update waits for what must not be cut off**: a setup, also while you are at its steps, a download
+  of the embedding model, embeddings being added, a change of an AI app's settings, a sign-in, the start
+  or stop of a service, and a memory that is being saved or that you have begun to write. If one of these
+  goes on when you start the update, the app names it, and you start again once it is over. If it began
+  during the download, the update goes in by itself afterwards. Where the memory you began cannot be
+  shown, as its store cannot be read, the section shows its text, to be copied or cleared.
+- **The app then starts again and opens its window**, also when it was started at login. When the new
+  version did not go in, the one you had goes on, and says so.
+- **CPersona is updated next**, when the new app comes with a newer one than you have. This is
+  [the same update](setup.md#updating-cpersona) as with the button. It begins by itself this once, as you
+  agreed to it with the app's.
+- **The daily look begins once CPersona is set up, or a server on another computer is added.** What it found is offered after a new start too,
+  without asking again. When it fails, the app tries again about an hour later. After three days of that
+  the section says so.
+- **A version that does not run on your system is not offered.** It may need a newer system, or not be
+  made for your kind of computer. The section then names that version and says so.
+
+The app cannot replace itself everywhere: not on the disk image it was downloaded as, nor where macOS
+runs an app that was not moved out of the downloads yet. Move it to **Applications** first. On Linux the
+AppImage has to be in a folder you can write to. Where it cannot, it still tells you of a newer version,
+and has a button for the download page instead.

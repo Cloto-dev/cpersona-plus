@@ -631,6 +631,69 @@ fn upper(name: &OsStr) -> String {
     name.to_string_lossy().to_ascii_uppercase()
 }
 
+/// The environment this app was started with, for the programs it runs.
+pub(crate) fn inherited() -> Vec<(OsString, OsString)> {
+    let env = std::env::vars_os().collect();
+    match std::env::current_exe() {
+        Ok(app) => outside_appimage(env, &app),
+        Err(_) => env,
+    }
+}
+
+/// `env` without what the AppImage that `app` runs from sets for the app alone. Those are
+/// places inside it: another program would load its libraries and modules from there, and they
+/// are gone when the app ends. The AppImage's runtime, its AppRun and Tauri's GTK plugin set
+/// them, before what was there. After an update that has the places of the version before,
+/// which started this one. A browser is started by the opener plugin and gets the app's own
+/// environment, so `installer/linux/xdg-open` does the same for it.
+fn outside_appimage(env: Vec<(OsString, OsString)>, app: &Path) -> Vec<(OsString, OsString)> {
+    // What they set that is no place inside: where the AppImage is and was started, how the
+    // app looks, and one for Python.
+    const OTHERS: [&str; 5] = [
+        "APPIMAGE",
+        "ARGV0",
+        "OWD",
+        "GTK_THEME",
+        "PYTHONDONTWRITEBYTECODE",
+    ];
+    let told = env.iter().find(|(name, _)| name == "APPDIR");
+    let told = told.map(|(_, folder)| PathBuf::from(folder));
+    // AppRun goes by the folder's real path, and the others by the one they are told.
+    let folders = told.and_then(|told| Some([std::fs::canonicalize(&told).ok()?, told]));
+    let folders = folders.filter(|[real, _]| app.starts_with(real.join("usr/bin")));
+    let Some(folders) = folders else {
+        return env;
+    };
+    // The runtime gives the folder of each AppImage such a name.
+    let is_mount = |part: std::path::Component| {
+        let name = part.as_os_str().as_encoded_bytes();
+        name.starts_with(b".mount_") || name.starts_with(b"appimage_extracted_")
+    };
+    let inside = |dir: &PathBuf| {
+        folders.iter().any(|folder| dir.starts_with(folder)) || dir.components().any(is_mount)
+    };
+    env.into_iter()
+        .filter(|(name, _)| !OTHERS.iter().any(|other| name == other))
+        .filter_map(|(name, value)| {
+            let dirs: Vec<_> = std::env::split_paths(&value).collect();
+            if !dirs.iter().any(inside) {
+                return Some((name, value));
+            }
+            // The GTK plugin puts `/usr/share` into `XDG_DATA_DIRS` too, right after its own,
+            // and there it is not the user's.
+            let mut is_after_own = false;
+            let is_kept = |dir: &PathBuf| {
+                let is_own = inside(dir);
+                let is_plugins = is_after_own && dir == Path::new("/usr/share");
+                is_after_own = is_own;
+                !is_own && !is_plugins && !dir.as_os_str().is_empty()
+            };
+            let kept = std::env::join_paths(dirs.into_iter().filter(is_kept)).ok()?;
+            (!kept.is_empty()).then_some((name, kept))
+        })
+        .collect()
+}
+
 /// Whether a variable is dropped before uv or the start check runs: settings for
 /// uv, pip and Python themselves, another environment's, CPersona's and its
 /// embedding client's (so the check sees CPersona's defaults), and the library
@@ -846,7 +909,7 @@ pub fn run_cpersona(
     words: &[&str],
     limit: std::time::Duration,
 ) -> std::io::Result<Output> {
-    let env: Vec<_> = std::env::vars_os().collect();
+    let env = inherited();
     let call = cpersona_call(launcher, &env, words, limit);
     Host.run(&call, &mut |_| {}, &mut || {})
 }
@@ -1393,7 +1456,7 @@ pub async fn provision_state(app: tauri::AppHandle) -> Result<StateAnswer, Strin
     let asked = app.clone();
     let answer = tauri::async_runtime::spawn_blocking(move || {
         let (layout, uv) = this_app(&app)?;
-        let env: Vec<_> = std::env::vars_os().collect();
+        let env = inherited();
         let wanted = Wanted::shipped();
         let setup = Setup {
             sys: &Host,
@@ -1429,7 +1492,7 @@ pub async fn provision_run(
     let result = tauri::async_runtime::spawn_blocking(move || {
         let (layout, uv) =
             this_app(&app).map_err(|e| Failure::new(Stage::Python, Reason::Other, e))?;
-        let env: Vec<_> = std::env::vars_os().collect();
+        let env = inherited();
         let wanted = Wanted::shipped();
         let setup = Setup {
             sys: &Host,

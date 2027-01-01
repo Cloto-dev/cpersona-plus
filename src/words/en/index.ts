@@ -11,6 +11,7 @@ import { search } from "./search";
 import { settings } from "./settings";
 import { setup } from "./setup";
 import { shell } from "./shell";
+import { update } from "./update";
 import { viewing } from "./viewing";
 import { writing } from "./writing";
 
@@ -29,5 +30,6 @@ export const en = {
   viewing,
   setup,
   settings,
+  update,
   writing,
 };

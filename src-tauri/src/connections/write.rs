@@ -1364,7 +1364,7 @@ fn on_this_computer<T>(
     let chosen = general::chosen_store(app);
     let store = store_in_use(&places, &running, &noted, chosen.as_ref());
     let remotes = remotes::commands::ids(app);
-    let env: Vec<_> = std::env::vars_os().collect();
+    let env = provision::inherited();
     Ok(work(&Connector {
         sys: &Host,
         places: &places,

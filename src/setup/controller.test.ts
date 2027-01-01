@@ -1115,6 +1115,25 @@ describe("whether the setup is needed", () => {
     }
   });
 
+  it("updates an older CPersona by itself once after an update of the app", async () => {
+    const pc = computer();
+    pc.there.runtime = otherVersion("2.6.0", false);
+    const setup = pc.start();
+    setup.shown();
+    setup.send({ type: "updated" });
+    expect(pc.calls).toEqual([]);
+    await settle();
+    expect(pc.calls).toEqual(["runtime", "service"]);
+    // Asked of a CPersona that is as new, nothing is done.
+    const other = computer();
+    other.there.runtime = runtime("ready");
+    const done = other.start();
+    done.send({ type: "updated" });
+    done.shown();
+    await settle();
+    expect(other.calls).toEqual([]);
+  });
+
   it("asks a CPersona that works no more", async () => {
     let asked = 0;
     const setup = computer({

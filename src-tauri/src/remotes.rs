@@ -25,7 +25,7 @@ mod credential;
 pub mod helper;
 mod list;
 mod look;
-mod net;
+pub mod net;
 mod oauth;
 mod secret;
 mod vault;
@@ -1160,6 +1160,6 @@ impl From<Without> for ApiError {
 }
 
 #[cfg(test)]
-mod standin;
+pub mod standin;
 #[cfg(test)]
 mod tests;

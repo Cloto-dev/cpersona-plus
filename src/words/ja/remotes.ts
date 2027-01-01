@@ -153,7 +153,8 @@ export const remotes = {
     gone: "削除済みのサーバー",
     /** One that is registered, and that this version of the app cannot read. */
     unread: "表示できないサーバー",
-    needsNewer: "接続先のサーバーを表示するにはCPersona+の更新が必要です",
+    needsNewer:
+      "接続先のサーバーを表示するにはCPersona+のアップデートが必要です",
     /** Two servers of one name. */
     apart: (label: string, address: string) => `${label}(${address})`,
     choose: (app: string) => `${app}の接続先`,

@@ -22,6 +22,8 @@ on:
       - "src-tauri/src/service.rs"
       - "src-tauri/src/general.rs"
       - "src-tauri/src/tray.rs"
+      - "src-tauri/src/update.rs"
+      - "src-tauri/src/update/**"
       - "src-tauri/examples/**"
       - "src-tauri/Cargo.toml"
       - "src-tauri/Cargo.lock"
@@ -72,7 +74,7 @@ jobs:
       - working-directory: src-tauri
         run: cargo clippy --all-targets --locked -- -D warnings
       - working-directory: src-tauri
-        run: cargo test --locked -- provision connections instructions processes remotes general
+        run: cargo test --locked -- provision connections instructions processes remotes general update
       # Each of those below is chosen by its name, and cargo is content when no test has it.
       - working-directory: src-tauri
         shell: bash

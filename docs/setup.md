@@ -157,7 +157,9 @@ app's CPersona.
 ## Updating CPersona
 
 When the installed CPersona is older than the one the app comes with, the side bar has a button
-**Update**. The older one works until you press it.
+**Update**. The older one works until you press it. After
+[an update of the app](using.md#updating-the-app) that you started, this one begins by itself. While there
+is also a newer version of the app, the button is for that first.
 
 The update replaces CPersona and restarts the service of your store, unless you keep the service stopped
 or it is in the middle of a request. AI apps that are open keep running the older one until you restart

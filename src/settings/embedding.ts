@@ -63,7 +63,9 @@ export function amountText(received: number, total: number | null): string {
 
 /** The share of a progress bar that is filled, in percent; null where there is no total
  *  to measure against. */
-export function filled(p: EmbeddingProgress): number | null {
+export function filled(
+  p: Pick<EmbeddingProgress, "received" | "total">,
+): number | null {
   return p.total ? Math.min(100, (p.received / p.total) * 100) : null;
 }
 

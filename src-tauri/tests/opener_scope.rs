@@ -1,7 +1,7 @@
 //! The capability that lets the app hand links to the system's browser. The opener
 //! plugin compiles each `url` of the capability's scope with `glob::Pattern::new` and
 //! checks an address with `Pattern::matches` (default options, so `*` also matches
-//! `/`). These tests hold that scope to the app's own pages on GitHub over HTTPS.
+//! `/`). These tests hold that scope to the app's own pages over HTTPS.
 
 use std::{fs, path::Path};
 
@@ -71,11 +71,22 @@ fn grants_only_the_scoped_permission_to_open_addresses() {
     assert_eq!(names, ["opener:allow-open-url"]);
 }
 
+/// The updater's own commands would fetch and install a version without what the app looks at
+/// before it does.
+#[test]
+fn grants_the_page_nothing_of_the_updater() {
+    let all = permissions();
+    assert!(!all.is_empty());
+    let updater = all.iter().map(identifier).filter(|p| p.contains("updater"));
+    assert_eq!(updater.count(), 0);
+}
+
 #[test]
 fn opens_the_apps_own_pages() {
     for url in [
         "https://github.com/Cloto-dev/cpersona-plus",
         "https://github.com/Cloto-dev/cpersona-plus/issues",
+        "https://cpersona.cloto.dev/",
     ] {
         assert!(opens(url), "{url} should open");
     }
@@ -86,6 +97,7 @@ fn refuses_every_other_address() {
     for url in [
         // Not over HTTPS.
         "http://github.com/Cloto-dev/cpersona-plus",
+        "http://cpersona.cloto.dev/",
         // Another account whose name starts the same way.
         "https://github.com/Cloto-dev-other/cpersona-plus",
         // Another account.
@@ -94,6 +106,8 @@ fn refuses_every_other_address() {
         "https://github.com.example.com/Cloto-dev/cpersona-plus",
         "https://github.com@example.com/Cloto-dev/cpersona-plus",
         "https://gist.github.com/Cloto-dev/cpersona-plus",
+        "https://cpersona.cloto.dev.example.com/",
+        "https://other.cloto.dev/",
         // GitHub's address inside another site's.
         "https://example.com/https://github.com/Cloto-dev/cpersona-plus",
         // Other schemes the plugin can open.

@@ -249,7 +249,7 @@ fn lost(error: ureq::Error) -> Lost {
 /// place for that setting. A proxy that a script chooses is not found on any system, nor on
 /// Windows one that is set for some kinds of requests and not for all: the server is then
 /// reached without it.
-fn system_proxy() -> Option<Proxy> {
+pub fn system_proxy() -> Option<Proxy> {
     let named = Proxy::try_from_env();
     #[cfg(target_os = "macos")]
     let named = named.or_else(macos::proxy);
