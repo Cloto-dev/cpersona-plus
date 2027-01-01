@@ -225,6 +225,29 @@ const LOOKS = {
   },
 };
 
+/** How far apart the pieces of one text are at most, in bytes of a program. */
+const NEAR = 256;
+
+/** Whether `program` holds `text`: as it is, or in the pieces a compiler for Intel's processors makes
+ *  of a short one. It leaves eight bytes at a time in the instructions that put the text together,
+ *  in any order, and the last of it in four. */
+export function holds(program, text) {
+  const bytes = Buffer.from(text);
+  const pieces = [bytes.subarray(-4)];
+  for (let at = 0; at + 8 <= bytes.length; at += 8)
+    pieces.push(bytes.subarray(at, at + 8));
+  const last = pieces.at(-1);
+  for (
+    let at = program.indexOf(last);
+    at !== -1;
+    at = program.indexOf(last, at + 1)
+  ) {
+    const around = program.subarray(Math.max(0, at - NEAR), at + NEAR);
+    if (pieces.every((piece) => around.includes(piece))) return true;
+  }
+  return false;
+}
+
 /** Looks at what was built for `target`, copies its files to `folder`, and leaves there what the
  *  signing job has to know of the app. An error names all that is wrong. */
 export async function inspect(
@@ -261,7 +284,7 @@ export async function inspect(
       problems.push("the app has another key for updates than it was given");
     const release = await readFile(path.join(REPO, RELEASE_SETTINGS), "utf8");
     for (const at of JSON.parse(release).plugins.updater.endpoints)
-      if (!program.includes(at))
+      if (!holds(program, at))
         problems.push(`the app does not look for updates at ${at}`);
     const missing = app
       ? [app, installer].flatMap((file) => objections(file, run))
