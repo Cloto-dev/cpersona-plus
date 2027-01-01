@@ -25,6 +25,7 @@ import {
   FIRST_KEY,
   frame,
   gather,
+  holds,
   inspect,
   isNext,
   isTrial,
@@ -331,6 +332,50 @@ async function built(target, { version = VERSION, ...is } = {}) {
   };
   return { targetDir, run, asked };
 }
+
+describe("an address in a program", () => {
+  const text = "https://updates.example/app/latest.json";
+  /** A program as a compiler for Intel's processors leaves it: eight bytes of the text in each
+   *  instruction, the last ones first, and the end of it in four. */
+  const inPieces = (text, between = 6) => {
+    const pieces = [text.slice(-4)];
+    for (let at = 0; at + 8 <= text.length; at += 8)
+      pieces.unshift(text.slice(at, at + 8));
+    const code = Buffer.alloc(between, 0x48);
+    return Buffer.concat([
+      Buffer.from("https:// of another text"),
+      Buffer.alloc(1000),
+      ...pieces.flatMap((piece) => [code, Buffer.from(piece)]),
+      Buffer.alloc(1000),
+    ]);
+  };
+
+  it("is found in one piece and in several", () => {
+    expect(holds(Buffer.from(`before ${text} after`), text)).toBe(true);
+    expect(holds(inPieces(text), text)).toBe(true);
+  });
+
+  it("is not taken for another that has most of it", () => {
+    for (const other of [
+      text.replace("https", "http:"),
+      text.replace("latest", "newest"),
+      text.replace("json", "jsox"),
+    ]) {
+      expect(holds(inPieces(other), text)).toBe(false);
+      expect(holds(Buffer.from(other), text)).toBe(false);
+    }
+  });
+
+  it("is not put together from all over the program", () => {
+    expect(holds(inPieces(text, 200), text)).toBe(false);
+  });
+
+  it("is found behind a place that has only its last piece", () => {
+    const end = text.slice(24, 32);
+    const before = Buffer.concat([Buffer.from(end), Buffer.alloc(1000)]);
+    expect(holds(Buffer.concat([before, inPieces(text)]), text)).toBe(true);
+  });
+});
 
 describe("the look at what was built", () => {
   const MAC = "aarch64-apple-darwin";

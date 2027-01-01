@@ -107,9 +107,11 @@ jobs:
           node-version: 24
           package-manager-cache: false
       # The AppImage brings along the system's WebKitGTK and what that is built on, so these are
-      # brought up to date first.
+      # brought up to date first. Firefox is not: its package fetches the browser from elsewhere,
+      # and when that fails so does all of the step.
       - if: runner.os == 'Linux'
         run: |
+          sudo apt-mark hold firefox
           sudo apt-get update
           sudo DEBIAN_FRONTEND=noninteractive apt-get upgrade -y
           sudo DEBIAN_FRONTEND=noninteractive apt-get install -y \

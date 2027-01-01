@@ -487,6 +487,34 @@ fn a_document_of_an_earlier_look_is_read_without_asking() {
     assert!(matches!(newer, Some(Newer::Unfit(version)) if version == "1.0.1"));
 }
 
+/// Tells a process that it is the one that fetches.
+const ALONE: &str = "CPP_TEST_UPDATE_ALONE";
+
+/// As at the first press of a day. What a look makes ready stays ready in its process, so this is
+/// done in one of its own.
+#[test]
+fn a_version_found_on_another_day_is_fetched_by_an_app_that_has_not_looked() {
+    if std::env::var_os(ALONE).is_none() {
+        let test = concat!(
+            module_path!(),
+            "::a_version_found_on_another_day_is_fetched_by_an_app_that_has_not_looked"
+        );
+        let test = test.split_once("::").unwrap().1;
+        let mut fetches = std::process::Command::new(std::env::current_exe().unwrap());
+        fetches.args(["--exact", test]).env(ALONE, "1");
+        assert!(fetches.status().unwrap().success());
+        return;
+    }
+    let nobody = "https://127.0.0.1:1";
+    let at = format!("{nobody}/latest.json");
+    let app = app_of("1.0.0", json!({"endpoints": [at], "pubkey": "k"}));
+    let reader = Reader::new(app.handle(), reaching(|| None), || {}).unwrap();
+    let kept = document("1.0.1", &format!("{nobody}/app"), "x", &json!({}));
+    let found = offer(reader.read(&kept).unwrap()).unwrap();
+    let fetched = fetch(&found.by, &mut |_, _| {});
+    assert_eq!(fetched.err(), Some(Reason::Offline));
+}
+
 /// The app does not use any of this, but the plugin reads it.
 #[test]
 fn a_document_is_taken_only_where_all_that_the_plugin_knows_of_it_is_in_order() {
