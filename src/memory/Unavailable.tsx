@@ -258,7 +258,8 @@ function ServerUnavailable({
   };
   const { kind } = error;
   const old = kind === "legacy_server" || kind === "not_open";
-  const gone = kind === "unknown_remote";
+  // Nothing that is done here, or on its screen, brings it back.
+  const gone = kind === "unknown_remote" || kind === "unread_remote";
   const signedOut = kind === "auth_expired";
   const refused = kind === "http" && error.status === 403;
   const failed = kind === "http" && onClear;

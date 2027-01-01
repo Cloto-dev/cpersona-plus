@@ -259,6 +259,9 @@ export interface Note {
   dropsSettings?: boolean;
   /** Why the app gets no memory from the registered server it is connected to. */
   server?: Reason | null;
+  /** The app is connected to a registered server that only a later version of CPersona+ can
+   * show. */
+  unread?: boolean;
   /** What a switch would do, for the user to agree to; "asking" until it is known. */
   plan?: Plan | "asking";
 }
@@ -418,7 +421,9 @@ function lineOf(
   if (here) {
     if (note.plugin === "absent") return wrong(says.noPlugin);
     if (note.plugin === "other") return wrong(says.otherPlugin);
-    return rest(note.other && says.otherToo);
+    return rest(
+      note.unread ? WORDS.apps.needsNewer : note.other && says.otherToo,
+    );
   }
   const lender = APPS.find((a) => a.id === note.through);
   if (lender) return rest(says.through(lender.name));

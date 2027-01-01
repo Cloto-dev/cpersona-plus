@@ -312,6 +312,15 @@ pub struct Row {
     pub checked_at: u64,
 }
 
+/// The registered servers, as the screens get them.
+#[derive(Debug, PartialEq, Serialize)]
+pub struct Listed {
+    pub servers: Vec<Row>,
+    /// The ids of those this version of the app cannot read: they are registered, by a later
+    /// one, through which an AI app can go on using them.
+    pub unread: Vec<String>,
+}
+
 /// What came of removing a server.
 #[derive(Debug, PartialEq, Serialize)]
 pub struct Removed {
@@ -435,12 +444,18 @@ impl Remotes {
         }
     }
 
-    /// As the app starts: has the list name this copy of the app, and the system's store of
-    /// secrets be given what it does not take from now on.
-    pub fn start(&self) {
+    /// Has the list name a copy of the app that is there. Not as the app starts alone: the one
+    /// it names can go while this one runs, as with its disk image.
+    pub fn name_the_helper(&self) {
         if let Err(Unusable(why)) = self.list.name_the_helper() {
             eprintln!("the list of remote servers was not renewed: {why}");
         }
+    }
+
+    /// As the app starts: has the list name a copy of the app that is there, and the system's
+    /// store of secrets be given what it does not take from now on.
+    pub fn start(&self) {
+        self.name_the_helper();
         let credentials = self.credentials.clone();
         thread::spawn(move || credentials.gives_again());
     }
@@ -467,7 +482,12 @@ impl Remotes {
         Ok(self.credentials.turn(id, until)?)
     }
 
-    pub fn rows(&self) -> Result<Vec<Row>, Failure> {
+    pub fn listed(&self) -> Result<Listed, Failure> {
+        let (servers, unread) = (self.rows()?, self.list.unread()?);
+        Ok(Listed { servers, unread })
+    }
+
+    fn rows(&self) -> Result<Vec<Row>, Failure> {
         let all = self.list.all()?;
         let apps = connections::apps_on_servers(&self.places);
         let row = |remote| self.row_with(remote, &apps);
@@ -656,6 +676,7 @@ impl Remotes {
             session_only: kept == Kept::Session,
             added_at: now,
             checked_at: now,
+            more: Default::default(),
         };
         // It can have been registered while the user signed in.
         let there = self.list.change(|all| {
@@ -805,6 +826,7 @@ impl Remotes {
                         bound,
                         number: 0,
                         kind,
+                        more: Default::default(),
                     },
                     oauth: None,
                 });
@@ -824,11 +846,13 @@ impl Remotes {
         // What comes of it tells of the client of before only where it is that one.
         let known = known.filter(|known| known.oauth.client_id == client_id);
         let request = Request::new(port.back(), client_id.clone());
+        let more = known.as_ref().map(|known| known.oauth.more.clone());
         let oauth = Oauth {
             issuer: offer.issuer.clone(),
             client_id,
             port: port.number,
             registered,
+            more: more.unwrap_or_default(),
         };
         let page = request.page(&offer);
         with.underway.goes_on()?;
@@ -854,6 +878,7 @@ impl Remotes {
                 bound,
                 number: 0,
                 kind,
+                more: Default::default(),
             },
             oauth: Some(oauth),
         })
@@ -945,12 +970,13 @@ impl Remotes {
     }
 
     fn new_id(&self) -> Result<String, Failure> {
-        let all = self.list.all()?;
         loop {
             let mut bytes = [0u8; 4];
             getrandom::fill(&mut bytes).expect("the system gives random bytes");
             let id = format!("r_{:08x}", u32::from_be_bytes(bytes));
-            if all.iter().all(|remote| remote.id != id) {
+            // One that only an entry has that cannot be read ends this: its sign-in is kept by
+            // that id too.
+            if self.list.find(&id)?.is_none() {
                 return Ok(id);
             }
         }
@@ -998,7 +1024,13 @@ impl Remotes {
         let unknown = |message: &str| ApiError::UnknownRemote {
             message: message.into(),
         };
-        let remote = self.list.find(id).map_err(|Unusable(why)| unknown(&why))?;
+        let remote = self.list.find(id).map_err(|Unusable(message)| {
+            let unread = self.list.unread().unwrap_or_default();
+            match unread.iter().any(|one| one == id) {
+                true => ApiError::UnreadRemote { message },
+                false => ApiError::UnknownRemote { message },
+            }
+        })?;
         let remote = remote.ok_or_else(|| unknown("no remote server is registered by that id"))?;
         if matches!(remote.api, Api::Legacy | Api::NotOpen) {
             return Err(look::without_the_api(remote.server_version));

@@ -249,6 +249,7 @@ fn a_server_goes_also_where_there_is_no_store_of_secrets() {
         bound: w.server.url(),
         number: 0,
         kind: Kind::Token(Secret::new(TOKEN)),
+        more: Default::default(),
     };
     let credentials = &w.app.credentials;
     let turn = credentials.turn("r_00000001", soon()).unwrap();
@@ -602,6 +603,51 @@ fn a_sign_in_that_is_not_to_stay_leaves_what_there_was() {
         assert_eq!(turn().note(), gone, "{signed_out}");
         assert_eq!(revoked(&w).last().unwrap(), "refresh-secret-2");
     }
+}
+
+/// The copy of the app that the list names as the helper can be older than the one that is used.
+#[test]
+fn what_a_later_version_keeps_with_a_sign_in_is_kept_with_it() {
+    let extra = json!({"scopes": ["memory", 1.5], "n": 7, "none": null});
+    let adds = |w: &World| {
+        let (name, _) = w.vault.all().remove(0);
+        let mut said = w.kept().remove(0);
+        let said_too = extra.as_object().unwrap().clone();
+        said.as_object_mut().unwrap().extend(said_too);
+        w.vault.put(&name, &said.to_string());
+        said
+    };
+    let w = World::new("kept-more");
+    let row = w.signed_in();
+    adds(&w);
+    w.end_the_token();
+    let mut said = w.kept().remove(0);
+    assert!(get(&w.helper(), &row.id).is_ok());
+    let kept = w.kept().remove(0);
+    assert_eq!(kept["access_token"], "access-secret-2");
+    for renewed in [
+        "access_token",
+        "refresh_token",
+        "expires_at",
+        "renewed_at",
+        "number",
+    ] {
+        said[renewed] = kept[renewed].clone();
+    }
+    assert_eq!(kept, said);
+    // It is of that sign-in, and not of the next.
+    w.app.sign_in(&row.id, &AGAIN, &w.browser()).unwrap();
+    assert_eq!(w.kept()[0].get("scopes"), None);
+    // An entered token comes back with it when another one does not come about.
+    let w = World::new("kept-more-token");
+    let row = w.with_token();
+    let mut said = adds(&w);
+    let in_the_way = w.home.list().with_file_name("remotes.json.tmp/in-the-way");
+    fs::create_dir_all(in_the_way).unwrap();
+    let failed = w.app.sign_in(&row.id, &token(TOKEN), &no_one);
+    assert_eq!(kind(&failed.unwrap_err()), "list_unusable");
+    said["number"] = 3.into();
+    assert_eq!(w.kept(), [said]);
 }
 
 /// Has the list be one that cannot be written once the user is done in the browser.
@@ -1160,4 +1206,42 @@ fn what_the_app_holds_is_given_to_the_store_as_it_ends() {
     w.app.end();
     let took = before.elapsed().as_secs();
     assert!((4..8).contains(&took), "{took}");
+}
+
+/// A later version of the app wrote the entry, and goes on using the sign-in when it is opened
+/// again.
+#[test]
+fn a_server_that_cannot_be_read_keeps_its_sign_in() {
+    let w = World::new("later");
+    let row = w.signed_in();
+    let later = || w.write_list(|list| list["remotes"][0]["api"] = "v2".into());
+    let known = || {
+        w.write_list(|list| list["remotes"][0]["api"] = "v1".into());
+        w.app.rows().unwrap()[0].signed_in
+    };
+    let (kept, lock) = (w.kept(), format!("remote-{}.lock", row.id));
+    let noted = || fs::read_to_string(w.app.credentials.folder.join(&lock)).unwrap();
+    let note = noted();
+    later();
+    assert_eq!(w.listed(), 0);
+    assert_eq!(kind(&get(&w.app, &row.id).unwrap_err()), "unread_remote");
+    let told = |failed: Failure| assert_eq!(kind(&failed), "list_unusable");
+    told(w.app.remove(&row.id, true).unwrap_err());
+    told(w.app.sign_out(&row.id).unwrap_err());
+    told(w.app.sign_in(&row.id, &AGAIN, &no_one).unwrap_err());
+    // Another one comes and goes beside it.
+    let other = w.with_token();
+    assert_ne!(other.id, row.id);
+    assert!(w.app.remove(&other.id, true).unwrap().removed);
+    assert_eq!((w.kept(), noted()), (kept.clone(), note.clone()));
+    assert_eq!(known(), SignedIn::Yes);
+    // It was written while the user signed in, which the new sign-in then does not get through.
+    let opens = |page: &str| {
+        later();
+        w.browser()(page)
+    };
+    told(w.app.sign_in(&row.id, &AGAIN, &opens).unwrap_err());
+    assert_eq!((w.kept(), noted()), (kept, note));
+    assert_eq!(revoked(&w), [""; 0]);
+    assert_eq!(known(), SignedIn::Yes);
 }

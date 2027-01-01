@@ -3,7 +3,7 @@ import { createElement } from "react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { Add } from "./Add";
 import type { Probed, Remote } from "./api";
-import { byHand, drawScreen, given, HOME } from "./testScreen";
+import { byHand, drawScreen, given, HOME, listed } from "./testScreen";
 import { errorText, WORDS } from "./words";
 
 vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn() }));
@@ -30,7 +30,7 @@ const asked = (command: string) =>
 
 let leave = async () => {};
 beforeEach(() => {
-  answers = { remotes: [], remote_probe: FOUND, remote_add: HOME };
+  answers = { remotes: listed(), remote_probe: FOUND, remote_add: HOME };
   vi.mocked(invoke).mockReset();
   vi.mocked(invoke).mockImplementation((async (command: string) => {
     const answer = await answers[command];
@@ -92,7 +92,7 @@ it("signs in in the browser at the address that was shown, and opens the server"
   ]);
   expect(s.text()).toContain(WORDS.signIn.waiting);
   expect(s.ids()).toEqual(["b-rs-cancel"]);
-  answers.remotes = [HOME];
+  answers.remotes = listed(HOME);
   signedIn.answer(HOME);
   await s.draw();
   // The list has it before its screen is asked for.

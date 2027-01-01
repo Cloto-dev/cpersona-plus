@@ -23,7 +23,11 @@ const server = {
   api: "v1",
   signed_in: "yes",
 } as Remote;
-const ready = (...list: Remote[]): Known => ({ state: "ready", list });
+const ready = (...list: Remote[]): Known => ({
+  state: "ready",
+  list,
+  unread: [],
+});
 const drawn = (source: Target, servers: Known) =>
   renderToStaticMarkup(
     createElement(SourceFrame, {

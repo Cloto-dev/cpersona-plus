@@ -92,6 +92,12 @@ export const viewing = {
       text: "登録が削除されたか、登録の一覧を読み取れない可能性があります。",
       line: "サーバーが登録されていません",
     },
+    /** A later version of the app registered it in a way this one cannot read. */
+    unread_remote: {
+      title: "このサーバーを表示できません",
+      text: "新しいバージョンのCPersona+で登録されたサーバーです。表示するにはCPersona+を更新してください。",
+      line: "表示するにはCPersona+の更新が必要です",
+    },
     keychain_unavailable: {
       title: "ログイン情報を取得できません",
       text: "OSの資格情報ストアを使用できないためログインできません。",

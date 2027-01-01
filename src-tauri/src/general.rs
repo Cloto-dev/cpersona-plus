@@ -3,14 +3,21 @@
 //!
 //! - Starting at login is an entry of the system's own (a launch agent on macOS, the
 //!   user's `Run` key on Windows, an autostart file on Linux). The entry itself is the
-//!   setting: there is none until the user turns it on, and one the user removes in the
-//!   system's settings reads as off. It starts the app with [`AT_LOGIN`], and the app then
-//!   stays without its window (`tray::begin`).
+//!   setting: there is none until the user turns it on, and one the user removes or turns off
+//!   in the system's settings reads as off. It starts the app with [`AT_LOGIN`], and the app
+//!   then stays without its window (`tray::begin`).
 //! - The icon is kept in `settings.json` in the app's data folder, and is shown unless
 //!   that says otherwise.
 //!
+//! On Windows an entry can go without the user: a newer version's installer, run by hand, has
+//! the older one's uninstaller take it away. The app writes it again as it starts, for the copy
+//! that `settings.json` says had it. That does not touch one the user turned off in Windows'
+//! own settings, which leave the entry there and note beside it that it is off.
+//!
 //! The same file keeps the store the user chose in the setup and the language of the app
-//! (`language`), which no switch here shows.
+//! (`language`), which no switch here shows. A later version of the app can have written it
+//! and an older one be opened after that, so a change writes the setting it is of, and leaves
+//! all the rest as it was written.
 //!
 //! One rule for every failure: a change that cannot be made whole is taken back, and the
 //! answer to a change is what then holds, read again, so a switch never shows what is not
@@ -21,7 +28,9 @@ use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, PoisonError};
 
+use serde::de::DeserializeOwned;
 use serde::{Deserialize, Deserializer, Serialize};
+use serde_json::{Map, Value};
 use tauri::{AppHandle, Manager};
 use tauri_plugin_autostart::ManagerExt;
 
@@ -52,37 +61,74 @@ pub enum Setting {
     Icon,
 }
 
-/// What `settings.json` holds.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+/// What `settings.json` says of the settings this version knows.
+#[derive(Clone, Debug, PartialEq, Deserialize)]
 #[serde(default)]
 struct Kept {
+    #[serde(deserialize_with = "shown")]
     icon: bool,
-    /// The copy of the app the login entry was last written for. An app that is moved, or
-    /// whose file has another name with each version, leaves an entry that starts nothing.
+    /// The copy of the app the login entry was last written for, None once the user turned that
+    /// off here. An app that is moved, or whose file has another name with each version, leaves
+    /// an entry that starts nothing.
+    #[serde(deserialize_with = "known")]
     login: Option<PathBuf>,
     /// The path of the store the user chose in the setup, None until they had a choice.
+    #[serde(deserialize_with = "known")]
     store: Option<String>,
     /// The path of [`Chosen::new`].
+    #[serde(deserialize_with = "known")]
     new_store: Option<String>,
     #[serde(deserialize_with = "known")]
     language: Choice,
 }
 
-/// Change what `file` holds. One change is made after the other: each writes the whole file,
-/// and would undo one that was made since it read it.
-fn change(file: &Path, with: impl FnOnce(&mut Kept)) -> io::Result<()> {
-    static ONE: Mutex<()> = Mutex::new(());
-    let _one = ONE.lock().unwrap_or_else(PoisonError::into_inner);
-    let mut kept = Kept::read(file);
-    with(&mut kept);
-    kept.write(file)
+/// A value this version does not know, as a later one can have kept, is that setting's default,
+/// and the others still count.
+fn known<'de, D: Deserializer<'de>, T: DeserializeOwned + Default>(from: D) -> Result<T, D::Error> {
+    Ok(if_known(from)?.unwrap_or_default())
 }
 
-/// A language this version does not know, as a later one can have kept, is that of the system,
-/// and the rest of the file still counts.
-fn known<'de, D: Deserializer<'de>>(from: D) -> Result<Choice, D::Error> {
-    let kept = serde_json::Value::deserialize(from)?;
-    Ok(serde_json::from_value(kept).unwrap_or_default())
+/// The same for the icon, which is shown.
+fn shown<'de, D: Deserializer<'de>>(from: D) -> Result<bool, D::Error> {
+    Ok(if_known(from)?.unwrap_or(Kept::default().icon))
+}
+
+fn if_known<'de, D: Deserializer<'de>, T: DeserializeOwned>(
+    from: D,
+) -> Result<Option<T>, D::Error> {
+    Ok(serde_json::from_value(Value::deserialize(from)?).ok())
+}
+
+/// All that `file` says: nothing where there is none, or where it is no JSON object. One that is
+/// there and cannot be read may be whole, and is not to be written over.
+fn said(file: &Path) -> io::Result<Map<String, Value>> {
+    match fs::read(file) {
+        Ok(bytes) => Ok(serde_json::from_slice(&bytes).unwrap_or_default()),
+        Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(Map::new()),
+        Err(e) => Err(e),
+    }
+}
+
+/// What `file` says of one setting, as it is written there.
+fn written(file: &Path, name: &str) -> Result<Value, String> {
+    let mut said = said(file).map_err(|e| e.to_string())?;
+    Ok(said.remove(name).unwrap_or_default())
+}
+
+/// Have `file` say this of `settings`, by their names in [`Kept`]. One change is made after the
+/// other: each writes the whole file, and would undo one that was made since it read it. It goes
+/// through a temporary file, so the settings are the old ones or the new ones.
+fn change<const N: usize>(file: &Path, settings: [(&str, Value); N]) -> io::Result<()> {
+    static ONE: Mutex<()> = Mutex::new(());
+    let _one = ONE.lock().unwrap_or_else(PoisonError::into_inner);
+    let mut all = said(file)?;
+    all.extend(settings.map(|(name, value)| (name.to_owned(), value)));
+    if let Some(folder) = file.parent() {
+        fs::create_dir_all(folder)?;
+    }
+    let temp = file.with_extension("json.tmp");
+    fs::write(&temp, serde_json::to_vec(&all)?)?;
+    fs::rename(&temp, file)
 }
 
 /// The store the user chose in the setup.
@@ -108,22 +154,9 @@ impl Default for Kept {
 }
 
 impl Kept {
-    /// A file that cannot be read says nothing, and the icon is then shown.
     fn read(file: &Path) -> Kept {
-        fs::read(file)
-            .ok()
-            .and_then(|bytes| serde_json::from_slice(&bytes).ok())
-            .unwrap_or_default()
-    }
-
-    /// Through a temporary file, so the settings are the old ones or the new ones.
-    fn write(&self, file: &Path) -> io::Result<()> {
-        if let Some(folder) = file.parent() {
-            fs::create_dir_all(folder)?;
-        }
-        let temp = file.with_extension("json.tmp");
-        fs::write(&temp, serde_json::to_vec(self)?)?;
-        fs::rename(&temp, file)
+        let said = said(file).unwrap_or_default();
+        serde_json::from_value(Value::Object(said)).unwrap_or_default()
     }
 }
 
@@ -131,6 +164,9 @@ impl Kept {
 trait System {
     fn login(&self) -> Result<bool, String>;
     fn set_login(&self, on: bool) -> Result<(), String>;
+    /// Whether an entry that is not there now can have gone without the user, and is to be
+    /// written again: on Windows alone, unless it was turned off in the system's settings.
+    fn login_can_be_lost(&self) -> bool;
     /// This copy of the app, as the login entry would start it.
     fn this_copy(&self) -> Option<PathBuf>;
     /// Whether the desktop shows icons at all.
@@ -150,30 +186,44 @@ fn read(system: &impl System, file: &Path) -> General {
 
 fn set(system: &impl System, file: &Path, setting: Setting, on: bool) -> Result<(), String> {
     match setting {
-        Setting::Login if on => write_login(system, file),
-        Setting::Login => system.set_login(false),
+        Setting::Login => write_login(system, file, on),
         Setting::Icon => {
-            let before = Kept::read(file).icon;
-            change(file, |kept| kept.icon = on).map_err(|e| e.to_string())?;
+            let before = written(file, "icon")?;
+            change(file, [("icon", on.into())]).map_err(|e| e.to_string())?;
             system.show_icon(on).inspect_err(|_| {
-                let _ = change(file, |kept| kept.icon = before);
+                let _ = change(file, [("icon", before)]);
             })
         }
     }
 }
 
-/// Write the login entry for this copy of the app.
-fn write_login(system: &impl System, file: &Path) -> Result<(), String> {
-    change(file, |kept| kept.login = system.this_copy()).map_err(|e| e.to_string())?;
-    system.set_login(true).inspect_err(|_| {
-        // Half an entry reads as one, and starts nothing.
-        let _ = system.set_login(false);
+/// Write the login entry for this copy of the app, or take it away. The file is changed first:
+/// an entry the user turned off and the file still told of would be taken for a lost one.
+fn write_login(system: &impl System, file: &Path, on: bool) -> Result<(), String> {
+    let before = written(file, "login")?;
+    let copy = system.this_copy().filter(|_| on);
+    let copy = serde_json::to_value(copy).map_err(|e| e.to_string())?;
+    change(file, [("login", copy)]).map_err(|e| e.to_string())?;
+    system.set_login(on).inspect_err(|_| {
+        if on {
+            // Half an entry reads as one, and starts nothing.
+            let _ = system.set_login(false);
+        }
+        let _ = change(file, [("login", before)]);
     })
 }
 
+/// Whether `this` copy of the app takes the place of the one that is `kept`, as what another
+/// program is to start. One that is still there stays: this one can be on a disk image that is
+/// soon ejected. An update in place leaves the same copy, by its path.
+pub fn takes_over(this: Option<&Path>, kept: Option<&Path>) -> bool {
+    this != kept && !kept.is_some_and(|kept| kept.is_absolute() && kept.is_file())
+}
+
 /// As the app starts: put the icon up if it is wanted, and have the login entry, if there
-/// is one, start this copy when the one it was written for is gone. A copy that is still
-/// there keeps the entry: this one can be on a disk image that is soon ejected.
+/// is one, start this copy when the one it was written for is gone ([`takes_over`]). One of
+/// this copy that was lost is written again. Where a later version noted in a form of its own
+/// which copy that is, the entry is left to it: this one can be on a disk image.
 fn begin(system: &impl System, file: &Path) {
     let kept = Kept::read(file);
     if kept.icon
@@ -182,13 +232,42 @@ fn begin(system: &impl System, file: &Path) {
         // Without its icon the app still works, and ends when its window closes.
         eprintln!("no icon in the menu bar or the tray: {e}");
     }
-    if system.login() == Ok(true)
-        && system.this_copy() != kept.login
-        && !kept.login.is_some_and(|copy| copy.exists())
-        && let Err(e) = write_login(system, file)
-    {
+    let this = system.this_copy();
+    let is_told = kept.login.is_some() || written(file, "login") == Ok(Value::Null);
+    let is_due = match system.login() {
+        Ok(true) => is_told && takes_over(this.as_deref(), kept.login.as_deref()),
+        Ok(false) => kept.login.is_some() && this == kept.login && system.login_can_be_lost(),
+        Err(_) => false,
+    };
+    if is_due && let Err(e) = write_login(system, file, true) {
         eprintln!("the app will not start at login: {e}");
     }
+}
+
+/// Where Windows notes, under the name of an entry of the `Run` key, whether that is on. The
+/// Task Manager and the settings turn an entry off here alone, and the note outlives it.
+#[cfg(windows)]
+const NOTES: &str = r"Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\Run";
+
+/// Whether no note in `keys` says that the entry `name` is off. One that cannot be read could.
+#[cfg(windows)]
+fn no_note_says_off(keys: &[(winreg::HKEY, &str)], name: &str) -> bool {
+    use winreg::RegKey;
+    keys.iter().all(|(root, key)| {
+        let key = RegKey::predef(*root).open_subkey(key);
+        match key.and_then(|key| key.get_raw_value(name)) {
+            Ok(note) => is_on(&note.bytes),
+            Err(e) => e.kind() == io::ErrorKind::NotFound,
+        }
+    })
+}
+
+/// Whether Windows' `note` of an entry says for sure that it is on: its first byte is even, and
+/// the others, which have the time it was turned off at, are zero. Microsoft does not document
+/// this, so whatever else is there counts as off.
+#[cfg(any(windows, test))]
+fn is_on(note: &[u8]) -> bool {
+    note.len() == 12 && note[0].is_multiple_of(2) && note[1..].iter().all(|byte| *byte == 0)
 }
 
 /// This copy of the app, as another program would start it.
@@ -211,6 +290,22 @@ impl System for AppHandle {
     fn set_login(&self, on: bool) -> Result<(), String> {
         let entry = self.autolaunch();
         if on { entry.enable() } else { entry.disable() }.map_err(|e| e.to_string())
+    }
+
+    #[cfg(windows)]
+    fn login_can_be_lost(&self) -> bool {
+        use winreg::enums::{HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE};
+        // The login plugin writes the entry under this name, for the computer where it may.
+        let name = &self.package_info().name;
+        no_note_says_off(
+            &[(HKEY_CURRENT_USER, NOTES), (HKEY_LOCAL_MACHINE, NOTES)],
+            name,
+        )
+    }
+
+    #[cfg(not(windows))]
+    fn login_can_be_lost(&self) -> bool {
+        false
     }
 
     fn this_copy(&self) -> Option<PathBuf> {
@@ -262,10 +357,11 @@ pub fn choose_store(app: &AppHandle, choice: Chosen) -> Result<(), String> {
 }
 
 pub(crate) fn choose(file: &Path, choice: Chosen) -> io::Result<()> {
-    change(file, |kept| {
-        kept.store = Some(choice.path);
-        kept.new_store = choice.new;
-    })
+    let settings = [
+        ("store", choice.path.into()),
+        ("new_store", choice.new.into()),
+    ];
+    change(file, settings)
 }
 
 /// The language the user chose, by the settings in `file`.
@@ -274,7 +370,7 @@ pub fn language(file: &Path) -> Choice {
 }
 
 pub fn keep_language(file: &Path, language: Choice) -> io::Result<()> {
-    change(file, |kept| kept.language = language)
+    change(file, [("language", serde_json::to_value(language)?)])
 }
 
 pub fn start(app: &AppHandle) {
@@ -310,6 +406,8 @@ pub async fn general_set(app: AppHandle, setting: Setting, on: bool) -> Result<G
 mod tests {
     use std::cell::{Cell, RefCell};
 
+    use serde_json::json;
+
     use super::*;
 
     /// A computer that has a login entry or none and shows icons or none, and can be told
@@ -318,10 +416,14 @@ mod tests {
         folder: PathBuf,
         copy: RefCell<PathBuf>,
         entry: RefCell<Option<PathBuf>>,
+        /// What Windows notes of the entry; none is Windows without it.
+        note: RefCell<Option<Vec<u8>>>,
+        windows: bool,
         written: Cell<u32>,
         icon: Cell<bool>,
         shows_icons: bool,
         entry_fails: Cell<bool>,
+        entry_stays: Cell<bool>,
         icon_fails: Cell<bool>,
         unanswered: Cell<bool>,
     }
@@ -335,10 +437,13 @@ mod tests {
                 folder,
                 copy: RefCell::new("/apps/one".into()),
                 entry: RefCell::default(),
+                note: RefCell::default(),
+                windows: false,
                 written: Cell::new(0),
                 icon: Cell::new(false),
                 shows_icons: true,
                 entry_fails: Cell::new(false),
+                entry_stays: Cell::new(false),
                 icon_fails: Cell::new(false),
                 unanswered: Cell::new(false),
             }
@@ -364,6 +469,20 @@ mod tests {
             let _ = set(self, &self.file(), setting, on);
             self.read()
         }
+
+        /// Has the file be `settings`, as another copy of the app can have left it.
+        fn holds(&self, settings: &Value) {
+            fs::create_dir_all(self.file().parent().unwrap()).unwrap();
+            fs::write(self.file(), settings.to_string()).unwrap();
+        }
+
+        fn held(&self) -> Value {
+            serde_json::from_slice(&fs::read(self.file()).unwrap()).unwrap()
+        }
+
+        fn is_noted_as_on(&self) -> bool {
+            self.note.borrow().as_deref().is_none_or(is_on)
+        }
     }
 
     impl Drop for Fake {
@@ -377,7 +496,7 @@ mod tests {
             if self.unanswered.get() {
                 return Err("no answer".into());
             }
-            Ok(self.entry.borrow().is_some())
+            Ok(self.entry.borrow().is_some() && self.is_noted_as_on())
         }
         fn set_login(&self, on: bool) -> Result<(), String> {
             if on {
@@ -386,10 +505,16 @@ mod tests {
                 if self.entry_fails.get() {
                     return Err("the disk is full".into());
                 }
+                *self.note.borrow_mut() = None;
+            } else if self.entry_stays.get() {
+                return Err("it is locked".into());
             } else {
                 *self.entry.borrow_mut() = None;
             }
             Ok(())
+        }
+        fn login_can_be_lost(&self) -> bool {
+            self.windows && self.is_noted_as_on()
         }
         fn this_copy(&self) -> Option<PathBuf> {
             Some(self.copy.borrow().clone())
@@ -490,6 +615,116 @@ mod tests {
     }
 
     #[test]
+    fn the_copy_that_is_kept_gives_way_only_when_it_is_no_program_any_more() {
+        let app = Fake::new("place");
+        fs::create_dir_all(&app.folder).unwrap();
+        let there = app.folder.join("there");
+        fs::write(&there, b"").unwrap();
+        let gone = app.folder.join("gone");
+        let this = Some(Path::new("/apps/this"));
+        assert!(!takes_over(this, Some(&there)));
+        // This very copy, as after an update in place, be its file there just now or not.
+        assert!(!takes_over(this, this));
+        assert!(!takes_over(Some(&there), Some(&there)));
+        // A folder, or a path from wherever a program runs, starts nothing.
+        for kept in [
+            Some(&*gone),
+            Some(&*app.folder),
+            Some("Cargo.toml".as_ref()),
+            None,
+        ] {
+            assert!(takes_over(this, kept), "{kept:?}");
+        }
+        assert!(Path::new("Cargo.toml").is_file());
+    }
+
+    /// As Windows' Task Manager notes that an entry is off, and as it notes that it is on again.
+    const NOTED_OFF: [u8; 12] = [3, 0, 0, 0, 0x67, 0x70, 0xab, 0x0e, 0x61, 0x26, 0xdd, 1];
+    const NOTED_ON: [u8; 12] = [2, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
+
+    #[test]
+    fn only_a_note_that_is_known_to_say_so_has_an_entry_on() {
+        assert!(is_on(&NOTED_ON));
+        assert!(is_on(&[6, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]));
+        assert!(!is_on(&NOTED_OFF));
+        // Off without a time, a time alone, and none of the form.
+        for note in [
+            &[3, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0][..],
+            &[7, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
+            &[2, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1],
+            &[2, 0, 0, 0],
+            &[],
+        ] {
+            assert!(!is_on(note), "{note:?}");
+        }
+    }
+
+    /// A newer version's installer has the uninstaller of the older one take the entry away.
+    #[test]
+    fn an_entry_windows_uninstaller_took_is_written_again_for_the_copy_that_had_it() {
+        for note in [None, Some(NOTED_ON.to_vec())] {
+            let mut app = Fake::new("lost");
+            app.windows = true;
+            app.begin();
+            assert_eq!(app.written.get(), 0, "it never had one");
+            app.set(Setting::Login, true);
+            *app.note.borrow_mut() = note;
+            *app.entry.borrow_mut() = None;
+            // Not for another copy, which the user did not turn it on in.
+            *app.copy.borrow_mut() = "/apps/two".into();
+            assert_eq!(app.begin(), (OFF, ON));
+            *app.copy.borrow_mut() = "/apps/one".into();
+            for _ in 0..2 {
+                assert_eq!(app.begin(), (ON, ON));
+                assert_eq!(app.written.get(), 2);
+            }
+            assert_eq!(app.entry.borrow().as_deref(), Some(Path::new("/apps/one")));
+        }
+    }
+
+    #[test]
+    fn an_entry_the_user_turned_off_does_not_come_back() {
+        // In Windows' own settings: the entry is there still, until the uninstaller runs.
+        let mut app = Fake::new("off-there");
+        app.windows = true;
+        app.set(Setting::Login, true);
+        *app.note.borrow_mut() = Some(NOTED_OFF.to_vec());
+        assert_eq!(app.begin(), (OFF, ON));
+        *app.entry.borrow_mut() = None;
+        assert_eq!(app.begin(), (OFF, ON));
+        assert_eq!(app.written.get(), 1);
+        // Here.
+        assert_eq!(app.set(Setting::Login, true), (ON, ON));
+        assert_eq!(app.set(Setting::Login, false), (OFF, ON));
+        assert_eq!(app.begin(), (OFF, ON));
+        assert_eq!(app.written.get(), 2);
+        // Where the system does not say whether there is one.
+        app.set(Setting::Login, true);
+        *app.entry.borrow_mut() = None;
+        app.unanswered.set(true);
+        app.begin();
+        assert_eq!(app.written.get(), 3);
+    }
+
+    #[test]
+    fn an_entry_that_could_not_be_changed_is_told_of_as_before() {
+        let mut app = Fake::new("half");
+        app.windows = true;
+        app.begin();
+        // It did not come about, and is not taken for one that was lost.
+        app.entry_fails.set(true);
+        assert_eq!(app.set(Setting::Login, true), (OFF, ON));
+        app.entry_fails.set(false);
+        assert_eq!(app.begin(), (OFF, ON));
+        // It stayed, and is still one that can be lost.
+        app.set(Setting::Login, true);
+        app.entry_stays.set(true);
+        assert_eq!(app.set(Setting::Login, false), (ON, ON));
+        *app.entry.borrow_mut() = None;
+        assert_eq!(app.begin(), (ON, ON));
+    }
+
+    #[test]
     fn a_change_that_fails_is_taken_back() {
         let app = Fake::new("fails");
         app.begin();
@@ -515,6 +750,9 @@ mod tests {
         assert_eq!(app.set(Setting::Icon, false), (OFF, ON));
         assert_eq!(app.set(Setting::Login, true), (OFF, ON));
         assert_eq!(app.written.get(), 0);
+        // Nor is an entry taken away that the file goes on telling of.
+        *app.entry.borrow_mut() = Some("/apps/one".into());
+        assert_eq!(app.set(Setting::Login, false), (ON, ON));
     }
 
     #[test]
@@ -552,6 +790,11 @@ mod tests {
         }
     }
 
+    /// A path from the top, as each system has them.
+    fn top(path: &str) -> String {
+        format!("{}{path}", if cfg!(windows) { "C:" } else { "" })
+    }
+
     #[test]
     fn the_chosen_store_is_kept_beside_the_other_settings() {
         let app = Fake::new("store");
@@ -564,8 +807,8 @@ mod tests {
         };
         let there = app.folder.join("two.db");
         fs::write(&there, b"").unwrap();
-        for path in ["/s/one.db", there.to_str().unwrap()] {
-            let new = "/s/one.db";
+        let new = &*top("/s/one.db");
+        for path in [new, there.to_str().unwrap()] {
             choose(&app.file(), choice(path, Some(new))).unwrap();
             app.set(Setting::Login, true);
             assert_eq!(app.begin(), (ON, OFF));
@@ -578,14 +821,14 @@ mod tests {
         fs::write(&there, b"").unwrap();
         assert_eq!(chosen(&app.file()), two);
         // Which store another path is depends on the folder the app runs in.
-        choose(&app.file(), choice("two.db", Some("/s/one.db"))).unwrap();
+        choose(&app.file(), choice("two.db", Some(new))).unwrap();
         assert_eq!(chosen(&app.file()), None);
     }
 
     /// What the file holds, without the language.
-    fn all_but_the_language(file: &Path) -> serde_json::Value {
-        let mut kept: serde_json::Value = serde_json::from_slice(&fs::read(file).unwrap()).unwrap();
-        kept.as_object_mut().unwrap().remove("language").unwrap();
+    fn all_but_the_language(app: &Fake) -> Value {
+        let mut kept = app.held();
+        kept.as_object_mut().unwrap().remove("language");
         kept
     }
 
@@ -596,25 +839,26 @@ mod tests {
         assert_eq!(language(&app.file()), Choice::System);
         app.set(Setting::Icon, false);
         app.set(Setting::Login, true);
+        let one = top("/s/one.db");
         let store = Chosen {
-            path: "/s/one.db".into(),
-            new: Some("/s/one.db".into()),
+            path: one.clone(),
+            new: Some(one.clone()),
         };
         choose(&app.file(), store).unwrap();
-        let others = all_but_the_language(&app.file());
+        let others = all_but_the_language(&app);
         assert_eq!(
             others,
-            serde_json::json!({
+            json!({
                 "icon": false,
                 "login": "/apps/one",
-                "store": "/s/one.db",
-                "new_store": "/s/one.db",
+                "store": one,
+                "new_store": one,
             })
         );
         for choice in [Choice::En, Choice::Ja, Choice::System, Choice::En] {
             keep_language(&app.file(), choice).unwrap();
             assert_eq!(language(&app.file()), choice);
-            assert_eq!(all_but_the_language(&app.file()), others);
+            assert_eq!(all_but_the_language(&app), others);
         }
         // Nor is it lost when another one is changed, or as the app starts.
         app.set(Setting::Icon, true);
@@ -651,11 +895,171 @@ mod tests {
         }
     }
 
+    /// All that this version knows, each other than its default.
+    fn all() -> Value {
+        json!({
+            "icon": false,
+            "login": "/apps/one",
+            "store": "/s/one.db",
+            "new_store": "/s/two.db",
+            "language": "ja",
+        })
+    }
+
+    #[test]
+    fn a_setting_of_an_unknown_kind_is_its_own_default_and_no_other_ones() {
+        let app = Fake::new("kinds");
+        let kept = Kept {
+            icon: false,
+            login: Some("/apps/one".into()),
+            store: Some("/s/one.db".into()),
+            new_store: Some("/s/two.db".into()),
+            language: Choice::Ja,
+        };
+        app.holds(&all());
+        assert_eq!(Kept::read(&app.file()), kept);
+        let but = |change: fn(&mut Kept)| {
+            let mut kept = kept.clone();
+            change(&mut kept);
+            kept
+        };
+        for (name, expected) in [
+            ("icon", but(|kept| kept.icon = true)),
+            ("login", but(|kept| kept.login = None)),
+            ("store", but(|kept| kept.store = None)),
+            ("new_store", but(|kept| kept.new_store = None)),
+            ("language", but(|kept| kept.language = Choice::System)),
+        ] {
+            for value in [json!(3), json!(null), json!([]), json!({"on": false})] {
+                let mut settings = all();
+                settings[name] = value;
+                app.holds(&settings);
+                assert_eq!(Kept::read(&app.file()), expected, "{settings}");
+            }
+        }
+    }
+
+    /// It does not know which copy that is, nor so whether it is still there.
+    #[test]
+    fn an_entry_a_later_version_noted_in_its_own_form_is_left_to_it() {
+        for login in [
+            json!({"copy": "/apps/new", "hidden": true}),
+            json!(["/apps/new"]),
+        ] {
+            let app = Fake::new("their-form");
+            let settings = json!({"login": login, "x": 1});
+            app.holds(&settings);
+            *app.entry.borrow_mut() = Some("/apps/new".into());
+            assert_eq!(app.begin(), (ON, ON));
+            assert_eq!(app.held(), settings);
+            assert_eq!(app.entry.borrow().as_deref(), Some(Path::new("/apps/new")));
+            // The user can still turn it off here, and on for this copy.
+            assert_eq!(app.set(Setting::Login, false), (OFF, ON));
+            assert_eq!(app.set(Setting::Login, true), (ON, ON));
+            assert_eq!(app.held(), json!({"login": "/apps/one", "x": 1}));
+        }
+        // One of which nothing is noted has a copy that is not known to be there.
+        for settings in [json!({}), json!({"login": null})] {
+            let app = Fake::new("no-form");
+            app.holds(&settings);
+            *app.entry.borrow_mut() = Some("/apps/old".into());
+            app.begin();
+            assert_eq!(app.entry.borrow().as_deref(), Some(Path::new("/apps/one")));
+        }
+    }
+
+    /// As one that was copied back from a backup can be another user's.
+    #[cfg(unix)]
+    #[test]
+    fn settings_that_are_there_and_cannot_be_read_are_not_written_over() {
+        use std::os::unix::fs::PermissionsExt;
+        let app = Fake::new("closed");
+        app.holds(&all());
+        *app.entry.borrow_mut() = Some("/apps/one".into());
+        *app.copy.borrow_mut() = "/apps/two".into();
+        let may = |mode| {
+            fs::set_permissions(app.file(), fs::Permissions::from_mode(mode)).unwrap();
+        };
+        may(0o000);
+        assert!(fs::read(app.file()).is_err(), "it can be read all the same");
+        assert_eq!(app.begin(), (ON, ON));
+        assert_eq!(app.set(Setting::Icon, false), (ON, ON));
+        assert_eq!(app.set(Setting::Login, false), (ON, ON));
+        assert!(keep_language(&app.file(), Choice::En).is_err());
+        let choice = Chosen {
+            path: "/s/three.db".into(),
+            new: None,
+        };
+        assert!(choose(&app.file(), choice).is_err());
+        assert_eq!(app.entry.borrow().as_deref(), Some(Path::new("/apps/one")));
+        may(0o600);
+        assert_eq!(app.held(), all());
+    }
+
+    /// An older copy of the app that is opened once, as from a disk image, takes nothing from
+    /// the newer one.
+    #[test]
+    fn a_change_leaves_all_else_as_a_later_version_wrote_it() {
+        let app = Fake::new("later");
+        let later = json!({
+            "icon": "when it runs",
+            "login": {"copy": "/apps/one", "hidden": true},
+            "store": ["/s/one.db", "/s/two.db"],
+            "new_store": 7,
+            "language": "fr",
+            "updates": {"check": true, "last": 1798000000.25, "skipped": ["1.2.0", null]},
+        });
+        let choice = Chosen {
+            path: "/s/three.db".into(),
+            new: None,
+        };
+        type Act<'a> = &'a dyn Fn();
+        let acts: [(Act, Value); 6] = [
+            (&|| _ = app.begin(), json!({})),
+            (
+                &|| _ = app.set(Setting::Icon, false),
+                json!({"icon": false}),
+            ),
+            (
+                &|| _ = app.set(Setting::Login, true),
+                json!({"login": "/apps/one"}),
+            ),
+            (
+                &|| _ = app.set(Setting::Login, false),
+                json!({"login": null}),
+            ),
+            (
+                &|| choose(&app.file(), choice.clone()).unwrap(),
+                json!({"store": "/s/three.db", "new_store": null}),
+            ),
+            (
+                &|| keep_language(&app.file(), Choice::System).unwrap(),
+                json!({"language": "system"}),
+            ),
+        ];
+        for (act, changed) in acts {
+            app.holds(&later);
+            act();
+            let mut expected = later.clone();
+            for (name, value) in changed.as_object().unwrap() {
+                expected[name] = value.clone();
+            }
+            assert_eq!(app.held(), expected);
+        }
+        // One that did not come about is as it was written too.
+        app.holds(&later);
+        app.icon_fails.set(true);
+        app.entry_fails.set(true);
+        app.set(Setting::Icon, true);
+        app.set(Setting::Login, true);
+        assert_eq!(app.held(), later);
+    }
+
     #[test]
     fn changes_made_at_once_are_all_kept() {
         let app = Fake::new("at-once");
         for _ in 0..50 {
-            change(&app.file(), |kept| *kept = Kept::default()).unwrap();
+            app.holds(&json!({}));
             let file = app.file();
             let store = Chosen {
                 path: "/s/one.db".into(),
@@ -664,7 +1068,7 @@ mod tests {
             std::thread::scope(|s| {
                 s.spawn(|| keep_language(&file, Choice::En).unwrap());
                 s.spawn(|| choose(&file, store).unwrap());
-                s.spawn(|| change(&file, |kept| kept.icon = false).unwrap());
+                s.spawn(|| change(&file, [("icon", false.into())]).unwrap());
             });
             let kept = Kept::read(&file);
             assert_eq!((kept.language, kept.icon), (Choice::En, false));
@@ -679,6 +1083,30 @@ mod tests {
         fs::write(app.folder.join("data"), b"").unwrap();
         assert!(keep_language(&app.file(), Choice::Ja).is_err());
         assert_eq!(language(&app.file()), Choice::System);
+    }
+
+    /// The notes, in a registry key of the test's own.
+    #[cfg(windows)]
+    #[test]
+    fn a_note_in_the_registry_says_that_an_entry_is_off() {
+        use winreg::enums::{HKEY_CURRENT_USER, REG_BINARY};
+        use winreg::{RegKey, RegValue};
+
+        let name = format!(r"Software\cpersona-plus-test-notes-{}", std::process::id());
+        let none = format!("{name}-none");
+        let user = RegKey::predef(HKEY_CURRENT_USER);
+        let (key, _) = user.create_subkey(&name).unwrap();
+        for (entry, note) in [("on", NOTED_ON), ("off", NOTED_OFF)] {
+            let note = RegValue {
+                vtype: REG_BINARY,
+                bytes: note.to_vec().into(),
+            };
+            key.set_raw_value(entry, &note).unwrap();
+        }
+        let keys = [(HKEY_CURRENT_USER, &*none), (HKEY_CURRENT_USER, &*name)];
+        let told = ["on", "off", "neither"].map(|entry| no_note_says_off(&keys, entry));
+        user.delete_subkey_all(&name).unwrap();
+        assert_eq!(told, [true, false, true]);
     }
 
     #[test]

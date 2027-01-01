@@ -1,10 +1,10 @@
 //! What the screens ask for about remote servers.
 
 use serde_json::Value as Json;
-use tauri::{AppHandle, Manager};
+use tauri::{AppHandle, Listener, Manager};
 use tauri_plugin_opener::OpenerExt;
 
-use super::{Failure, Probed, Remotes, Removed, Row, SignIn};
+use super::{Failure, Listed, Probed, Remotes, Removed, Row, SignIn};
 use crate::service::ApiError;
 use crate::{general, language};
 
@@ -26,7 +26,7 @@ async fn with<T: Send + 'static>(
 
 const NO_HOME: &str = "the home folder, or the app's own file, was not found";
 
-/// Makes what the commands use, and has the list name this copy of the app.
+/// Makes what the commands use, and has the list name a copy of the app that is there.
 pub fn start(app: &AppHandle) {
     let home = app.path().home_dir().ok();
     // CPersona runs it from another folder.
@@ -38,6 +38,16 @@ pub fn start(app: &AppHandle) {
             let remotes = Remotes::of_the_app(home, copy, lang);
             remotes.start();
             app.manage(remotes);
+            // Its window opens, also as the app is launched again while it runs: that is what
+            // CPersona tells the user to do when the copy of the app that the list names is gone.
+            let opened = app.clone();
+            app.listen_any("shown", move |_| {
+                let app = opened.clone();
+                // Not here, where the window waits for it.
+                tauri::async_runtime::spawn_blocking(move || {
+                    app.state::<Remotes>().name_the_helper();
+                });
+            });
         }
         None => eprintln!("no remote server can be used: {NO_HOME}"),
     }
@@ -78,8 +88,8 @@ fn browser(app: &AppHandle) -> impl Fn(&str) -> Result<(), String> {
 
 /// The registered servers.
 #[tauri::command]
-pub async fn remotes(app: AppHandle) -> Result<Vec<Row>, Failure> {
-    with(app, |_, remotes| remotes.rows()).await
+pub async fn remotes(app: AppHandle) -> Result<Listed, Failure> {
+    with(app, |_, remotes| remotes.listed()).await
 }
 
 /// What is at the address `url`, or at that of the registered server `id`, before the user

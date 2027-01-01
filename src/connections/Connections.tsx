@@ -47,6 +47,8 @@ interface Ways {
   onSetup: () => void;
   /** The registered servers; null while they are not known. */
   servers?: Remote[] | null;
+  /** The ids of those that are registered and cannot be read. */
+  unread?: string[];
   /** Shows one of them. */
   onServer?: (id: string) => void;
 }
@@ -92,6 +94,7 @@ function Rows({
   onStore,
   onSetup,
   servers = null,
+  unread,
   onServer,
 }: { found: Extract<Found, { state: "ready" }> } & Ways) {
   // Whether the approval steps are shown, and whether the approval was looked for since.
@@ -104,7 +107,8 @@ function Rows({
   const all = APPS.map((app, i) => {
     const c = found.conns[i];
     const plain = damaged ? stalled(c, found.notes[i]) : found.notes[i];
-    const { note, places } = atPlace(c, plain, servers, picked[app.id]);
+    const to = picked[app.id];
+    const { note, places } = atPlace(c, plain, servers, to, unread);
     return { app, c, note, places, view: rowView(app, c, note, places?.aim) };
   });
   const rows = all.filter(({ c }) => listed(c, filter));
@@ -318,8 +322,8 @@ function Choose({
         ))}
         {/* It cannot be chosen, only left. */}
         {places.gone !== null && (
-          <option value={places.gone} disabled>
-            {WORDS.apps.gone}
+          <option value={places.gone.id} disabled>
+            {places.gone.name}
           </option>
         )}
       </select>

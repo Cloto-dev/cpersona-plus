@@ -41,6 +41,14 @@ export interface Remote {
   checked_at: number;
 }
 
+/** The registered servers. */
+export interface Listed {
+  servers: Remote[];
+  /** The ids of those this version of the app cannot read. They are not removed: a later
+   * version registered them, through which an AI app can go on using them. */
+  unread: string[];
+}
+
 /** What is at an address, before the user signs in there. */
 export interface Probed {
   base_url: string;
@@ -132,7 +140,7 @@ export interface Removed {
 }
 
 export const remotes = {
-  list: () => invoke<Remote[]>("remotes"),
+  list: () => invoke<Listed>("remotes"),
   probe: (url: string) => invoke<Probed>("remote_probe", { url }),
   /** The same of a registered server, before the user signs in to it again. */
   probeAgain: (id: string) => invoke<Probed>("remote_probe", { id }),

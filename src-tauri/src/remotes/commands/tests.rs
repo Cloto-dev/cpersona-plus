@@ -58,6 +58,14 @@ fn what_the_screens_send_and_get_has_the_form_they_know() {
             "added_at": row.added_at, "checked_at": row.checked_at,
         })
     );
+    w.write_list(|list| {
+        let later = json!({"id": "r_0000000d", "auth": "passkey"});
+        list["remotes"].as_array_mut().unwrap().push(later);
+    });
+    assert_eq!(
+        serde_json::to_value(w.app.listed().unwrap()).unwrap(),
+        json!({"servers": [said], "unread": ["r_0000000d"]})
+    );
     w.app.remove(&row.id, true).unwrap();
     assert_eq!(
         serde_json::to_value(w.app.probe(&base).unwrap()).unwrap(),
@@ -141,6 +149,18 @@ fn what_is_asked_of_a_store_looks_first_whose_it_is() {
             include_str!("../../lib.rs"),
             "iflettauri::RunEvent::Exit=_event{embedding::stop(_app);\
              remotes::commands::end(_app);}",
+        ),
+        // Nor does the list go on naming a copy of the app that went while this one runs.
+        (
+            include_str!("../commands.rs"),
+            "app.listen_any(\"shown\",move|_|{letapp=opened.clone();\
+             tauri::async_runtime::spawn_blocking(move||{\
+             app.state::<Remotes>().name_the_helper();});});",
+        ),
+        (include_str!("../../tray.rs"), "constSHOWN:&str=\"shown\";"),
+        (
+            include_str!("../../tray.rs"),
+            "app.emit_to(MAIN,SHOWN,true);",
         ),
     ] {
         assert_eq!(code(source).matches(does).count(), 1, "{does}");

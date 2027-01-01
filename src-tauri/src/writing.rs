@@ -83,6 +83,7 @@ impl From<ApiError> for Unwritten {
             | ApiError::PerSubject { message }
             | ApiError::LocalOnly { message }
             | ApiError::UnknownRemote { message }
+            | ApiError::UnreadRemote { message }
             | ApiError::KeychainUnavailable { message } => Unwritten::Unreachable { message },
             // The route refuses a request whole when it does not know an operation or a key
             // of it, and there is no route before that. The app sends no other malformed one.

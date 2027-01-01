@@ -5,7 +5,7 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import App from "./App";
 import { APPS } from "./connections/apps";
 import { APP_ONLY } from "./Nothing";
-import { byHand, given, HOME, WORK } from "./remotes/testScreen";
+import { byHand, given, HOME, listed, WORK } from "./remotes/testScreen";
 import { MEMORY_SCREENS, SETTINGS_SECTIONS } from "./screens";
 import { pickSource, sourceNow } from "./source";
 import { blankPage, Part } from "./testPage";
@@ -195,7 +195,7 @@ const commands = (count: number): Record<string, unknown> => ({
   },
   vectors: { said: { kind: "silent" }, known: false, model: null, press: null },
   connections_status: APPS.map(({ id }) => ({ id, present: false })),
-  remotes: [],
+  remotes: { servers: [], unread: [] },
   provision_state: {
     state: { state: "ready", version: "2.7.0" },
     running: null,
@@ -823,7 +823,7 @@ async function signingIn() {
   return {
     ...a,
     end: async () => {
-      instead.remotes = [HOME];
+      instead.remotes = listed(HOME);
       signedIn.answer(HOME);
       await a.settle();
     },
@@ -856,7 +856,7 @@ it("stays where the user went while a sign-in was waited for", async () => {
 
 it("says nothing of one server on the screen of another", async () => {
   const checked = byHand<unknown>();
-  instead.remotes = [HOME, WORK];
+  instead.remotes = listed(HOME, WORK);
   instead.remote_check = checked.promise;
   const a = await app("answers");
   await a.open("nv-conn", `cf-${HOME.id}`, "b-rs-check");
@@ -870,7 +870,7 @@ it("says nothing of one server on the screen of another", async () => {
 });
 
 it("reads the list of servers as the connections open and the user comes back, and asks no server", async () => {
-  instead.remotes = [HOME];
+  instead.remotes = listed(HOME);
   const a = await app("answers");
   const reads = () => asked.filter((r) => r === "remotes").length;
   const back = async () => {
@@ -894,7 +894,7 @@ it("reads the list of servers as the connections open and the user comes back, a
 });
 
 it("goes from a server to its memories, and from one that was removed to the AI apps", async () => {
-  instead.remotes = [HOME];
+  instead.remotes = listed(HOME);
   const a = await app("answers");
   await a.open("nv-conn", `cf-${HOME.id}`, "b-rs-open");
   expect(a.heading()).toBe("概要");
@@ -902,11 +902,24 @@ it("goes from a server to its memories, and from one that was removed to the AI 
   await a.open("nv-conn");
   expect(a.heading()).toBe("Home");
   instead.remote_remove = { removed: true, apps: [] };
-  instead.remotes = [];
+  instead.remotes = listed();
   await a.open("b-rs-remove");
   expect([a.heading(), marked(a)]).toEqual(["AIアプリとの接続", ["cf-all"]]);
   expect(sourceNow()).toEqual({ kind: "local" });
   pickSource({ kind: "local" });
+});
+
+it("does not call a server removed that only a later version of the app can read", async () => {
+  instead.remotes = { servers: [WORK], unread: [HOME.id] };
+  instead.connections_status = APPS.map(({ id }, i) => ({
+    ...{ id, present: true, ours: i === 0, blocked: null },
+    uses: i === 0 ? { kind: "remote", id: HOME.id } : null,
+  }));
+  const a = await app("answers");
+  await a.open("nv-conn");
+  expect(a.says()).toContain(REMOTE.apps.needsNewer);
+  expect(a.says()).not.toContain(REMOTE.apps.gone);
+  expect(a.says()).not.toContain(REMOTE.apps.reasons.gone);
 });
 
 it("offers no server in a browser", async () => {
@@ -924,7 +937,7 @@ it("offers no server in a browser", async () => {
 it("has a memory written, and its lock turned, on this computer in the app alone", async () => {
   const writes = async (to: "here" | "in a browser" | "on a server") => {
     platform.inApp = to !== "in a browser";
-    instead.remotes = to === "on a server" ? [HOME] : [];
+    instead.remotes = to === "on a server" ? listed(HOME) : listed();
     const a = await app("answers");
     if (to === "on a server")
       await a.open("nv-conn", `cf-${HOME.id}`, "b-rs-open");

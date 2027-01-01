@@ -283,6 +283,9 @@ Both are under **Settings** → **General**.
 - **Start at login** is off at first. The app then starts without opening its window. It starts the copy
   of the app you turned it on in. When that copy is gone, as after a move, the next copy you start takes
   its place.
+  On Windows, installing a newer version by hand can remove the app from what starts at login. The app
+  adds itself again when you next open it, unless you turned it off in Task Manager or in Windows'
+  settings.
 - **Show in the menu bar** (**Show in the system tray** on Windows and Linux) hides the icon when you
   turn it off.
 

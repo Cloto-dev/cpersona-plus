@@ -3,6 +3,7 @@ import type { Target } from "../api";
 import type { Remote } from "../remotes/api";
 import { HOME, WORK } from "../remotes/testScreen";
 import { WORDS } from "../remotes/words";
+import { W } from "../words";
 import {
   type Action,
   APPS,
@@ -34,9 +35,11 @@ function row(
   more: Partial<Note>,
   picked?: Remote | "here",
   servers: Remote[] | null = both,
+  unread: string[] = [],
 ) {
   const key = picked === "here" ? "" : picked?.id;
-  const { note, places } = atPlace(c, { ...FREE, ...more }, servers, key);
+  const plain = { ...FREE, ...more };
+  const { note, places } = atPlace(c, plain, servers, key, unread);
   const view = rowView(CODE, c, note, places?.aim);
   const button = (a: Action) => {
     const to = a.to?.kind === "remote" ? a.to.id : a.to?.kind;
@@ -257,7 +260,8 @@ describe("a server no AI app gets memory from", () => {
     const uses = at(HOME);
     const { drawn, places } = row(ON, { uses }, undefined, [WORK]);
     expect(drawn).toEqual([`!${SAYS.reasons.gone}`, "解除"]);
-    expect([places?.chosen, places?.gone]).toEqual([HOME.id, HOME.id]);
+    expect(places?.chosen).toBe(HOME.id);
+    expect(places?.gone).toEqual({ id: HOME.id, name: SAYS.gone });
     expect(row(ON, { uses }, "here", [WORK]).view.main?.asks?.said[0]).toBe(
       SAYS.moves(SAYS.gone, SAYS.here),
     );
@@ -269,6 +273,37 @@ describe("a server no AI app gets memory from", () => {
       row(ON, { uses, failed: "failed", asked: "off" }, undefined, [WORK])
         .drawn[0],
     ).toBe("!設定の変更に失敗しました");
+  });
+});
+
+describe("a server only a later version of the app can read", () => {
+  const uses = at(HOME);
+  const later = [HOME.id];
+
+  it("is not said to be removed, nor that anything is wrong with it", () => {
+    const { view, places } = row(ON, { uses }, undefined, [WORK], later);
+    expect(view.line).toBe(`接続済み、${SAYS.needsNewer}`);
+    expect(view.warn).toBe(false);
+    expect(places?.chosen).toBe(HOME.id);
+    expect(places?.gone).toEqual({ id: HOME.id, name: SAYS.unread });
+    expect(places?.all.map(({ to }) => to)).toEqual([LOCAL, at(WORK)]);
+    // Also where no other one is registered.
+    expect(row(ON, { uses }, undefined, [], later).view.line).toBe(view.line);
+    // What is wrong with the row itself is still said.
+    expect(
+      row(ON, { uses, plugin: "absent" }, undefined, [WORK], later).view,
+    ).toMatchObject({ line: W.connections.line.noPlugin, warn: true });
+  });
+
+  it("can be left for another place", () => {
+    const { view, drawn } = row(ON, { uses }, "here", [WORK], later);
+    expect(drawn[0]).toBe(`接続済み、${SAYS.now(SAYS.unread)}`);
+    expect(view.main?.asks?.said[0]).toBe(SAYS.moves(SAYS.unread, SAYS.here));
+  });
+
+  it("does not hide that another one is gone", () => {
+    const { drawn } = row(ON, { uses }, undefined, [], [WORK.id]);
+    expect(drawn[0]).toBe(`!${SAYS.reasons.gone}`);
   });
 });
 
