@@ -210,7 +210,7 @@ mod tests {
 
         fn write(&self, name: &str, secret: &Secret) -> Result<(), Closed> {
             use std::sync::atomic::Ordering::SeqCst;
-            let left = self.1.fetch_update(SeqCst, SeqCst, |n| n.checked_sub(1));
+            let left = self.1.try_update(SeqCst, SeqCst, |n| n.checked_sub(1));
             left.map_err(|_| Closed("it is full".into()))?;
             self.0.write(name, secret)
         }
@@ -310,7 +310,7 @@ mod tests {
 
         fn delete(&self, name: &str) -> Result<(), Closed> {
             use std::sync::atomic::Ordering::SeqCst;
-            let left = self.1.fetch_update(SeqCst, SeqCst, |n| n.checked_sub(1));
+            let left = self.1.try_update(SeqCst, SeqCst, |n| n.checked_sub(1));
             left.map_err(|_| Closed("it is busy".into()))?;
             self.0.delete(name)
         }

@@ -269,7 +269,7 @@ pub mod fake {
     /// Whether this one is to fail, which is one less then.
     fn is_one_of(left: &AtomicUsize) -> bool {
         let one = |left: usize| left.checked_sub(1);
-        let update = left.fetch_update(Ordering::SeqCst, Ordering::SeqCst, one);
+        let update = left.try_update(Ordering::SeqCst, Ordering::SeqCst, one);
         update.is_ok()
     }
 
