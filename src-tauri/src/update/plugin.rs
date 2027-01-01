@@ -22,6 +22,7 @@ use tauri_plugin_updater::{Error, Update, Updater, UpdaterExt};
 use ureq::Proxy;
 
 use super::{Newer, Offer, Reason};
+use crate::remotes::net;
 
 /// How long the document may take in all. The tests do not wait as long as the app.
 const LOOK_LIMIT: Duration = Duration::from_secs(if cfg!(test) { 4 } else { 30 });
@@ -35,6 +36,10 @@ pub fn add<R: Runtime>(app: &AppHandle<R>) -> bool {
     if !is_configured(app.config()) {
         return false;
     }
+    // The plugin makes this ready as it looks for a version, and not as it fetches one: an app
+    // that is started with a version found on another day would end itself at the download. None
+    // is there before, and where one is, that serves as well.
+    let _ = net::cryptography().install_default();
     let added = app.plugin(tauri_plugin_updater::Builder::new().build());
     if let Err(e) = &added {
         eprintln!("the app cannot be updated: {e}");

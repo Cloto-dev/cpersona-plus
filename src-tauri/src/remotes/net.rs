@@ -14,7 +14,7 @@ use std::cell::Cell;
 use std::sync::Arc;
 use std::time::Duration;
 
-use rustls::crypto::ring;
+use rustls::crypto::{CryptoProvider, ring};
 use serde_json::Value as Json;
 use ureq::tls::{RootCerts, TlsConfig};
 use ureq::unversioned::resolver::{DefaultResolver, ResolvedSocketAddrs, Resolver};
@@ -127,6 +127,17 @@ impl Connector for Connections {
     }
 }
 
+/// What all TLS of the app is done with.
+#[expect(
+    deprecated,
+    reason = "it is so for having no key exchange that a quantum computer could not \
+              undo later. The one that has builds a C library, with more tools and \
+              more licenses, on each system the app is made for"
+)]
+pub fn cryptography() -> CryptoProvider {
+    ring::default_provider()
+}
+
 impl Net {
     /// As this computer reaches others.
     pub fn of_this_computer() -> Net {
@@ -145,13 +156,7 @@ impl Net {
     }
 
     fn trusting(authorities: RootCerts, proxy: Option<Proxy>) -> Net {
-        #[expect(
-            deprecated,
-            reason = "it is so for having no key exchange that a quantum computer could not \
-                      undo later. The one that has builds a C library, with more tools and \
-                      more licenses, on each system the app is made for"
-        )]
-        let provider = Arc::new(ring::default_provider());
+        let provider = Arc::new(cryptography());
         let tls = TlsConfig::builder()
             .root_certs(authorities)
             .unversioned_rustls_crypto_provider(provider)
