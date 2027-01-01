@@ -1,0 +1,104 @@
+name: Update feed
+
+# Tells every copy of the app of a version that is published, or goes back to an earlier one, by
+# replacing the `latest.json` that they ask for. A person starts it: docs/releasing.md says when,
+# and scripts/publish-feed.mjs has what the steps do.
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "The published version to offer, such as 1.0.0"
+        type: string
+        required: true
+      first:
+        description: "No version was ever offered before"
+        type: boolean
+        default: false
+      back:
+        description: "Go back to this version, which was offered before the one that is now"
+        type: boolean
+        default: false
+
+permissions: {}
+
+# Two at once would replace each other's document, and one that is cut off could leave none.
+concurrency:
+  group: update-feed
+  cancel-in-progress: false
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  make:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    permissions:
+      contents: read
+    # The number of the upload, as code that runs after it could put another under its name.
+    outputs:
+      feed: ${{ steps.feed.outputs.artifact-id }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+          package-manager-cache: false
+      - env:
+          VERSION: ${{ inputs.version }}
+          FIRST: ${{ inputs.first }}
+          BACK: ${{ inputs.back }}
+          GH_TOKEN: ${{ github.token }}
+        run: node scripts/publish-feed.mjs make
+      # The new document, and the one that was out. From here on the code of every package runs,
+      # and nothing that it changes is to go out.
+      - id: feed
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: feed
+          path: feed/
+          if-no-files-found: error
+          retention-days: 90
+      # What the app itself makes of the document, for each of the systems it is built for. One
+      # value that it cannot read keeps the update from all of them.
+      - run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libappindicator3-dev librsvg2-dev patchelf
+          rustup toolchain install stable --profile minimal --no-self-update
+          rustup default stable
+      # The app does not compile without its screens.
+      - run: npm ci --ignore-scripts && npm run build
+      - working-directory: src-tauri
+        env:
+          CPERSONA_PLUS_FEED: ${{ github.workspace }}/feed
+          CPERSONA_PLUS_FEED_FILES: ${{ github.workspace }}/files
+        # The test is chosen by its name, and cargo is content when none has it.
+        run: |
+          cargo test --locked the_document_that_is_to_go_out -- --ignored --nocapture | tee read.log
+          grep "^test result: ok. 1 passed" read.log
+
+  put:
+    needs: make
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions:
+      contents: write # to replace the document
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+          package-manager-cache: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          artifact-ids: ${{ needs.make.outputs.feed }}
+          path: feed
+      - env:
+          GH_TOKEN: ${{ github.token }}
+        run: node scripts/publish-feed.mjs put
+      - run: node scripts/publish-feed.mjs serve

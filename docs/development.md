@@ -59,7 +59,7 @@ An installer is made on the system it is for, and is left in Cargo's target fold
 
 | System | What is made |
 | --- | --- |
-| macOS | `dmg/CPersona-plus_<version>_aarch64.dmg`, or `_x64.dmg` on an Intel Mac, and the app in `macos/` |
+| macOS | `dmg/CPersona-plus_<version>_aarch64.dmg`, or `_x64.dmg` on an Intel Mac. In `macos/` the app, and the archive of it that [an update](#the-files-of-an-update) is |
 | Windows | `nsis/CPersona-plus_<version>_x64-setup.exe`. It installs for one user, without an administrator |
 | Linux | `appimage/CPersona-plus_<version>_amd64.AppImage` |
 
@@ -71,7 +71,8 @@ An installer is made on the system it is for, and is left in Cargo's target fold
   `npm run bundle -- --target x86_64-apple-darwin`. The files are in `x86_64-apple-darwin/release/bundle/`
   then.
 
-The installers are not signed.
+The installers are not signed, and the app in them never looks for updates: only
+[a release](releasing.md) is built with the settings for that.
 
 [`scripts/bundle.mjs`](../scripts/bundle.mjs) takes these steps:
 
@@ -90,8 +91,13 @@ The installers are not signed.
 4. It runs Tauri with [`src-tauri/tauri.bundle.conf.json`](../src-tauri/tauri.bundle.conf.json), which
    adds uv and the licenses to the installer. What differs between the systems is in
    `src-tauri/tauri.windows.conf.json`, `tauri.macos.conf.json` and `tauri.linux.conf.json`, which Tauri
-   reads by itself.
-5. It names the files, which Tauri would begin with `CPersona+`, without the plus sign.
+   reads by itself. The AppImage gets the licenses of Ubuntu's libraries: the tools add those of most
+   packages, and `tauri.linux.conf.json` names the others. A release stops where one is missing, and
+   says of which package. A release is built with [`tauri.release.conf.json`](../src-tauri/tauri.release.conf.json)
+   too, which has the address to ask for updates and the key to check them with.
+5. On a Mac it packs the app into the archive that an app there is updated with. Tauri would do that only
+   with the key that signs updates at hand.
+6. It names the files, which Tauri would begin with `CPersona+`, without the plus sign.
 
 A plain `tauri build` makes no installer, so that none is made without uv. `cargo build`, `cargo test`
 and `tauri dev` need no uv.
@@ -100,7 +106,7 @@ and `tauri dev` need no uv.
 
 The app is updated with the setup program on Windows, the AppImage on Linux, and on a Mac an archive of
 the app, `CPersona-plus_<version>_aarch64.app.tar.gz` or `_x64.app.tar.gz`. Each needs a signature that
-names the version:
+names the version. [The release](releasing.md) does all of this by itself, and this is how to do it by hand:
 
 ```sh
 npx tauri signer sign --app-version <version> <file>

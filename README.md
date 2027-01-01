@@ -113,6 +113,7 @@ flowchart LR
 | [Privacy and files](docs/privacy.md) | What communicates with the outside, where files are kept, what deletes them |
 | [When something does not work](docs/troubleshooting.md) | What the app's messages mean and what helps |
 | [Development](docs/development.md) | Running from source, checks, building installers, moving to another version |
+| [Releasing](docs/releasing.md) | For the maintainer: the release, the feed of updates, trying an update, going back |
 
 ## Status and languages
 

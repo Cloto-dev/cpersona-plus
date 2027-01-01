@@ -6,7 +6,12 @@
     "linux": {
       "appimage": {
         "files": {
-          "/usr/bin/xdg-open": "installer/linux/xdg-open"
+          "/usr/bin/xdg-open": "installer/linux/xdg-open",
+          "/usr/share/common-licenses": "/usr/share/common-licenses",
+          "/usr/share/doc/dconf-gsettings-backend/copyright": "/usr/share/doc/dconf-gsettings-backend/copyright",
+          "/usr/share/doc/glib-networking/copyright": "/usr/share/doc/glib-networking/copyright",
+          "/usr/share/doc/libappindicator3-1/copyright": "/usr/share/doc/libappindicator3-1/copyright",
+          "/usr/share/doc/librsvg2-common/copyright": "/usr/share/doc/librsvg2-common/copyright"
         }
       }
     }
