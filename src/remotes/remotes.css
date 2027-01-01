@@ -1,0 +1,178 @@
+/* The remote servers in the connections view: their rows in the side list, the screens of
+   one and of adding one, and the place an AI app is connected to in its row. The values are
+   those of the design's mock and of the shared stylesheet. */
+
+/* A server in the side list: its name and mark, and under them how it stands. */
+.it.m:has(> .rs-st) {
+  flex-wrap: wrap;
+  gap: 0 8px;
+}
+.it.m:has(> .rs-st) .nl {
+  flex: 1;
+}
+.it.m:has(> .rs-st) .nl > span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.it.m .rs-st {
+  flex: 0 0 100%;
+  padding-left: 28px;
+  font-size: 12px;
+  font-weight: 400;
+}
+.mk.rs-w {
+  background: var(--warn);
+}
+/* A press of it begins something, so it looks as a button and not as a screen of the list. */
+#cf-add {
+  width: auto;
+  margin: 8px 4px 0;
+  justify-content: center;
+  border: 1px solid var(--line);
+  border-radius: 7px;
+  font-size: 13px;
+}
+#cf-add:not([aria-current]) {
+  background: var(--raised);
+  color: var(--text);
+}
+#cf-add:hover:not([aria-current]) {
+  border-color: var(--off);
+}
+
+/* What is said of a server above its facts. */
+.note1.rs-warn {
+  background: var(--warn-soft);
+  border-color: color-mix(in srgb, var(--warn) 30%, var(--line));
+  color: var(--text);
+}
+
+/* An address, or a name the user gave, is as long as it is. */
+.rs-any {
+  overflow-wrap: anywhere;
+}
+.rs-btns {
+  flex-wrap: wrap;
+}
+
+/* What the user fills in. */
+.rs-form {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  padding: 20px 22px;
+}
+.box.rs-form > * + * {
+  border-top: 0;
+}
+.rs-form .kv3 {
+  font-size: 13px;
+}
+.rs-fld {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.rs-form .q {
+  width: 100%;
+}
+.rs-form .q.mono2 {
+  font-family: var(--mono);
+  font-size: 12px;
+}
+.rs-form .q[aria-invalid="true"] {
+  border-color: var(--warn);
+}
+.rs-tabs {
+  display: flex;
+  align-self: flex-start;
+  overflow: hidden;
+  border: 1px solid var(--line);
+  border-radius: 7px;
+}
+.rs-tabs button {
+  height: 30px;
+  padding: 0 12px;
+  border: 0;
+  background: var(--base);
+  color: var(--muted);
+  font-size: 13px;
+}
+.rs-tabs button + button {
+  border-left: 1px solid var(--line);
+}
+.rs-tabs button[aria-pressed="true"] {
+  background: var(--raised);
+  color: var(--text);
+  font-weight: 600;
+}
+.rs-tabs button:focus-visible {
+  outline-offset: -2px;
+}
+.rs-failed {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.rs-failed details {
+  font-size: 12px;
+  color: var(--muted);
+}
+.rs-failed .mono {
+  overflow-wrap: anywhere;
+}
+
+/* The place an AI app is connected to, beside its row's buttons. In a narrow window the two
+   go under a text that has no room beside them, as the buttons do alone. */
+.row:has(> .rs-end) {
+  flex-wrap: wrap;
+}
+.row:has(> .rs-end) > .f1 {
+  flex: 1 1 auto;
+}
+.rs-end {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  margin-left: auto;
+}
+/* So that the places of most rows stand under each other. */
+.row .rs-end .acts {
+  min-width: 50px;
+}
+.rs-sel {
+  position: relative;
+  display: inline-flex;
+}
+.rs-sel select {
+  appearance: none;
+  /* A row stays on one line in the narrowest window too, where nothing is wrong in it. */
+  width: min(196px, 22vw);
+  height: 32px;
+  padding: 0 28px 0 10px;
+  border: 1px solid var(--line);
+  border-radius: 7px;
+  background: var(--raised);
+  color: var(--text);
+  font: inherit;
+  font-size: 13px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.rs-sel select:disabled {
+  border-color: var(--line-soft);
+  background: var(--base);
+  color: var(--faint);
+  opacity: 1;
+}
+.rs-sel select:enabled:hover {
+  border-color: var(--off);
+}
+.rs-sel svg {
+  position: absolute;
+  right: 10px;
+  top: 10px;
+  color: var(--muted);
+  pointer-events: none;
+}

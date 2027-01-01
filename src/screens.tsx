@@ -1,6 +1,7 @@
 // The screens the window can show, in the order and with the names of the design prototype.
 import type { ReactNode } from "react";
 import type { Filter } from "./connections/apps";
+import { WORDS as REMOTE } from "./remotes/words";
 
 export type View = "mem" | "conn" | "proc" | "set";
 
@@ -16,6 +17,10 @@ export type MemoryScreen =
 
 export type SettingsSection =
   "general" | "graph" | "network" | "cpersona" | "model" | "report" | "about";
+
+/** What the connections view shows: the AI apps of a filter, a registered server by its id,
+ * or the way to add one. */
+export type ConnectionPlace = Filter | `r_${string}` | "add";
 
 /** A side list, from its top: small headings, and the screens under them. */
 export type SideEntries<Id> = (
@@ -171,7 +176,7 @@ export const SETTINGS_SECTIONS: SideEntries<SettingsSection> = [
 ];
 
 export const CONNECTION_FILTERS: SideEntries<Filter> = [
-  { heading: "表示" },
+  { heading: REMOTE.side.apps },
   {
     id: "all",
     label: "すべて",

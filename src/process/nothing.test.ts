@@ -39,6 +39,7 @@ const screen = (more: Partial<Own> = {}) =>
       onSetup: () => opened.push("setup"),
       onConnections: () => opened.push("connections"),
       onModel: () => {},
+      onRemote: () => {},
     }),
   );
 

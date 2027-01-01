@@ -5,6 +5,7 @@ import { useDark } from "../agentMark";
 import { mountFlutedGallery } from "../background/flutedGallery";
 import { APPS, type AppId } from "../connections/apps";
 import { shortPath } from "../process/data";
+import { WORDS } from "../remotes/words";
 import { Loader } from "./Loader";
 import {
   canGoBack,
@@ -40,7 +41,16 @@ import "./setup.css";
 
 type Send = (event: SetupEvent) => void;
 
-export function Setup({ state, send }: { state: State; send: Send }) {
+export function Setup({
+  state,
+  send,
+  onRemote,
+}: {
+  state: State;
+  send: Send;
+  /** Shows where a CPersona on another computer is registered. */
+  onRemote: () => void;
+}) {
   const model = modelStep(state);
   return (
     <div className="su">
@@ -52,7 +62,25 @@ export function Setup({ state, send }: { state: State; send: Send }) {
           </div>
         )}
         <div id="sc" className="in" key={state.step}>
-          {state.step === 1 && <StoreStep state={state} send={send} />}
+          {state.step === 1 && (
+            <>
+              <StoreStep state={state} send={send} />
+              <div style={{ marginTop: 14 }}>
+                <button
+                  type="button"
+                  className="lnk"
+                  id="b-setup-remote"
+                  onClick={() => {
+                    // The setup is there to go on with for who also wants a store here.
+                    send({ type: "leave" });
+                    onRemote();
+                  }}
+                >
+                  {WORDS.setup.remote}
+                </button>
+              </div>
+            </>
+          )}
           {state.step === 2 && (
             <EmbeddingStep model={model} store={goesOnWith(state)} />
           )}

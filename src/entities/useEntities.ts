@@ -1,10 +1,11 @@
 // The entity screen's two reads: the list, a page at a time for the query typed, and
 // the chosen entity, with its mentions and relations a page at a time.
 import { useCallback, useEffect, useRef, useState } from "react";
-import { type ApiError, apiGet, asApiError } from "../api";
+import { type ApiError, asApiError } from "../api";
 import { appendPage } from "../memory/paging";
 import { PAGE } from "../memory/usePaged";
 import type { CutAt } from "../Nothing";
+import { readShown } from "../source";
 import {
   appendBy,
   type EntityDetail,
@@ -51,7 +52,7 @@ export function useEntityList(q: string) {
     const g = ++generation.current;
     asking.current = true;
     if (blank) setShown({ state: "loading" });
-    apiGet<EntityPage>("entities", listQuery(query, 0)).then(
+    readShown<EntityPage>("entities", listQuery(query, 0)).then(
       (page) => {
         if (g !== generation.current) return;
         asking.current = false;
@@ -81,7 +82,7 @@ export function useEntityList(q: string) {
   const known = all !== null;
   useEffect(() => {
     if (known || !q.trim()) return;
-    apiGet<EntityPage>("entities", { limit: "1", offset: "0" }).then(
+    readShown<EntityPage>("entities", { limit: "1", offset: "0" }).then(
       (page) => setAll(page.total),
       () => {},
     );
@@ -95,7 +96,7 @@ export function useEntityList(q: string) {
     setShown((s) =>
       s.state === "ready" && s.cut ? { ...s, cut: "again" } : s,
     );
-    apiGet<EntityPage>("entities", listQuery(q, shown.rows.length)).then(
+    readShown<EntityPage>("entities", listQuery(q, shown.rows.length)).then(
       (page) => {
         if (g !== generation.current) return;
         asking.current = false;
@@ -154,7 +155,7 @@ export function useEntityDetail(id: number | null) {
     setCut(null);
     if (id === null) return;
     asking.current = false;
-    apiGet<EntityDetail>("entity", { id: String(id) }).then(
+    readShown<EntityDetail>("entity", { id: String(id) }).then(
       (detail) => {
         if (g === generation.current) setShown({ state: "ready", detail });
       },
@@ -163,7 +164,7 @@ export function useEntityDetail(id: number | null) {
           setShown({ state: "failed", error: asApiError(e) });
       },
     );
-    apiGet<Mentioning>("graph", { entity: String(id) }).then(
+    readShown<Mentioning>("graph", { entity: String(id) }).then(
       (m) => {
         if (g === generation.current) setMentioning(m);
       },
@@ -182,7 +183,7 @@ export function useEntityDetail(id: number | null) {
       const g = generation.current;
       asking.current = true;
       setCut((c) => (c?.part === part ? { part, at: "again" } : null));
-      apiGet<EntityPart>("entity", {
+      readShown<EntityPart>("entity", {
         id: String(id),
         part,
         offset: String(have),

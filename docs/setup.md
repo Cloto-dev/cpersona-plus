@@ -39,6 +39,12 @@ in use:
 - Claude Code has noted a claude.ai connector with `cpersona` in its name.
 - A CPersona service runs, or is kept stopped.
 
+**If your CPersona is on another computer**, press 「リモートのCPersonaに接続」 (Connect to a remote
+CPersona) on the first step. It leaves the steps and opens the screen that [registers the
+server](connecting.md#registering-a-server). You can look at its memories without the rest of the
+setup. To connect the AI apps of this computer to it, finish the setup first, as they reach the server
+through the CPersona that is installed here.
+
 ### While the installation runs
 
 Each part shows its progress with the amounts the programs report, and no amount where they report

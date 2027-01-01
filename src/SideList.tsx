@@ -10,11 +10,14 @@ export function SideList<Id extends string>(props: {
   prefix: string;
   current: Id;
   onSelect: (id: Id) => void;
+  /** What stands over the screens. */
+  top?: ReactNode;
   /** How many of what the screen shows there are. */
   count?: (id: Id) => ReactNode;
 }) {
   return (
     <div className="sd">
+      {props.top}
       {props.entries.map((entry) => {
         if ("heading" in entry)
           return (

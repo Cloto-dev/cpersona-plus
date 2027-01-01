@@ -52,7 +52,8 @@ export interface GraphSearch {
 }
 
 export function useSearch(
-  /** Null while the window is closed. */
+  /** That of the store that is shown, for as long as it is; null while the window is
+   * closed. */
   ranker: Ranker | null,
   /** The store's overview, a new one each time it is read; null until the service
    * has answered. */
@@ -80,6 +81,13 @@ export function useSearch(
   const [pick, setPick] = useState<(Pick & { n: number }) | null>(null);
   const [drawn, setDrawn] = useState<ReadonlySet<number> | null>(null);
   const picks = useRef(0);
+  // Another ranker is of another store: what was typed for the one before is no question to it.
+  const [of, setOf] = useState(ranker);
+  if (ranker && ranker !== of) {
+    setOf(ranker);
+    setQuery("");
+    setOpen(false);
+  }
   // The bar's callbacks run after a pause in typing, so they read the screen open then.
   const now = useRef({ view, screen, show, uncover, query, retry: () => {} });
 

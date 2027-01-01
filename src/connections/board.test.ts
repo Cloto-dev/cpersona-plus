@@ -147,6 +147,34 @@ describe("connectionBoard", () => {
     );
   });
 
+  it("shows which CPersona a row uses, and what is in the way of each place", async () => {
+    const b = board();
+    b.read();
+    const found = rows("code");
+    const uses = { kind: "remote", id: "r_7f3a9c2e" } as const;
+    Object.assign(found[0], {
+      uses,
+      local_blocked: "store_settings",
+      remote_blocked: "no_relay",
+      drops_settings: true,
+    });
+    await b.answer(0, found);
+    expect(b.at("code")).toMatchObject({
+      uses,
+      localBlocked: "store_settings",
+      remoteBlocked: "no_relay",
+      dropsSettings: true,
+    });
+  });
+
+  it("tells a change the place that was chosen, where one was", async () => {
+    const b = await ready("code");
+    const to = { kind: "remote", id: "r_7f3a9c2e" } as const;
+    b.set("cursor", "on", to);
+    b.set("code", "off");
+    expect(b.changes.map((c) => c.seen.to)).toEqual([to, undefined]);
+  });
+
   it("ends a read once what it found is shown", async () => {
     const b = await ready();
     let shown = "";

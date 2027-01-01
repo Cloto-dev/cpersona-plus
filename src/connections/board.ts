@@ -1,6 +1,7 @@
 // What the connections screen knows of its rows: what was found, and the changes
 // under way. What a change ends with is only read, never assumed: its row stays busy
 // until the settings have been read again after it.
+import type { Target } from "../api";
 import { latest } from "../search/search";
 import {
   APPS,
@@ -69,6 +70,10 @@ export function connectionBoard(
         other: row?.other,
         switchBlocked: row?.switch_blocked,
         undo: row?.undo,
+        uses: row?.uses,
+        localBlocked: row?.local_blocked,
+        remoteBlocked: row?.remote_blocked,
+        dropsSettings: row?.drops_settings,
         plan: plans.has(id) ? (plans.get(id)?.plan ?? "asking") : undefined,
       };
     });
@@ -139,8 +144,9 @@ export function connectionBoard(
     },
     /** Changes one row, unless a change of it is under way. The change is told what the
      * row showed: a switch is made only as its plan says, and no plugin is removed that the
-     * user does not know of. */
-    set: (id: AppId, dir: Way) => {
+     * user does not know of. `to` is the CPersona that was chosen for the app, where the
+     * change gives it one. */
+    set: (id: AppId, dir: Way, to?: Target) => {
       const agreed = plans.get(id)?.plan ?? undefined;
       if (changes.has(id) || (dir === "switch" && !agreed)) return;
       const row = found?.find((f) => f.id === id);
@@ -151,7 +157,7 @@ export function connectionBoard(
       plans.delete(id);
       failed.delete(id);
       show();
-      change(id, dir, { plugin: row?.plugin, plan: agreed })
+      change(id, dir, { plugin: row?.plugin, plan: agreed, to })
         .then(() => null, reasonOf)
         .then((end) => {
           running.end = end;

@@ -4,13 +4,14 @@
 // memory list does, and draws the graph again once the ranking is asked for again.
 import { useEffect, useRef, useState } from "react";
 import { useDark } from "../agentMark";
-import { type ApiError, apiGet, asApiError } from "../api";
+import { type ApiError, asApiError } from "../api";
 import { Loading } from "../Loading";
 import { Unavailable } from "../memory/Unavailable";
 import type { OpenRecord } from "../memoryPage/useMemoryPages";
 import { again, Nothing } from "../Nothing";
 import { focusOn } from "../passFocus";
 import type { GraphSearch } from "../search/useSearch";
+import { readShown } from "../source";
 import {
   drawnMemories,
   type MemoryTexts,
@@ -34,7 +35,7 @@ export function Graph({
   centre,
   onCentred,
 }: {
-  /** The store's path: the layout is kept per store. */
+  /** What tells the store from every other: the layout is kept per store. */
   store: string;
   onProfile: (agent: string) => void;
   search?: GraphSearch | null;
@@ -51,7 +52,7 @@ export function Graph({
   // biome-ignore lint/correctness/useExhaustiveDependencies: `asked` counts the retries
   useEffect(
     () =>
-      readGraph(apiGet, {
+      readGraph(readShown, {
         begins: () => {
           setLoaded({ state: "loading" });
           setTexts(undefined);

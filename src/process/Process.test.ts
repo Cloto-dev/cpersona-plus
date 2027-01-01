@@ -79,6 +79,7 @@ async function opened(
     onSetup: () => setups++,
     onConnections: () => connections++,
     onModel: () => models++,
+    onRemote: () => {},
   };
   const asked: { store: string; answer: (said: Said) => Promise<void> }[] = [];
   const added: unknown[] = [];

@@ -5,15 +5,17 @@
 // which is one for all of them, so stopping it is asked about first. Each is a row of one line and one button, and a menu for
 // what else can be done. A store that is only in CPersona's list of stores, such as a test
 // store no AI app uses, is not listed. The log is not there yet, so its item, last in a
-// menu that has others, cannot be pressed.
+// menu that has others, cannot be pressed. While the memories of a server on another computer
+// are looked at, that server has a box too, which only tells of it.
 
 import { invoke } from "@tauri-apps/api/core";
 import { useEffect, useRef, useState } from "react";
-import { Actions, type Press } from "../Actions";
+import type { Press } from "../Actions";
 import { Loading } from "../Loading";
 import { APP_ONLY, again, Nothing } from "../Nothing";
 import { inApp } from "../platform";
 import { Confirm } from "../settings/Row";
+import { useSource } from "../source";
 import {
   type Act,
   chosen,
@@ -21,11 +23,9 @@ import {
   embeddingRow,
   HOLD_ASKS,
   HOLD_MEANS,
-  type Line,
   looked,
   noStore,
   type Own,
-  type ProcessState,
   pressed,
   type Screen,
   type Store,
@@ -39,7 +39,9 @@ import {
   type Way,
 } from "./data";
 import { looks } from "./looks";
-import { type Answer, followVectors, type Tag, vectorsRow } from "./vectors";
+import { Row } from "./Row";
+import { ServerBox } from "./Server";
+import { type Answer, followVectors, vectorsRow } from "./vectors";
 import "./process.css";
 
 /** How often the states are looked at again while the screen is open. Asking is
@@ -62,6 +64,7 @@ export function Processes({
   onSetup,
   onConnections,
   onModel,
+  onRemote,
 }: {
   own: Own;
   /** Opens the setup, or has the older CPersona replaced. */
@@ -69,7 +72,10 @@ export function Processes({
   onConnections: () => void;
   /** Opens the settings of the embedding model. */
   onModel: () => void;
+  /** Opens the connections at a registered server. */
+  onRemote: (id: string) => void;
 }) {
+  const source = useSource();
   const [screen, setScreen] = useState<Screen>({
     loading: inApp,
     data: null,
@@ -278,6 +284,9 @@ export function Processes({
               </div>
             </div>
           )}
+          {inApp && source.kind === "remote" && (
+            <ServerBox key={source.id} id={source.id} onOpen={onRemote} />
+          )}
         </main>
       )}
     </>
@@ -338,51 +347,4 @@ function Vectors({
     },
   };
   return <Row {...row} main={row.main && presses[row.main]} />;
-}
-
-// A row of a box: its name, with a tag where there is one, its one line, with the mark of its state also beside a problem,
-// and its buttons. `log` is the id of the log's item in the menu.
-function Row({
-  name,
-  tag,
-  mark,
-  line,
-  warn,
-  main,
-  more = [],
-  log,
-}: Line & {
-  name: string;
-  tag?: Tag;
-  mark: ProcessState;
-  main: Press | null;
-  more?: Press[];
-  log?: string;
-}) {
-  const logs =
-    log && more.length
-      ? [{ id: log, label: "ログを表示", disabled: true, onPress: () => {} }]
-      : [];
-  return (
-    <div className="row">
-      <div className="f1">
-        <div className="t">
-          {name}
-          {tag && (
-            <span className="ptag" title={tag.title}>
-              {tag.label}
-            </span>
-          )}
-        </div>
-        <div className={warn ? "d w" : "d"} role={warn ? "alert" : undefined}>
-          <span className={`mk ${mark} svc`} />
-          {line}
-        </div>
-      </div>
-      {/* In a narrow window even an empty one would go under a long line. */}
-      {(main || more.length > 0) && (
-        <Actions of={name} main={main} more={[...more, ...logs]} />
-      )}
-    </div>
-  );
 }

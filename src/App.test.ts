@@ -7,7 +7,10 @@ import { APPS } from "./connections/apps";
 import { WORDS } from "./history/words";
 import { WORDS as PAGE } from "./memoryPage/words";
 import { APP_ONLY } from "./Nothing";
+import { byHand, given, HOME, WORK } from "./remotes/testScreen";
+import { WORDS as REMOTE } from "./remotes/words";
 import { MEMORY_SCREENS, SETTINGS_SECTIONS } from "./screens";
+import { pickSource, sourceNow } from "./source";
 import { blankPage, Part } from "./testPage";
 
 vi.hoisted(() => vi.stubGlobal("matchMedia", () => ({ matches: false })));
@@ -25,13 +28,15 @@ vi.mock("@tauri-apps/api/path", () => ({ homeDir: async () => "/h" }));
 vi.mock("@tauri-apps/api/event", () => ({ listen: async () => () => {} }));
 /** What the screens ask of the setup. */
 const sent = vi.hoisted((): object[] => []);
+/** What takes the place of the setup's state, where a test needs it to be open. */
+const setup = vi.hoisted(() => ({ instead: {} }));
 vi.mock("./setup/useSetup", async (original) => {
   const { useSetup } = await original<typeof import("./setup/useSetup")>();
   return {
     useSetup: (shown: boolean) => {
       const { state, send } = useSetup(shown);
       return {
-        state,
+        state: { ...state, ...setup.instead },
         send: (event: Parameters<typeof send>[0]) => {
           sent.push(event);
           send(event);
@@ -189,6 +194,7 @@ const commands = (count: number): Record<string, unknown> => ({
   },
   vectors: { said: { kind: "silent" }, known: false, model: null, press: null },
   connections_status: APPS.map(({ id }) => ({ id, present: false })),
+  remotes: [],
   provision_state: {
     state: { state: "ready", version: "2.7.0" },
     running: null,
@@ -266,6 +272,7 @@ beforeEach(() => {
   asked.length = 0;
   instead = {};
   sent.length = 0;
+  setup.instead = {};
   page.shown = true;
   platform.inApp = true;
   vi.useFakeTimers();
@@ -544,6 +551,17 @@ it("opens the setup from the connections where that is what is missing", async (
   expect(sent).toEqual([{ type: "enter" }]);
 });
 
+it("leads from the setup to where a CPersona on another computer is registered", async () => {
+  setup.instead = { open: true, step: 1 };
+  const a = await app("answers");
+  await a.open("b-setup-remote");
+  expect(sent).toEqual([{ type: "leave" }]);
+  setup.instead = {};
+  await a.draw();
+  await a.settle();
+  expect([a.heading(), a.has("b-rs-look")]).toEqual([REMOTE.add.title, true]);
+});
+
 it("keeps the keyboard on the screen that is read again", async () => {
   const a = await app("fails");
   await a.open("b-retry");
@@ -636,6 +654,7 @@ it("closes a memory for the results of a search, and names them on the next", as
 });
 
 it("leaves a memory open as the Escape key closes the bar over it", async () => {
+  instead.search = { total: 1, rows: [memory] };
   const a = await app("answers");
   await a.open("msub-list");
   await a.press(opens(a));
@@ -713,10 +732,12 @@ it("shows each side list's screens under their headings", async () => {
   ]);
   await a.open("nv-conn");
   expect(side()).toEqual([
-    "表示",
+    "AIアプリ",
     `すべて${APPS.length}`,
     "接続済み0",
     `未接続${APPS.length}`,
+    "リモートサーバー",
+    "リモートを追加",
   ]);
   // Each with an icon that no other one of its list has.
   for (const view of ["nv-mem", "nv-conn", "nv-set"]) {
@@ -760,4 +781,129 @@ it("offers that setting neither in a browser nor where the service has none", as
     expect(a.has("b-hi-recording")).toBe(false);
     await end();
   }
+});
+
+/** The app at the screen that adds a server, whose sign-in in the browser is waited for. */
+async function signingIn() {
+  const signedIn = byHand<unknown>();
+  instead.remote_probe = {
+    base_url: HOME.base_url,
+    host: HOME.host,
+    host_in_script: null,
+    sign_in: "oauth",
+    issuer: HOME.issuer,
+    client_id_needed: false,
+    may_register_again: false,
+  };
+  instead.remote_add = signedIn.promise;
+  const a = await app("answers");
+  const send = async () => {
+    const form = a.part("rs-form") as Part;
+    const { onSubmit } = given(form) as { onSubmit: (e: object) => void };
+    await act(async () => onSubmit({ preventDefault() {} }));
+    await a.settle();
+  };
+  await a.open("nv-conn", "cf-add");
+  await send();
+  await send();
+  expect(a.says()).toContain(REMOTE.signIn.waiting);
+  return {
+    ...a,
+    end: async () => {
+      instead.remotes = [HOME];
+      signedIn.answer(HOME);
+      await a.settle();
+    },
+  };
+}
+const marked = (a: Awaited<ReturnType<typeof app>>) =>
+  a.side().flatMap((p) => (p.attributes["aria-current"] ? [p.id] : []));
+
+it("opens the screen of a server once it was added, beside its row", async () => {
+  const a = await signingIn();
+  await a.end();
+  expect([a.heading(), marked(a)]).toEqual(["Home", [`cf-${HOME.id}`]]);
+  expect(a.text(`cf-${HOME.id}`)).toBe(`Home${REMOTE.standing.good}`);
+});
+
+it("stays where the user went while a sign-in was waited for", async () => {
+  const a = await signingIn();
+  await a.open("cf-off");
+  await a.end();
+  expect([a.heading(), marked(a)]).toEqual(["AIアプリとの接続", ["cf-off"]]);
+  // It was signed in to all the same.
+  expect(a.has(`cf-${HOME.id}`)).toBe(true);
+  await end();
+  instead = {};
+  const b = await signingIn();
+  await b.open("nv-set");
+  await b.end();
+  expect(b.heading()).toBe("一般");
+});
+
+it("says nothing of one server on the screen of another", async () => {
+  const checked = byHand<unknown>();
+  instead.remotes = [HOME, WORK];
+  instead.remote_check = checked.promise;
+  const a = await app("answers");
+  await a.open("nv-conn", `cf-${HOME.id}`, "b-rs-check");
+  expect(a.says()).toContain(REMOTE.server.doing.check);
+  await a.open(`cf-${WORK.id}`);
+  const before = a.says();
+  expect(before).not.toContain(REMOTE.server.doing.check);
+  checked.answer(HOME);
+  await a.settle();
+  expect([a.heading(), a.says()]).toEqual(["Work", before]);
+});
+
+it("reads the list of servers as the connections open and the user comes back, and asks no server", async () => {
+  instead.remotes = [HOME];
+  const a = await app("answers");
+  const reads = () => asked.filter((r) => r === "remotes").length;
+  const back = async () => {
+    window.dispatchEvent(new Event("focus"));
+    await a.settle();
+  };
+  asked.length = 0;
+  await back();
+  expect(reads()).toBe(0);
+  await a.open("nv-conn");
+  expect(reads()).toBe(1);
+  // What AI apps use the server can have been changed on the first screen.
+  await a.open(`cf-${HOME.id}`);
+  expect(reads()).toBe(2);
+  await back();
+  expect(reads()).toBe(3);
+  // Not by a clock either.
+  await act(async () => vi.advanceTimersByTimeAsync(600_000));
+  expect(reads()).toBe(3);
+  expect(asked.filter((r) => r.startsWith("remote_"))).toEqual([]);
+});
+
+it("goes from a server to its memories, and from one that was removed to the AI apps", async () => {
+  instead.remotes = [HOME];
+  const a = await app("answers");
+  await a.open("nv-conn", `cf-${HOME.id}`, "b-rs-open");
+  expect(a.heading()).toBe("概要");
+  expect(sourceNow()).toEqual({ kind: "remote", id: HOME.id });
+  await a.open("nv-conn");
+  expect(a.heading()).toBe("Home");
+  instead.remote_remove = { removed: true, apps: [] };
+  instead.remotes = [];
+  await a.open("b-rs-remove");
+  expect([a.heading(), marked(a)]).toEqual(["AIアプリとの接続", ["cf-all"]]);
+  expect(sourceNow()).toEqual({ kind: "local" });
+  pickSource({ kind: "local" });
+});
+
+it("offers no server in a browser", async () => {
+  platform.inApp = false;
+  const a = await app("answers");
+  await a.open("nv-conn");
+  expect(a.side().map((part) => part.textContent)).toEqual([
+    "AIアプリ",
+    "すべて",
+    "接続済み",
+    "未接続",
+  ]);
 });

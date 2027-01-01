@@ -8,7 +8,7 @@ crash report is sent.
 
 ## What communicates with the outside
 
-「設定」 (Settings) → 「外部通信」 (External communication) lists the first four of these. The last two are
+「設定」 (Settings) → 「外部通信」 (External communication) lists the first five of these. The last two are
 not in that list.
 
 | What | When | With whom | What is sent |
@@ -16,6 +16,7 @@ not in that list.
 | Installing CPersona | In a setup, a repair or an update | Python from `releases.astral.sh` or GitHub, the packages from `files.pythonhosted.org` | The requests for the files |
 | The embedding model | Only after you agreed to it | The host the app names before you agree, `huggingface.co`, and the file servers under `hf.co` it sends the download on to | The requests for the files, about 0.6 GB in all |
 | An embedding server elsewhere | Only when a store's settings name one | That server | The text of records and of searches |
+| A CPersona server on another computer | Only when you registered it: as you sign in, while you look at [its memories](using.md#memories-on-another-computer), and as an AI app you connected to it uses it | That server, and the sign-in server it names | Your sign-in, which records are asked for, and the text of searches; from an AI app also what it stores |
 | The links to the source code and to the page to report a problem on | When you press one | GitHub, in your browser | Nothing by the app itself |
 | CPersona's check for updates | As a CPersona from another install starts, or one whose settings turn the check on, at most once a day | PyPI (`pypi.org`) | The request for the list of CPersona's versions |
 | The AI apps | As you use them, and when CPersona+ runs their commands to connect them | Their makers | What each AI app sends, which can include the memories it recalled |
@@ -26,6 +27,11 @@ not in that list.
   some to Microsoft. CPersona turns that off in the embedding server it starts.
 - **The app and CPersona's service talk inside this computer**, over an address that other computers
   cannot reach (`127.0.0.1`).
+- **A registered server is reached over HTTPS alone**, and its certificate has to be one your system
+  trusts. When you sign in with the browser, you do so on the sign-in server's own page, and the app
+  never has your password. Where that server lets apps register themselves, the app does, as
+  `CPersona+`. What the app reads from a server it shows and does not keep, but for where the points of
+  its graph are, by the records' numbers.
 - **A problem is reported by you.** 「不具合報告」 (Report a problem) in the settings makes a summary
   for you to read and copy. It holds versions, states, the connected AI apps and the stores' paths,
   but no text of a memory and not your user name, and it is not sent.
@@ -65,6 +71,7 @@ These are in your home folder on every system. `~` is `%USERPROFILE%` on Windows
 | --- | --- |
 | `~/.cpersona/stores.json` | The last 20 stores used: their paths, when they were used, and the settings their services ran with. **Those can include API keys** |
 | `~/.cpersona/services/` | For each store's service: how to reach it, with the token that opens it (`.json`, while it runs), two files that only mark that it runs or starts (`.alive`, `.lock`), its log (`.log`), and a mark that you stopped it (`.hold`). On macOS also a folder (`.log.start.…`) for the moment of a start, with the settings the service gets. **Those can include API keys** |
+| `~/.cpersona/remotes.json` | The servers you registered: their names and addresses, and for a sign-in with the browser who that is with and the app's id there. **It has no token and no password.** CPersona reads it for the AI apps connected to a server. `remote-….lock` beside it is empty |
 | `~/.cpersona/operating-context.toml` | Instructions for AI apps, only if you wrote this file. CPersona reads it |
 | `~/.cembedding/models/bge-m3-int8/` | The embedding model and the note that you agreed to it. A download that was cut short is there too (`.part`) |
 | `~/.cembedding/service.*` | The same for the embedding server as `services/` has for a store's service |
@@ -101,14 +108,21 @@ These are in your home folder on every system. `~` is `%USERPROFILE%` on Windows
 
 | What | macOS | Windows | Linux |
 | --- | --- | --- | --- |
-| What the window remembers: the agents' icons, the graph view's layout and limit, and how far the setup came | `~/Library/WebKit/dev.cloto.cpersona-plus` | `EBWebView` in the data folder | In the data folder |
+| What the window remembers: the agents' icons, the graph view's layout and limit, whose memories are shown, and how far the setup came | `~/Library/WebKit/dev.cloto.cpersona-plus` | `EBWebView` in the data folder | In the data folder |
 | The window's cache | `~/Library/Caches/dev.cloto.cpersona-plus` | `EBWebView` in the data folder | In the data folder |
 | The system's preferences for the app | `~/Library/Preferences/dev.cloto.cpersona-plus.plist` | | |
+| The sign-ins to the servers you registered, with their tokens | The keychain, as `dev.cloto.cpersona-plus` | The Credential Manager, under the same name | The keyring that answers for the Secret Service |
 | [Starting at login](using.md#starting-at-login-and-hiding-the-icon), if you turned it on | `~/Library/LaunchAgents/CPersona+.plist` | A value `CPersona+` in the registry's `Run` key of your account | `~/.config/autostart/CPersona+.desktop` |
 | [The `cpersona` command](setup.md#the-cpersona-command-in-a-terminal), if you added it | A link in a folder on your `PATH` | The launcher's folder in your own `Path` | A link in a folder on your `PATH` |
 
 - **The AI apps' own settings** get the entry for CPersona. [Connecting AI apps](connecting.md) lists
   those files. Claude Code and Codex also keep the plugin they installed in folders of their own.
+- **Another program that runs under your account can get at the servers too.** An AI app has no
+  sign-in of its own, so CPersona asks the app's program for an access token when it needs one, and any
+  program of yours can ask in the same way. It gets a token for as long as that lasts, and one that you
+  entered yourself may not end at all. What renews a sign-in with the browser is not given out.
+- **Where the system's place for secrets cannot be used**, as on a Linux desktop without a keyring, the
+  app keeps a sign-in in its own memory until you quit it, and writes it to no file.
 - **For a moment, while it writes a file**, the app has a temporary one beside it, with `.tmp` or
   `.new` in its name. On macOS there is also a socket in `/tmp` while the app runs, by which a second
   start finds the first.
@@ -122,6 +136,8 @@ Nothing in the app deletes a store or a memory. An AI app can delete memories wi
 | --- | --- | --- |
 | Disconnect an AI app | Its entry for CPersona and the plugin; with the last of Claude Code and Codex, `marketplace/` | The stores, the installed CPersona, the copies of the settings |
 | 「想起の記録をすべて削除」 (Delete all recorded recalls) | Every recorded recall of the store | The memories and the history of what was written |
+| Sign out of a server you registered | The sign-in to it on this computer | The server in the list, and its memories |
+| Remove a server you registered | Its entry in `remotes.json` and the sign-in to it | The memories on it |
 | Remove the `cpersona` command in the settings | The link, or the folder in `Path` | The installed CPersona |
 | Turn off 「ログイン時に起動」 (Start at login) | The entry in the system's place | |
 | `cpersona embedding remove` in a terminal | The embedding model and your agreement | The embeddings in the stores |
@@ -144,13 +160,15 @@ in the data folder.
 
 1. Press 「すべての接続を解除」 (Disconnect all) on the screen 「AIアプリとの接続」 (Connections to AI
    apps).
-2. In the settings, turn off 「ログイン時に起動」 and remove the `cpersona` command, if you use them.
-3. Quit the AI apps and pause the services and CEmbedding on the screen 「プロセス」 (Processes), then
+2. Remove the servers you registered, if there are any. That takes the sign-ins to them out of the
+   system's place for secrets.
+3. In the settings, turn off 「ログイン時に起動」 and remove the `cpersona` command, if you use them.
+4. Quit the AI apps and pause the services and CEmbedding on the screen 「プロセス」 (Processes), then
    quit CPersona+.
-4. Delete the app and [its data folder](#the-apps-data-folder). On macOS, also delete the three places
+5. Delete the app and [its data folder](#the-apps-data-folder). On macOS, also delete the three places
    in `~/Library/WebKit`, `~/Library/Caches` and `~/Library/Preferences` that the table under
    [Other places](#other-places) names. Leave the AI apps' own settings files: step 1 took the app's
    entries out of them.
-5. Delete `~/.cembedding` if nothing else uses it.
-6. **Only if you want to lose the memories too**, delete the stores and `~/.cpersona`. This cannot be
+6. Delete `~/.cembedding` if nothing else uses it.
+7. **Only if you want to lose the memories too**, delete the stores and `~/.cpersona`. This cannot be
    undone. An install of CPersona that is not the app's uses the same folder.

@@ -1,6 +1,7 @@
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it, vi } from "vitest";
+import { VIEWING } from "../remotes/viewingWords";
 import type { SettingsSection } from "../screens";
 import { Settings } from "./Settings";
 
@@ -70,6 +71,7 @@ describe("Settings", () => {
         "外部の埋め込みサーバー",
         "記録先の設定で指定した場合だけ、記憶とエピソードの本文と検索語を送信します",
       ],
+      [VIEWING.network, VIEWING.networkMeans],
       [
         "不具合報告・ソースコードへのリンク",
         "リンクをブラウザで表示し、自動送信はしません",

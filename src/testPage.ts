@@ -4,7 +4,7 @@
 export class Part extends EventTarget {
   nodeType = 1;
   namespaceURI = "http://www.w3.org/1999/xhtml";
-  style = {};
+  style = { setProperty() {} };
   id = "";
   parentNode: Part | null = null;
   children: Part[] = [];
@@ -38,6 +38,14 @@ export class Part extends EventTarget {
   }
   set nodeValue(text: string) {
     this.own = text;
+  }
+  /** What React asks of a list of choices, the ones in its groups among them. */
+  get options(): Part[] {
+    return this.children.flatMap((c) =>
+      c.nodeName === "OPTGROUP"
+        ? c.options
+        : [Object.assign(c, { value: c.attributes.value })],
+    );
   }
   attributes: Record<string, string> = {};
   setAttribute(name: string, value: string) {

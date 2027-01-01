@@ -9,10 +9,10 @@ import {
   useRef,
   useState,
 } from "react";
-import { apiGet } from "../api";
 import { Loading } from "../Loading";
 import { Unavailable } from "../memory/Unavailable";
 import { usePassedFocus } from "../passFocus";
+import { readShown } from "../source";
 import {
   type Filter,
   type HistoryRow,
@@ -52,7 +52,9 @@ export function History({
   onRecording?: () => void;
 }) {
   const [listed, setListed] = useState<Listed>({ state: "loading" });
-  const [list] = useState(() => pager((q) => apiGet("recalls", q), setListed));
+  const [list] = useState(() =>
+    pager((q) => readShown("recalls", q), setListed),
+  );
   const [filter, setFilter] = useState(NO_FILTER);
   // What the field holds, which is asked for after a pause.
   const [text, setText] = useState("");

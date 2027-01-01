@@ -1,6 +1,7 @@
 // The memory screens when the store cannot be read, or not ranked for the search
 // applied, which can then be cleared. When no service answers, they say why as far as the
-// app can tell, and offer what helps.
+// app can tell, and offer what helps. Of a server on another computer they say what is to be
+// done about that server, and nothing of the services here.
 import { invoke } from "@tauri-apps/api/core";
 import { createContext, useContext, useEffect, useRef, useState } from "react";
 import type { ApiError } from "../api";
@@ -8,7 +9,13 @@ import type { AppStatus } from "../connections/apps";
 import { usePassedFocus } from "../passFocus";
 import { inApp } from "../platform";
 import { failure, type Stores, serviceState, shortPath } from "../process/data";
+import { remotes } from "../remotes/api";
+import { known } from "../remotes/known";
+import { VIEWING, whyNot } from "../remotes/viewingWords";
+import { WORDS } from "../remotes/words";
+import { useSource } from "../source";
 import { type Facts, followReach, type Why, whyOf } from "./reach";
+import { backHere } from "./Source";
 
 /** Where the screens can send the user. The app gives it to all of them at once. */
 export const Ways = createContext({
@@ -19,6 +26,10 @@ export const Ways = createContext({
   stage: "done",
   setup: () => {},
   connections: () => {},
+  /** The connections screen at a registered server. */
+  remote: (_id: string | null) => {},
+  /** Where a CPersona on another computer is registered. */
+  register: () => {},
 });
 
 const look = async (): Promise<Facts> => {
@@ -31,16 +42,23 @@ const look = async (): Promise<Facts> => {
 const start = (store: string) =>
   invoke("service_act", { verb: "start", store });
 
-export function Unavailable({
-  error,
-  onRetry,
-  onClear,
-}: {
+interface Lost {
   error: ApiError;
   onRetry: () => void;
   /** Clears the search that failed. */
   onClear?: () => void;
-}) {
+}
+
+export function Unavailable(lost: Lost) {
+  const source = useSource();
+  return source.kind === "remote" ? (
+    <ServerUnavailable id={source.id} {...lost} />
+  ) : (
+    <ServiceUnavailable {...lost} />
+  );
+}
+
+function ServiceUnavailable({ error, onRetry, onClear }: Lost) {
   const unreachable = error.kind === "unreachable";
   const asks = unreachable && inApp;
   const ways = useContext(Ways);
@@ -74,6 +92,7 @@ export function Unavailable({
         onClear={onClear}
         onSetup={ways.setup}
         onConnections={ways.connections}
+        onRegister={ways.register}
         onStart={(store) => following.current?.start(store)}
       />
     );
@@ -81,17 +100,10 @@ export function Unavailable({
   return (
     <main>
       <div>
-        <h1>
-          {onClear ? "検索に失敗しました" : "データの読み込みに失敗しました"}
-        </h1>
+        <h1>{onClear ? SEARCH_FAILED : "データの読み込みに失敗しました"}</h1>
         <p className="sub">CPersonaサービスでエラーが発生しました。</p>
       </div>
-      <div className="box">
-        <div className="row">
-          <span className="s">エラー内容</span>
-          <span className="f1">{error.message}</span>
-        </div>
-      </div>
+      <Told message={error.message} />
       <div style={{ display: "flex", gap: 8 }}>
         <Retry onRetry={onRetry} main />
         <Clear onClear={onClear} />
@@ -125,7 +137,7 @@ export function reachText(why: Why, needed: boolean): string {
         needed ? "CPersona+のセットアップ後、" : ""
       }「接続」画面でCPersona+に付属するCPersonaに切り替えると、次の記憶の使用後に表示されます。`;
     case "remote":
-      return "AIアプリはネットワーク上のCPersonaに接続しています。CPersona+での記憶の表示には対応していませんが、AIアプリでは使用できます。";
+      return "AIアプリの接続先は未登録のリモートサーバーです。記憶を表示するにはサーバーを追加してください。";
     case "unset":
       return `CPersona+のセットアップが完了していないため、記憶を表示できません。セットアップ後、AIアプリで記憶を使用してください。${
         why.connector
@@ -148,6 +160,7 @@ export function Unreachable(props: {
   onClear?: () => void;
   onSetup: () => void;
   onConnections: () => void;
+  onRegister: () => void;
   onStart: (store: string) => void;
 }) {
   const { why, home, needed, onRetry, onClear } = props;
@@ -160,7 +173,8 @@ export function Unreachable(props: {
     why?.is === "damaged" ||
     (needed && (why?.is === "no-service" || stuck));
   const connections = why?.is === "no-service";
-  const helps = off?.can || setup || connections;
+  const elsewhere = why?.is === "remote";
+  const helps = off?.can || setup || connections || elsewhere;
   return (
     <main>
       <div>
@@ -211,12 +225,130 @@ export function Unreachable(props: {
             AIアプリとの接続を開く
           </button>
         )}
+        {elsewhere && (
+          <Go id="b-na-register" main onPress={props.onRegister}>
+            {WORDS.side.add}
+          </Go>
+        )}
         <Retry onRetry={onRetry} main={!helps} />
         <Clear onClear={onClear} />
       </div>
     </main>
   );
 }
+
+/** The same of the server `id` on another computer. */
+function ServerUnavailable({
+  id,
+  error,
+  onRetry,
+  onClear,
+}: Lost & { id: string }) {
+  const ways = useContext(Ways);
+  const live = useRef(true);
+  useEffect(() => {
+    live.current = true;
+    // The list has the server as it was before this, and then as it was meanwhile.
+    known.renew();
+    return () => {
+      live.current = false;
+      known.renew();
+    };
+  }, []);
+  const [checking, setChecking] = useState<"asked" | "failed" | null>(null);
+  // The app keeps that a server does not serve its memories, being too old or not set to, and
+  // asks it for none until it has looked at it again.
+  const check = () => {
+    setChecking("asked");
+    const over = (then: () => void) => () => {
+      if (live.current) then();
+    };
+    remotes.check(id).then(
+      over(onRetry),
+      over(() => setChecking("failed")),
+    );
+  };
+  const { kind } = error;
+  const old = kind === "legacy_server" || kind === "not_open";
+  const gone = kind === "unknown_remote";
+  const signedOut = kind === "auth_expired";
+  const refused = kind === "http" && error.status === 403;
+  const failed = kind === "http" && onClear;
+  const { title, text } = whyNot(error);
+  const toServer = (
+    <Go id="b-na-remote" main={signedOut} onPress={() => ways.remote(id)}>
+      {VIEWING.toServer}
+    </Go>
+  );
+  return (
+    <main>
+      <div>
+        <h1>{failed ? SEARCH_FAILED : title}</h1>
+        <p className="sub">{text}</p>
+        {checking === "failed" && (
+          <p className="d w" role="alert">
+            {VIEWING.recheckFailed}
+          </p>
+        )}
+        {checking === "asked" && (
+          <p className="d" role="status">
+            {VIEWING.rechecking}
+          </p>
+        )}
+      </div>
+      {kind === "http" && <Told message={error.message} />}
+      <div style={{ display: "flex", gap: 8 }}>
+        {gone && (
+          <Go id="b-na-back" main onPress={backHere}>
+            {VIEWING.back}
+          </Go>
+        )}
+        {signedOut && toServer}
+        {old ? (
+          <Go id="b-na-check" main busy={checking === "asked"} onPress={check}>
+            {VIEWING.recheck}
+          </Go>
+        ) : (
+          <Retry onRetry={onRetry} main={!gone && !signedOut} />
+        )}
+        {(old || refused || kind === "per_subject") && toServer}
+        <Clear onClear={onClear} />
+      </div>
+    </main>
+  );
+}
+
+const Go = (props: {
+  id: string;
+  main?: boolean;
+  /** What it was pressed for is on its way. */
+  busy?: boolean;
+  onPress: () => void;
+  children: string;
+}) => (
+  <button
+    ref={usePassedFocus<HTMLButtonElement>()}
+    type="button"
+    className={props.main ? "btn p" : "btn"}
+    id={props.id}
+    aria-disabled={props.busy || undefined}
+    onClick={props.busy ? undefined : props.onPress}
+  >
+    {props.children}
+  </button>
+);
+
+const SEARCH_FAILED = "検索に失敗しました";
+
+/** What went wrong, as the service says it. */
+const Told = ({ message }: { message: string }) => (
+  <div className="box">
+    <div className="row">
+      <span className="s">エラー内容</span>
+      <span className="f1">{message}</span>
+    </div>
+  </div>
+);
 
 /** `main`: nothing else on the screen helps more. */
 const Retry = (props: { onRetry: () => void; main: boolean }) => (

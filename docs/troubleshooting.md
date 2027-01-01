@@ -15,7 +15,7 @@ also say why, as far as the app can tell, and offer what helps.
 | The service is stopped or paused, and the app can start it | Press 「起動」 (Start) |
 | You stopped the service, and the app's CPersona is not set up or no longer starts | Press 「セットアップを開く」 (Open the setup), then start the service |
 | The AI apps start a CPersona of another install that has no service | Set the app's CPersona up if you have not, then press 「AIアプリとの接続を開く」 (Open the connections) and [switch the install](connecting.md#switching-from-another-install) |
-| The AI apps use [a CPersona on a server](connecting.md#a-cpersona-on-a-server), and none here | Nothing: this version of the app cannot show its memories. The AI apps go on using it |
+| The AI apps use [a CPersona on a server](connecting.md#a-cpersona-on-a-server), and none here | Press 「リモートを追加」 (Add a remote) and [register the server](connecting.md#registering-a-server). The AI apps go on using it as they did |
 | The app's CPersona is not set up, and there is no other | Press 「セットアップを開く」, and use memory in an AI app after the setup |
 | The app's CPersona no longer starts, and there is no other | Press 「セットアップを開く」. The setup also repairs it |
 | None of these is known | Use memory in a connected AI app, which starts the service. Then press 「再読み込み」 (Reload) |
